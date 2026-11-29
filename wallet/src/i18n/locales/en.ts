@@ -91,9 +91,63 @@ export const en = {
   },
   scan: {
     title: 'Scan a QR code',
-    emptyTitle: 'Scanning is coming soon',
-    emptyMessage:
-      'Here you will scan QR codes: credential offers from an issuer, and requests from an organisation that wants to check one of your credentials. You will always see what is asked before anything is shared.',
+    instruction: 'Point the camera at the QR code the organisation shows you.',
+    viewfinder: 'Camera viewfinder. Point at a QR code.',
+    torchOn: 'Turn on the torch',
+    torchOff: 'Turn off the torch',
+    paste: 'Paste offer link',
+    again: 'Scan again',
+    comingSoon: 'Coming soon',
+    cameraFailed: 'The camera could not be started.',
+    permission: {
+      explainTitle: 'Use the camera to scan',
+      deniedTitle: 'The camera is not allowed',
+      blockedTitle: 'The camera is turned off for UniVault',
+      why: 'UniVault uses the camera only to scan QR codes from organisations. Nothing is recorded or saved.',
+      denied: 'To scan a code, allow the camera.',
+      blocked:
+        'UniVault uses the camera only to scan QR codes from organisations. Nothing is recorded or saved. To scan a code, allow the camera in your phone’s settings.',
+      continue: 'Continue',
+      openSettings: 'Open settings',
+    },
+    problemTitle: 'This code can’t be used',
+    problem: {
+      'not-an-offer':
+        'This is not a credential offer. Scan the QR code the organisation shows you for UniVault.',
+      'verification-request':
+        'This code asks you to show a credential. UniVault can’t do that yet.',
+      malformed:
+        'This credential offer is incomplete or damaged. Ask the organisation for a new one.',
+      'unsupported-tx-code':
+        'This offer needs a one-time code, which UniVault doesn’t support yet.',
+      'unsupported-grant': 'This organisation uses a sign-in method UniVault doesn’t support yet.',
+      'insecure-issuer': 'This offer’s address is not secure, so UniVault won’t use it.',
+      'too-large': 'This code contains too much data to be a credential offer.',
+      'fetch-failed': 'The offer could not be loaded. Check your connection and scan again.',
+    },
+  },
+  /** Scan → Paste offer link (app/(tabs)/scan/paste.tsx). */
+  paste: {
+    title: 'Paste offer link',
+    label: 'Offer link',
+    hint: 'The link starts with openid-credential-offer://',
+    paste: 'Paste',
+    empty: 'There is nothing to paste.',
+    submit: 'Check link',
+    clipboardCleared: 'Copied link removed from the clipboard for your security.',
+  },
+  /** Offer summary (app/(tabs)/scan/offer.tsx) and the receive placeholder. */
+  offer: {
+    title: 'Credential offer',
+    from: 'Offered by',
+    types: 'You are offered',
+    trust: 'Only accept credentials from organisations you trust.',
+    continue: 'Continue',
+    noneTitle: 'No offer to show',
+    noneMessage: 'The offer is no longer kept on this phone. Scan the QR code again.',
+    receiveTitle: 'Receive credential',
+    receiveLater: 'Receiving credentials comes in the next update.',
+    backToScanner: 'Back to the scanner',
   },
   history: {
     title: 'History',

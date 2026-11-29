@@ -66,8 +66,8 @@ block device-to-device traffic, use `npm run start:tunnel` in `wallet/` (ngrok).
      `/api/v1` (e.g. `http://192.168.1.20:4000/api/v1`), not `localhost`. On a phone,
      `localhost` is the phone. Find the IP with `ipconfig` (Windows) or
      `ipconfig getifaddr en0` (macOS). The backend already listens on all network interfaces.
-     Once offers are redeemed from the phone, set the backend's `PUBLIC_BASE_URL` to the same
-     address (e.g. `http://192.168.1.20:4000`) so QR codes point to it.
+     To scan offers with the phone, set the backend's `PUBLIC_BASE_URL` to the same address
+     (e.g. `http://192.168.1.20:4000`, not `localhost`) so QR codes point to it.
 
 4. Set up the Python environment for the AI service (inside `ai-service/`):
 

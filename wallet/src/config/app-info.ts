@@ -40,6 +40,12 @@ export const sampleDataEnabled = (): boolean => __DEV__;
  */
 export const screenCaptureBlockingEnabled = (): boolean => !__DEV__;
 
+/**
+ * Credential offers from http addresses on a private network (the developer's PC) are accepted in
+ * development builds only (src/offers/parse-offer.ts). Release builds: https only.
+ */
+export const privateHttpOffersAllowed = (): boolean => __DEV__;
+
 /** Diagnostics → "Reset onboarding" (development builds only). */
 export const onboardingResetEnabled = (): boolean => __DEV__;
 

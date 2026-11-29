@@ -57,6 +57,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Development and release builds only; Expo Go has its own manifest.
     ['expo-secure-store', { configureAndroidBackup: false }],
     './plugins/with-no-android-backup.js',
+    // QR scanning only: no microphone, no video
+    [
+      'expo-camera',
+      {
+        cameraPermission: CAMERA_PERMISSION_TEXT,
+        microphonePermission: false,
+        recordAudioAndroid: false,
+      },
+    ],
     [
       'expo-splash-screen',
       {

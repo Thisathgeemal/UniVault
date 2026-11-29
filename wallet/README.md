@@ -17,8 +17,8 @@ disclosure, security, privacy with "I understand"), then **PIN setup** (create a
 [docs/security/wallet-pin.md](../docs/security/wallet-pin.md)); a **gate** opens the tabs only
 when onboarding is done AND a PIN exists; **Settings → Appearance** (Automatic / Light /
 Dark); a typography and layout pass over every screen.
-Credentials and History show **synthetic sample data in development builds only**; credential
-redemption, the vault, the camera and presentation follow in the next Sprint 2 tasks. Design
+History shows **synthetic sample data in development builds only**; Credentials shows the encrypted vault;
+the Scan tab reads credential offers. Credential redemption and presentation follow. Design
 doc: [docs/frontend/mobile-wallet.md](../docs/frontend/mobile-wallet.md).
 
 ## Prerequisites
@@ -84,9 +84,18 @@ The phone cannot use `localhost`: on a phone, `localhost` is the phone itself.
 backend too, e.g. `ngrok http 4000`, and use its `https://…/api/v1` URL. Metro itself:
 `npm run start:tunnel`.
 
-**Later (credential offers from the phone):** the backend's `PUBLIC_BASE_URL` in `backend/.env`
-must then use the same LAN address or tunnel (e.g. `http://192.168.1.20:4000`), because it is the
-OpenID4VCI `credential_issuer` inside the QR code the phone scans.
+### Scan the portal's QR code with the phone
+
+1. Phone and PC on the **same Wi-Fi** (network profile Private), firewall rules as above.
+2. In `backend/.env`: `PUBLIC_BASE_URL=http://192.168.1.20:4000` (the PC's LAN address, **not localhost**: it
+   is the `credential_issuer` inside the QR code). Restart the backend and create a **new** offer.
+3. Issuer portal → a pending credential → wallet offer QR code. Wallet → **Scan** → allow the camera → point it
+   at the code. The summary shows `192.168.1.20:4000`.
+4. Receiving the credential comes with the next task; until then Continue says so.
+
+An http issuer works in development builds only, and only on a private address. Without a camera: **Paste
+offer link**. Test codes (fake): `node scripts/evidence/s2-test-qr-codes.mjs http://192.168.1.20:4000`, then
+open `docs/dev-log/evidence/test-qr/index.html`. Rules: [offer-scanning.md](../docs/security/offer-scanning.md).
 
 **Everything `EXPO_PUBLIC_*` is visible in the app.** It is compiled into the JavaScript
 bundle; never put a secret in one.
@@ -126,7 +135,7 @@ wallet/
     +not-found.tsx
     (tabs)/_layout.tsx     Credentials · Scan · History · Settings (backBehavior firstRoute; gate)
     (tabs)/credentials/    _layout (Stack), index (list), [id] (detail placeholder)
-    (tabs)/scan/           _layout, index (placeholder; camera later)
+    (tabs)/scan/           _layout, index (permission, scanner), paste, offer (summary), receive (placeholder)
     (tabs)/history/        _layout, index, [id] (placeholder)
     (tabs)/settings/       _layout, index, language, appearance, security (placeholder), about,
                            diagnostics (dev only), ui-kit (dev only)
@@ -142,6 +151,8 @@ wallet/
                            screen-capture (release builds), setup-flow (biometric hook), keys (THE key
                            manager: private keys never leave it), key-self-test (Diagnostics),
                            secure-items (names, reads), wallet-reset (wipe, fresh install)
+    offers/                parse-offer (THE reader of scanned text), pending-offer (memory only), scanner
+                           parts, receive-flow (hook for the next task)
     vault/                 the encrypted credential vault (AES-256-GCM files): vault, cipher, files,
                            record, VaultLockBridge, use-vault, dev-tools (Diagnostics)
     credentials/           status.ts: backend status → wallet state (the one mapping)

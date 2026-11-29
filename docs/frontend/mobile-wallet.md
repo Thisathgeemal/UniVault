@@ -91,9 +91,12 @@ flowchart TD
   Tabs --> ST["Settings Stack"]
 
   CS --> CL["/credentials<br/>list"] --> CD["/credentials/[id]<br/>detail (placeholder)"]
-  SS --> SC["/scan<br/>placeholder (camera later)"]
+  SS --> SC["/scan<br/>QR scanner"]
+  SC --> SP["/scan/paste"]
+  SC --> SO["/scan/offer<br/>summary"]
+  SP --> SO
+  SO --> SR["/scan/receive<br/>placeholder"]
   HS --> HL["/history<br/>list"] --> HD["/history/[id]<br/>detail (placeholder)"]
-  HD -. "credential link" .-> CD
   ST --> SI["/settings"]
   SI --> LA["/settings/language"]
   SI --> AP["/settings/appearance"]
@@ -106,9 +109,12 @@ flowchart TD
 | Route                   | File                              | Screen                                                                                                     |
 | ----------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `/`                     | `index.tsx`                       | Redirect where the gate says: onboarding, setup or `/credentials`                                          |
-| `/credentials`          | `(tabs)/credentials/index.tsx`    | Dev: sample CredentialCards (labelled); release: EmptyState                                                |
-| `/credentials/[id]`     | `(tabs)/credentials/[id].tsx`     | Status, issuer, holder, expiry (sample data); unknown id → "not found"                                     |
-| `/scan`                 | `(tabs)/scan/index.tsx`           | EmptyState: offers and verification requests (camera in a later task)                                      |
+| `/credentials`          | `(tabs)/credentials/index.tsx`    | The vault: CredentialCards, error cards, EmptyState                                                        |
+| `/credentials/[id]`     | `(tabs)/credentials/[id].tsx`     | Status, issuer, holder, expiry from the vault; unknown id → "not found"                                    |
+| `/scan`                 | `(tabs)/scan/index.tsx`           | Camera permission steps, QR scanner, why a code cannot be used (section 23)                                |
+| `/scan/paste`           | `(tabs)/scan/paste.tsx`           | Paste offer link                                                                                           |
+| `/scan/offer`           | `(tabs)/scan/offer.tsx`           | Offer summary (from memory, never from the route)                                                          |
+| `/scan/receive`         | `(tabs)/scan/receive.tsx`         | Placeholder for the receive flow                                                                           |
 | `/history`              | `(tabs)/history/index.tsx`        | Dev: sample entries; release: EmptyState                                                                   |
 | `/history/[id]`         | `(tabs)/history/[id].tsx`         | With, when, link to the credential; unknown id → "not found"                                               |
 | `/settings`             | `(tabs)/settings/index.tsx`       | Language, Security, About; Developer section (dev builds)                                                  |
@@ -417,7 +423,7 @@ holder `cnf` key is public only). The same fixture is checked in Jest.
 | Navigation, theme, i18n, fonts, Diagnostics                                                           | ✅                                      |                                           |
 | SD-JWT decode / present (crypto-core, @noble, pure JS)                                                | ✅ (spike: Hermes OK)                   |                                           |
 | Random bytes, SHA digests, AES (`expo-crypto`)                                                        | ✅                                      |                                           |
-| Camera QR scanning (`expo-camera`)                                                                    | ✅                                      |                                           |
+| Camera QR scanning (`expo-camera` 58.0.14), haptics (`expo-haptics` 58.0.8)                           | ✅                                      |                                           |
 | Secure key storage (`expo-secure-store`), fingerprint / device passcode (`expo-local-authentication`) | ✅                                      |                                           |
 | Face ID on iOS (with UniVault's permission text)                                                      | ❌ (Expo Go falls back to the passcode) | ✅                                        |
 | Push notifications (revocation alerts)                                                                | ❌ (removed from Expo Go on Android)    | ✅                                        |
@@ -440,15 +446,15 @@ OS-level offer links are needed (Sprint 4–5 at the latest for the Android rele
   Face ID ("unlock your wallet and confirm before you share a credential"). Android shows its own
   permission wording; the app will explain each permission on screen before asking.
 - **Backend:** listens on all interfaces already (`app.listen(PORT)` without a host); the
-  Windows Firewall must allow TCP 4000 (backend) and 8081 (Metro). Once offers are redeemed from
-  the phone, `PUBLIC_BASE_URL` must use the same LAN address or tunnel (it is the OpenID4VCI
+  Windows Firewall must allow TCP 4000 (backend) and 8081 (Metro). To scan offers with a phone,
+  `PUBLIC_BASE_URL` must be the PC's LAN address (e.g. `http://192.168.1.20:4000`, not localhost) or a tunnel (it is the OpenID4VCI
   `credential_issuer` in the QR code).
 - **Logging:** no request or response bodies, claim values or error messages are logged; the
   ErrorBoundary reports error names only, and Diagnostics shows counts and pass/fail only.
 
 ## 14. Tests
 
-`wallet/test/` (Jest + React Native Testing Library), 30 files, 1049 tests. `test/setup.ts`
+`wallet/test/` (Jest + React Native Testing Library), 32 files, 1222 tests. `test/setup.ts`
 fails any test that writes an unexpected `console.error` or `console.warn` (fix the cause;
 the allow-list for unavoidable third-party noise is empty), so the suite runs silent. It also
 installs AsyncStorage's official in-memory mock (emptied before every test, then seeded with a
@@ -493,11 +499,13 @@ implementation (use `mock…Once`).
 | `recovery.test.tsx`      |    38 | Reading: retry, probe, damaged vs unavailable; every security status; Recovery for each kind of damage (also by deep link, without onboarding), never a new PIN; Reset wallet deletes everything with the prefix and restarts onboarding; unavailable deletes nothing and afterwards starts locked; missing / existing / unreadable installationId; interrupted reset; the secure-store name rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `vault.test.ts`          |    99 | GCM vectors, format, wrong key, tampering, swapping, nonces, put / get / list / delete, locking, cache, key, index rebuild, unreadable records, atomic writes, **missing files and interrupted deletions, index version (rollback)**, status, start-up check, wipes, **no plaintext anywhere**, developer tools                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `vault-ui.test.tsx`      |    30 | Credentials list and detail, error card and Remove, lock and unlock, missing key → Recovery, Diagnostics card (hidden in production), Android backup plugin, `walletStatusOf()`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `parse-offer.test.ts`    |   108 | Classification, every valid and invalid offer, addresses (production and development), sizes, by-reference fetch (success, redirects, type, 16 KB, timeout while connecting or reading, abort), no code in results, nothing opens a scanned address                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `scan.test.tsx`          |    53 | Permission steps, camera only while focused / active / unlocked, one code then stop, haptics, torch, every problem, paste, **clipboard read only on Paste and cleared**, summary, pending offer cleared on lock / cancel / leaving, **the code never in logs, routes, storage, files or screens**, Sinhala review markers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `keys-flow.test.tsx`     |    13 | Real `app/` tree: key after the PIN and before the biometric step, keys that turn up before the PIN is saved, failure + Try again, gate closed without it, "Finish setting up" needs the PIN, Reset onboarding deletes keys (and its failure), Diagnostics card                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `api-client.test.ts`     |     9 | URL from `EXPO_PUBLIC_API_BASE_URL` (empty, placeholder, invalid, loopback); `GET <base>/health`; degraded, network error, timeout, non-JSON                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
-Coverage (29 Nov 2026, vault follow-up): 99.36 % statements, 96.79 % branches, 99.21 %
-functions, 99.91 % lines; thresholds 99 / 96 / 99 / 99.
+Coverage (29 Nov 2026, QR scanner): 99.43 % statements, 97.02 % branches, 99.29 %
+functions, 99.92 % lines; thresholds 99 / 96 / 99 / 99.
 
 ## 15. Onboarding and the gate
 
@@ -834,3 +842,46 @@ Format, threat model and limits: [credential-vault.md](../security/credential-va
 - **Diagnostics → Vault** (development builds): count, add a sample, self-test, raw file, corrupt one.
 - **Android backups:** `plugins/with-no-android-backup.js` (development and release builds, not Expo Go).
 - New Sinhala strings are marked for native-speaker review in `si.ts`.
+
+## 23. QR scanner and credential offers
+
+Rules and limits: [offer-scanning.md](../security/offer-scanning.md).
+
+### 23.1 Permission
+
+| Permission                  | Shown                                                      | Button                        |
+| --------------------------- | ---------------------------------------------------------- | ----------------------------- |
+| Not read yet                | Loading                                                    | –                             |
+| Never asked                 | Why the camera is needed ("Nothing is recorded or saved.") | Continue → the system prompt  |
+| Refused, may be asked again | The same, "To scan a code, allow the camera."              | Try again → the system prompt |
+| Refused for good            | The same, in the phone's settings                          | Open settings                 |
+| Allowed                     | Scanner                                                    | Torch                         |
+
+`permissionStep()` (`src/offers/camera-permission.ts`); read again whenever the tab becomes usable. "Paste
+offer link" is on every one of these screens.
+
+### 23.2 Scanner
+
+The `CameraView` is mounted only while the tab is focused, the app active, the wallet unlocked and no code
+read (`Viewfinder.tsx`). First code → haptic, stop, parse (`use-offer-reader.ts`): a valid offer opens the
+summary, anything else its message and **Scan again**. The paste screen has a **Paste** button, the only thing
+that reads the clipboard; a valid pasted link is removed from it (toast). Leaving or locking drops a running parse or fetch.
+
+| Scanned or pasted                         | Result                                                                  |
+| ----------------------------------------- | ----------------------------------------------------------------------- |
+| Credential offer, valid                   | Summary                                                                 |
+| Credential offer with `tx_code`           | "This offer needs a one-time code, which UniVault doesn't support yet." |
+| Only another grant (`authorization_code`) | "This organisation uses a sign-in method UniVault doesn't support yet." |
+| Incomplete, damaged or twice-defined      | "This credential offer is incomplete or damaged. …"                     |
+| Address not secure                        | "This offer's address is not secure, …"                                 |
+| Over 4 KB (or a fetched offer over 16 KB) | "This code contains too much data …"                                    |
+| `credential_offer_uri` not loaded         | "The offer could not be loaded. …"                                      |
+| Verification request (`openid4vp://` …)   | "Coming soon"                                                           |
+| Anything else                             | "This is not a credential offer. …" (never opened, never shown)         |
+
+### 23.3 Summary
+
+"Offered by" + the host (h2, host and port), the full address, the types (Employment, KYC by name, others as
+they are), "Only accept credentials from organisations you trust.", **Continue** and Cancel. Continue takes
+the pending offer and calls `receiveCredential()` (`src/offers/receive-flow.ts`, the hook for the next
+task). Without a pending offer (deep link, after a lock, after leaving) it says "No offer to show".

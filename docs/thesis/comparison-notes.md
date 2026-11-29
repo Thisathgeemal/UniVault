@@ -35,10 +35,10 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 ### 2.2 Issuance protocol: OpenID4VCI 1.0 with a pre-authorised offer
 
-- **UniVault:** OpenID4VCI 1.0 (Final), pre-authorised code flow, offer shown as a QR code with a 5-minute lifetime. (Decisions 011, 021)
+- **UniVault:** OpenID4VCI 1.0 (Final), pre-authorised code flow, offer shown as a QR code with a 5-minute lifetime. The wallet reads offers by value and by reference with one strict parser (size, time and address limits, no redirects), never opens a scanned link, and keeps the one-time code in memory only, cleared on every lock. (Decisions 011, 021)
 - **Others:** the EU framework references OpenID4VCI 1.0 Final and OpenID4VP 1.0 Final; the OpenID Foundation reports many jurisdictions selecting these specifications. Entra Verified ID historically used its own issuance protocol, with OpenID4VCI planned (verify the current status).
-- **UniVault is stronger:** final, widely adopted standard; no proprietary protocol.
-- **UniVault is weaker:** no transaction code (`tx_code`) as a second factor for the offer, because there is no SMS or email channel yet; OpenID4VCI and the EU profile support one.
+- **UniVault is stronger:** final, widely adopted standard; no proprietary protocol; scanned content treated as untrusted, with the issuer address shown before anything is accepted.
+- **UniVault is weaker:** no transaction code (`tx_code`) as a second factor for the offer, because there is no SMS or email channel yet; OpenID4VCI and the EU profile support one. Only the pre-authorised code grant; offers that need a sign-in are refused with a plain message. The wallet cannot tell a legitimate issuer from a stranger's server (see 2.5).
 
 ### 2.3 Credential bound to the holder's wallet
 
@@ -59,7 +59,7 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **UniVault:** issuers publish public keys as a JWKS, keys identified by RFC 7638 thumbprints, with `/.well-known/jwt-vc-issuer` planned for Sprint 2. Non-blockchain architecture (MPR design decision).
 - **Others:** Entra Verified ID uses `did:web` (trust anchored in the organisation's web domain). Indy/Aries anchors issuer identifiers on a ledger (verify). The EUDI Wallet uses trust lists of registered issuers and verifiers.
 - **UniVault is stronger:** simpler, faster, no ledger to run or pay for, standard web infrastructure.
-- **UniVault is weaker:** no trust list or registry proving that an issuer is a legitimate organisation; trust in the issuer's domain and key is assumed. A national trust list would be needed for real deployment.
+- **UniVault is weaker:** no trust list or registry proving that an issuer is a legitimate organisation; trust in the issuer's domain and key is assumed. In the wallet, a valid offer from an unknown server cannot be told apart from a genuine one: the holder sees the issuer's host and address and a note to accept only from organisations they trust, and decides (issuer trust list in the backlog). A national trust list would be needed for real deployment.
 
 ### 2.6 Privacy: what can still be linked
 
@@ -135,7 +135,7 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
-- Automated tests across all packages (backend 571, issuer portal 424 plus 10 end-to-end, wallet 1049, crypto library 165, UI library 101 as of 29 Nov).
+- Automated tests across all packages (backend 571, issuer portal 424 plus 10 end-to-end, wallet 1222, crypto library 165, UI library 101 as of 29 Nov).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
 - 28 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 

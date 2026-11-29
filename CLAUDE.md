@@ -143,6 +143,8 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
                     secure-items.ts (names, damaged vs unavailable), wallet-reset.ts (wipe, installationId)
   src/vault/        THE credential vault: vault.ts (put/get/list/delete/wipe), cipher.ts (AES-256-GCM),
                     files.ts, record.ts, VaultLockBridge, use-vault.ts, dev-tools.ts (dev only)
+  src/offers/       parse-offer.ts (THE reader of scanned / pasted text), pending-offer.ts (memory only),
+                    use-offer-reader, Viewfinder, camera-permission, receive-flow.ts (hook for receiving)
   plugins/          with-no-android-backup.js (Expo config plugin: nothing in Android backups)
   src/credentials/  status.ts: walletStatusFromBackend() = THE backend → wallet status mapping
   src/navigation/   routes.ts = THE route table (ROUTES, ROUTE_FILES), tabs.ts, TabStack, stack-options,
@@ -205,7 +207,7 @@ cleanly.)
   @expo-google-fonts/noto-sans 0.4.2 and noto-sans-sinhala 0.4.2 (imported per weight: 5 font files),
   @expo/vector-icons 15.1.1,
   @react-native-async-storage/async-storage 2.2.0, react-native-svg 15.16.0, expo-secure-store
-  58.0.3, expo-file-system 58.0.15, expo-screen-capture 58.0.6, expo-local-authentication 58.0.3, react-native-gesture-handler
+  58.0.3, expo-camera 58.0.14, expo-haptics 58.0.8, expo-clipboard 58.0.4, zod 4.6.7, expo-file-system 58.0.15, expo-screen-capture 58.0.6, expo-local-authentication 58.0.3, react-native-gesture-handler
   3.3.0, react-native-reanimated 4.7.1, react-native-worklets 0.13.0, @noble/hashes 2.4.0 (as
   crypto-core), @noble/curves 2.4.0, jest 30.5.2, jest-expo
   58.0.16, @testing-library/react-native 14.1.0, test-renderer 1.3.1, @expo/ngrok 4.1.3. Add
@@ -245,7 +247,7 @@ cd crypto-core && npm test                  # crypto-core tests (165) + coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation (23 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (101 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1049 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1222 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd issuer-portal && npm run dev             # http://localhost:5173 (backend: npm run dev in backend/)
 cd issuer-portal && npm test | test:coverage | typecheck | build | preview   # 424 tests; build also checks the bundle
@@ -473,6 +475,17 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     the counter `univault.vaultIndexVersion`); an older index is `VaultRolledBack` → Recovery. Developer tools
     (`dev-tools.ts`) start with an inline `if (!__DEV__) throw`. A change of the privacy text bumps
     `PRIVACY_POLICY_VERSION`.
+  - **Scanned content is untrusted (`docs/security/offer-scanning.md`): parse with
+    `src/offers/parse-offer.ts` only, never open scanned URLs**, never show or log the scanned text. Limits: 4 KB
+    input; `credential_offer_uri` 10 s, 16 KB, JSON, no redirects, https (http only to private addresses when
+    `privateHttpOffersAllowed()` = `__DEV__`). The parsed offer (with the pre-authorised code) lives ONLY in
+    `src/offers/pending-offer.ts` (memory): never in route params, AsyncStorage, the vault, logs, errors;
+    cleared on every lock, on leaving the summary and by `takePendingOffer()`. The clipboard is read only by a tap
+    on Paste (`src/offers/clipboard.ts`), never automatically. The receive flow starts at
+    `receiveCredential()` (`receive-flow.ts`). The camera is mounted only while the Scan tab is focused, the
+    app active and the wallet unlocked. System permission prompts run in `withAuthActivity()` (Android puts the
+    app in the background meanwhile). Text inputs that may hold a secret are screens, not Modals (a Modal is
+    above the lock screen).
   - **App lock (`src/security/app-lock.tsx`): every protected screen sits behind the
     LockProvider; never persist the unlocked state.** It starts locked once setup is complete,
     locks only on AppState 'background' (never 'inactive') after the "Lock after leaving the app"
@@ -961,8 +974,8 @@ statements, 94.03% branches, 100% functions, 99.15% lines), **backend
 files; 97.56% statements, 92.2% branches, 98.02% functions, 98.57% lines;
 thresholds 96 / 91 / 97 / 98) plus **10 Playwright e2e tests**, **portal-ui 101
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 1049 tests** (30 files, Jest + RNTL; 99.36% statements,
-96.79% branches, 99.21% functions, 99.91% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 1222 tests** (32 files, Jest + RNTL; 99.43% statements,
+97.02% branches, 99.29% functions, 99.92% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 23 tests** (1 file; 98.63%
 statements, 90.47% branches, 100% functions, 98.57% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1156,5 +1169,9 @@ replaces }`.
   error card, files without a key → Recovery, wiped by reset and fresh install; Credentials tab and detail
   read it; Diagnostics → Vault (dev); Android backup exclusion plugin; privacy text `privacy-v2`. All
   decisions Accepted (29 Nov review).
+- **QR scanner for credential offers** (29 Nov, Sprint 2, `docs/security/offer-scanning.md`,
+  `docs/frontend/mobile-wallet.md` §23): Scan tab with permission steps, camera, torch, haptics; strict offer
+  parser (by value and by reference); offer summary; Paste offer link; in-memory pending offer; receive
+  placeholder. Test QR codes (fake): `node scripts/evidence/s2-test-qr-codes.mjs <LAN base URL>`.
 - **Planned routes (return `501` until built):** wallet redemption
   (`/credential-offers/token`, `/credential`), verifications.

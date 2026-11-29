@@ -82,7 +82,7 @@ describe('tabs', () => {
     await screen.findByTestId('credentials-screen');
 
     await user.press(screen.getByTestId('tab-scan'));
-    expect(await screen.findByText(en.scan.emptyTitle)).toBeOnTheScreen();
+    expect(await screen.findByText(en.scan.permission.explainTitle)).toBeOnTheScreen();
     expect(screen).toHavePathname(ROUTES.scan);
 
     await user.press(screen.getByTestId('tab-history'));

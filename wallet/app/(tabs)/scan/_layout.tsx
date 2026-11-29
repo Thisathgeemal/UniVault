@@ -5,5 +5,14 @@ export const unstable_settings = { anchor: 'index' };
 
 export default function ScanStack() {
   const { t } = useTranslation();
-  return <TabStack screens={[{ name: 'index', title: t('scan.title') }]} />;
+  return (
+    <TabStack
+      screens={[
+        { name: 'index', title: t('scan.title') },
+        { name: 'paste', title: t('paste.title') },
+        { name: 'offer', title: t('offer.title') },
+        { name: 'receive', title: t('offer.receiveTitle') },
+      ]}
+    />
+  );
 }

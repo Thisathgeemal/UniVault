@@ -15,8 +15,10 @@
  */
 import '../src/lib/crypto-setup';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useCameraPermissions } from 'expo-camera';
 import { setupI18n, i18n } from '../src/i18n';
 import * as appInfo from '../src/config/app-info';
+import { clearPendingOffer } from '../src/offers/pending-offer';
 import { resetAuthActivity } from '../src/security/auth-activity';
 import { resetDevScreenCaptureBlock } from '../src/security/screen-capture';
 import { resetReduceMotionCache } from '../src/theme/reduce-motion';
@@ -136,6 +138,35 @@ jest.mock('expo-local-authentication', () => {
   };
 });
 
+// expo-camera and expo-haptics: native modules. The camera is a plain view whose props tests read; the
+// permission starts as "never asked" (test/scan.test.tsx changes it).
+jest.mock('expo-camera', () => {
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    CameraView: (props: Record<string, unknown>) => createElement(View, props),
+    useCameraPermissions: jest.fn(),
+  };
+});
+// expo-clipboard: an in-memory clipboard, emptied before every test
+jest.mock('expo-clipboard', () => {
+  let text = '';
+  return {
+    getStringAsync: jest.fn(async () => text),
+    setStringAsync: jest.fn(async (next: string) => {
+      text = next;
+      return true;
+    }),
+    mockSet: (next: string) => {
+      text = next;
+    },
+  };
+});
+jest.mock('expo-haptics', () => ({
+  NotificationFeedbackType: { Success: 'success' },
+  notificationAsync: jest.fn(async () => undefined),
+}));
+
 // expo-crypto's native getRandomValues is a no-op in Jest: fill from Node's CSPRNG instead, so a
 // salt is really random per call (the PIN tests check that)
 jest.mock('expo-crypto', () => ({
@@ -173,6 +204,13 @@ jest.mock('expo-constants', () => {
 /** Known, documented third-party console output that cannot be avoided (none today). */
 export const CONSOLE_ALLOW_LIST: readonly { pattern: RegExp; reason: string }[] = [];
 
+/** useCameraPermissions() before the first question; stable functions, like the real hook's. */
+const CAMERA_UNDETERMINED = [
+  { granted: false, status: 'undetermined', canAskAgain: true },
+  async () => undefined,
+  async () => undefined,
+];
+
 const LEVELS = ['error', 'warn'] as const;
 const original = { error: console.error, warn: console.warn };
 let unexpected: string[] = [];
@@ -197,6 +235,9 @@ beforeEach(async () => {
   resetAuthActivity();
   resetDevScreenCaptureBlock();
   closeVault();
+  clearPendingOffer();
+  jest.requireMock<{ mockSet: (text: string) => void }>('expo-clipboard').mockSet('');
+  (useCameraPermissions as jest.Mock).mockReturnValue(CAMERA_UNDETERMINED);
   deleteVaultDirectory(); // the in-memory file system (jest-expo mocks expo-file-system)
   // tests of other features start unlocked; test/app-lock.test.tsx turns the lock back on
   jest.spyOn(appInfo, 'lockOnAppStart').mockReturnValue(false);

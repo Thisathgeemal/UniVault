@@ -106,9 +106,100 @@ export const si: Messages = {
   },
   scan: {
     title: 'QR කේතයක් ස්කෑන් කරන්න',
-    emptyTitle: 'ස්කෑන් කිරීම ළඟදීම',
-    emptyMessage:
-      'මෙහිදී ඔබ QR කේත ස්කෑන් කරනු ඇත: නිකුත්කරුවෙකුගෙන් ලැබෙන අක්තපත්‍ර දීමනා, සහ ඔබගේ අක්තපත්‍රයක් පරීක්ෂා කිරීමට අවශ්‍ය ආයතනයක ඉල්ලීම්. කිසිවක් බෙදා ගැනීමට පෙර ඉල්ලන දේ ඔබට සැමවිටම පෙනෙනු ඇත.',
+    // needs native-speaker review
+    instruction: 'ආයතනය ඔබට පෙන්වන QR කේතයට කැමරාව යොමු කරන්න.',
+    // needs native-speaker review
+    viewfinder: 'කැමරා දර්ශනය. QR කේතයකට යොමු කරන්න.',
+    // needs native-speaker review
+    torchOn: 'විදුලි පන්දම දල්වන්න',
+    // needs native-speaker review
+    torchOff: 'විදුලි පන්දම නිවන්න',
+    // needs native-speaker review
+    paste: 'දීමනා සබැඳිය අලවන්න',
+    // needs native-speaker review
+    again: 'නැවත ස්කෑන් කරන්න',
+    // needs native-speaker review
+    comingSoon: 'ළඟදීම',
+    // needs native-speaker review
+    cameraFailed: 'කැමරාව ආරම්භ කළ නොහැකි විය.',
+    permission: {
+      // needs native-speaker review
+      explainTitle: 'ස්කෑන් කිරීමට කැමරාව භාවිත කරන්න',
+      // needs native-speaker review
+      deniedTitle: 'කැමරාවට අවසර නැත',
+      // needs native-speaker review
+      blockedTitle: 'UniVault සඳහා කැමරාව අක්‍රිය කර ඇත',
+      // needs native-speaker review
+      why: 'UniVault කැමරාව භාවිත කරන්නේ ආයතනවල QR කේත ස්කෑන් කිරීමට පමණි. කිසිවක් පටිගත කරන්නේ හෝ සුරකින්නේ නැත.',
+      // needs native-speaker review
+      denied: 'කේතයක් ස්කෑන් කිරීමට කැමරාවට අවසර දෙන්න.',
+      // needs native-speaker review
+      blocked:
+        'UniVault කැමරාව භාවිත කරන්නේ ආයතනවල QR කේත ස්කෑන් කිරීමට පමණි. කිසිවක් පටිගත කරන්නේ හෝ සුරකින්නේ නැත. කේතයක් ස්කෑන් කිරීමට ඔබේ දුරකථනයේ සැකසුම් තුළ කැමරාවට අවසර දෙන්න.',
+      // needs native-speaker review
+      continue: 'ඉදිරියට',
+      // needs native-speaker review
+      openSettings: 'සැකසුම් විවෘත කරන්න',
+    },
+    // needs native-speaker review
+    problemTitle: 'මෙම කේතය භාවිත කළ නොහැක',
+    problem: {
+      // needs native-speaker review
+      'not-an-offer': 'මෙය අක්තපත්‍ර දීමනාවක් නොවේ. UniVault සඳහා ආයතනය පෙන්වන QR කේතය ස්කෑන් කරන්න.',
+      // needs native-speaker review
+      'verification-request': 'මෙම කේතය අක්තපත්‍රයක් පෙන්වන ලෙස ඉල්ලයි. UniVault හට එය තවම කළ නොහැක.',
+      // needs native-speaker review
+      malformed: 'මෙම අක්තපත්‍ර දීමනාව අසම්පූර්ණ හෝ හානි වී ඇත. ආයතනයෙන් නව එකක් ඉල්ලන්න.',
+      // needs native-speaker review
+      'unsupported-tx-code':
+        'මෙම දීමනාවට එක් වරක් භාවිත කරන කේතයක් අවශ්‍යයි. UniVault එයට තවම සහාය නොදක්වයි.',
+      // needs native-speaker review
+      'unsupported-grant': 'මෙම ආයතනය UniVault තවම සහාය නොදක්වන පිවිසුම් ක්‍රමයක් භාවිත කරයි.',
+      // needs native-speaker review
+      'insecure-issuer': 'මෙම දීමනාවේ ලිපිනය ආරක්ෂිත නොවන බැවින් UniVault එය භාවිත නොකරයි.',
+      // needs native-speaker review
+      'too-large': 'මෙම කේතයේ දත්ත අක්තපත්‍ර දීමනාවකට වඩා වැඩිය.',
+      // needs native-speaker review
+      'fetch-failed': 'දීමනාව ලබා ගත නොහැකි විය. ඔබේ සම්බන්ධතාවය පරීක්ෂා කර නැවත ස්කෑන් කරන්න.',
+    },
+  },
+  paste: {
+    // needs native-speaker review
+    title: 'දීමනා සබැඳිය අලවන්න',
+    // needs native-speaker review
+    label: 'දීමනා සබැඳිය',
+    // needs native-speaker review
+    hint: 'සබැඳිය openid-credential-offer:// යන්නෙන් ආරම්භ වේ',
+    // needs native-speaker review
+    paste: 'අලවන්න',
+    // needs native-speaker review
+    empty: 'ඇලවීමට කිසිවක් නැත.',
+    // needs native-speaker review
+    submit: 'සබැඳිය පරීක්ෂා කරන්න',
+    // needs native-speaker review
+    clipboardCleared: 'ඔබේ ආරක්ෂාව සඳහා පිටපත් කළ සබැඳිය පසුරු පුවරුවෙන් ඉවත් කළා.',
+  },
+  offer: {
+    // needs native-speaker review
+    title: 'අක්තපත්‍ර දීමනාව',
+    // needs native-speaker review
+    from: 'දීමනාව ඉදිරිපත් කරන්නේ',
+    // needs native-speaker review
+    types: 'ඔබට ලැබෙන්නේ',
+    // needs native-speaker review
+    trust: 'ඔබ විශ්වාස කරන ආයතනවලින් පමණක් අක්තපත්‍ර පිළිගන්න.',
+    // needs native-speaker review
+    continue: 'ඉදිරියට',
+    // needs native-speaker review
+    noneTitle: 'පෙන්වීමට දීමනාවක් නැත',
+    // needs native-speaker review
+    noneMessage: 'දීමනාව තවදුරටත් මෙම දුරකථනයේ නැත. QR කේතය නැවත ස්කෑන් කරන්න.',
+    // needs native-speaker review
+    receiveTitle: 'අක්තපත්‍රය ලබා ගන්න',
+    // needs native-speaker review
+    receiveLater: 'අක්තපත්‍ර ලබා ගැනීම ඊළඟ යාවත්කාලීනයේ ලැබේ.',
+    // needs native-speaker review
+    backToScanner: 'ස්කෑනරය වෙත ආපසු',
   },
   history: {
     title: 'ඉතිහාසය',

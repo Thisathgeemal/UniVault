@@ -290,6 +290,8 @@ scan and accept, and a shorter window for an intercepted QR code to be misused.
 ### Phone testing: `PUBLIC_BASE_URL`
 
 `credential_issuer` is built from `PUBLIC_BASE_URL`. When a **phone** scans the
-QR, `localhost` means the phone itself, so in Sprint 2 `PUBLIC_BASE_URL` must be
-the laptop's **LAN IP**, e.g. `http://192.168.1.20:4000` (find it with
-`ipconfig`). The wallet's `EXPO_PUBLIC_API_BASE_URL` must point to the same address.
+QR, `localhost` means the phone itself, so for phone testing `PUBLIC_BASE_URL` in
+`backend/.env` must be the laptop's **LAN IP**, e.g. `http://192.168.1.20:4000` (find it
+with `ipconfig`; restart the backend after changing it, and create a new offer). The wallet
+accepts an http issuer only in development builds and only on a private address
+([offer-scanning.md](../security/offer-scanning.md)). The wallet's `EXPO_PUBLIC_API_BASE_URL` must point to the same address.

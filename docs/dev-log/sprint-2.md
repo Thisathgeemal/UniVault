@@ -567,8 +567,40 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
 - **Evidence:** `wallet/test/vault.test.ts` (99), `vault-ui.test.tsx` (30);
   [credential-vault.md](../security/credential-vault.md) §3, §4, §9.
 
+### Sun 29 Nov (QR scanner for credential offers)
+
+- **Done:** **Scan tab** with `expo-camera` 58.0.14 and `expo-haptics` 58.0.8 (both in Expo Go SDK 58):
+  permission explanation, refused, refused for good (Open settings); the camera runs only while the tab is
+  focused, the app active and the wallet unlocked; one code, then stop; torch. **Parser**
+  (`src/offers/parse-offer.ts`, zod 4.6.7): classification, OpenID4VCI 1.0 offers by value and by reference
+  (10 s, 16 KB, JSON, no redirects, https; http only to private addresses in development builds), plain
+  messages per reason. **Summary** (host, address, types, trust note), **Paste offer link**, placeholder for
+  receiving (`receive-flow.ts`). The pre-authorised code lives in memory only and is cleared on lock, cancel
+  and leaving; searched for in logs, routes, storage and screens. **Test QR codes** (fake):
+  `scripts/evidence/s2-test-qr-codes.mjs`. Docs: offer-scanning.md. Wallet tests 1049 → **1212** (32 files);
+  coverage 99.42 / 97.06 / 99.28 / 99.92.
+- **Next:** Receive a credential: issuer metadata, token, proof, vault. Try the scanner on the phone;
+  native-speaker review of 39 Sinhala strings.
+- **Blockers:** None.
+- **Evidence:** `wallet/test/parse-offer.test.ts` (108), `scan.test.tsx` (43);
+  [s2-wallet-scanner-guide.md](evidence/s2-wallet-scanner-guide.md).
+
+### Sun 29 Nov (follow-up: clipboard, issuer trust list in the backlog)
+
+- **Done:** A **Paste** button on the paste screen (`expo-clipboard` 58.0.4): the clipboard is read only when it
+  is tapped; a valid, unedited pasted link that is still in the clipboard is removed from it, with a toast.
+  "Issuer trust list" in the backlog and the limitations. Evidence guide with the 18 agreed steps. Wallet
+  tests 1212 → **1222**; coverage 99.43 / 97.02 / 99.29 / 99.92.
+- **Next:** Receive a credential. Native-speaker review of 3 more Sinhala strings.
+- **Blockers:** None.
+- **Evidence:** `wallet/test/scan.test.tsx` (53); [s2-wallet-scanner-guide.md](evidence/s2-wallet-scanner-guide.md).
+
 ## Backlog
 
+- **Issuer trust list:** today a valid offer from an unknown server cannot be told apart from a genuine one;
+  the holder sees only the host and a trust note (offer-scanning.md §7). Show on the offer summary whether the
+  issuer is listed.
+- **`tx_code` support** (Decision 021).
 - **Status task:** store a new status by rewriting the index summary (`summary.status = { value, checkedAt
 }`) as one index save; never the credential file (credential-vault.md §3).
 - **iOS backup exclusion and a hardware-bound vault key** (native module, development build; Decision
@@ -613,12 +645,13 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 
 | Test / check                              | Type (unit / integration / manual)               | Result         | Evidence                                                                          |
 | ----------------------------------------- | ------------------------------------------------ | -------------- | --------------------------------------------------------------------------------- |
-| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1049 passed    |
+| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1222 passed    |
 | Shared PIN check flow                     | component (all PIN entry points)                 | 16 passed      | `wallet/test/pin-check.test.tsx`                                                  |
 | Status colours only for status            | unit (source scan, wallet and portals)           | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`             |
 | Holder keys (generation, storage, setup)  | unit / component (Node crypto as the verifier)   | 73 passed      | `wallet/test/keys.test.ts`, `keys-flow.test.tsx`                                  |
 | Damaged / unavailable data, fresh install | component (real `app/` tree)                     | 38 passed      | `wallet/test/recovery.test.tsx`                                                   |
 | Credential vault                          | unit / component (GCM vectors, real `app/` tree) | 129 passed     | `wallet/test/vault.test.ts`, `vault-ui.test.tsx`                                  |
+| Offer scanning                            | unit / component (real `app/` tree)              | 161 passed     | `wallet/test/parse-offer.test.ts`, `scan.test.tsx`                                |
 | Holder keys on the phone                  | manual (Diagnostics self-test, Expo Go)          | to be recorded | [s2-wallet-keys-guide.md](evidence/s2-wallet-keys-guide.md)                       |
 | App lock and re-authentication            | component (mocked AppState, fake clock)          | 33 passed      | `wallet/test/app-lock.test.tsx`                                                   |
 | Swipe-to-dismiss toasts                   | component (gesture-handler test utilities)       | 13 passed      | `wallet/test/toast.test.tsx`                                                      |

@@ -47,6 +47,7 @@ import {
 } from '../lib/preferences';
 import { lockOnAppStart } from '../config/app-info';
 import { useBrandStatusBarWhile } from '../navigation/status-bar';
+import { PendingOfferLock } from '../offers/PendingOfferLock';
 import { requiredArea } from '../onboarding/gate';
 import { useSetup } from '../onboarding/SetupProvider';
 import { useTheme } from '../theme/use-theme';
@@ -244,6 +245,7 @@ export function LockProvider({
   return (
     <LockContext.Provider value={api}>
       <VaultLockBridge locked={isLocked} onLock={onLock} />
+      <PendingOfferLock onLock={onLock} />
       <View
         style={styles.fill}
         testID="lock-content"

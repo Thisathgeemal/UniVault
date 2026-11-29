@@ -1,6 +1,6 @@
 /**
  * "An authentication of ours is running" (the OS biometric prompt, the PIN prompt, biometric
- * enrolment). On some devices the system biometric sheet moves the app to 'inactive' or even
+ * enrolment, and the camera permission prompt). On some devices the system biometric sheet moves the app to 'inactive' or even
  * 'background'; the app lock (src/security/app-lock.tsx) must not treat that as leaving the app,
  * so it asks here first. A counter, so overlapping flows are counted correctly.
  */
