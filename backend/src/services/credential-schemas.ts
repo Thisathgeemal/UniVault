@@ -37,6 +37,9 @@ export const DEFAULT_SCHEMAS_DIR = join(
 
 export type { ClaimIssue, CredentialTypeName };
 
+/** A text per language (en always, others when available). */
+export type LocalisedText = { en: string } & Record<string, string>;
+
 /** The schema file's x-univault block (docs/schemas/credential-schemas.md). */
 export interface SchemaMetadata {
   vct: string;
@@ -45,6 +48,8 @@ export interface SchemaMetadata {
   /** Subject claims that are never selectively disclosable (empty in both v1 schemas). */
   alwaysVisible: string[];
   defaultValidity: string;
+  /** Names shown by wallets (the issuer metadata): the credential's and each claim's. */
+  display: { name: LocalisedText; claims: Record<string, LocalisedText | undefined> };
   /** Claims the server calculates (e.g. age_over_18), with how. */
   derivedClaims?: Record<string, string>;
 }

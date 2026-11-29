@@ -95,7 +95,7 @@ flowchart TD
   SC --> SP["/scan/paste"]
   SC --> SO["/scan/offer<br/>summary"]
   SP --> SO
-  SO --> SR["/scan/receive<br/>placeholder"]
+  SO --> SR["/scan/receive<br/>review, adding, added"]
   HS --> HL["/history<br/>list"] --> HD["/history/[id]<br/>detail (placeholder)"]
   ST --> SI["/settings"]
   SI --> LA["/settings/language"]
@@ -114,7 +114,7 @@ flowchart TD
 | `/scan`                 | `(tabs)/scan/index.tsx`           | Camera permission steps, QR scanner, why a code cannot be used (section 23)                                |
 | `/scan/paste`           | `(tabs)/scan/paste.tsx`           | Paste offer link                                                                                           |
 | `/scan/offer`           | `(tabs)/scan/offer.tsx`           | Offer summary (from memory, never from the route)                                                          |
-| `/scan/receive`         | `(tabs)/scan/receive.tsx`         | Placeholder for the receive flow                                                                           |
+| `/scan/receive`         | `(tabs)/scan/receive.tsx`         | Receive a credential: review, adding, added, problems (section 24)                                         |
 | `/history`              | `(tabs)/history/index.tsx`        | Dev: sample entries; release: EmptyState                                                                   |
 | `/history/[id]`         | `(tabs)/history/[id].tsx`         | With, when, link to the credential; unknown id → "not found"                                               |
 | `/settings`             | `(tabs)/settings/index.tsx`       | Language, Security, About; Developer section (dev builds)                                                  |
@@ -402,15 +402,16 @@ Gated by `__DEV__` (false in release builds; the Settings link is hidden and the
 `!__DEV__ || !diagnosticsEnabled()`, so Metro drops its checks (and Reset onboarding) from release
 bundles (checked with `npx expo export --platform android`: their test IDs are absent).
 
-| Check             | What it does                                                                                                                                                                                                                                   |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App and device    | App version, Expo SDK, platform + OS version, Hermes on/off, API base URL (or what is wrong with it)                                                                                                                                           |
-| crypto-core check | Decodes `src/fixtures/diagnostics-credential.ts` with `decodeSdJwt`, re-validates every digest with `validateDisclosures`, checks the `vct` and the 5 expected claim names: "5 of 5 disclosures decoded" + Pass/Fail                           |
-| Reset onboarding  | `onboardingResetEnabled()` (dev only): a ConfirmDialog, then removes the onboarding and privacy flags and deletes every UniVault secure-store item (keeps language and appearance); the gate opens `/onboarding/language`                      |
-| Holder keys       | Number of keys, shortened installation kid, algorithm, created date; **Run key self-test**: temporary key → sign → verify with the public key → a changed message must fail → delete → Pass / Fail and the time. Public data only (section 20) |
-| Screen capture    | "Block screenshots and recents preview" (`Toggle`, off by default, in memory only): turns on the release builds' whole-wallet block (`FLAG_SECURE` on Android) to try it in Expo Go (wallet-authentication.md §9)                              |
-| PIN hashing time  | One scrypt derivation with the default PIN parameters on random data (never a PIN): shows N / r / p, memory and the time in ms, to compare with the 250–500 ms target on a real phone (wallet-pin.md §5)                                       |
-| API reachability  | `GET <EXPO_PUBLIC_API_BASE_URL>/health` (8 s timeout): Reachable with the server status (`ok` / `degraded`) and HTTP code, or the error code (`NETWORK_ERROR`, `TIMEOUT`, …)                                                                   |
+| Check                   | What it does                                                                                                                                                                                                                                   |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App and device          | App version, Expo SDK, platform + OS version, Hermes on/off, API base URL (or what is wrong with it)                                                                                                                                           |
+| crypto-core check       | Decodes `src/fixtures/diagnostics-credential.ts` with `decodeSdJwt`, re-validates every digest with `validateDisclosures`, checks the `vct` and the 5 expected claim names: "5 of 5 disclosures decoded" + Pass/Fail                           |
+| Reset onboarding        | `onboardingResetEnabled()` (dev only): a ConfirmDialog, then removes the onboarding and privacy flags and deletes every UniVault secure-store item (keeps language and appearance); the gate opens `/onboarding/language`                      |
+| Holder keys             | Number of keys, shortened installation kid, algorithm, created date; **Run key self-test**: temporary key → sign → verify with the public key → a changed message must fail → delete → Pass / Fail and the time. Public data only (section 20) |
+| Screen capture          | "Block screenshots and recents preview" (`Toggle`, off by default, in memory only): turns on the release builds' whole-wallet block (`FLAG_SECURE` on Android) to try it in Expo Go (wallet-authentication.md §9)                              |
+| Signature check (RS256) | Six published Wycheproof signatures (three valid, three not) through crypto-core's `verifyRs256()`, five times each: "6 of 6 test signatures as expected", Pass / Fail and the average time per verification on this phone (Decision 030)      |
+| PIN hashing time        | One scrypt derivation with the default PIN parameters on random data (never a PIN): shows N / r / p, memory and the time in ms, to compare with the 250–500 ms target on a real phone (wallet-pin.md §5)                                       |
+| API reachability        | `GET <EXPO_PUBLIC_API_BASE_URL>/health` (8 s timeout): Reachable with the server status (`ok` / `degraded`) and HTTP code, or the error code (`NETWORK_ERROR`, `TIMEOUT`, …)                                                                   |
 
 The fixture is synthetic: invented claims, an `.example` issuer, signed by a throwaway RS256 key
 that `npm run fixture:diagnostics` generates and discards (no private key exists anywhere; the
@@ -454,7 +455,7 @@ OS-level offer links are needed (Sprint 4–5 at the latest for the Android rele
 
 ## 14. Tests
 
-`wallet/test/` (Jest + React Native Testing Library), 32 files, 1222 tests. `test/setup.ts`
+`wallet/test/` (Jest + React Native Testing Library), 35 files, 1382 tests. `test/setup.ts`
 fails any test that writes an unexpected `console.error` or `console.warn` (fix the cause;
 the allow-list for unavoidable third-party noise is empty), so the suite runs silent. It also
 installs AsyncStorage's official in-memory mock (emptied before every test, then seeded with a
@@ -883,5 +884,67 @@ that reads the clipboard; a valid pasted link is removed from it (toast). Leavin
 
 "Offered by" + the host (h2, host and port), the full address, the types (Employment, KYC by name, others as
 they are), "Only accept credentials from organisations you trust.", **Continue** and Cancel. Continue takes
-the pending offer and calls `receiveCredential()` (`src/offers/receive-flow.ts`, the hook for the next
-task). Without a pending offer (deep link, after a lock, after leaving) it says "No offer to show".
+the pending offer and starts the receive flow (section 24). Without a pending offer (deep link, after a lock, after leaving) it says "No offer to show".
+
+## 24. Receiving a credential
+
+`app/(tabs)/scan/receive.tsx` shows the state of `src/offers/receive-flow.ts` (a store in memory; never the route).
+Backend side: [openid4vci-api.md](../api/openid4vci-api.md).
+
+```mermaid
+sequenceDiagram
+    actor H as Holder
+    participant W as Wallet
+    participant B as Issuer (backend)
+    H->>W: Continue (offer summary)
+    W->>B: GET openid-credential-issuer, oauth-authorization-server metadata
+    W-->>H: Review: organisation, host, type, claim names
+    H->>W: Accept
+    W->>H: authenticate() (biometrics or PIN)
+    W->>B: GET jwt-vc-issuer, key set
+    W->>W: createKey('credential')
+    W->>B: POST token (code)
+    B-->>W: access token
+    W->>B: POST nonce
+    B-->>W: c_nonce
+    W->>W: key proof (ES256), signed by the new key
+    W->>B: POST credential (access token, proof)
+    B-->>W: SD-JWT
+    W->>W: verify everything, only then vault.put()
+    W-->>H: Credential added
+```
+
+| Step           | Screen                                                                                                                                                                                                                                          |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Loading        | "Getting the details from the organisation…"                                                                                                                                                                                                    |
+| Review         | Organisation (its metadata name, else the host) and the host, the type, "This credential will contain:" with the claim names in the wallet's language (no values), "You choose which of these to share …", the trust note. **Accept** / Decline |
+| Authentication | `authenticate({ reason: "Accept credential" })`; cancelled → back to the review                                                                                                                                                                 |
+| Adding         | "Adding your credential…" (`ProcessingState`, at least 600 ms). Back, the back gesture and Android back are off; another tab is fine, it goes on                                                                                                |
+| Added          | `SuccessState` (accent), "Credential added", what is always visible, then the values in the portal's groups, each with "You choose what to share". **View credential** / Done                                                                   |
+| Problem        | Plain words, below                                                                                                                                                                                                                              |
+
+Leaving the screen (Decline, Back, another tab) ends the flow, except while adding. A lock ends it at every step.
+
+| Problem       | When                                                                                  | Try again                                           |
+| ------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `used`        | `invalid_grant`: the code is expired, used, cancelled                                 | No: a new QR code                                   |
+| `network`     | Metadata or keys not reachable; token request without an answer, 429 or 5xx           | Yes: metadata again, or from the key and token step |
+| `lost`        | Connection lost after the code was used                                               | No: the organisation may need to issue it again     |
+| `failed`      | The issuer refused (a refused proof or nonce: once more with a fresh nonce, first)    | No: check the phone's clock, then a new QR code     |
+| `unverified`  | Any check of the received credential failed                                           | No                                                  |
+| `not-saved`   | Verified, but the vault could not store it                                            | No: issue again                                     |
+| `unsupported` | The metadata does not match the offer, or needs something the wallet does not support | No                                                  |
+| `interrupted` | Locked while adding                                                                   | No: a new QR code                                   |
+
+- **The new key is deleted on every failure**; it stays only with a stored credential.
+- **Point of no return:** once the vault has written the file, the credential is stored with its key, even if the lock
+  comes in that instant (then no "nothing was saved" message is shown).
+- **A retry after a token request without an answer** can find the code used: it then says `used`.
+- **Stopping the app while adding** (killed by the system) leaves an unused key, which is harmless, and possibly a
+  credential that the issuer has signed and nobody has. Keys are never deleted automatically (Decision 028).
+- **One credential per offer**, of a type the wallet knows; every endpoint on the issuer's own origin; a nonce
+  endpoint and anonymous token access are required. Stricter than the specification; other issuers may need more.
+- Values and options are shown with the issuer portal's words (`src/credentials/claims.ts`; a test compares them).
+
+**Tests:** `receive-flow.test.ts` (protocol, every problem, lock at every step, secrets), `receive.test.tsx` (screens),
+and `backend/test/wallet-receive.test.ts`: the same wallet code against the **real backend** over HTTP.

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { AuthMiddleware } from '../auth/middleware.js';
-import { AppError, notImplemented } from '../lib/errors.js';
+import { AppError } from '../lib/errors.js';
 import { getValidated, validate } from '../middleware/validate.js';
 import type { CredentialOffersService } from '../services/credential-offers.service.js';
 
@@ -16,7 +16,8 @@ export const offerIdParams = z.object({ offerId: z.uuid('must be a UUID') });
  *   POST /             officer/admin – create a one-time offer for a pending credential
  *   GET  /:offerId     offer status for the portal to poll (never the code)
  *   POST /:offerId/cancel   officer/admin – cancel an active offer (its code stops working)
- *   POST /token, /credential   wallet redemption with the pre-authorised code (Sprint 2)
+ * The wallet redeems an offer at its issuer's token and credential endpoints
+ * (openid4vci.routes.ts).
  */
 export function credentialOffersRouter(
   auth: AuthMiddleware,
@@ -91,13 +92,5 @@ export function credentialOffersRouter(
     },
   );
 
-  // Wallet redeems the pre-authorised code and receives the credential (Sprint 2).
-  // Redemption will use findOfferByCode() and signCredential().
-  router.post('/token', () => {
-    throw notImplemented('Sprint 2 – wallet issuance');
-  });
-  router.post('/credential', () => {
-    throw notImplemented('Sprint 2 – wallet issuance');
-  });
   return router;
 }

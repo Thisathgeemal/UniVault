@@ -7,21 +7,18 @@
  * - parseOffer(): a credential offer by value (`credential_offer`) or by reference
  *   (`credential_offer_uri`), checked against OpenID4VCI 1.0 (Decision 011).
  *
- * URL rules (issuer and offer address): the authority must be a plain ASCII host with an optional port
- * (so no user name or password, no look-alike characters, no "@" tricks), no fragment, no white space.
- * https only, except http to a private-network address in development builds.
+ * URL rules and the fetch of an offer by reference: safe-fetch.ts.
  */
 import { z } from 'zod';
+import { checkUrl, MAX_URL_LENGTH, safeFetch } from './safe-fetch';
+
+export { FETCH_TIMEOUT_MS, isPrivateHost, MAX_RESPONSE_BYTES } from './safe-fetch';
 
 z.config({ jitless: true }); // no code generation on Hermes
 
 /** A QR string (or pasted text) longer than this is refused unread. */
 export const MAX_INPUT_BYTES = 4 * 1024;
-/** A fetched offer larger than this is refused. */
-export const MAX_RESPONSE_BYTES = 16 * 1024;
-export const FETCH_TIMEOUT_MS = 10_000;
 export const MAX_CONFIGURATIONS = 10;
-const MAX_URL_LENGTH = 2048;
 
 export const PRE_AUTHORIZED_GRANT = 'urn:ietf:params:oauth:grant-type:pre-authorized_code';
 
@@ -70,44 +67,6 @@ export function classifyScan(raw: string): ScanKind {
   const text = raw.trim();
   if (OFFER_SCHEME.test(text)) return 'credential-offer';
   return REQUEST_SCHEME.test(text) ? 'verification-request' : 'other';
-}
-
-// ---------------------------------------------------------------------------------------------
-// URLs
-
-const AUTHORITY =
-  /^(https?):\/\/((?:[a-z0-9-]+\.)*[a-z0-9-]+|\[[0-9a-f:]+\])(:\d{1,5})?(?=[/?]|$)/i;
-
-/** localhost, loopback, RFC 1918, link-local; IPv6 loopback, unique-local and link-local. */
-export function isPrivateHost(host: string): boolean {
-  const name = host.toLowerCase();
-  if (name === 'localhost') return true;
-  if (name.startsWith('[')) return /^\[(::1|f[cd][0-9a-f]{2}:.*|fe80:.*)\]$/.test(name);
-  const parts = name.split('.');
-  if (parts.length !== 4 || !parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) < 256))
-    return false;
-  const [a, b] = [Number(parts[0]), Number(parts[1])];
-  return (
-    a === 10 ||
-    a === 127 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 169 && b === 254)
-  );
-}
-
-type UrlCheck = { ok: true; origin: string; host: string } | { ok: false; reason: OfferProblem };
-
-function checkUrl(url: string, { allowPrivateHttp }: ParseOptions): UrlCheck {
-  const match = AUTHORITY.exec(url);
-  const readable = /^[\x21-\x7e]+$/.test(url) && !/[#\\]/.test(url);
-  if (!match || !readable || url.length > MAX_URL_LENGTH) return { ok: false, reason: 'malformed' };
-  const scheme = match[1]!.toLowerCase();
-  const name = match[2]!.toLowerCase();
-  const host = name + (match[3] ?? '');
-  if (scheme === 'http' && !(allowPrivateHttp && isPrivateHost(name)))
-    return { ok: false, reason: 'insecure-issuer' };
-  return { ok: true, origin: `${scheme}://${host}`, host };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -189,70 +148,11 @@ function readQuery(query: string): Map<string, string> | null {
 // ---------------------------------------------------------------------------------------------
 // By reference
 
-/** The text of a response, at most MAX_RESPONSE_BYTES; null when it is larger. */
-async function readLimited(response: Response): Promise<string | null> {
-  const declared = Number(response.headers.get('content-length') ?? 0);
-  if (declared > MAX_RESPONSE_BYTES) return null;
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('no body');
-  const bytes = new Uint8Array(MAX_RESPONSE_BYTES);
-  let length = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return new TextDecoder().decode(bytes.subarray(0, length));
-    if (length + value.length > MAX_RESPONSE_BYTES) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    bytes.set(value, length);
-    length += value.length;
-  }
-}
-
 /** Fetches an offer: https (or private http in development), 10 s, 16 KB, JSON, no redirects. */
 async function fetchOffer(uri: string, options: ParseOptions): Promise<OfferResult> {
-  const address = checkUrl(uri, options);
-  if (!address.ok) return address;
-  if (options.signal?.aborted) return fail('fetch-failed');
-
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  options.signal?.addEventListener('abort', abort);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  // a hanging body must not outlive the limit, whatever the fetch implementation does with the signal
-  const stopped = new Promise<never>((_resolve, reject) => {
-    controller.signal.addEventListener('abort', () => reject(new Error('stopped')));
-    timer = setTimeout(abort, FETCH_TIMEOUT_MS);
-  });
-  const load = async (): Promise<OfferResult> => {
-    const response = await (options.fetchImpl ?? fetch)(uri, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      credentials: 'omit',
-      cache: 'no-store',
-      redirect: 'error',
-      signal: controller.signal,
-    });
-    // a second line of defence, should a fetch implementation ignore `redirect`
-    const landed = response.url ? AUTHORITY.exec(response.url) : null;
-    const origin = landed && `${landed[1]}://${landed[2]}${landed[3] ?? ''}`.toLowerCase();
-    if (response.redirected || (response.url && origin !== address.origin))
-      return fail('fetch-failed');
-    const type = response.headers.get('content-type') ?? '';
-    if (response.status !== 200 || !/^application\/([\w.-]+\+)?json\s*(;|$)/i.test(type))
-      return fail('fetch-failed');
-    const body = await readLimited(response);
-    return body === null ? fail('too-large') : readJson(body, options);
-  };
-  try {
-    return await Promise.race([load(), stopped]);
-  } catch {
-    return fail('fetch-failed');
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener('abort', abort);
-    controller.abort();
-  }
+  const response = await safeFetch(uri, options);
+  if (!response.ok) return fail(response.reason);
+  return response.status === 200 ? readJson(response.text, options) : fail('fetch-failed');
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -224,3 +224,11 @@ reference, risk rating, gender; residential address, supervisor and emergency co
 Employment credential) appears in the Jira list. **Suggested follow-up:** update the Jira story to
 the schema field names. Do not change the schemas: they are reviewed (Sprint 1 review) and
 validated end to end.
+
+## Names shown by wallets (`x-univault.display`)
+
+Added 29 Nov 2026 (Decision 029). `display.name` (the credential) and `display.claims.<claim>` hold an English and a
+Sinhala name; the backend publishes them in the OpenID4VCI issuer metadata
+([openid4vci-api.md](../api/openid4vci-api.md) section 4.1). They are the issuer portal's own labels: a portal test fails
+if they differ, and a backend test fails if a claim has none. The Sinhala names need the same native-speaker review as
+the portal's.

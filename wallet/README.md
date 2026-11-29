@@ -91,7 +91,11 @@ backend too, e.g. `ngrok http 4000`, and use its `https://…/api/v1` URL. Metro
    is the `credential_issuer` inside the QR code). Restart the backend and create a **new** offer.
 3. Issuer portal → a pending credential → wallet offer QR code. Wallet → **Scan** → allow the camera → point it
    at the code. The summary shows `192.168.1.20:4000`.
-4. Receiving the credential comes with the next task; until then Continue says so.
+4. **Receive it, end to end:** Continue → the review shows the organisation and the claim names → **Accept** → fingerprint
+   or PIN → "Adding your credential…" → "Credential added" with the values → **View credential** → Valid. In the portal
+   the offer turns to collected and the credential to Valid. Both devices need the right time (the proof is accepted
+   within 60 seconds). Steps and screenshots:
+   [s2-wallet-receive-guide.md](../docs/dev-log/evidence/s2-wallet-receive-guide.md).
 
 An http issuer works in development builds only, and only on a private address. Without a camera: **Paste
 offer link**. Test codes (fake): `node scripts/evidence/s2-test-qr-codes.mjs http://192.168.1.20:4000`, then
@@ -135,7 +139,7 @@ wallet/
     +not-found.tsx
     (tabs)/_layout.tsx     Credentials · Scan · History · Settings (backBehavior firstRoute; gate)
     (tabs)/credentials/    _layout (Stack), index (list), [id] (detail placeholder)
-    (tabs)/scan/           _layout, index (permission, scanner), paste, offer (summary), receive (placeholder)
+    (tabs)/scan/           _layout, index (permission, scanner), paste, offer (summary), receive (review, adding, added)
     (tabs)/history/        _layout, index, [id] (placeholder)
     (tabs)/settings/       _layout, index, language, appearance, security (placeholder), about,
                            diagnostics (dev only), ui-kit (dev only)
@@ -152,10 +156,11 @@ wallet/
                            manager: private keys never leave it), key-self-test (Diagnostics),
                            secure-items (names, reads), wallet-reset (wipe, fresh install)
     offers/                parse-offer (THE reader of scanned text), pending-offer (memory only), scanner
-                           parts, receive-flow (hook for the next task)
+                           parts, safe-fetch (THE fetch of offers), issuer-metadata, receive-flow (OpenID4VCI),
+                           verify-credential (before every save)
     vault/                 the encrypted credential vault (AES-256-GCM files): vault, cipher, files,
                            record, VaultLockBridge, use-vault, dev-tools (Diagnostics)
-    credentials/           status.ts: backend status → wallet state (the one mapping)
+    credentials/           status.ts: backend status → wallet state (the one mapping); claims.ts: groups, values
     theme/                 the shared tokens (design names, light/dark); useTheme; appearance
                            (Appearance setting); reduce-motion; contrast.ts
     i18n/                  i18next setup, languages, locales/en.ts, locales/si.ts (needs review)

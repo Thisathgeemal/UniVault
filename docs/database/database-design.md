@@ -1,6 +1,6 @@
 # UniVault Database Design (v1)
 
-**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0008` (section 8)
+**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0009` (section 8)
 **Requirements supported:** FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08
 
 ## 1. Technology decision
@@ -25,6 +25,8 @@ erDiagram
     ISSUER_KEYS |o--o{ CREDENTIAL_RECORDS : "signed"
     CREDENTIAL_RECORDS |o--o| CREDENTIAL_RECORDS : "replaces (reissue)"
     CREDENTIAL_RECORDS ||--o{ CREDENTIAL_OFFERS : "offered via"
+    CREDENTIAL_OFFERS ||--o| ISSUANCE_ACCESS_TOKENS : "code buys"
+    ISSUERS ||--o{ ISSUANCE_NONCES : "hands out"
     CREDENTIAL_RECORDS ||--|{ CREDENTIAL_STATUS_EVENTS : "history"
     ISSUERS ||--o{ CREDENTIAL_STATUS_EVENTS : "scopes"
     ISSUER_STAFF |o--o{ HOLDERS : "created"
@@ -93,10 +95,23 @@ erDiagram
         timestamptz expires_at
         timestamptz redeemed_at
         text redeemed_wallet_thumbprint
-        integer failed_attempts "reserved: Sprint 2 brute-force limit"
+        integer failed_attempts "refused requests with this code"
+        timestamptz code_redeemed_at "0009, code exchanged for a token"
         timestamptz invalidated_at "0004 newer offer; revoke or reissue"
         text invalidation_reason "0008 replaced | cancelled | credential_revoked | credential_superseded"
         uuid created_by_staff_id FK
+    }
+    ISSUANCE_ACCESS_TOKENS {
+        uuid id PK "0009"
+        uuid offer_id FK "unique: one token per offer"
+        text token_hash UK "SHA-256, never the token"
+        timestamptz expires_at "300 s"
+        timestamptz used_at "credential issued"
+    }
+    ISSUANCE_NONCES {
+        text nonce_hash PK "0009, SHA-256"
+        text issuer_id FK
+        timestamptz expires_at "300 s"
     }
     CREDENTIAL_STATUS_EVENTS {
         uuid id PK "0005, append-only"
@@ -122,6 +137,8 @@ erDiagram
 | `credential_records`       | One row per credential (`id` = `jti`)                                         | See section 4                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `credential_offers`        | Pre-authorised offers behind the QR code                                      | Only a SHA-256 hash of the code is stored, unique; it cannot be created already expired; redemption time and wallet key are recorded together; `invalidated_at` is set when a newer offer replaces it or the credential is revoked or reissued, and an offer can never be both redeemed and invalidated (migration 0004); `invalidation_reason` says why, set exactly when `invalidated_at` is (migration 0008)           |
 | `credential_status_events` | Append-only status history of every credential (migration 0005, Decision 012) | A trigger refuses UPDATE and DELETE; composite FK `(credential_id, issuer_id)` → `credential_records (id, issuer_id)`, so an event's issuer is always its credential's issuer; `from_status` is NULL exactly for creation (`→ pending`) and differs from `to_status`; `note` ≤ 500 characters; `staff_id` is `ON DELETE RESTRICT` (a staff member with history cannot be deleted); index on `(credential_id, created_at)` |
+| `issuance_access_tokens`   | OpenID4VCI access tokens (migration 0009)                                     | SHA-256 hash only, unique; `offer_id` UNIQUE (one token per offer), `ON DELETE CASCADE`; cannot be created already expired; `used_at` set when the credential is issued                                                                                                                                                                                                                                                   |
+| `issuance_nonces`          | Unused `c_nonce` values (migration 0009)                                      | SHA-256 hash only (primary key); belongs to one issuer; deleted when used, expired ones deleted by the next nonce request; index on `expires_at`                                                                                                                                                                                                                                                                          |
 | `schema_migrations`        | Applied migrations and checksums                                              | Created by the migration runner                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ## 4. Credential lifecycle and status
@@ -215,6 +232,8 @@ only, and the reason CHECK lists it (still `NOT VALID`).
 - **No private keys in the database.** Only public JWKs.
 - **No pre-authorised codes in the database.** Only their SHA-256 hash, so a
   database leak cannot be used to claim credentials.
+- **No access tokens, nonces, key proofs or signed credentials in the database:** hashes of the
+  first two, nothing of the others (migration 0009, Decision 029).
 - **Holder keys are stored as a thumbprint (fingerprint) only.**
 - **Staff passwords are hashed with scrypt** (salted, memory-hard).
 - **Deletes are restricted.** An issuer with holders, or a holder with
@@ -265,6 +284,7 @@ never be edited; changes go in a new file.
 | `0006_reason_value_checks.sql`          | CHECK `credential_records_revocation_reason_value` and `credential_status_events_reason_value`: reasons limited to the API enum values (or NULL). Added `NOT VALID`, so existing rows (free-text reasons from before 0005) are not checked                                                                                                                                                                                                                                                         |
 | `0007_dev_simulated_expiry_event.sql`   | Re-adds `credential_status_events_reason_value` with `dev_simulated_expiry` (`NOT VALID`); replaces `credential_status_events_changes_status` so a `valid → valid` event is allowed only with that reason (validated). For the temporary dev route `simulate-expiry`; kept when the route is removed                                                                                                                                                                                               |
 | `0008_offer_invalidation_reason.sql`    | `credential_offers.invalidation_reason` (text): `replaced` (newer offer), `cancelled` (`POST /credential-offers/:id/cancel`), `credential_revoked`, `credential_superseded`; CHECKs: one of these values, and set exactly when `invalidated_at` is. Older invalidated rows backfilled (newer offer created at that instant → `replaced`, else from the credential's status, else `replaced`). Decision 021                                                                                         |
+| `0009_openid4vci_tokens.sql`            | `credential_offers.code_redeemed_at` (timestamptz, NULL = code not used; backfilled from `redeemed_at`); tables `issuance_access_tokens` and `issuance_nonces` (hashes only). Decision 029                                                                                                                                                                                                                                                                                                         |
 
 `backend/src/db/schema.ts` (Drizzle) must match; `backend/test/db/schema.test.ts`
 checks the two agree.

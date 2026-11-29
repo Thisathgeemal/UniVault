@@ -34,7 +34,25 @@ export const REDACT_PATHS = [
   '*.config',
   '*.secret',
   '*.token',
-  '*.pre_authorized_code',
+  // Wallet issuance (Decision 029): codes, access tokens, nonces, key proofs and the SD-JWT.
+  // Nothing logs them; these paths are the second line of defence
+  ...[
+    'pre_authorized_code',
+    'preAuthorizedCode',
+    'access_token',
+    'accessToken',
+    'c_nonce',
+    'cNonce',
+    'nonce',
+    'proof',
+    'proofs',
+    'sdJwt',
+    'sd_jwt',
+    'credentials',
+    'authorization',
+  ].flatMap((name) => [name, `*.${name}`]),
+  '["pre-authorized_code"]',
+  '*["pre-authorized_code"]',
   // Free-text revocation/reissue notes can contain personal data (PDPA)
   'note',
   '*.note',

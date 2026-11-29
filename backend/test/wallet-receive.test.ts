@@ -1,0 +1,247 @@
+/**
+ * The WALLET's receive flow (wallet/src/offers/receive-flow.ts, unchanged: metadata, key, proof,
+ * verification) against the REAL backend over HTTP. Only what needs a phone is replaced: the secure store
+ * (a Map), the random source (Node's), the build flags and the vault's storage (a list).
+ * The wallet files are loaded by a computed path, so that the backend's TypeScript settings do not apply.
+ *
+ * OPTIONAL: the backend suite does not depend on wallet/. Without the wallet's dependencies every test here
+ * is skipped, with a message.
+ */
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { verifySdJwt, type IssuerPublicJwk } from '@univault/crypto-core/node';
+import { eq } from 'drizzle-orm';
+import type { Express } from 'express';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { credentialRecords, holders } from '../src/db/schema.js';
+import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
+import { WALLET_NOT_INSTALLED, walletInstalled } from './wallet-installed.js';
+
+const mocks = vi.hoisted(() => ({
+  store: new Map<string, string>(),
+  saved: [] as { record: Record<string, unknown>; status: unknown }[],
+}));
+vi.mock('../../wallet/node_modules/expo-secure-store/build/SecureStore.js', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
+  getItemAsync: async (key: string) => mocks.store.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => void mocks.store.set(key, value),
+  deleteItemAsync: async (key: string) => void mocks.store.delete(key),
+}));
+vi.mock('../../wallet/src/lib/crypto-setup.ts', async () => {
+  const { randomBytes } = await import('node:crypto');
+  return { secureRandomBytes: (length: number) => new Uint8Array(randomBytes(length)) };
+});
+vi.mock('../../wallet/src/config/app-info.ts', () => ({ privateHttpOffersAllowed: () => true }));
+vi.mock('../../wallet/src/security/secure-items.ts', () => ({
+  SECURE_STORE_OPTIONS: {},
+  SECURE_STORE_PREFIX: 'univault.',
+  readSecureItem: async (key: string) => ({ state: 'ok', value: mocks.store.get(key) ?? null }),
+}));
+vi.mock('../../wallet/src/vault/vault.ts', () => ({
+  put: async (record: Record<string, unknown>, status: unknown) => {
+    mocks.saved.push({ record, status });
+    return 'vault-id';
+  },
+}));
+
+interface Flow {
+  startReceiving(offer: unknown): void;
+  acceptOffer(): void;
+  endReceiving(): void;
+  getReceiveState(): {
+    step: string;
+    reason?: string;
+    plan?: Record<string, unknown>;
+    received?: { disclosed: { name: string }[] };
+  };
+}
+interface Parser {
+  parseOffer(
+    raw: string,
+    options: { allowPrivateHttp: boolean },
+  ): Promise<{ ok: boolean; offer: { preAuthorizedCode: string } }>;
+}
+interface Keys {
+  listKeys(): Promise<{ kid: string; publicJwk: Record<string, string> }[]>;
+}
+const wallet = <T>(file: string): Promise<T> => {
+  const path = fileURLToPath(new URL(`../../wallet/src/${file}`, import.meta.url)).replaceAll(
+    '\\',
+    '/',
+  );
+  return import(/* @vite-ignore */ path) as Promise<T>;
+};
+
+let server: Server;
+let origin: string;
+let keysDir: string;
+let t: AuthedTestApp;
+let flow: Flow;
+let parser: Parser;
+let keys: Keys;
+let app: Express | null = null;
+const tokens: Record<string, string> = {};
+
+async function api(method: string, path: string, token: string, body?: object) {
+  const res = await fetch(`${origin}/api/v1${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  return { status: res.status, body: (await res.json()) as Record<string, never> };
+}
+
+async function revokeOpen(issuerId: string) {
+  const list = await api('GET', '/credentials?limit=100', tokens[issuerId]!);
+  const open = (list.body.credentials as unknown as { id: string; status: string }[]).filter(
+    ({ status }) => status === 'valid' || status === 'pending',
+  );
+  for (const { id } of open) {
+    await api('POST', `/credentials/${id}/revoke`, tokens[issuerId]!, {
+      reason: 'issued_in_error',
+    });
+  }
+}
+
+/** Staff side: a pending credential for a seeded holder and its QR text, read by the wallet's parser. */
+async function scannedOffer(issuerId: string) {
+  const token = tokens[issuerId]!;
+  await revokeOpen(issuerId); // one active credential per holder and type
+  const [holder] = await t.database.db.select().from(holders).where(eq(holders.issuerId, issuerId));
+  const credential = await api('POST', '/credentials', token, {
+    holderId: holder!.id,
+  });
+  expect(credential.status).toBe(201);
+  const credentialId = String(credential.body.id);
+  const offer = await api('POST', '/credential-offers', token, { credentialId });
+  const parsed = await parser.parseOffer(String(offer.body.qrContent), { allowPrivateHttp: true });
+  expect(parsed.ok).toBe(true);
+  return { credentialId, offerId: String(offer.body.offerId), offer: parsed.offer };
+}
+async function until(...steps: string[]) {
+  await vi.waitFor(() => expect(steps).toContain(flow.getReceiveState().step), { timeout: 15_000 });
+  return flow.getReceiveState();
+}
+async function receive(offer: unknown) {
+  flow.startReceiving(offer);
+  expect(await until('review', 'error')).toMatchObject({ step: 'review' });
+  flow.acceptOffer();
+  return until('success', 'error');
+}
+
+const title = walletInstalled
+  ? "the wallet's receive flow against the real backend"
+  : WALLET_NOT_INSTALLED;
+describe.skipIf(!walletInstalled)(title, () => {
+  beforeAll(async () => {
+    server = createServer((req, res) => void app!(req, res));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    keysDir = await mkdtemp(join(tmpdir(), 'univault-wallet-receive-'));
+    t = await authedTestApp({
+      ISSUER_KEYS_DIR: keysDir,
+      ISSUER_KEY_PASSPHRASE: 'test-key-passphrase-123',
+      PUBLIC_BASE_URL: origin,
+    });
+    app = t.app;
+    for (const [issuerId, admin] of [
+      ['employer-a', STAFF.employerAdmin],
+      ['bank-a', STAFF.bankAdmin],
+    ] as const) {
+      tokens[issuerId] = await t.tokenFor(admin);
+      expect((await api('POST', `/issuers/${issuerId}/keys`, tokens[issuerId])).status).toBe(201);
+    }
+    flow = await wallet<Flow>('offers/receive-flow.ts');
+    parser = await wallet<Parser>('offers/parse-offer.ts');
+    keys = await wallet<Keys>('security/keys.ts');
+  });
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await t.database.close();
+    await rm(keysDir, { recursive: true, force: true });
+  });
+  beforeEach(() => {
+    flow.endReceiving();
+    mocks.store.clear();
+    mocks.saved.length = 0;
+  });
+
+  it.each([
+    ['employer-a', 'EmploymentCredential'],
+    ['bank-a', 'KYCCredential'],
+  ])(
+    '%s: offer → review → credential, verified and bound to the wallet',
+    async (issuerId, type) => {
+      const { offer, offerId, credentialId } = await scannedOffer(issuerId);
+      const done = await receive(offer);
+      expect(done).toMatchObject({ step: 'success', plan: { type } });
+
+      expect(mocks.saved).toHaveLength(1);
+      const { record, status } = mocks.saved[0]!;
+      expect(status).toMatchObject({ value: 'valid' });
+      expect(record).toMatchObject({
+        credentialId,
+        credentialType: type,
+        issuer: { id: `${origin}/api/v1/issuers/${issuerId}` },
+      });
+      // the only key is the one in cnf, and OpenSSL agrees with the wallet about the signature
+      const [key, ...others] = await keys.listKeys();
+      expect(others).toEqual([]);
+      expect(record.holderKid).toBe(key!.kid);
+      const jwks = await api('GET', `/issuers/${issuerId}/keys`, '');
+      const published = jwks.body.keys as unknown as IssuerPublicJwk[];
+      const verified = await verifySdJwt(String(record.sdJwt), published[0]!);
+      expect(verified.errors).toEqual([]);
+      const { kty, crv, x, y } = key!.publicJwk;
+      expect(verified.claims?.cnf).toEqual({ jwk: { kty, crv, x, y } });
+
+      const [row] = await t.database.db
+        .select()
+        .from(credentialRecords)
+        .where(eq(credentialRecords.id, credentialId));
+      expect(row).toMatchObject({ status: 'valid', holderKeyThumbprint: key!.kid });
+      const seen = await api('GET', `/credential-offers/${offerId}`, tokens[issuerId]!);
+      expect(seen.body.status).toBe('redeemed');
+    },
+  );
+
+  it('the same code again: used, no key, nothing saved', async () => {
+    const { offer } = await scannedOffer('employer-a');
+    const again = { ...offer };
+    await receive(offer);
+    mocks.store.clear();
+    mocks.saved.length = 0;
+    expect(await receive(again)).toMatchObject({ step: 'error', reason: 'used' });
+    expect(mocks.saved).toEqual([]);
+    expect(await keys.listKeys()).toEqual([]);
+  });
+
+  it('cancelled between review and Accept: used', async () => {
+    const { offer, offerId } = await scannedOffer('employer-a');
+    flow.startReceiving(offer);
+    await until('review');
+    await api('POST', `/credential-offers/${offerId}/cancel`, tokens['employer-a']!);
+    flow.acceptOffer();
+    expect(await until('success', 'error')).toMatchObject({ reason: 'used' });
+    expect(await keys.listKeys()).toEqual([]);
+  });
+
+  it('the backend cannot be reached', async () => {
+    app = ((_req: unknown, res: { destroy: () => void }) => res.destroy()) as unknown as Express;
+    try {
+      flow.startReceiving({
+        credentialIssuer: `${origin}/api/v1/issuers/employer-a`,
+        issuerHost: 'x',
+        configurationIds: ['EmploymentCredential'],
+        preAuthorizedCode: 'A'.repeat(43),
+      });
+      expect(await until('review', 'error')).toMatchObject({ reason: 'network' });
+    } finally {
+      app = t.app;
+    }
+  });
+});

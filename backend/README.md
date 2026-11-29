@@ -63,7 +63,8 @@ src/
   routes/credentials.routes.ts        credential issuance (pending), preview, list (q, sort, counts), get, revoke, reissue, reissue preview, events
   routes/credential-schemas.routes.ts the schemas this issuer may issue (GET /credential-schemas)
   routes/dev.routes.ts                DEV ONLY (temporary): simulated redemption and expiry
-  routes/credential-offers.routes.ts  QR offers, status, cancel; wallet redemption planned (Sprint 2)
+  routes/credential-offers.routes.ts  QR offers, status, cancel
+  routes/openid4vci.routes.ts         PUBLIC wallet issuance: .well-known metadata, token, nonce, credential (OAuth errors)
   routes/dashboard.routes.ts          issuer dashboard summary (officer/admin, own issuer, no-store)
   routes/status.routes.ts             PUBLIC credential status (open CORS, rate limit, no-store)
   routes/verifications.routes.ts      verification sessions (planned)
@@ -72,6 +73,9 @@ src/
   services/credentials.service.ts  pending credentials, expiry rules, signCredential (SD-JWT),
                                    revoke, reissue (supersede) + reissue preview (prepareReissue), status history
   services/credential-offers.service.ts  pre-authorised offers (hash only), status + reason, cancel, findOfferByCode
+  services/openid4vci.service.ts   code -> access token, nonce, key proof -> signed credential (hashes only)
+  services/openid4vci-metadata.service.ts  issuer, authorization server and jwt-vc-issuer metadata
+  services/credential-proof.ts     the OpenID4VCI key proof (jwt, ES256)
   services/credential-schemas.ts   loads docs/schemas and validates claims (rules and messages
                                    from @univault/claims-validation, shared with the portal)
   services/credential-status.ts    effectiveStatus() + its SQL twin effectiveStatusCondition(), public lookup
@@ -87,49 +91,53 @@ src/
   keys/startup-check.ts  start-up key check (strict in production)
 migrations/              versioned SQL migrations (source of truth for the schema)
 seed-data/               synthetic test data (scripts/generate-synthetic-data.mjs)
-test/                    config, HTTP (supertest), database and server-process tests
+test/                    config, HTTP (supertest), database and server-process tests; wallet-receive.test.ts runs the
+                         wallet's receive flow against the real backend: skipped with a message when wallet/
+                         dependencies are not installed (npm install in wallet/)
 ```
 
 **Middleware order:** request ID + logging → security headers (helmet) → CORS →
-JSON body (size-limited) → `/api/v1` routes → 404 → error handler.
+OpenID4VCI (own body parsers, OAuth errors) → JSON body (size-limited) → `/api/v1` routes → 404 → error handler.
 
 ## API routes (`/api/v1`)
 
-| Method | Path                                                 | Access           | Status                                                                                                          |
-| ------ | ---------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------- |
-| GET    | `/health`                                            | Public           | ✅ Implemented                                                                                                  |
-| POST   | `/auth/login`                                        | Public           | ✅ Implemented (rate-limited)                                                                                   |
-| GET    | `/auth/me`                                           | Login            | ✅ Implemented                                                                                                  |
-| POST   | `/auth/logout`                                       | Login            | ✅ Implemented                                                                                                  |
-| GET    | `/staff`                                             | Admin            | ✅ Implemented                                                                                                  |
-| GET    | `/issuers`                                           | Public           | ✅ Implemented                                                                                                  |
-| GET    | `/issuers/:issuerId/keys`                            | Public           | ✅ Implemented                                                                                                  |
-| POST   | `/issuers/:issuerId/keys`                            | Admin (own)      | ✅ Implemented                                                                                                  |
-| GET    | `/holders`, `/holders/:holderId`                     | Login            | ✅ Implemented                                                                                                  |
-| POST   | `/holders`                                           | Login            | ✅ Implemented                                                                                                  |
-| POST   | `/credentials`                                       | Officer or admin | ✅ Implemented (creates **pending**; optional `validUntil`)                                                     |
-| POST   | `/credentials/preview`                               | Officer or admin | ✅ Implemented (same path as issuance, writes nothing)                                                          |
-| GET    | `/credential-schemas`                                | Officer or admin | ✅ Implemented (the issuer type's schema, from the files)                                                       |
-| GET    | `/credentials`, `/credentials/:credentialId`         | Login            | ✅ Implemented (list: `q`, `sort`, `hasActiveOffer`, tab `counts`; detail adds `activeOffer`: id + expiry only) |
-| POST   | `/credentials/:credentialId/revoke`                  | Admin            | ✅ Implemented (pending or valid, incl. expired)                                                                |
-| POST   | `/credentials/:credentialId/reissue`                 | Officer or admin | ✅ Implemented (supersedes, new pending; expired = renewal)                                                     |
-| POST   | `/credentials/:credentialId/reissue/preview`         | Officer or admin | ✅ Implemented (same checks as reissue, writes nothing)                                                         |
-| GET    | `/credentials/:credentialId/events`                  | Officer or admin | ✅ Implemented (status history)                                                                                 |
-| POST   | `/credential-offers`                                 | Officer or admin | ✅ Implemented (one-time QR offer)                                                                              |
-| GET    | `/credential-offers/:offerId`                        | Login            | ✅ Implemented (status, reason, `serverTime`)                                                                   |
-| POST   | `/credential-offers/:offerId/cancel`                 | Officer or admin | ✅ Implemented (active only, else 409 `OFFER_NOT_ACTIVE`)                                                       |
-| GET    | `/dashboard/summary`                                 | Officer or admin | ✅ Implemented (own issuer from the token, `no-store`)                                                          |
-| POST   | `/credential-offers/token`                           | Public (code)    | 501 – Sprint 2 (wallet)                                                                                         |
-| POST   | `/credential-offers/credential`                      | Public (code)    | 501 – Sprint 2 (wallet)                                                                                         |
-| GET    | `/status/:credentialId`                              | Public           | ✅ Implemented (any origin, rate limited, `no-store`)                                                           |
-| POST   | `/verifications`                                     | Public           | 501 – Sprint 3                                                                                                  |
-| GET    | `/verifications/:verificationId/request`             | Public           | 501 – Sprint 3                                                                                                  |
-| POST   | `/verifications/:verificationId/response`            | Public           | 501 – Sprint 3                                                                                                  |
-| GET    | `/verifications/:verificationId/result`              | Public           | 501 – Sprint 3                                                                                                  |
-| POST   | `/dev/credentials/:credentialId/simulate-redemption` | Admin (own)      | **Dev only**, mounted only if `DEV_SIMULATE_REDEMPTION=true`                                                    |
-| POST   | `/dev/credentials/:credentialId/simulate-expiry`     | Admin (own)      | **Dev only**, same flag (temporary, removed in Sprint 2)                                                        |
+| Method | Path                                                                                                                           | Access           | Status                                                                                                          |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------- |
+| GET    | `/health`                                                                                                                      | Public           | ✅ Implemented                                                                                                  |
+| POST   | `/auth/login`                                                                                                                  | Public           | ✅ Implemented (rate-limited)                                                                                   |
+| GET    | `/auth/me`                                                                                                                     | Login            | ✅ Implemented                                                                                                  |
+| POST   | `/auth/logout`                                                                                                                 | Login            | ✅ Implemented                                                                                                  |
+| GET    | `/staff`                                                                                                                       | Admin            | ✅ Implemented                                                                                                  |
+| GET    | `/issuers`                                                                                                                     | Public           | ✅ Implemented                                                                                                  |
+| GET    | `/issuers/:issuerId/keys`                                                                                                      | Public           | ✅ Implemented                                                                                                  |
+| POST   | `/issuers/:issuerId/keys`                                                                                                      | Admin (own)      | ✅ Implemented                                                                                                  |
+| GET    | `/holders`, `/holders/:holderId`                                                                                               | Login            | ✅ Implemented                                                                                                  |
+| POST   | `/holders`                                                                                                                     | Login            | ✅ Implemented                                                                                                  |
+| POST   | `/credentials`                                                                                                                 | Officer or admin | ✅ Implemented (creates **pending**; optional `validUntil`)                                                     |
+| POST   | `/credentials/preview`                                                                                                         | Officer or admin | ✅ Implemented (same path as issuance, writes nothing)                                                          |
+| GET    | `/credential-schemas`                                                                                                          | Officer or admin | ✅ Implemented (the issuer type's schema, from the files)                                                       |
+| GET    | `/credentials`, `/credentials/:credentialId`                                                                                   | Login            | ✅ Implemented (list: `q`, `sort`, `hasActiveOffer`, tab `counts`; detail adds `activeOffer`: id + expiry only) |
+| POST   | `/credentials/:credentialId/revoke`                                                                                            | Admin            | ✅ Implemented (pending or valid, incl. expired)                                                                |
+| POST   | `/credentials/:credentialId/reissue`                                                                                           | Officer or admin | ✅ Implemented (supersedes, new pending; expired = renewal)                                                     |
+| POST   | `/credentials/:credentialId/reissue/preview`                                                                                   | Officer or admin | ✅ Implemented (same checks as reissue, writes nothing)                                                         |
+| GET    | `/credentials/:credentialId/events`                                                                                            | Officer or admin | ✅ Implemented (status history)                                                                                 |
+| POST   | `/credential-offers`                                                                                                           | Officer or admin | ✅ Implemented (one-time QR offer)                                                                              |
+| GET    | `/credential-offers/:offerId`                                                                                                  | Login            | ✅ Implemented (status, reason, `serverTime`)                                                                   |
+| POST   | `/credential-offers/:offerId/cancel`                                                                                           | Officer or admin | ✅ Implemented (active only, else 409 `OFFER_NOT_ACTIVE`)                                                       |
+| GET    | `/dashboard/summary`                                                                                                           | Officer or admin | ✅ Implemented (own issuer from the token, `no-store`)                                                          |
+| GET    | `/.well-known/{openid-credential-issuer,oauth-authorization-server,jwt-vc-issuer}/api/v1/issuers/:issuerId` (at the host root) | Public           | ✅ Implemented (cacheable 5 min)                                                                                |
+| POST   | `/issuers/:issuerId/token`                                                                                                     | Public (code)    | ✅ Implemented (OAuth errors, rate limited, `no-store`)                                                         |
+| POST   | `/issuers/:issuerId/nonce`                                                                                                     | Public           | ✅ Implemented (single use, 5 min)                                                                              |
+| POST   | `/issuers/:issuerId/credential`                                                                                                | Access token     | ✅ Implemented (key proof, signs once)                                                                          |
+| GET    | `/status/:credentialId`                                                                                                        | Public           | ✅ Implemented (any origin, rate limited, `no-store`)                                                           |
+| POST   | `/verifications`                                                                                                               | Public           | 501 – Sprint 3                                                                                                  |
+| GET    | `/verifications/:verificationId/request`                                                                                       | Public           | 501 – Sprint 3                                                                                                  |
+| POST   | `/verifications/:verificationId/response`                                                                                      | Public           | 501 – Sprint 3                                                                                                  |
+| GET    | `/verifications/:verificationId/result`                                                                                        | Public           | 501 – Sprint 3                                                                                                  |
+| POST   | `/dev/credentials/:credentialId/simulate-redemption`                                                                           | Admin (own)      | **Dev only**, mounted only if `DEV_SIMULATE_REDEMPTION=true`                                                    |
+| POST   | `/dev/credentials/:credentialId/simulate-expiry`                                                                               | Admin (own)      | **Dev only**, same flag (temporary, removed once the wallet flow is verified on a phone)                        |
 
-Credentials are **signed when the wallet redeems its offer** (Sprint 2), by
+Credentials are **signed when the wallet redeems its offer** (`docs/api/openid4vci-api.md`), by
 `signCredential()` in `services/credentials.service.ts`; `POST /credentials`
 only creates the pending record. `POST /credential-offers` turns it into a one-time
 QR offer. Revoke and reissue invalidate a credential's open offers, and every status

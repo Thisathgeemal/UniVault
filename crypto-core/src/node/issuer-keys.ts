@@ -20,22 +20,12 @@ import {
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { ISSUER_KEY_ALG, type IssuerPublicJwk } from '../common/constants.js';
 
 const generateKeyPairAsync = promisify(generateKeyPair);
 
-export const ISSUER_KEY_ALG = 'RS256' as const;
 export const MIN_MODULUS_LENGTH = 2048;
 const ENCRYPTED_PEM_HEADER = '-----BEGIN ENCRYPTED PRIVATE KEY-----';
-
-/** RSA public key in JWK form, as published to verifiers. */
-export interface IssuerPublicJwk {
-  kty: 'RSA';
-  n: string;
-  e: string;
-  kid: string;
-  alg: typeof ISSUER_KEY_ALG;
-  use: 'sig';
-}
 
 export interface IssuerKeyPair {
   /** RFC 7638 SHA-256 thumbprint of the public key (base64url). */

@@ -60,6 +60,7 @@ import {
 } from '../db/schema.js';
 import type { KeyStore } from '../keys/key-store.js';
 import { AppError } from '../lib/errors.js';
+import { issuerIdentifier } from '../lib/issuer-identifier.js';
 import type {
   CredentialSchemas,
   CredentialTypeName,
@@ -349,8 +350,21 @@ export interface CredentialsService {
     staff: StaffProfile,
     credentialId: string,
   ): Promise<{ credentialId: string; events: CredentialStatusEventView[] }>;
-  /** Signs a pending credential, bound to the holder's wallet key. Sprint 2 redemption calls this. */
-  signCredential(credentialId: string, holderPublicJwk: unknown): Promise<SignedCredential>;
+  /**
+   * Signs a pending credential, bound to the holder's wallet key (the ONE signing path; the wallet's
+   * credential endpoint calls it). `inTransaction` runs in the same transaction as pending → valid:
+   * if it throws, nothing is written and the SD-JWT is discarded.
+   */
+  signCredential(
+    credentialId: string,
+    holderPublicJwk: unknown,
+    options?: {
+      inTransaction?: (
+        tx: Pick<Db, 'select' | 'insert' | 'update'>,
+        signing: { signedAt: Date; holderKeyThumbprint: string },
+      ) => Promise<void>;
+    },
+  ): Promise<SignedCredential>;
   /**
    * DEVELOPMENT ONLY (TEMPORARY, remove in Sprint 2): moves a valid credential's expiry one
    * minute into the past and records a 'dev_simulated_expiry' event. Only the dev router calls it.
@@ -485,7 +499,7 @@ interface EnvelopeInput {
  */
 function envelopeClaims(input: EnvelopeInput) {
   return {
-    iss: `${input.baseUrl}/api/v1/issuers/${input.issuerId}`,
+    iss: issuerIdentifier(input.baseUrl, input.issuerId),
     issuer_name: input.issuerName,
     vct: input.vct,
     schema_version: input.schemaVersion,
@@ -1288,7 +1302,7 @@ export function createCredentialsService(
       };
     },
 
-    async signCredential(credentialId, holderPublicJwk) {
+    async signCredential(credentialId, holderPublicJwk, signOptions = {}) {
       const holderKey = parseHolderPublicJwk(holderPublicJwk); // never sign without a valid holder key
       const signedAt = now();
 
@@ -1356,6 +1370,7 @@ export function createCredentialsService(
 
       // "status = 'pending'" makes signing single-use even if two redemptions race, and means
       // a credential revoked or superseded meanwhile can never become valid
+      const holderKeyThumbprint = computeEcJwkThumbprint(holderKey);
       const signed = await db.transaction(async (tx) => {
         const updated = await tx
           .update(credentialRecords)
@@ -1363,7 +1378,7 @@ export function createCredentialsService(
             status: 'valid',
             issuedAt: signedAt,
             issuerKid: key.kid,
-            holderKeyThumbprint: computeEcJwkThumbprint(holderKey),
+            holderKeyThumbprint,
             statusUpdatedAt: signedAt,
           })
           .where(
@@ -1384,6 +1399,7 @@ export function createCredentialsService(
           staffId: null,
           createdAt: signedAt,
         });
+        await signOptions.inTransaction?.(tx, { signedAt, holderKeyThumbprint });
         return true;
       });
       if (!signed) {

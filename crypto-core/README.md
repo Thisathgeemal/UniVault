@@ -3,10 +3,10 @@
 Shared cryptography for UniVault. It wraps `@sd-jwt/core` (Decision 006) and
 holds the key-management helpers used by the backend.
 
-| Entry point                  | Runs on                         | Contents                                                                                                                                                                                                                                                                |
-| ---------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@univault/crypto-core`      | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, `bytesToBase64Url`, `base64UrlToBytes`, constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
-| `@univault/crypto-core/node` | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `verifySdJwt`                                                  |
+| Entry point                  | Runs on                         | Contents                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@univault/crypto-core`      | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, `bytesToBase64Url`, `base64UrlToBytes`, `verifySdJwt`, `verifyRs256` (pure JavaScript RSA, Decision 030), constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
+| `@univault/crypto-core/node` | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `verifySdJwt` (the same checks, OpenSSL)                                                                                         |
 
 Holder presentation and key-binding verification (`verifyPresentation`) are
 planned for Sprint 3.
@@ -15,7 +15,7 @@ planned for Sprint 3.
 
 ```
 npm install
-npm test          # vitest (165 tests)
+npm test          # vitest (454 tests, 259 of them Wycheproof RSA vectors)
 npm run test:coverage # tests + coverage table (fails below the thresholds)
 npm run test:report # tests + coverage, listing every test name
 npm run test:watch # vitest in watch mode

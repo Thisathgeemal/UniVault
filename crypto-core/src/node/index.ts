@@ -3,4 +3,5 @@
 export * from '../index.js';
 export * from './issuer-keys.js';
 export * from './sd-jwt-issuer.js';
-export * from './sd-jwt-verifier.js';
+// replaces the universal verifySdJwt here: the same checks with OpenSSL
+export { verifySdJwt } from './sd-jwt-verifier.js';

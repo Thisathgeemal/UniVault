@@ -41,6 +41,7 @@ import {
   validateHolderForm,
 } from '../src/holders/validation.js';
 import { en } from '../src/i18n/locales/en.js';
+import { si } from '../src/i18n/locales/si.js';
 import { formatCalendarDate, formatColomboDate } from '../src/lib/format.js';
 import { i18n } from '../src/i18n/index.js';
 
@@ -460,5 +461,25 @@ describe('edge cases of the helpers', () => {
       ['/credentials?holderId=h1&limit=100', {}],
       ['/holders', { method: 'POST', body: { claims: { full_name: 'A Person' } } }],
     ]);
+  });
+});
+
+describe('claim names in the issuer metadata (x-univault.display)', () => {
+  it.each([
+    ['en', en],
+    ['si', si],
+  ] as const)('are the words this portal uses (%s)', (locale, texts) => {
+    const groups: Record<string, string> = {
+      permanent_address: texts.holders.register.groups.permanentAddress,
+      residential_address: texts.holders.register.groups.residentialAddress,
+    };
+    const fields = texts.holders.fields as unknown as Record<string, { label: string }>;
+    for (const type of ['EmploymentCredential', 'KYCCredential'] as const) {
+      const { display } = loadCredentialSchemas().metadata(type);
+      expect(display.name[locale]).toBe(texts.credentialTypes[type]);
+      for (const [claim, name] of Object.entries(display.claims)) {
+        expect(name?.[locale], claim).toBe(groups[claim] ?? fields[claim]?.label);
+      }
+    }
   });
 });

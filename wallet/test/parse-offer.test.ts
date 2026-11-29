@@ -462,7 +462,16 @@ describe('secrets and untrusted text', () => {
     const code = (file: string) => readFileSync(join(root, file), 'utf8');
     const matching = (pattern: RegExp) => files.filter((file) => pattern.test(code(file)));
     expect(matching(/openURL|expo-web-browser|WebView/)).toEqual([]);
-    expect(matching(/from 'zod'|JSON\.parse\(.*offer/i)).toEqual(['src/offers/parse-offer.ts']);
+    // untrusted JSON is read by the offer parser and by the issuer metadata reader only
+    expect(matching(/from 'zod'|JSON\.parse\(.*offer/i).sort()).toEqual([
+      'src/offers/issuer-metadata.ts',
+      'src/offers/parse-offer.ts',
+    ]);
+    // and fetched by safe-fetch.ts only (api-client.ts: our own backend, Diagnostics)
+    expect(matching(/(\bfetch|fetchImpl)\(|\?\? fetch\b/).sort()).toEqual([
+      'src/offers/safe-fetch.ts',
+      'src/services/api-client.ts',
+    ]);
     expect(matching(/parseOffer\(/).sort()).toEqual([
       'src/offers/parse-offer.ts',
       'src/offers/use-offer-reader.ts',

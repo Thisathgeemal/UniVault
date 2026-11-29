@@ -43,6 +43,8 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [026](#decision-026-biometric-unlock-via-a-secure-store-secret-released-only-after-os-biometric-authentication-strong-biometrics-only-app-pin-as-the-only-fallback) | Biometric unlock via a secure-store secret released only after OS biometric authentication; strong biometrics only; app PIN as the only fallback  | Sat 28 Nov 2026 | S2                       | Accepted | FR-WAL-07, FR-WAL-03, NFR-08                                  |
 | [027](#decision-027-holder-keys-es256-software-keys-in-the-secure-store-one-per-credential-plus-an-installation-key-hardware-backed-keys-as-future-work)            | Holder keys: ES256 software keys in the secure store, one per credential plus an installation key; hardware-backed keys as future work            | Sun 29 Nov 2026 | S2                       | Accepted | FR-WAL-03, FR-WAL-06, NFR-01, NFR-08                          |
 | [028](#decision-028-credential-vault-aes-256-gcm-files-with-a-secure-store-key-opened-only-while-unlocked)                                                          | Credential vault: AES-256-GCM files with a secure-store key, opened only while unlocked                                                           | Sun 29 Nov 2026 | S2                       | Accepted | FR-WAL-03, NFR-08                                             |
+| [029](#decision-029-one-issuer-identifier-per-organisation-with-its-own-openid4vci-endpoints)                                                                       | One issuer identifier per organisation, with its own OpenID4VCI endpoints                                                                         | Sun 29 Nov 2026 | S2                       | Accepted | FR-ISS-01, FR-ISS-02, NFR-01, NFR-06, NFR-08                  |
+| [030](#decision-030-rs256-on-the-phone-in-pure-javascript-one-shared-verifier)                                                                                      | RS256 on the phone in pure JavaScript; one shared verifier                                                                                        | Sun 29 Nov 2026 | S2                       | Accepted | FR-WAL-06, FR-VER-02, NFR-01                                  |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -820,7 +822,7 @@ Use option 3:
 
 ### Consequences
 
-- The Sprint 2 redemption endpoint (`POST /api/v1/credential-offers/credential`, currently `501`)
+- The redemption endpoint (`POST /api/v1/issuers/:issuerId/credential` since 29 Nov 2026, Decision 029)
   must call `signCredential` after checking the pre-authorised code; no other code path signs
   credentials.
 - A pending credential that is never redeemed blocks a new credential of the same type for that
@@ -911,11 +913,13 @@ by value). `credential_configuration_ids` holds `EmploymentCredential` or `KYCCr
 
 ### Consequences
 
-- Sprint 2 must implement the token and credential exchange
-  (`POST /api/v1/credential-offers/token` and `/credential`, currently `501`), using
-  `findOfferByCode()` and `signCredential()`, and count `failed_attempts` to limit guessing.
-- The OpenID4VCI issuer metadata (`/.well-known/openid-credential-issuer`) and the optional
-  transaction code (`tx_code`) are not implemented; they can be added if needed.
+- The token and credential exchange is implemented (29 Nov 2026,
+  [openid4vci-api.md](../api/openid4vci-api.md)) at each issuer's own endpoints
+  (`/api/v1/issuers/:issuerId/token`, `/nonce`, `/credential`), not at `/credential-offers/…` as
+  planned here (Decision 029). `failed_attempts` counts refused requests with a known code; guessing is
+  limited by the 256-bit code and the rate limit.
+- The OpenID4VCI issuer metadata (`/.well-known/openid-credential-issuer`) is implemented since 29
+  Nov 2026 (Decision 029); the optional transaction code (`tx_code`) is not.
 - `PUBLIC_BASE_URL` must be reachable by the phone (the laptop's LAN IP during testing), because
   `credential_issuer` is built from it.
 - Revoking or reissuing a credential invalidates its open offers in the same transaction
@@ -2567,3 +2571,117 @@ locked, and everything decrypted dropped on every lock. Nothing in Android backu
 - **Not covered:** an old credential file put back together with a deleted index (its holder key is
   gone, so it cannot be presented), and one step of rollback while the counter is not yet repaired.
 - A hardware-bound vault key and PIN wrapping remain future options.
+
+## Decision 029: One issuer identifier per organisation, with its own OpenID4VCI endpoints
+
+- **Date:** Sun 29 Nov 2026
+- **Sprint:** S2
+- **Status:** Accepted (29 Nov 2026)
+- **Requirements:** FR-ISS-01, FR-ISS-02, NFR-01, NFR-06, NFR-08
+- **Related:** Decisions 010 (signing at redemption), 011 (offer format), 014 (issuer keys), 021 (offer code),
+  [openid4vci-api.md](../api/openid4vci-api.md), migration `0009_openid4vci_tokens.sql`;
+  [OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)
+- **Evidence:** `backend/test/openid4vci.test.ts` (102 tests), `scripts/evidence/s2-openid4vci.ps1`
+
+### Context
+
+The wallet-facing endpoints need a Credential Issuer Identifier per organisation (OpenID4VCI 1.0 §12.2.1), and the
+verifier needs `jwt-vc-issuer` metadata for the same value in `iss`. Offers and SD-JWTs already contained
+`<PUBLIC_BASE_URL>/api/v1/issuers/<id>`. The planned redemption routes were shared by all issuers
+(`/credential-offers/token` and `/credential`).
+
+### Options considered
+
+1. **A shorter identifier, `<PUBLIC_BASE_URL>/issuers/<id>`:** no API version inside a long-lived name; but `iss`,
+   the offers, the JWKS location, their tests and documents would all change.
+2. **Keep `<PUBLIC_BASE_URL>/api/v1/issuers/<id>` (chosen).**
+3. **One identifier for the whole backend:** then one organisation could not be told from another by `aud` or
+   `iss`.
+
+Endpoints: **shared** (as planned) or **below each identifier** (chosen).
+
+### Decision
+
+Keep the identifier of option 2, built in one function, for offers, issuer metadata, authorization server, proof
+`aud`, `jwt-vc-issuer` and `iss`. Each organisation is its own authorization server, with `token`, `nonce` and
+`credential` below its identifier. The code is exchanged for an opaque 300-second access token (hash stored), the
+proof needs a single-use nonce, and token, offer and credential change in one transaction. Names of claims for
+wallets live in the schema files (`x-univault.display`).
+
+### Reason
+
+- **No change of `iss`:** the same string in offer and credential, already documented, and the JWKS is below it.
+- **Isolation by address:** a code, token or nonce of one organisation is refused at another's endpoint; moving
+  one issuer to its own host later changes nothing in the protocol.
+- **`signCredential()` with a hook in its transaction** keeps one signing path and still makes "signed", "token used"
+  and "offer redeemed" one step.
+- **Standard fields only,** checked against the 1.0 Final text.
+
+### Consequences
+
+- **`/api/v1` is part of every issuer's name:** these paths must stay when an `/api/v2` comes. Changing
+  `PUBLIC_BASE_URL` renames every issuer, so it must be final before real credentials are issued.
+- The 501 placeholders under `/credential-offers` are gone (404).
+- `scope` was added to the configuration and the token response, because §12.2.4 otherwise allows only
+  `authorization_details`; the text does not cover the pre-authorised flow fully (openid4vci-api.md section 8).
+- **A lost response loses the credential** (nothing is stored): staff reissue. Deferred issuance or a re-download
+  would need stored credentials, which privacy rules out.
+- Bearer token without DPoP, no `tx_code`, no batch issuance, no attestation: future work.
+- The development-only simulated redemption stays until the wallet flow is verified on a phone.
+
+## Decision 030: RS256 on the phone in pure JavaScript; one shared verifier
+
+- **Date:** Sun 29 Nov 2026
+- **Sprint:** S2
+- **Status:** Accepted (29 Nov 2026)
+- **Requirements:** FR-WAL-06, FR-VER-02, NFR-01
+- **Related:** Decisions 006 (SD-JWT library), 007 (ES256 for holders, RS256 for issuers), 022 (Expo Go), 028 (vault),
+  029 (issuer identifier); [credential-vault.md](../security/credential-vault.md) section 11
+- **Evidence:** `crypto-core/test/rs256.test.ts` (259 Wycheproof vectors, OpenSSL cross-check),
+  `sd-jwt-verifier-universal.test.ts` (the same result as the Node.js verifier), `wallet/test/receive-flow.test.ts`,
+  `backend/test/wallet-receive.test.ts`
+
+### Context
+
+The wallet must verify a credential before it stores it. Issuers sign with RS256, and crypto-core's verifier used
+`node:crypto`. Hermes has no WebCrypto.
+
+### Options considered
+
+1. **A native capability in Expo Go:** `expo-crypto` 58 has digests, random bytes and AES, no RSA. None found.
+2. **`react-native-quick-crypto`:** OpenSSL, but native code that needs a development build (its README: prebuild). Not
+   in Expo Go (Decision 022).
+3. **`micro-rsa-dsa-dh` 0.4.0** (chosen): by the author of `@noble/hashes` and `@noble/curves`, released 29 Aug 2026, MIT,
+   685 lines for RSA, depends on `@noble/hashes` (already used) and `@noble/ciphers`. Its source was read: `verify` is
+   the encode-and-compare method of RFC 8017 §8.2.2. **No audit is stated.**
+4. **`node-forge` 1.4.4:** widely used and maintained, much larger, with a long list of security advisories (the latest
+   on 23 Nov 2026).
+5. **`jsrsasign`:** support ended on 14 Aug 2026.
+6. **Our own RSA verification** (about 20 lines): possible, but the project does not write its own primitives.
+7. **Changing issuers to ES256:** would remove the problem; contradicts Decision 007 and the MPR.
+
+### Decision
+
+**Option 3**, wrapped in `verifyRs256()` in crypto-core's universal entry, with limits of our own: modulus 2048 to 4096
+bits, exponent 65537, strict Base64URL. **One SD-JWT verifier** (`src/common/sd-jwt-verifier.ts`) does every check for
+the backend, the portals and the wallet; only the RSA arithmetic is exchanged: OpenSSL on Node.js, `verifyRs256()`
+elsewhere.
+
+### Reason
+
+- **Verification only:** every input is public, so the timing of JavaScript big integers reveals nothing; the library's
+  own warnings concern private keys. Signing stays on the server with OpenSSL.
+- **Strict method:** no ASN.1 is parsed, which is where past PKCS#1 v1.5 verification bugs were.
+- **Checked independently:** all 259 Wycheproof vectors for 2048-bit RSA/SHA-256 (only the one "acceptable" encoding is
+  refused as well), OpenSSL on 2048, 3072 and 4096 bits with flipped bits, and the two verifiers against each other.
+- **The server keeps the audited implementation,** and nothing changes for it.
+
+### Consequences
+
+- **RS256 has no native phone support, unlike ES256** (for which the platforms have key stores and verification): the
+  phone pays with JavaScript. Measured in Node.js on the development PC: 0.13 ms per 2048-bit verification (OpenSSL
+  0.03 ms). On Hermes, which has no JIT, it is slower; not measured on a phone yet (verify: Diagnostics →
+  Signature check (RS256), development builds).
+- A second RSA implementation to keep up to date, without an audit.
+- `@noble/ciphers` is installed but not bundled (`rsa.js` does not import it).
+- With a development build, option 2 can replace the arithmetic behind `verifyRs256()` without changing a check.

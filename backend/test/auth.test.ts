@@ -214,7 +214,8 @@ describe('AC3 – protected endpoints require valid authentication', () => {
     const status = await request(t.app).get(`/api/v1/status/${UUID}`);
     expect(status.status).toBe(404);
     expect(status.body.error.code).toBe('CREDENTIAL_STATUS_NOT_FOUND');
-    expect((await request(t.app).post('/api/v1/credential-offers/token')).status).toBe(501);
+    // Wallets: an empty token request is refused as such, not as 'not signed in'
+    expect((await request(t.app).post('/api/v1/issuers/employer-a/token')).status).toBe(400);
   });
 });
 

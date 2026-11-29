@@ -101,9 +101,13 @@ function exclusive<T>(task: () => Promise<T>): Promise<T> {
 
 /**
  * Runs an operation that needs the vault open, before and after, and lets only vault errors out
- * (any other error could quote data).
+ * (any other error could quote data). `committed`: the result holds nothing decrypted and says that
+ * something was written, so it is delivered even if the lock came in the last instant.
  */
-async function whileOpen<T>(task: (assertOpen: () => void) => Promise<T>): Promise<T> {
+async function whileOpen<T>(
+  task: (assertOpen: () => void) => Promise<T>,
+  { committed = false } = {},
+): Promise<T> {
   const started = generation;
   const assertOpen = () => {
     if (!unlocked || generation !== started) throw new VaultLockedError();
@@ -113,7 +117,7 @@ async function whileOpen<T>(task: (assertOpen: () => void) => Promise<T>): Promi
     assertOpen();
     try {
       const result = await task(assertOpen);
-      assertOpen();
+      if (!committed) assertOpen();
       return result;
     } catch (error) {
       throw error instanceof VaultError ? error : new VaultStoreError();
@@ -236,24 +240,30 @@ const entryOf = (
 // ---------------------------------------------------------------------------------------------
 // API
 
-/** Stores a credential, with its status if one is known, and returns its new random id. */
+/**
+ * Stores a credential, with its status if one is known, and returns its new random id. A lock before
+ * the file is written stops it (VaultLockedError, nothing stored); after that it is stored and says so.
+ */
 export function put(input: NewVaultRecord, status: StatusCache | null = null): Promise<string> {
-  return whileOpen(async (assertOpen) => {
-    // serialise and parse: exactly what get() would accept, and a copy of its own
-    const record = parseRecord(JSON.stringify({ ...input, v: 1 }));
-    const key = await requireOrCreateKey();
-    const index = await loadIndex(key); // a rolled-back vault takes nothing new
-    const id = bytesToHex(secureRandomBytes(16));
-    const content = await seal(key, id, JSON.stringify(record));
-    assertOpen();
-    await writeVaultFile(id, content);
-    try {
-      await saveIndex(key, index, [...index.entries, entryOf(id, content, record, status)]);
-    } catch {
-      // the credential is stored; list() adds it to the index (with status "not checked")
-    }
-    return id;
-  });
+  return whileOpen(
+    async (assertOpen) => {
+      // serialise and parse: exactly what get() would accept, and a copy of its own
+      const record = parseRecord(JSON.stringify({ ...input, v: 1 }));
+      const key = await requireOrCreateKey();
+      const index = await loadIndex(key); // a rolled-back vault takes nothing new
+      const id = bytesToHex(secureRandomBytes(16));
+      const content = await seal(key, id, JSON.stringify(record));
+      assertOpen();
+      await writeVaultFile(id, content);
+      try {
+        await saveIndex(key, index, [...index.entries, entryOf(id, content, record, status)]);
+      } catch {
+        // the credential is stored; list() adds it to the index (with status "not checked")
+      }
+      return id;
+    },
+    { committed: true },
+  );
 }
 
 /** A credential, or null if there is no file with this id. Throws VaultRecordUnreadable. */

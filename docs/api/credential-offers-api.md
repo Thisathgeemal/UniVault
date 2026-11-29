@@ -13,9 +13,8 @@ Issuer staff create a one-time offer for a pending credential; the issuer portal
 shows it as a **QR code**; the holder scans it with the UniVault wallet, which
 redeems it and receives the signed credential.
 
-This task builds **offer creation and status**. Redemption by the wallet
-(`POST /credential-offers/token` and `/credential`) is **Sprint 2** and still
-returns `501`.
+This document covers **offer creation, status and cancelling**. The wallet redeems an offer
+through the issuer's OpenID4VCI endpoints: [openid4vci-api.md](openid4vci-api.md) (29 Nov 2026).
 
 ## 2. Flow
 
@@ -24,7 +23,7 @@ sequenceDiagram
     actor Staff as Issuer staff (portal)
     participant API as Backend
     participant DB as Database
-    actor Wallet as Holder wallet (Sprint 2)
+    actor Wallet as Holder wallet
 
     Staff->>API: POST /credentials { holderId }
     API->>DB: credential_records (status = pending)
@@ -40,22 +39,21 @@ sequenceDiagram
         Staff->>API: POST /credential-offers/:offerId/cancel
         API->>DB: invalidated_at, invalidation_reason = cancelled
     end
-    Note over Wallet,API: Sprint 2
-    Wallet->>API: POST /credential-offers/token (pre-authorised code)
-    Wallet->>API: POST /credential-offers/credential (wallet public key)
-    API->>DB: findOfferByCode() → signCredential() → status = valid, offer redeemed
+    Note over Wallet,API: openid4vci-api.md
+    Wallet->>API: POST /issuers/:id/token (pre-authorised code)
+    API->>DB: code_redeemed_at (single use), hash of the access token
+    Wallet->>API: POST /issuers/:id/credential (access token, key proof)
+    API->>DB: signCredential() → status = valid, token used, offer redeemed
     API-->>Wallet: signed SD-JWT credential
 ```
 
 ## 3. Endpoints (login required, officer or admin)
 
-| Method | Path                                        | Purpose                                                     |
-| ------ | ------------------------------------------- | ----------------------------------------------------------- |
-| POST   | `/api/v1/credential-offers`                 | Create a one-time offer for a pending credential            |
-| GET    | `/api/v1/credential-offers/:offerId`        | Offer status, polled by the portal (never the code)         |
-| POST   | `/api/v1/credential-offers/:offerId/cancel` | Cancel an active offer (its code stops working at once)     |
-| POST   | `/api/v1/credential-offers/token`           | Wallet: exchange the code (**501 – Sprint 2**, public)      |
-| POST   | `/api/v1/credential-offers/credential`      | Wallet: receive the credential (**501 – Sprint 2**, public) |
+| Method | Path                                        | Purpose                                                 |
+| ------ | ------------------------------------------- | ------------------------------------------------------- |
+| POST   | `/api/v1/credential-offers`                 | Create a one-time offer for a pending credential        |
+| GET    | `/api/v1/credential-offers/:offerId`        | Offer status, polled by the portal (never the code)     |
+| POST   | `/api/v1/credential-offers/:offerId/cancel` | Cancel an active offer (its code stops working at once) |
 
 ### POST `/api/v1/credential-offers`
 
@@ -240,22 +238,22 @@ and **no `tx_code`** (not supported yet, Decision 021); the QR URI has only the
 `loadConfig()` now refuses a non-`https` `PUBLIC_BASE_URL` in production, because
 `credential_issuer` is built from it.
 
-The issuer metadata endpoint and the token/credential exchange that complete
-OpenID4VCI are Sprint 2 work. See Decision 011.
+The issuer metadata and the token/credential exchange that complete OpenID4VCI:
+[openid4vci-api.md](openid4vci-api.md), Decisions 011 and 029.
 
 ## 6. Security
 
-| Measure                   | Detail                                                                                                                                                                   |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 256-bit code              | `crypto.randomBytes(32)`, base64url. Guessing it is not feasible                                                                                                         |
-| Hash only                 | Only SHA-256(code) is stored, so a database leak can't be used to claim credentials. The code is looked up by its hash (`findOfferByCode`), never compared in plain text |
-| Shown once                | The code appears only in the create response; never logged, never returned by `GET`                                                                                      |
-| `Cache-Control: no-store` | No browser or proxy keeps a copy of the create response                                                                                                                  |
-| Short expiry              | 5 minutes by default (`CREDENTIAL_OFFER_TTL_SECONDS`), and never beyond the credential's expiry                                                                          |
-| One-time                  | Sprint 2 redemption will set `redeemed_at`; a redeemed offer can't be used again                                                                                         |
-| One usable offer          | A new offer invalidates the earlier usable one; the credential row is locked so simultaneous requests can't leave two                                                    |
-| Issuer isolation          | Another issuer's credential or offer returns `404`                                                                                                                       |
-| Brute-force protection    | `failed_attempts` is reserved for Sprint 2: redemption will count wrong attempts and stop an offer after too many                                                        |
+| Measure                   | Detail                                                                                                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 256-bit code              | `crypto.randomBytes(32)`, base64url. Guessing it is not feasible                                                                                                            |
+| Hash only                 | Only SHA-256(code) is stored, so a database leak can't be used to claim credentials. The code is looked up by its hash (`findOfferByCode`), never compared in plain text    |
+| Shown once                | The code appears only in the create response; never logged, never returned by `GET`                                                                                         |
+| `Cache-Control: no-store` | No browser or proxy keeps a copy of the create response                                                                                                                     |
+| Short expiry              | 5 minutes by default (`CREDENTIAL_OFFER_TTL_SECONDS`), and never beyond the credential's expiry                                                                             |
+| One-time                  | The code can be exchanged once (`code_redeemed_at`), the access token used once                                                                                             |
+| One usable offer          | A new offer invalidates the earlier usable one; the credential row is locked so simultaneous requests can't leave two                                                       |
+| Issuer isolation          | Another issuer's credential or offer returns `404`                                                                                                                          |
+| Guessing                  | A 256-bit code cannot be guessed; the token endpoint is rate limited per IP. `failed_attempts` counts refused requests with a known code (a used, expired or cancelled one) |
 
 The default and `backend/.env.example` are both `CREDENTIAL_OFFER_TTL_SECONDS=300` (5 minutes;
 reduced from 10 minutes on 26 Nov 2026, Decisions 011 and 021): enough time for the holder to
@@ -273,19 +271,27 @@ scan and accept, and a shorter window for an intercepted QR code to be misused.
 | Unknown offer, or another issuer's offer           | 404    | `OFFER_NOT_FOUND`        |
 | Cancelling an offer that is not `active`           | 409    | `OFFER_NOT_ACTIVE`       |
 
-## 8. For Sprint 2: redemption
+## 8. Redemption
+
+The wallet's side is in [openid4vci-api.md](openid4vci-api.md).
 
 - `findOfferByCode(code)` in `credential-offers.service.ts` hashes the code and
   looks the offer up by hash. It returns `null` for a malformed or unknown code,
   and otherwise the offer's ID, credential, issuer, `credentialStatus`, derived
-  status, expiry and `failedAttempts`, but never the hash. Redemption must
-  accept only `status === 'active'`. As a second line of defence, an offer whose
+  status, expiry, `codeRedeemedAt` and `failedAttempts`, but never the hash. The token endpoint
+  redeems the code with one conditional UPDATE and uses `findOfferByCode` only to say in the log
+  why a known code was refused. As a second line of defence, an offer whose
   credential is no longer `pending` (revoked, superseded or already valid) is
   reported as `invalidated` even if `invalidated_at` was never set, and
   `signCredential` itself only updates `WHERE status = 'pending'`.
-- Redemption then calls `signCredential(credentialId, walletPublicJwk)`
-  (`credentials.service.ts`) and records `redeemed_at` and
-  `redeemed_wallet_thumbprint`.
+- The credential endpoint then calls `signCredential(credentialId, walletPublicJwk)`
+  (`credentials.service.ts`) and records `redeemed_at` and `redeemed_wallet_thumbprint` in the same
+  transaction.
+- **Two steps, two columns:** `code_redeemed_at` (migration 0009) = the code was exchanged for an
+  access token and cannot be used again; `redeemed_at` = the wallet collected the credential. The
+  status `redeemed` means the second. Between them the offer is still `active` (or `expired`).
+- **A new offer** also invalidates (`replaced`) an expired one whose code was used, because its
+  access token may still be valid; cancelling, revoking and reissuing end the token too.
 
 ### Phone testing: `PUBLIC_BASE_URL`
 

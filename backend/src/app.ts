@@ -4,7 +4,8 @@
  *
  * Middleware order:
  *   request ID + logging → security headers → CORS (open for GET /status, allow-list for
- *   everything else) → JSON body parsing → /api/v1 routes → 404 → central error handler
+ *   everything else) → OpenID4VCI (own body parsers and error format) → JSON body parsing →
+ *   /api/v1 routes → 404 → central error handler
  */
 import { randomUUID } from 'node:crypto';
 import cors, { type CorsOptions } from 'cors';
@@ -21,6 +22,7 @@ import { keyStoreFromConfig, type KeyStore } from './keys/key-store.js';
 import { AppError } from './lib/errors.js';
 import { createErrorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { apiRouter } from './routes/index.js';
+import { isWalletEndpoint, openId4VciRouter } from './routes/openid4vci.routes.js';
 import { STATUS_ROUTE_TEMPLATE } from './routes/status.routes.js';
 import { loadCredentialSchemas } from './services/credential-schemas.js';
 import { createCredentialOffersService } from './services/credential-offers.service.js';
@@ -29,6 +31,8 @@ import { createCredentialsService } from './services/credentials.service.js';
 import { createDashboardService } from './services/dashboard.service.js';
 import { createHoldersService } from './services/holders.service.js';
 import { createIssuerKeysService } from './services/issuer-keys.service.js';
+import { createOpenId4VciMetadataService } from './services/openid4vci-metadata.service.js';
+import { createOpenId4VciService } from './services/openid4vci.service.js';
 
 export const API_PREFIX = '/api/v1';
 export const APP_VERSION = '0.1.0';
@@ -79,13 +83,18 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       },
       // Keep request logs short: method, URL and status are enough. A status request logs the
       // route template, not its URL, so no credential id is written by the request logger or
-      // by any req.log line bound to the request (the 429 warning included)
+      // by any req.log line bound to the request (the 429 warning included). A wallet endpoint
+      // is logged without its query string: a code sent there by mistake is not written either
       serializers: {
-        req: (req: { id: string; method: string; url: string }) => ({
-          id: req.id,
-          method: req.method,
-          url: isStatusPath((req.url ?? '').split('?')[0]!) ? STATUS_ROUTE_TEMPLATE : req.url,
-        }),
+        req: (req: { id: string; method: string; url: string }) => {
+          const path = (req.url ?? '').split('?')[0]!;
+          const url = isWalletEndpoint(path) ? path : req.url;
+          return {
+            id: req.id,
+            method: req.method,
+            url: isStatusPath(path) ? STATUS_ROUTE_TEMPLATE : url,
+          };
+        },
         res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
       },
     }),
@@ -128,10 +137,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
     else allowListCors(req, res, next);
   });
 
-  // 4. JSON body parsing with a size limit
-  app.use(express.json({ limit: config.REQUEST_BODY_LIMIT }));
-
-  // 5. Routes
+  // 4. Services
   const tokens = createTokenService(config.JWT_SECRET, config.JWT_EXPIRES_IN_SECONDS);
   const authService = deps.database
     ? createAuthService(deps.database.db, tokens, {
@@ -187,6 +193,32 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       'DEV_SIMULATE_REDEMPTION=true – development-only simulated redemption and expiry routes are enabled (remove in Sprint 2)',
     );
   }
+  // 5. Routes: wallets first (they parse their own bodies), then JSON parsing for the API
+  const issuanceMetadata = deps.database
+    ? createOpenId4VciMetadataService(deps.database.db, schemas, {
+        publicBaseUrl: config.PUBLIC_BASE_URL,
+      })
+    : undefined;
+  const issuance =
+    deps.database && credentials && credentialOffers
+      ? createOpenId4VciService(deps.database.db, {
+          publicBaseUrl: config.PUBLIC_BASE_URL,
+          offers: credentialOffers,
+          credentials,
+          now,
+        })
+      : undefined;
+  app.use(
+    openId4VciRouter({
+      rateLimit: {
+        max: config.ISSUANCE_RATE_LIMIT_MAX,
+        windowMinutes: config.ISSUANCE_RATE_LIMIT_WINDOW_MINUTES,
+      },
+      ...(issuanceMetadata ? { metadata: issuanceMetadata } : {}),
+      ...(issuance ? { issuance } : {}),
+    }),
+  );
+  app.use(express.json({ limit: config.REQUEST_BODY_LIMIT }));
   app.use(
     API_PREFIX,
     apiRouter({

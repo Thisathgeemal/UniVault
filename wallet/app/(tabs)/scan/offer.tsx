@@ -17,7 +17,7 @@ import {
   subscribePendingOffer,
   takePendingOffer,
 } from '../../../src/offers/pending-offer';
-import { receiveCredential } from '../../../src/offers/receive-flow';
+import { startReceiving } from '../../../src/offers/receive-flow';
 import { useTheme } from '../../../src/theme/use-theme';
 
 const isKnownType = (id: string): id is CredentialTypeKey =>
@@ -34,7 +34,7 @@ export default function OfferSummaryScreen() {
 
   const proceed = () => {
     const taken = takePendingOffer();
-    if (taken) void receiveCredential(taken);
+    if (taken) startReceiving(taken);
     router.replace(ROUTES.receiveCredential);
   };
 

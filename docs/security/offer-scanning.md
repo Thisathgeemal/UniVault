@@ -113,3 +113,13 @@ the phone, so in `backend/.env` set it to the PC's LAN address, e.g.
 `PUBLIC_BASE_URL=http://192.168.1.20:4000`, and restart the backend (wallet README, "Scan the portal's QR
 code"). Test codes: `node scripts/evidence/s2-test-qr-codes.mjs http://192.168.1.20:4000` writes PNG files
 and `index.html` into `docs/dev-log/evidence/test-qr/` (git-ignored). **All codes in them are fake.**
+
+## 9. After Continue
+
+The receive flow ([mobile-wallet.md](../frontend/mobile-wallet.md) section 24) goes on with the same rules: every request
+goes through `src/offers/safe-fetch.ts` (the URL rules of section 3, 10 s, a size limit, JSON, no redirects, no
+cookies; 16 KB, metadata 64 KB, the credential 256 KB), and what an issuer says is untrusted until checked
+(`issuer-metadata.ts`). Endpoints on another origin are refused, so the code and the access token are only ever sent to
+the address the holder saw. The code, the access token, the nonce and the proof are in one session in memory and are
+dropped at its end: success, error, decline, leaving, lock. `network` problems before the code is used keep it for
+"Try again" until the screen is left or the wallet locks. Names from metadata pass `displayText()`.

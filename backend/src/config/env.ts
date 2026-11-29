@@ -80,6 +80,10 @@ const envSchema = z
     // Public credential status endpoint (GET /api/v1/status/:id): requests per IP per window
     STATUS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(60),
     STATUS_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().min(1).default(1),
+    // Wallet issuance (OpenID4VCI token, nonce and credential endpoints): requests per IP, per
+    // endpoint and window
+    ISSUANCE_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
+    ISSUANCE_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().min(1).default(1),
     // DEVELOPMENT ONLY (TEMPORARY, remove in Sprint 2): mount /api/v1/dev/credentials/:id/
     // simulate-redemption (signs a pending credential with a throwaway wallet key) and
     // simulate-expiry (moves a valid credential's expiry into the past)

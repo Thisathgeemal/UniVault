@@ -10,7 +10,7 @@ export type HeaderTone = 'surface' | 'brand';
  * Renders the shared Header for a stack screen: title from the options, back when possible.
  * `brand` (every screen inside a tab, design-system.md): the navy header (root screens tall,
  * stack screens compact with the on-brand back arrow) and light status-bar icons while that
- * screen is focused. `surface`: the root stack outside the tabs (onboarding's Privacy details,
+ * screen is focused. `headerBackVisible: false` (a step that must not be left) hides Back. `surface`: the root stack outside the tabs (onboarding's Privacy details,
  * not found).
  */
 export function StackHeader({
@@ -27,7 +27,9 @@ export function StackHeader({
       testID="stack-header"
       title={title}
       tone={tone}
-      {...(back ? { onBack: () => navigation.goBack() } : {})}
+      {...(back && options.headerBackVisible !== false
+        ? { onBack: () => navigation.goBack() }
+        : {})}
     />
   );
 }

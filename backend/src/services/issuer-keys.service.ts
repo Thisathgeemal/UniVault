@@ -16,6 +16,7 @@ import type { Db } from '../db/client.js';
 import type { KeyStore } from '../keys/key-store.js';
 import { issuerKeys, issuers } from '../db/schema.js';
 import { AppError } from '../lib/errors.js';
+import { issuerJwksUri } from '../lib/issuer-identifier.js';
 
 /** Only these members are ever published (RFC 7517) – never private key material. */
 const PUBLIC_JWK_MEMBERS = ['kty', 'kid', 'use', 'alg', 'n', 'e'] as const;
@@ -76,7 +77,7 @@ export function createIssuerKeysService(
         id: i.id,
         name: i.name,
         type: i.issuerType,
-        jwksUri: `${options.publicBaseUrl.replace(/\/$/, '')}/api/v1/issuers/${i.id}/keys`,
+        jwksUri: issuerJwksUri(options.publicBaseUrl, i.id),
       }));
     },
 

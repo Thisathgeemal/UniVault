@@ -24,7 +24,7 @@ All of them use **ES256** (ECDSA, P-256, SHA-256; Decision 007). Issuers keep RS
   is stored. It identifies this **wallet installation only**. It is never put in a credential and
   never shown to a verifier.
 - **Credential keys** (`purpose: credential`): **each received credential gets its own key**
-  (`createKey('credential')`; the receive-credential task calls it).
+  (`createKey('credential')`; the receive flow calls it, section 10).
 
 The reason is correlation. `cnf.jwk` is always visible to every verifier. With one key for all
 credentials, two verifiers (or an issuer and a verifier) could compare it and learn that the
@@ -165,3 +165,18 @@ The "Holder keys" card shows the number of keys, the shortened installation kid,
 the creation date. **Run key self-test** creates a temporary key, signs a test message, verifies it
 with the public key, checks that a changed message fails, deletes the temporary key and shows Pass /
 Fail. Private material is never shown.
+
+## 10. The key proof when receiving (OpenID4VCI Appendix F.1)
+
+`receive-flow.ts` makes one credential key per accepted offer and signs one proof with it (`signJwt`):
+
+```
+header   { "typ": "openid4vci-proof+jwt", "alg": "ES256", "jwk": { kty, crv, x, y } }
+payload  { "aud": "<credential issuer>", "iat": <now>, "nonce": "<c_nonce>" }
+```
+
+- `jwk` has the four public members only: no kid (the specification forbids both), no `iss` (anonymous access).
+- A proof is used for one issuer (`aud`) and one nonce, and lives in memory for one request.
+- The received credential must name exactly this key in `cnf.jwk`, or it is refused and the key deleted.
+- The key is kept only when the credential has been stored. If deleting it fails, its index entry is already
+  `pending` (removed at the next start) or the key stays unused.

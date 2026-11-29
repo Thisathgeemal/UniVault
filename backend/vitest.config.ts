@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { WALLET_NOT_INSTALLED, walletInstalled } from './test/wallet-installed.js';
 
 /**
  * Two projects, one combined run and one coverage report (Sprint 1, Issue 15):
@@ -18,6 +19,13 @@ const HEAVY_TESTS = [
   'test/check-secrets.test.ts',
   'test/db/seed-disk.test.ts',
 ];
+
+// Here, because Vitest shows no console output of a file whose tests are all skipped
+if (!walletInstalled) {
+  console.warn(`
+test/wallet-receive.test.ts skipped: ${WALLET_NOT_INSTALLED}
+`);
+}
 
 export default defineConfig({
   test: {

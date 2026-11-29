@@ -197,9 +197,124 @@ export const si: Messages = {
     // needs native-speaker review
     receiveTitle: 'අක්තපත්‍රය ලබා ගන්න',
     // needs native-speaker review
-    receiveLater: 'අක්තපත්‍ර ලබා ගැනීම ඊළඟ යාවත්කාලීනයේ ලැබේ.',
-    // needs native-speaker review
     backToScanner: 'ස්කෑනරය වෙත ආපසු',
+  },
+  /** The receive flow (app/(tabs)/scan/receive.tsx). */
+  receive: {
+    // needs native-speaker review
+    loading: 'ආයතනයෙන් විස්තර ලබා ගනිමින්…',
+    // needs native-speaker review
+    contains: 'මෙම අක්තපත්‍රයේ අඩංගු වන්නේ:',
+    // needs native-speaker review
+    choice: 'අක්තපත්‍රය පෙන්වන සෑම විටම මේවායින් බෙදා ගන්නේ මොනවාදැයි ඔබ තීරණය කරයි.',
+    // needs native-speaker review
+    accept: 'පිළිගන්න',
+    // needs native-speaker review
+    decline: 'ප්‍රතික්ෂේප කරන්න',
+    // needs native-speaker review
+    authReason: 'අක්තපත්‍රය පිළිගන්න',
+    // needs native-speaker review
+    working: 'ඔබේ අක්තපත්‍රය එක් කරමින්…',
+    // needs native-speaker review
+    added: 'අක්තපත්‍රය එක් කළා',
+    // needs native-speaker review
+    addedBody: '{{issuer}} වෙතින් {{type}}',
+    // needs native-speaker review
+    view: 'අක්තපත්‍රය බලන්න',
+    // needs native-speaker review
+    done: 'හරි',
+    // needs native-speaker review
+    errorTitle: 'අක්තපත්‍රය එක් කළේ නැත',
+    problem: {
+      // needs native-speaker review
+      used: 'මෙම QR කේතය කල් ඉකුත් වී ඇත, නැතහොත් දැනටමත් භාවිත කර ඇත. ආයතනයෙන් නව කේතයක් ඉල්ලන්න.',
+      // needs native-speaker review
+      network: 'ආයතනය හා සම්බන්ධ විය නොහැකි විය. ඔබේ සම්බන්ධතාව පරීක්ෂා කර නැවත උත්සාහ කරන්න.',
+      // needs native-speaker review
+      lost: 'QR කේතය භාවිත කිරීමෙන් පසු සම්බන්ධතාව බිඳුණි, එබැවින් එය නැවත භාවිත කළ නොහැක. ආයතනයෙන් නව QR කේතයක් ඉල්ලන්න. ඔවුන්ට අක්තපත්‍රය නැවත නිකුත් කිරීමට සිදු විය හැක.',
+      // needs native-speaker review
+      failed:
+        'ආයතනය අක්තපත්‍රය නිකුත් කළේ නැත. ඔබේ දුරකථනයේ දිනය සහ වේලාව නිවැරදිදැයි පරීක්ෂා කර, ආයතනයෙන් නව QR කේතයක් ඉල්ලන්න.',
+      // needs native-speaker review
+      unverified: 'මෙම අක්තපත්‍රය සත්‍යාපනය කළ නොහැකි විය, එබැවින් එය සුරැකුවේ නැත.',
+      // needs native-speaker review
+      'not-saved': 'අක්තපත්‍රය මෙම දුරකථනයේ සුරැකිය නොහැකි විය. එය නැවත නිකුත් කරන ලෙස ආයතනයෙන් ඉල්ලන්න.',
+      // needs native-speaker review
+      unsupported: 'UniVault හට මෙම අක්තපත්‍රය ලබා ගත නොහැක. කිසිවක් එක් කළේ නැත.',
+      // needs native-speaker review
+      interrupted:
+        'අක්තපත්‍රය එක් කිරීමට පෙර පසුම්බිය අගුළු වැටුණි, එබැවින් කිසිවක් සුරැකුවේ නැත. ආයතනයෙන් නව QR කේතයක් ඉල්ලන්න.',
+    },
+  },
+  /** A credential's claims. Groups and options: the same words as the issuer portal (a test compares). */
+  claims: {
+    // needs native-speaker review
+    always: 'සැමවිටම පෙනෙන',
+    // needs native-speaker review
+    issued: 'නිකුත් කළ දිනය',
+    // needs native-speaker review
+    youChoose: 'බෙදා ගන්නේ කුමක්දැයි ඔබ තීරණය කරයි',
+    // needs native-speaker review
+    yes: 'ඔව්',
+    // needs native-speaker review
+    no: 'නැත',
+    // needs native-speaker review
+    photo: 'ඡායාරූපය ඇතුළත්',
+    groups: {
+      personal: 'පුද්ගලික විස්තර',
+      employment: 'රැකියා විස්තර',
+      contact: 'සම්බන්ධතා විස්තර',
+      identity: 'හැඳුනුම් ලේඛනය',
+      permanentAddress: 'ස්ථිර ලිපිනය',
+      residentialAddress: 'පදිංචි ලිපිනය',
+      // needs native-speaker review
+      other: 'වෙනත් විස්තර',
+    },
+    options: {
+      employment_type: {
+        permanent: 'ස්ථිර',
+        contract: 'කොන්ත්‍රාත්',
+        probationary: 'පරිවාස',
+      },
+      id_document_type: {
+        nic: 'ජාතික හැඳුනුම්පත (NIC)',
+        passport: 'ගමන් බලපත්‍රය',
+        driving_licence: 'රියදුරු බලපත්‍රය',
+      },
+      residence_proof_type: {
+        electricity_bill: 'විදුලි බිල',
+        water_bill: 'ජල බිල',
+        fixed_line_telephone_bill: 'ස්ථාවර දුරකථන බිල',
+        other_reliable_proof: 'වෙනත් විශ්වාසදායක සාක්ෂියක්',
+      },
+      district: {
+        Ampara: 'අම්පාර',
+        Anuradhapura: 'අනුරාධපුරය',
+        Badulla: 'බදුල්ල',
+        Batticaloa: 'මඩකලපුව',
+        Colombo: 'කොළඹ',
+        Galle: 'ගාල්ල',
+        Gampaha: 'ගම්පහ',
+        Hambantota: 'හම්බන්තොට',
+        Jaffna: 'යාපනය',
+        Kalutara: 'කළුතර',
+        Kandy: 'මහනුවර',
+        Kegalle: 'කෑගල්ල',
+        Kilinochchi: 'කිලිනොච්චිය',
+        Kurunegala: 'කුරුණෑගල',
+        Mannar: 'මන්නාරම',
+        Matale: 'මාතලේ',
+        Matara: 'මාතර',
+        Monaragala: 'මොණරාගල',
+        Mullaitivu: 'මුලතිව්',
+        'Nuwara Eliya': 'නුවරඑළිය',
+        Polonnaruwa: 'පොළොන්නරුව',
+        Puttalam: 'පුත්තලම',
+        Ratnapura: 'රත්නපුරය',
+        Trincomalee: 'ත්‍රිකුණාමලය',
+        Vavuniya: 'වවුනියාව',
+      },
+    },
   },
   history: {
     title: 'ඉතිහාසය',
@@ -628,6 +743,15 @@ export const si: Messages = {
     resetConfirm: 'යළි සකසන්න',
     resetDone: 'පළමු ආරම්භය යළි සකසන ලදී',
     resetFailed: 'පළමු ආරම්භය යළි සැකසිය නොහැකි විය.',
+    // needs native-speaker review
+    rs256Title: 'අත්සන් පරීක්ෂාව (RS256)',
+    // needs native-speaker review
+    rs256Description:
+      'ලැබෙන අක්තපත්‍ර පරීක්ෂා කරන කේතයෙන්ම ප්‍රකාශිත පරීක්ෂණ අත්සන් (නිවැරදි සහ වැරදි) සත්‍යාපනය කරයි.',
+    // needs native-speaker review
+    rs256Result: 'පරීක්ෂණ අත්සන් {{total}}න් {{passed}}ක් බලාපොරොත්තු වූ පරිදිය',
+    // needs native-speaker review
+    rs256Average: 'එක් සත්‍යාපනයකට සාමාන්‍ය කාලය: {{ms}} ms',
     pinTitle: 'PIN හැෂ් කිරීමේ කාලය',
     pinDescription:
       'පෙරනිමි PIN පරාමිතීන් සමඟ අහඹු දත්ත මත (කිසි විටෙක PIN අංකයක් නොවේ) එක් scrypt ව්‍යුත්පන්නයක කාලය මනියි. ඉලක්කය: මධ්‍යම පෙළේ Android දුරකථනයක මිලිතත්පර 250–500.',

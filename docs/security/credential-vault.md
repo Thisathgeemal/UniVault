@@ -175,3 +175,27 @@ storage tests only), Run vault self-test (vectors, round trip, swap, tamper; rem
 Show raw file (the JSON with the ciphertext) and Corrupt one record. Inline `__DEV__` gates drop the
 card and the tools from release bundles (checked in a minified export; only constants remain, such as the
 public test vectors and the synthetic fixture).
+
+## 11. Never store an unverified credential
+
+`verifyReceivedCredential()` (`src/offers/verify-credential.ts`) is the only way to a `vault.put()` of a received
+credential (Diagnostics' samples are development only). All of these must hold:
+
+| Check       | Rule                                                                                                                                                      |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Signature   | RS256, with the key of the header's `kid` from the issuer's key set, found through `jwt-vc-issuer` and read **before** the code is used; same origin only |
+| Header      | `typ` is `dc+sd-jwt`, no `crit`; no key-binding JWT attached                                                                                              |
+| Issuer      | `iss` is exactly the offer's `credential_issuer`                                                                                                          |
+| Type        | `vct` is the offered configuration's                                                                                                                      |
+| Holder      | `cnf.jwk` is exactly the new key                                                                                                                          |
+| Disclosures | each one's digest is in the signed `_sd`, none twice (crypto-core `validateDisclosures`)                                                                  |
+| Time        | `exp` in the future, `nbf` and `iat` not (60 s tolerance)                                                                                                 |
+| Id          | `jti` present (status checks need it)                                                                                                                     |
+
+**Stored:** `sdJwt`, `holderKid`, `credentialId` (`jti`), `credentialType`, `issuer { id: iss, name }` (the signed
+`issuer_name`, else the metadata name, else the host), `holderDisplayName` (`full_name`), `issuedAt`, `expiresAt`,
+`receivedAt`; status `{ value: "valid", checkedAt: now }` in the index, because the issuer has just signed it.
+**Not stored:** the code, the access token, the nonce, the proof, the issuer's metadata.
+
+`put()` and a lock: before the file is written it throws `VaultLockedError` and nothing is stored; after that it
+returns the id, because the credential is there (the result holds nothing decrypted).

@@ -1,12 +1,366 @@
 /**
- * THE HOOK FOR THE RECEIVE FLOW. The offer summary's Continue takes the pending offer (it is then no
- * longer stored anywhere) and calls receiveCredential(). The next task implements it: issuer metadata,
- * token request, a holder key of its own (createKey('credential')), the proof, vault.put().
+ * THE RECEIVE FLOW (OpenID4VCI 1.0, pre-authorised code; docs/frontend/mobile-wallet.md):
+ *
+ *   startReceiving(offer)  → metadata → 'review'
+ *   acceptOffer()          → key → token → nonce → proof → credential → verify → vault → 'success'
+ *   endReceiving()         Decline, or the screen was left
+ *   abortReceiving()       the wallet was locked
+ *
+ * - The offer's code, the access token, the nonce and the proof are in memory only, in one session,
+ *   and are dropped when it ends (success, error, decline, lock). The state for the screen holds none of
+ *   them. Nothing is logged; errors are a reason code.
+ * - Nothing is stored unless verifyReceivedCredential() accepted it.
+ * - The key made for the credential is deleted on every failure. It is kept only with a saved credential.
+ * - The caller asks the holder first: authenticate() before acceptOffer().
  */
-import type { CredentialOffer } from './parse-offer';
+import { privateHttpOffersAllowed } from '../config/app-info';
+import { delay, PROCESSING_MIN_MS } from '../lib/timing';
+import type { CredentialTypeKey } from '../credentials/types';
+import {
+  createKey,
+  deleteKey,
+  getPublicJwk,
+  signJwt,
+  type HolderPublicJwk,
+} from '../security/keys';
+import { VaultLockedError } from '../vault/errors';
+import { put } from '../vault/vault';
+import {
+  loadIssuerKeys,
+  loadIssuerPlan,
+  localised,
+  type FetchOptions,
+  type IssuerPlan,
+} from './issuer-metadata';
+import { PRE_AUTHORIZED_GRANT, type CredentialOffer } from './parse-offer';
+import { safeFetch, type SafeResponse } from './safe-fetch';
+import { verifyReceivedCredential, type VerifiedCredential } from './verify-credential';
 
-export type ReceiveResult = { status: 'not-available' };
+/** A credential with an embedded portrait (40 KB, base64 twice) fits. */
+export const MAX_CREDENTIAL_BYTES = 256 * 1024;
 
-export async function receiveCredential(_offer: CredentialOffer): Promise<ReceiveResult> {
-  return { status: 'not-available' };
+export type ReceiveProblem =
+  /** The code is expired, used or cancelled. */
+  | 'used'
+  /** The organisation could not be reached and the code was not used. */
+  | 'network'
+  /** The connection was lost after the code was used: the credential may have been issued. */
+  | 'lost'
+  /** The organisation refused. */
+  | 'failed'
+  /** It arrived, but could not be verified. */
+  | 'unverified'
+  /** It was verified, but could not be stored. */
+  | 'not-saved'
+  /** This wallet cannot use the offer. */
+  | 'unsupported'
+  /** The wallet was locked meanwhile. */
+  | 'interrupted';
+
+/** Decrypted values: dropped with the state on every lock and when the screen is left. */
+export interface ReceivedCredential extends VerifiedCredential {
+  vaultId: string;
+  type: CredentialTypeKey;
+}
+
+export type ReceiveState =
+  | { step: 'none' }
+  | { step: 'loading' }
+  | { step: 'review'; plan: IssuerPlan }
+  | { step: 'working' }
+  | { step: 'success'; plan: IssuerPlan; received: ReceivedCredential }
+  | { step: 'error'; reason: ReceiveProblem; canRetry: boolean };
+
+interface Session {
+  /** null once the code was used, or cannot be used any more. */
+  offer: CredentialOffer | null;
+  plan: IssuerPlan | null;
+  controller: AbortController;
+}
+
+const NONE: ReceiveState = { step: 'none' };
+
+let session: Session | null = null;
+let state: ReceiveState = NONE;
+const listeners = new Set<() => void>();
+
+function setState(next: ReceiveState): void {
+  state = next;
+  for (const listener of [...listeners]) listener();
+}
+
+/** For useSyncExternalStore. */
+export const getReceiveState = (): ReceiveState => state;
+export function subscribeReceive(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Stops what runs and forgets the session's secrets. */
+function close(): void {
+  if (session) session.offer = null;
+  session?.controller.abort();
+  session = null;
+}
+
+/** Decline, or the screen was left: everything is forgotten. */
+export function endReceiving(): void {
+  close();
+  if (state !== NONE) setState(NONE);
+}
+
+/** On every lock. A credential that was being added is not; the holder is told after the unlock. */
+export function abortReceiving(): void {
+  const working = state.step === 'working';
+  endReceiving();
+  if (working) setState({ step: 'error', reason: 'interrupted', canRetry: false });
+}
+
+const optionsOf = (current: Session): FetchOptions => ({
+  allowPrivateHttp: privateHttpOffersAllowed(),
+  signal: current.controller.signal,
+});
+
+function fail(current: Session, reason: ReceiveProblem, canRetry = false): void {
+  if (session !== current) return; // ended meanwhile
+  if (!canRetry) close();
+  setState({ step: 'error', reason, canRetry });
+}
+
+/** Starts with an offer (from takePendingOffer()): reads the issuer's metadata for the review. */
+export function startReceiving(offer: CredentialOffer): void {
+  close();
+  session = { offer, plan: null, controller: new AbortController() };
+  void loadPlan(session);
+}
+
+async function loadPlan(current: Session): Promise<void> {
+  setState({ step: 'loading' });
+  const result = await loadIssuerPlan(current.offer!, optionsOf(current));
+  if (session !== current) return;
+  if (!result.ok) {
+    fail(current, result.reason, result.reason === 'network');
+    return;
+  }
+  current.plan = result.plan;
+  setState({ step: 'review', plan: result.plan });
+}
+
+/** After 'network': reads the metadata again, or goes on from the token step (the code is unused). */
+export function retryReceiving(): void {
+  if (!session || state.step !== 'error' || !state.canRetry) return;
+  if (session.plan) void add(session, session.plan);
+  else void loadPlan(session);
+}
+
+/** The holder accepted and authenticate() succeeded. */
+export function acceptOffer(): void {
+  if (!session?.plan || state.step !== 'review') return;
+  void add(session, session.plan);
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/** Why adding stopped; no message, no cause (either could quote a secret). */
+class Stop extends Error {
+  constructor(
+    readonly reason: ReceiveProblem,
+    readonly canRetry = false,
+  ) {
+    super(reason);
+  }
+}
+
+async function add(current: Session, plan: IssuerPlan): Promise<void> {
+  setState({ step: 'working' });
+  const shown = delay(PROCESSING_MIN_MS); // the progress screen never flickers
+  let next: () => void;
+  try {
+    const received = await receive(current, plan);
+    next = () => {
+      const wasInterrupted = state.step === 'error' && state.reason === 'interrupted';
+      if (session === current) {
+        close();
+        setState({ step: 'success', plan, received });
+      } else if (!session && wasInterrupted) {
+        setState(NONE); // locked in the instant of saving: it is in the list, so nothing was lost
+      }
+    };
+  } catch (error) {
+    const stop = error instanceof Stop ? error : new Stop('failed');
+    next = () => fail(current, stop.reason, stop.canRetry);
+  }
+  if (session === current) await shown;
+  next();
+}
+
+/** Runs the protocol. Rejects with Stop; the new key is gone then. */
+async function receive(current: Session, plan: IssuerPlan): Promise<ReceivedCredential> {
+  const assertRunning = () => {
+    if (session !== current) throw new Stop('interrupted');
+  };
+  const options = optionsOf(current);
+  let kid: string | null = null;
+  try {
+    // before the code is used: a credential that cannot be checked is not asked for
+    const issuerKeys = await loadIssuerKeys(plan, options);
+    assertRunning();
+    if (!issuerKeys.ok) throw new Stop(issuerKeys.reason, issuerKeys.reason === 'network');
+
+    kid = (await createKey('credential')).kid;
+    const holderKey = await getPublicJwk(kid);
+    assertRunning();
+
+    const accessToken = await requestToken(current, plan, options);
+    current.offer = null; // used
+    assertRunning();
+
+    const sdJwt = await requestCredential(plan, options, accessToken, kid, holderKey);
+    assertRunning();
+
+    const verified = await verifyReceivedCredential(sdJwt, {
+      issuer: plan.credentialIssuer,
+      vct: plan.vct,
+      keys: issuerKeys.keys,
+      holderKey,
+      now: Date.now() / 1000,
+    });
+    assertRunning();
+    if (!verified) throw new Stop('unverified');
+
+    const vaultId = await save(plan, sdJwt, kid, verified);
+    kid = null; // it belongs to a stored credential now
+    return { ...verified, vaultId, type: plan.type };
+  } finally {
+    if (kid !== null) await deleteKey(kid).catch(() => undefined); // else at a later start
+  }
+}
+
+const ok = (response: SafeResponse): response is Extract<SafeResponse, { ok: true }> =>
+  response.ok && response.status === 200;
+
+/** The members of a JSON object; {} for anything else. */
+function members(json: string): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(json);
+    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+const textOf = (value: unknown): string | null =>
+  typeof value === 'string' && value.length > 0 && value.length <= 4096 ? value : null;
+/** An access token is sent as a header: only the characters RFC 6750 allows. */
+const isBearer = (value: string | null): value is string =>
+  value !== null && /^[A-Za-z0-9._~+/-]+=*$/.test(value);
+
+/** The pre-authorised code for an access token (§6). */
+async function requestToken(
+  current: Session,
+  plan: IssuerPlan,
+  options: FetchOptions,
+): Promise<string> {
+  const form = [
+    ['grant_type', PRE_AUTHORIZED_GRANT],
+    ['pre-authorized_code', current.offer!.preAuthorizedCode],
+  ];
+  const response = await safeFetch(plan.tokenEndpoint, {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form.map((pair) => pair.map((part) => encodeURIComponent(part!)).join('=')).join('&'),
+  });
+  // no answer, or a server that is down: the code is most likely unused (else: invalid_grant next time)
+  if (!response.ok) throw new Stop('network', true);
+  if (response.status === 429 || response.status >= 500) throw new Stop('network', true);
+  const answer = members(response.text);
+  if (!ok(response)) throw new Stop(answer.error === 'invalid_grant' ? 'used' : 'failed');
+  const token = textOf(answer.access_token);
+  const type = String(answer.token_type).toLowerCase();
+  if (!isBearer(token) || type !== 'bearer') throw new Stop('failed');
+  return token;
+}
+
+/** A fresh c_nonce (§7). The code is used by now, so a lost connection cannot be repaired. */
+async function requestNonce(plan: IssuerPlan, options: FetchOptions): Promise<string> {
+  const response = await safeFetch(plan.nonceEndpoint, { ...options, method: 'POST' });
+  if (!response.ok) throw new Stop('lost');
+  const nonce = ok(response) ? textOf(members(response.text).c_nonce) : null;
+  if (nonce === null) throw new Stop('failed');
+  return nonce;
+}
+
+/** Nonce, key proof and credential request (§8); once more if the proof or nonce was refused. */
+async function requestCredential(
+  plan: IssuerPlan,
+  options: FetchOptions,
+  accessToken: string,
+  kid: string,
+  { kty, crv, x, y }: HolderPublicJwk,
+): Promise<string> {
+  for (let attempt = 1; ; attempt += 1) {
+    const nonce = await requestNonce(plan, options);
+    // Appendix F.1: the key as `jwk` (so no kid), and no iss (anonymous access)
+    const proof = await signJwt(
+      kid,
+      { typ: 'openid4vci-proof+jwt', jwk: { kty, crv, x, y } },
+      { aud: plan.credentialIssuer, iat: Math.floor(Date.now() / 1000), nonce },
+    );
+    const response = await safeFetch(plan.credentialEndpoint, {
+      ...options,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({
+        credential_configuration_id: plan.configurationId,
+        proofs: { jwt: [proof] },
+      }),
+      maxBytes: MAX_CREDENTIAL_BYTES,
+    });
+    if (!response.ok) throw new Stop('lost');
+    const answer = members(response.text);
+    if (ok(response)) return readCredential(answer);
+    const again = answer.error === 'invalid_proof' || answer.error === 'invalid_nonce';
+    if (!again || attempt > 1) throw new Stop('failed');
+  }
+}
+
+/** `{ credentials: [{ credential: "<SD-JWT>" }] }` (§8.3); exactly one was asked for. */
+function readCredential({ credentials }: Record<string, unknown>): string {
+  const entries: unknown[] = Array.isArray(credentials) ? credentials : [];
+  const entry = entries[0] as { credential?: unknown } | null | undefined;
+  if (entries.length !== 1 || typeof entry?.credential !== 'string') throw new Stop('unverified');
+  return entry.credential;
+}
+
+/** Stores a VERIFIED credential. */
+async function save(
+  plan: IssuerPlan,
+  sdJwt: string,
+  holderKid: string,
+  verified: VerifiedCredential,
+): Promise<string> {
+  const now = new Date().toISOString();
+  try {
+    return await put(
+      {
+        sdJwt,
+        holderKid,
+        credentialId: verified.credentialId,
+        credentialType: plan.type,
+        issuer: {
+          id: plan.credentialIssuer,
+          name: verified.issuerName ?? (localised(plan.issuerDisplay, 'en') || plan.issuerHost),
+        },
+        holderDisplayName: verified.holderName ?? '–',
+        issuedAt: verified.issuedAt,
+        expiresAt: verified.expiresAt,
+        receivedAt: now,
+      },
+      { value: 'valid', checkedAt: now }, // the issuer has just signed it
+    );
+  } catch (error) {
+    throw new Stop(error instanceof VaultLockedError ? 'interrupted' : 'not-saved');
+  }
 }

@@ -5,3 +5,13 @@ export * from './common/decode.js';
 export * from './common/disclosures.js';
 export * from './common/jwk-thumbprint.js';
 export * from './common/base64url.js';
+export * from './common/rs256.js';
+export {
+  verifySdJwt,
+  type CheckName,
+  type CheckStatus,
+  type SdJwtVerificationResult,
+  type VerificationCheck,
+  type VerificationErrorCode,
+  type VerifySdJwtOptions,
+} from './common/sd-jwt-verifier.js';

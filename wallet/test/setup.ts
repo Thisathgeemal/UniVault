@@ -19,6 +19,7 @@ import { useCameraPermissions } from 'expo-camera';
 import { setupI18n, i18n } from '../src/i18n';
 import * as appInfo from '../src/config/app-info';
 import { clearPendingOffer } from '../src/offers/pending-offer';
+import { endReceiving } from '../src/offers/receive-flow';
 import { resetAuthActivity } from '../src/security/auth-activity';
 import { resetDevScreenCaptureBlock } from '../src/security/screen-capture';
 import { resetReduceMotionCache } from '../src/theme/reduce-motion';
@@ -236,6 +237,7 @@ beforeEach(async () => {
   resetDevScreenCaptureBlock();
   closeVault();
   clearPendingOffer();
+  endReceiving();
   jest.requireMock<{ mockSet: (text: string) => void }>('expo-clipboard').mockSet('');
   (useCameraPermissions as jest.Mock).mockReturnValue(CAMERA_UNDETERMINED);
   deleteVaultDirectory(); // the in-memory file system (jest-expo mocks expo-file-system)

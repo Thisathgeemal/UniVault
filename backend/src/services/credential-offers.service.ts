@@ -3,9 +3,8 @@
  *
  * Issuer staff turn a PENDING credential into a one-time offer, shown as a QR
  * code in the issuer portal. The QR carries an OpenID4VCI credential offer with
- * a pre-authorised code; in Sprint 2 the wallet redeems that code
- * (POST /credential-offers/token + /credential), and redemption calls
- * signCredential() with the wallet's key.
+ * a pre-authorised code; the wallet redeems that code for an access token and the
+ * token for the signed credential (openid4vci.service.ts).
  *
  * Security rules:
  * - The code is 256 random bits (base64url, 43 characters). Only its SHA-256
@@ -18,11 +17,12 @@
  */
 import { randomBytes } from 'node:crypto';
 import { sha256Hasher } from '@univault/crypto-core';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, or } from 'drizzle-orm';
 import type { StaffProfile } from '../auth/auth-service.js';
 import type { Db } from '../db/client.js';
 import { credentialOffers, credentialRecords, holders, issuerStaff } from '../db/schema.js';
 import { AppError } from '../lib/errors.js';
+import { issuerIdentifier } from '../lib/issuer-identifier.js';
 import type { CredentialTypeName } from './credential-schemas.js';
 import { credentialNotFound, type CredentialStatus } from './credentials.service.js';
 
@@ -101,7 +101,7 @@ export interface OfferDetail {
   serverTime: string;
 }
 
-/** What redemption (Sprint 2) needs to know about an offer found by its code. No hash. */
+/** What redemption needs to know about an offer found by its code. No hash. */
 export interface OfferForRedemption {
   offerId: string;
   credentialId: string;
@@ -114,6 +114,8 @@ export interface OfferForRedemption {
   credentialStatus: CredentialStatus;
   expiresAt: Date;
   redeemedAt: Date | null;
+  /** Set once the code was exchanged for an access token: the code cannot be used again. */
+  codeRedeemedAt: Date | null;
   invalidatedAt: Date | null;
   failedAttempts: number;
 }
@@ -162,7 +164,6 @@ export function createCredentialOffersService(
   options: CredentialOffersServiceOptions,
 ): CredentialOffersService {
   const now = options.now ?? (() => new Date());
-  const baseUrl = options.publicBaseUrl.replace(/\/+$/, '');
 
   /** One offer of the staff member's issuer as the portal sees it (404 for any other). */
   const readOffer = async (
@@ -259,7 +260,8 @@ export function createCredentialOffersService(
         const ttlExpiry = new Date(createdAt.getTime() + options.ttlSeconds * 1000);
         const expiresAt = credential.expiresAt < ttlExpiry ? credential.expiresAt : ttlExpiry;
 
-        // Only one usable offer per credential: invalidate earlier ones that could still be redeemed
+        // Only one usable offer per credential: invalidate earlier ones that could still be redeemed,
+        // and expired ones whose code was used (their access token may still be valid)
         const invalidated = await tx
           .update(credentialOffers)
           .set({ invalidatedAt: createdAt, invalidationReason: 'replaced' })
@@ -268,7 +270,10 @@ export function createCredentialOffersService(
               eq(credentialOffers.credentialId, credential.id),
               isNull(credentialOffers.redeemedAt),
               isNull(credentialOffers.invalidatedAt),
-              gt(credentialOffers.expiresAt, createdAt),
+              or(
+                gt(credentialOffers.expiresAt, createdAt),
+                isNotNull(credentialOffers.codeRedeemedAt),
+              ),
             ),
           )
           .returning({ id: credentialOffers.id });
@@ -294,7 +299,7 @@ export function createCredentialOffersService(
       });
 
       const credentialOffer: CredentialOfferPayload = {
-        credential_issuer: `${baseUrl}/api/v1/issuers/${result.credential.issuerId}`,
+        credential_issuer: issuerIdentifier(options.publicBaseUrl, result.credential.issuerId),
         credential_configuration_ids: [result.credential.credentialType],
         grants: { [PRE_AUTHORIZED_CODE_GRANT]: { 'pre-authorized_code': code } },
       };
@@ -363,6 +368,7 @@ export function createCredentialOffersService(
           credentialStatus: credentialRecords.status,
           expiresAt: credentialOffers.expiresAt,
           redeemedAt: credentialOffers.redeemedAt,
+          codeRedeemedAt: credentialOffers.codeRedeemedAt,
           invalidatedAt: credentialOffers.invalidatedAt,
           failedAttempts: credentialOffers.failedAttempts,
         })

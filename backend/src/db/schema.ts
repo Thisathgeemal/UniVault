@@ -1,6 +1,6 @@
 /**
  * Drizzle ORM table definitions – typed access to the tables created by
- * migrations/0001–0006. The SQL migrations are the source of truth for
+ * migrations/0001–0009. The SQL migrations are the source of truth for
  * structure and constraints; test/db/schema.test.ts checks the two match.
  */
 import { relations } from 'drizzle-orm';
@@ -134,7 +134,32 @@ export const credentialOffers = pgTable('credential_offers', {
    * 'credential_superseded'; set exactly when invalidatedAt is.
    */
   invalidationReason: text('invalidation_reason'),
+  /** When the code was exchanged for an access token: it is single use (migration 0009). */
+  codeRedeemedAt: timestamp('code_redeemed_at', { withTimezone: true }),
   createdByStaffId: uuid('created_by_staff_id').references(() => issuerStaff.id),
+  ...timestamps,
+});
+
+/** OpenID4VCI access tokens, one per redeemed code (migration 0009). Hash only. */
+export const issuanceAccessTokens = pgTable('issuance_access_tokens', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  offerId: uuid('offer_id')
+    .notNull()
+    .unique()
+    .references(() => credentialOffers.id),
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  ...timestamps,
+});
+
+/** Unused c_nonce values (migration 0009); the row is deleted when the nonce is used. Hash only. */
+export const issuanceNonces = pgTable('issuance_nonces', {
+  nonceHash: text('nonce_hash').primaryKey(),
+  issuerId: text('issuer_id')
+    .notNull()
+    .references(() => issuers.id),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   ...timestamps,
 });
 

@@ -366,18 +366,15 @@ describe('offer summary', () => {
   });
 
   it('Continue hands the offer over once and forgets it', async () => {
-    const receive = jest.spyOn(receiveFlow, 'receiveCredential');
+    const receive = jest.spyOn(receiveFlow, 'startReceiving').mockImplementation(() => undefined);
     const u = user();
     await openSummary();
     await u.press(screen.getByTestId('offer-continue'));
-    expect(
-      await screen.findByText('Receiving credentials comes in the next update.'),
-    ).toBeOnTheScreen();
+    expect(await screen.findByTestId('receive-screen')).toBeOnTheScreen();
     expect(receive).toHaveBeenCalledTimes(1);
     expect(receive).toHaveBeenCalledWith(expect.objectContaining({ preAuthorizedCode: CODE }));
-    expect(await receive.mock.results[0]!.value).toEqual({ status: 'not-available' });
     expect(getPendingOffer()).toBeNull();
-    await u.press(screen.getByRole('button', { name: en.offer.backToScanner }));
+    await u.press(screen.getByRole('button', { name: en.scan.again }));
     expect(screen).toHavePathname(ROUTES.scan);
     expect(camera()).not.toBeNull();
   });
@@ -675,6 +672,8 @@ describe('pending offer', () => {
         if (level === 'warn' || level === 'error') original(...args); // keeps the guard working
       });
     }
+    // the receive flow cannot reach the organisation: it keeps the code in memory for Try again
+    jest.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Network request failed'));
     const u = user();
     const app = await openScan();
     const routes: string[] = [];
@@ -699,7 +698,7 @@ describe('pending offer', () => {
     await u.press(screen.getByTestId('paste-submit'));
     await screen.findByTestId('offer-host');
     await u.press(screen.getByTestId('offer-continue'));
-    await screen.findByTestId('receive-screen');
+    await screen.findByTestId('receive-error-network');
     snapshot();
 
     const keys = await AsyncStorage.getAllKeys();
@@ -712,7 +711,7 @@ describe('pending offer', () => {
       asyncStorage: JSON.stringify(await AsyncStorage.multiGet(keys)),
       secureStore: JSON.stringify([...secureStore]),
       files: JSON.stringify(documentFiles()),
-      memory: JSON.stringify(getPendingOffer()),
+      memory: JSON.stringify([getPendingOffer(), receiveFlow.getReceiveState()]),
     };
     for (const [where, text] of Object.entries(haystacks)) {
       expect([where, text.includes(CODE)]).toEqual([where, false]);

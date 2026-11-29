@@ -1,6 +1,6 @@
 /**
  * Diagnostics (DEVELOPMENT BUILDS ONLY): build facts, the configured API URL, a crypto-core
- * check on a bundled synthetic SD-JWT, an API reachability check (GET /health), the PIN hashing
+ * check on a bundled synthetic SD-JWT, RS256 test signatures (pass / fail, average time), an API reachability check (GET /health), the PIN hashing
  * time (scrypt with the default parameters), the holder keys (public facts and a self-test), the
  * vault (count, sample, self-test, raw ciphertext, corrupt one record) and
  * "Reset onboarding" (clears the onboarding and privacy flags and deletes the PIN verifier, the
@@ -30,6 +30,7 @@ import {
 import { getApiConfig } from '../../../src/config/env';
 import { runCryptoCoreCheck, type CryptoCheckResult } from '../../../src/lib/crypto-check';
 import { formatDate } from '../../../src/lib/format';
+import { runRs256Check, type Rs256CheckResult } from '../../../src/lib/rs256-check';
 import { runKeySelfTest, type KeySelfTestResult } from '../../../src/security/key-self-test';
 import { listKeys, type HolderKeyInfo } from '../../../src/security/keys';
 import { DEFAULT_KDF_PARAMS, measurePinHashing } from '../../../src/security/pin';
@@ -126,6 +127,47 @@ function PinHashingCard() {
         loading={busy}
         onPress={() => void run()}
         testID="run-pin-hashing"
+      />
+    </Card>
+  );
+}
+
+/** RS256 in pure JavaScript (Decision 030): published signatures and the time one takes on this phone. */
+function Rs256Card() {
+  const { t } = useTranslation();
+  const [result, setResult] = useState<Rs256CheckResult | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const run = async () => {
+    setBusy(true);
+    try {
+      setResult(await runRs256Check());
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card title={t('diagnostics.rs256Title')} testID="rs256-check">
+      <AppText tone="muted">{t('diagnostics.rs256Description')}</AppText>
+      <ResultBadge pass={result ? result.pass : null} testID="rs256-result" />
+      {result ? (
+        <>
+          <AppText testID="rs256-vectors">
+            {t('diagnostics.rs256Result', { passed: result.passed, total: result.total })}
+          </AppText>
+          <AppText testID="rs256-average">
+            {t('diagnostics.rs256Average', { ms: result.averageMs })}
+          </AppText>
+        </>
+      ) : null}
+      <Button
+        variant="secondary"
+        label={busy ? t('common.running') : t('diagnostics.run')}
+        accessibilityLabel={t('diagnostics.runLabel', { name: t('diagnostics.rs256Title') })}
+        loading={busy}
+        onPress={() => void run()}
+        testID="run-rs256-check"
       />
     </Card>
   );
@@ -511,6 +553,8 @@ export default function DiagnosticsScreen() {
           testID="run-api-check"
         />
       </Card>
+
+      <Rs256Card />
 
       <PinHashingCard />
 

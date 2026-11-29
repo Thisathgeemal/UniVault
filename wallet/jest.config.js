@@ -9,7 +9,7 @@
  *     nodeModulesPaths in metro.config.js;
  *   - transform: @sd-jwt/core and @owf/identity-common ship .mjs only; they get the same Babel
  *     transformer (babel-preset-expo) the preset uses for .js/.ts(x);
- *   - transformIgnorePatterns: jest-expo's list plus @noble, @sd-jwt, @owf, @univault and the
+ *   - transformIgnorePatterns: jest-expo's list plus @noble, @sd-jwt, @owf, micro-rsa-dsa-dh, @univault and the
  *     Google font package, which would otherwise be loaded untransformed.
  */
 const expoPreset = require('jest-expo/jest-preset');
@@ -38,7 +38,7 @@ module.exports = {
   testMatch: ['<rootDir>/test/**/*.test.{ts,tsx}'],
   transform: { ...expoPreset.transform, [String.raw`\.mjs$`]: jsTransform },
   transformIgnorePatterns: [
-    'node_modules/(?!((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|standard-navigation|@noble/.*|@sd-jwt/.*|@owf/.*|@univault/.*)',
+    'node_modules/(?!((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|standard-navigation|@noble/.*|@sd-jwt/.*|@owf/.*|micro-rsa-dsa-dh|@univault/.*)',
   ],
   collectCoverageFrom: [
     'app/**/*.{ts,tsx}',

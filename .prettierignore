@@ -21,3 +21,6 @@ package-lock.json
 # Local environment files
 .env
 .env.*
+
+# Published test vectors, unchanged
+crypto-core/test/vectors/

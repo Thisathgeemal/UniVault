@@ -27,7 +27,6 @@ describe('server and routing', () => {
   });
 
   it.each([
-    ['POST', '/api/v1/credential-offers/token'],
     ['POST', '/api/v1/verifications'],
     ['GET', `/api/v1/verifications/${UUID}/result`],
   ])('public route %s %s is routed (501 until its sprint)', async (method, path) => {

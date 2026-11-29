@@ -19,7 +19,7 @@ import {
   SD_HASH_ALG,
   SD_JWT_VC_TYP,
 } from '../common/constants.js';
-import { ISSUER_KEY_ALG } from './issuer-keys.js';
+import { ISSUER_KEY_ALG } from '../common/constants.js';
 
 /** The issuer key used for signing: its key ID and decrypted private key. */
 export interface IssuerSigningKey {

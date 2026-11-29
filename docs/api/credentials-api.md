@@ -682,10 +682,9 @@ Signing errors are listed in section 4.
 
 ## 9. Not in scope yet
 
-- **Redemption** (Sprint 2): `/credential-offers/token` and `/credential` redeem
-  the offer and call `signCredential`. Offer creation (`POST /credential-offers`)
-  is done: see [credential-offers-api.md](credential-offers-api.md). Then remove
-  the development-only simulate route (section 6.4).
+- **Redemption** is done (29 Nov 2026): [openid4vci-api.md](openid4vci-api.md). The
+  development-only simulate route (section 6.4) is removed once the wallet flow is verified on a
+  phone.
 - **Holder record updates:** there is no update endpoint yet, so "reissue with
   the holder's current data" only differs from the original once holder updates exist.
 - **Expiring stale pending credentials:** a pending credential that is never
