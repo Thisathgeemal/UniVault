@@ -20,7 +20,9 @@ import * as appInfo from '../src/config/app-info';
 import { resetAuthActivity } from '../src/security/auth-activity';
 import { resetDevScreenCaptureBlock } from '../src/security/screen-capture';
 import { resetReduceMotionCache } from '../src/theme/reduce-motion';
+import { closeVault } from '../src/vault/vault';
 import { seedCompletedSetup } from './setup-state';
+import { deleteVaultDirectory } from './vault-helpers';
 
 // expo-screen-capture: a native module; mocked for every test (src/security/screen-capture.ts is
 // loaded by this file, so a per-file mock would come too late). Tests read the jest.fns.
@@ -146,6 +148,16 @@ jest.mock('expo-crypto', () => ({
   ),
 }));
 
+// expo-crypto's AES-GCM is native; jest-expo's mock of it is empty. Use the library's own WebCrypto
+// backend (its web build) on Node's WebCrypto, so the real JavaScript layer runs in the tests.
+jest.mock('../node_modules/expo-crypto/build/aes/ExpoCryptoAES', () => {
+  const g = globalThis as { crypto?: { subtle?: unknown } };
+  const { webcrypto } = jest.requireActual<typeof import('node:crypto')>('node:crypto');
+  g.crypto ??= {};
+  if (!g.crypto.subtle) Object.defineProperty(g.crypto, 'subtle', { value: webcrypto.subtle });
+  return jest.requireActual<object>('../node_modules/expo-crypto/build/aes/ExpoCryptoAES.web');
+});
+
 // jest-expo's expo-constants mock has no app config: give it the real one (app.config.ts)
 jest.mock('expo-constants', () => {
   const actual = jest.requireActual('expo-constants');
@@ -184,6 +196,8 @@ beforeEach(async () => {
   resetReduceMotionCache();
   resetAuthActivity();
   resetDevScreenCaptureBlock();
+  closeVault();
+  deleteVaultDirectory(); // the in-memory file system (jest-expo mocks expo-file-system)
   // tests of other features start unlocked; test/app-lock.test.tsx turns the lock back on
   jest.spyOn(appInfo, 'lockOnAppStart').mockReturnValue(false);
   await AsyncStorage.clear();

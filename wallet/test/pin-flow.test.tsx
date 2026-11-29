@@ -535,10 +535,11 @@ describe('gate with the PIN', () => {
     expect(await screen.findByTestId('credentials-screen')).toBeOnTheScreen();
   });
 
-  it('a malformed verifier counts as no PIN', async () => {
+  it('a malformed verifier is damage (Recovery), never "no PIN"', async () => {
     secureStore.set(PIN_VERIFIER_KEY, '{"v":1,"alg":"scrypt"}');
     await renderRouter(APP_DIR, { initialUrl: ROUTES.credentials });
-    expect(await screen.findByTestId('setup-security-screen')).toBeOnTheScreen();
+    expect(await screen.findByTestId('recovery-screen')).toBeOnTheScreen();
+    expect(screen.queryByTestId('setup-security-screen')).toBeNull();
   });
 
   it('nothing (no tabs) is drawn while the secure store answers', async () => {

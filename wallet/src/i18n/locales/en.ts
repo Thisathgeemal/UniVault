@@ -61,8 +61,23 @@ export const en = {
     emptyTitle: 'No credentials yet',
     emptyMessage:
       'Credentials you receive from an employer or a bank will appear here. To add one, scan the QR code the issuer shows you, on the Scan tab.',
-    detailPlaceholder:
-      'The full details and sharing options will appear here once credentials are stored in the wallet.',
+    detailPlaceholder: 'The full details and sharing options will appear here in a later version.',
+    loadFailed: 'Your credentials could not be opened. Please try again.',
+    unreadable: {
+      title: 'This credential can’t be read',
+      message:
+        'Its data on this phone is damaged. Remove it and ask the organisation to issue it again.',
+      remove: 'Remove',
+      confirmTitle: 'Remove this credential?',
+      confirmMessage: 'It will be deleted from this phone. This can’t be undone.',
+      removeFailed: 'The credential could not be removed. Please try again.',
+    },
+    missing: {
+      title: 'This credential is missing from this phone',
+      message: 'Remove it and ask the organisation to issue it again.',
+      confirmMessage:
+        'Its key will be deleted from this phone, so it can no longer be used. This can’t be undone.',
+    },
     notFoundTitle: 'Credential not found',
     notFoundMessage: 'This credential is not in your wallet.',
     backToList: 'Back to my credentials',
@@ -285,7 +300,7 @@ export const en = {
       lead: 'Only you can use it.',
       pin: 'You use your PIN or fingerprint before every share.',
       encrypted: 'Your credentials are encrypted on this phone.',
-      offline: 'It works without the internet.',
+      offline: 'You can open your credentials without the internet.',
     },
     privacy: {
       title: 'Your privacy',
@@ -304,7 +319,7 @@ export const en = {
       title: 'Privacy details',
       onPhoneTitle: 'What stays on this phone',
       onPhone:
-        'Your credentials and your history are kept only on this phone, encrypted. UniVault has no copy.',
+        'Your credentials are kept on this phone, encrypted. No server keeps a copy of them. The organisation that gave you a credential keeps its own records about you. A backup of your phone may contain the encrypted files, but they can’t be opened on another phone.',
       sharingTitle: 'What is shared, and when',
       sharing:
         'When someone asks to check a credential, you see who is asking and what they ask for. Only what you approve is sent, straight to them.',
@@ -337,6 +352,12 @@ export const en = {
       body: 'You’ll use this PIN to open UniVault and approve every share.',
       cta: 'Continue',
     },
+    finish: {
+      title: 'Finish setting up',
+      body: 'Your PIN is set. One more step and UniVault is ready.',
+      cta: 'Continue',
+      reason: 'Enter your PIN to finish setting up',
+    },
     weak: 'This PIN is too easy to guess. Avoid repeated or consecutive numbers.',
     mismatch: 'The PINs don’t match. Enter your new PIN again.',
     restart: 'Let’s start again',
@@ -344,6 +365,22 @@ export const en = {
     saving: 'Securing your PIN…',
     startAgain: 'Start again',
     notCompleted: 'Something went wrong. Please try again.',
+  },
+  /** Instead of the app: the security data is damaged, or the secure store is unavailable. */
+  startup: {
+    damaged: {
+      title: 'Your wallet needs to be reset',
+      body: 'UniVault’s security data is damaged. To protect your credentials, the wallet needs to be reset. You’ll set up a new PIN and ask the organisations to issue your credentials again.',
+      reset: 'Reset wallet',
+      confirmTitle: 'Reset wallet?',
+      confirmMessage:
+        'Your PIN, keys and credentials on this phone will be deleted. This can’t be undone.',
+      failed: 'The wallet could not be reset. Unlock your phone and try again.',
+    },
+    unavailable: {
+      title: 'Your wallet can’t be opened right now',
+      body: 'Unlock your phone and try again.',
+    },
   },
   /** The PIN keypad (src/components/PinPad.tsx). Never the digits in a label. */
   pin: {
@@ -489,7 +526,7 @@ export const en = {
     },
     resetTitle: 'Onboarding',
     resetDescription:
-      'Shows the first-start screens again. Clears the onboarding and privacy flags and deletes the PIN (verifier and attempt record); keeps the language and appearance.',
+      'Shows the first-start screens again. Clears the onboarding and privacy flags and deletes the PIN (verifier and attempt record) and all holder keys; keeps the language and appearance.',
     resetButton: 'Reset onboarding',
     resetConfirmTitle: 'Reset onboarding?',
     resetConfirmMessage:
@@ -502,6 +539,29 @@ export const en = {
       'Times one scrypt derivation with the default PIN parameters on random data (never a PIN). Target: 250–500 ms on a mid-range Android phone.',
     pinParams: 'scrypt N = {{N}}, r = {{r}}, p = {{p}} ({{mib}} MiB)',
     pinResult: '{{ms}} ms',
+    keysTitle: 'Holder keys',
+    keysDescription:
+      'The wallet’s key pairs: public facts only. The self-test creates a temporary key, signs, verifies and deletes it.',
+    keysCount: 'Number of keys',
+    keysInstallation: 'Installation key',
+    keysNone: 'None',
+    keysAlgorithm: 'Algorithm',
+    keysCreated: 'Created',
+    keysRun: 'Run key self-test',
+    keysUnreadable: 'The keys could not be read.',
+    vaultTitle: 'Vault',
+    vaultDescription:
+      'The encrypted credential files. The raw file is ciphertext: credential contents are never shown here.',
+    vaultCount: 'Number of credentials',
+    vaultUnreadable: 'Of these, unreadable',
+    vaultAdd: 'Add sample credential to vault',
+    vaultAdded: 'Sample credential added',
+    vaultSelfTest: 'Run vault self-test',
+    vaultRaw: 'Show raw file',
+    vaultCorrupt: 'Corrupt one record',
+    vaultCorrupted: 'One record corrupted',
+    vaultEmpty: 'The vault is empty.',
+    vaultFailed: 'That did not work.',
   },
   errors: {
     title: 'Something went wrong',

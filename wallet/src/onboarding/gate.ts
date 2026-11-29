@@ -8,28 +8,32 @@
  *   onboarding complete, security not set  → setup       (/setup/security)
  *   both complete                          → app         (the tabs, /credentials)
  *
+ * "Security set" = status 'complete': a PIN verifier AND the installation key
+ * (src/onboarding/security-setup.ts). 'damaged' and 'unavailable' never get here: the root layout
+ * shows StartupProblem instead of the app.
  * "Onboarding complete" = the onboardingCompleted flag AND a privacy acknowledgement of the
  * CURRENT privacy text (PRIVACY_POLICY_VERSION): a new version of the text sends the holder
  * through onboarding again. No route lets a holder skip security setup: the tabs need both.
  */
 import { ROUTES } from '../navigation/routes';
 import type { PrivacyAcknowledgement } from '../lib/preferences';
+import type { SecurityStatus } from './security-setup';
 
 /** Version of the privacy text on the Privacy screens; bump it when that text changes. */
-export const PRIVACY_POLICY_VERSION = 'privacy-v1';
+export const PRIVACY_POLICY_VERSION = 'privacy-v2';
 
 export interface SetupState {
   onboardingCompleted: boolean;
   privacyAcknowledgement: PrivacyAcknowledgement | null;
-  /** From isSecuritySetupComplete() (src/onboarding/security-setup.ts). */
-  securitySetupComplete: boolean;
+  /** readSecurityStatus() (src/onboarding/security-setup.ts). */
+  security: SecurityStatus;
 }
 
 /** A fresh install: nothing done. */
 export const INITIAL_SETUP_STATE: SetupState = {
   onboardingCompleted: false,
   privacyAcknowledgement: null,
-  securitySetupComplete: false,
+  security: 'fresh',
 };
 
 export type GateArea = 'onboarding' | 'setup' | 'app';
@@ -43,7 +47,7 @@ export function isOnboardingComplete(state: SetupState): boolean {
 /** The part of the app this holder must be in. */
 export function requiredArea(state: SetupState): GateArea {
   if (!isOnboardingComplete(state)) return 'onboarding';
-  if (!state.securitySetupComplete) return 'setup';
+  if (state.security !== 'complete') return 'setup';
   return 'app';
 }
 

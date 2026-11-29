@@ -10,8 +10,8 @@
  * checks nothing else is ever written, and that each key only ever gets its allowed values.
  *
  * The onboarding flags only decide which screen opens first (src/onboarding/gate.ts). They
- * protect nothing. Whether security is set up is NOT a preference: it is "a PIN verifier exists
- * in the secure store" (src/onboarding/security-setup.ts, Decision 025).
+ * protect nothing. Whether security is set up is NOT a preference: it is read from the PIN verifier
+ * and the key index in the secure store (src/onboarding/security-setup.ts, Decision 025).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isLanguage, type Language } from '../i18n/languages';
@@ -24,15 +24,19 @@ export const PREFERENCE_KEYS = {
   privacyAcknowledgedAt: 'univault.privacyAcknowledgedAt',
   /** "Lock after leaving the app" (src/security/app-lock.tsx). */
   lockDelay: 'univault.lockDelay',
+  /** Random marker of this installation (src/security/wallet-reset.ts); not a secret. */
+  installationId: 'univault.installationId',
 } as const;
 
 /**
- * The onboarding keys "Reset onboarding" (Diagnostics) removes; language and appearance stay.
- * (The PIN verifier is in the secure store: src/security/pin.ts deletePinData.)
+ * The keys a wallet reset removes (src/security/wallet-reset.ts, which also wipes the secure
+ * store); language and appearance stay. Without the installationId an interrupted reset is
+ * finished at the next start.
  */
 export const SETUP_PROGRESS_KEYS = [
   PREFERENCE_KEYS.onboardingCompleted,
   PREFERENCE_KEYS.privacyAcknowledgedAt,
+  PREFERENCE_KEYS.installationId,
 ] as const;
 
 /** Stored value of a true flag (a missing key is false). */
@@ -195,7 +199,7 @@ export async function saveOnboardingCompleted(
   }
 }
 
-/** Removes the onboarding and privacy flags (keeps language and appearance). */
+/** Removes the onboarding and privacy flags and the installationId (keeps the preferences). */
 export async function clearSetupProgress(): Promise<boolean> {
   try {
     await AsyncStorage.multiRemove([...SETUP_PROGRESS_KEYS]);
@@ -203,4 +207,17 @@ export async function clearSetupProgress(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Installation
+
+/** The saved installationId, null if there is none. THROWS if it cannot be read: not the same. */
+export function loadInstallationId(): Promise<string | null> {
+  return AsyncStorage.getItem(PREFERENCE_KEYS.installationId);
+}
+
+/** Rejects if storage failed. */
+export function saveInstallationId(id: string): Promise<void> {
+  return AsyncStorage.setItem(PREFERENCE_KEYS.installationId, id);
 }

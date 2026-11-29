@@ -1,8 +1,7 @@
 /**
- * SYNTHETIC sample credentials and history entries for the placeholder screens and the UI Kit,
- * shown in development builds only (sampleDataEnabled()). Invented people; issuers are the
- * "(Demo)" organisations of backend/seed-data. Not SD-JWTs and no keys: real credentials come
- * from the vault in a later task. One credential per backend status (plus the two wallet-only
+ * SYNTHETIC sample credentials (UI kit) and history entries (History tab), shown in development
+ * builds only (sampleDataEnabled()). The Credentials tab shows the vault (src/vault). Invented people; issuers are the
+ * "(Demo)" organisations of backend/seed-data. Not SD-JWTs and no keys. One credential per backend status (plus the two wallet-only
  * states) so every badge can be seen.
  */
 import {
@@ -10,8 +9,7 @@ import {
   type BackendStatus,
   type WalletStatus,
 } from '../credentials/status';
-
-export type CredentialTypeKey = 'EmploymentCredential' | 'KYCCredential';
+import type { CredentialTypeKey } from '../credentials/types';
 
 export interface SampleCredential {
   id: string;

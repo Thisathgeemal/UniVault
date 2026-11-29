@@ -1,7 +1,7 @@
 # Wallet PIN
 
 **Sprint:** 2 · **Requirements:** FR-WAL-07 (wallet lock), FR-WAL-03 (holder control), NFR-08
-(PDPA) · **Decision:** 025 (draft) · **Code:** [`wallet/src/security/`](../../wallet/src/security/),
+(PDPA) · **Decision:** 025 · **Code:** [`wallet/src/security/`](../../wallet/src/security/),
 [`wallet/app/setup/security.tsx`](../../wallet/app/setup/security.tsx) · **Tests:**
 `wallet/test/pin-rules.test.ts`, `pin.test.ts`, `pin-flow.test.tsx`
 
@@ -66,10 +66,12 @@ One secure-store entry, `univault.pinVerifier` (`PIN_VERIFIER_KEY`), JSON:
 - `verifyPin(pin)` reads the verifier, re-derives with ITS salt and parameters and compares in
   constant time (`constantTimeEqual`: no early exit). It returns `true` / `false` and never
   throws. A malformed or tampered record (unknown version or algorithm, parameters outside
-  N 2^10–2^17, r 1–16, p 1–4, dkLen 32) counts as "no PIN", so the gate sends the holder to setup.
-- `isSecuritySetupComplete()` (the gate) = a well-formed verifier exists.
-- `deletePinData()` removes the verifier and the attempt record (Diagnostics → Reset onboarding,
-  development builds only).
+  N 2^10–2^17, r 1–16, p 1–4, dkLen 32) is damaged (Recovery).
+- **States:** `readPinVerifierState()` = none, valid, damaged (malformed, or unreadable although the
+  store works) or unavailable. Damaged is never "no PIN": it leads to Recovery, and a new PIN is never
+  offered while keys exist ([wallet-authentication.md](wallet-authentication.md) §10).
+- The first PIN is saved only by `createFirstPin()` (status `fresh`); the verifier is written last, so
+  a failed save leaves none. Wallet resets (`src/security/wallet-reset.ts`) delete it.
 
 ## 4. PIN rules
 

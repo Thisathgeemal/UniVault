@@ -5,41 +5,44 @@ the options considered, the decision, the reason and the consequences, and links
 requirements, design docs and evidence behind it. Numbers are permanent: a decision is never
 renumbered, and a decision that is replaced is marked as superseded rather than deleted.
 
-**Status values:** `Accepted` (agreed and in force), `Proposed` (waiting for supervisor
-confirmation) and `Draft – review` (written by the developer, not yet reviewed).
+**Status values:** `Accepted` (agreed and in force). Until 29 Nov 2026 a new decision was `Draft –
+review` or `Proposed` first; design decisions are now delegated to the author, so new ones are written as
+`Accepted` with the date.
 
 [Back to the dev-log index](README.md)
 
 ## Decision index
 
-| #                                                                                                                                                                   | Decision                                                                                                                                          | Date            | Sprint                   | Status         | Related requirements                                          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------ | -------------- | ------------------------------------------------------------- |
-| [001](#decision-001-typescript-for-all-javascript-components)                                                                                                       | TypeScript for all JavaScript components                                                                                                          | Mon 16 Nov 2026 | S1                       | Accepted       | None (development tooling)                                    |
-| [002](#decision-002-root-level-eslint-9-and-prettier-ruff-for-ai-service)                                                                                           | Root-level ESLint 9 and Prettier; Ruff for ai-service                                                                                             | Mon 16 Nov 2026 | S1                       | Accepted       | None (development tooling)                                    |
-| [003](#decision-003-sd-jwt-vc-flat-claim-layout-instead-of-json-ld)                                                                                                 | SD-JWT VC flat claim layout (W3C VC model); subject claims selectively disclosable                                                                | Tue 17 Nov 2026 | S1                       | Accepted       | FR-ISS-01, FR-ISS-02, FR-VER-01, FR-VER-03, FR-BAK-01, NFR-01 |
-| [004](#decision-004-data-minimisation-in-credential-schemas)                                                                                                        | Data minimisation in the credential schemas                                                                                                       | Tue 17 Nov 2026 | S1                       | Accepted       | FR-ISS-01, FR-VER-03, NFR-08                                  |
-| [005](#decision-005-derived-age_over_18-claim-and-under-18-handling)                                                                                                | Derived `age_over_18` claim and under-18 handling                                                                                                 | Tue 17 Nov 2026 | S1                       | Accepted       | FR-ISS-01, FR-ISS-03, FR-VER-03, NFR-08                       |
-| [006](#decision-006-sd-jwt-library-selection-sd-jwtcore)                                                                                                            | SD-JWT library: `@sd-jwt/core` pinned to 0.25.0                                                                                                   | Thu 19 Nov 2026 | S1                       | Accepted       | FR-ISS-02, FR-VER-02, FR-WAL-06, NFR-01                       |
-| [007](#decision-007-es256-for-holder-key-binding)                                                                                                                   | ES256 for holder key binding; issuer signatures stay RS256                                                                                        | Thu 19 Nov 2026 | S1                       | Proposed       | NFR-01, FR-WAL-06, FR-VER-02                                  |
-| [008](#decision-008-postgresql-with-embedded-pglite-for-development-and-hand-written-migrations)                                                                    | PostgreSQL, with embedded PGlite for development and hand-written migrations                                                                      | Fri 20 Nov 2026 | S1                       | Draft – review | FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08 |
-| [009](#decision-009-issuer-staff-authentication-jwt-database-re-check-and-lockout)                                                                                  | Issuer staff authentication (JWT, database re-check and lockout)                                                                                  | Fri 20 Nov 2026 | S1                       | Draft – review | FR-ISS-01, NFR-06, NFR-08                                     |
-| [010](#decision-010-credential-signing-deferred-to-wallet-redemption-holder-binding)                                                                                | Credential signing deferred to wallet redemption (holder binding)                                                                                 | Fri 20 Nov 2026 | S1                       | Draft – review | FR-ISS-01, FR-ISS-02, NFR-01, NFR-06, NFR-08                  |
-| [011](#decision-011-openid4vci-pre-authorised-code-offer-format)                                                                                                    | OpenID4VCI pre-authorised code offer format                                                                                                       | Fri 20 Nov 2026 | S1                       | Draft – review | FR-ISS-01, NFR-01, NFR-06, NFR-08                             |
-| [012](#decision-012-reissue-supersedes-immediately-status-changes-recorded-as-append-only-events)                                                                   | Reissue supersedes immediately; status changes recorded as append-only events                                                                     | Tue 24 Nov 2026 | S2 (Sprint 1 carry-over) | Draft – review | FR-ISS-03, FR-BAK-01, NFR-06, NFR-08                          |
-| [013](#decision-013-per-credential-status-endpoint-ietf-token-status-list-as-future-work)                                                                           | Per-credential status endpoint; IETF Token Status List as future work                                                                             | Tue 24 Nov 2026 | S2 (Sprint 1 carry-over) | Draft – review | FR-VER-02, FR-WAL-05, FR-ISS-03, FR-BAK-01, NFR-06, NFR-08    |
-| [014](#decision-014-encrypted-key-file-or-encrypted-env-bundle-decrypted-once-in-a-central-key-store-kmshsm-as-future-work)                                         | Encrypted key file or encrypted env bundle, decrypted once in a central key store; KMS/HSM as future work                                         | Tue 24 Nov 2026 | S2 (Sprint 1 carry-over) | Draft – review | NFR-01, FR-ISS-02, NFR-08                                     |
-| [015](#decision-015-frontend-stack-react--vite--ts-react-router-tanstack-query-tailwind--shadcnui-react-i18next-shared-portal-ui-package)                           | Frontend stack: React + Vite + TS, React Router, TanStack Query, Tailwind + shadcn/ui, react-i18next, shared portal-ui package                    | Tue 24 Nov 2026 | S2 (Sprint 1 carry-over) | Draft – review | NFR-02, NFR-04, NFR-05, NFR-08, FR-ISS-01                     |
-| [016](#decision-016-staff-token-in-memory--sessionstorage-never-localstorage-httponly-cookie-as-future-work)                                                        | Staff token in memory + sessionStorage, never localStorage; httpOnly cookie as future work                                                        | Tue 24 Nov 2026 | S2 (Sprint 1 carry-over) | Draft – review | NFR-02, NFR-04, NFR-05, NFR-08, FR-ISS-01                     |
-| [017](#decision-017-dashboard-demo-data-via-the-real-services-marked-by-an-inactive-staff-account-reset-lifts-the-append-only-guard-in-one-transaction)             | Dashboard demo data via the real services, marked by an inactive staff account; reset lifts the append-only guard in one transaction              | Wed 25 Nov 2026 | S2                       | Draft – review | FR-ISS-01, FR-ISS-03, NFR-08                                  |
-| [018](#decision-018-one-shared-claims-validation-package-the-portal-precompiles-the-schemas-at-build-time)                                                          | One shared claims-validation package; the portal precompiles the schemas at build time                                                            | Thu 26 Nov 2026 | S2                       | Draft – review | FR-ISS-01, NFR-02, NFR-05, NFR-08                             |
-| [019](#decision-019-issuance-form-is-read-only-and-previewed-server-side)                                                                                           | Issuance form is read-only and previewed server-side; schema limited by issuer type                                                               | Thu 26 Nov 2026 | S2 (Sprint 1 carry-over) | Draft – review | FR-ISS-01, FR-ISS-02, FR-WAL-06                               |
-| [020](#decision-020-portrait-embedded-in-the-credential-size-limited-and-selectively-disclosable)                                                                   | Portrait embedded in the credential, size-limited (40 KB) and selectively disclosable                                                             | Thu 26 Nov 2026 | S2 (Sprint 1 carry-over) | Draft – review | NFR-03, NFR-06, NFR-08, FR-WAL-06                             |
-| [021](#decision-021-pre-authorised-code-kept-only-in-portal-memory-qr-never-re-shown)                                                                               | Pre-authorised code kept only in portal memory; QR never re-shown; tx_code deferred                                                               | Thu 26 Nov 2026 | S2 (Sprint 1 carry-over) | Draft – review | FR-ISS-01, NFR-06, NFR-08                                     |
-| [022](#decision-022-expo-router--expo-go-for-sprint-2-development-build-when-push-notifications-or-os-level-offer-links-are-needed)                                 | Expo Router + Expo Go for Sprint 2; development build when push notifications or OS-level offer links are needed                                  | Fri 27 Nov 2026 | S2                       | Draft – review | NFR-05, NFR-06                                                |
-| [023](#decision-023-wallet-storage-tiers-secure-store-for-keys-and-credential-secrets-encrypted-vault-for-credentials-asyncstorage-only-for-non-secret-preferences) | Wallet storage tiers: secure store for keys and credential secrets, encrypted vault for credentials, AsyncStorage only for non-secret preferences | Fri 27 Nov 2026 | S2                       | Draft – review | FR-WAL-03, NFR-08                                             |
-| [024](#decision-024-one-shared-navy-and-azure-palette-for-all-three-apps-portals-distinguished-by-a-role-tag)                                                       | One shared 'Navy and azure' palette for all three apps, portals distinguished by a role tag                                                       | Fri 27 Nov 2026 | S2                       | Draft – review | NFR-05, NFR-04                                                |
-| [025](#decision-025-wallet-pin-6-digits-salted-slow-kdf-verifier-in-the-secure-store-this-device-only-attempt-limits-in-app-lock)                                   | Wallet PIN: 6 digits, salted slow KDF verifier in the secure store (this device only), attempt limits in app lock                                 | Sat 28 Nov 2026 | S2                       | Draft – review | FR-WAL-07, FR-WAL-03, NFR-08                                  |
-| [026](#decision-026-biometric-unlock-via-a-secure-store-secret-released-only-after-os-biometric-authentication-strong-biometrics-only-app-pin-as-the-only-fallback) | Biometric unlock via a secure-store secret released only after OS biometric authentication; strong biometrics only; app PIN as the only fallback  | Sat 28 Nov 2026 | S2                       | Draft – review | FR-WAL-07, FR-WAL-03, NFR-08                                  |
+| #                                                                                                                                                                   | Decision                                                                                                                                          | Date            | Sprint                   | Status   | Related requirements                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------ | -------- | ------------------------------------------------------------- |
+| [001](#decision-001-typescript-for-all-javascript-components)                                                                                                       | TypeScript for all JavaScript components                                                                                                          | Mon 16 Nov 2026 | S1                       | Accepted | None (development tooling)                                    |
+| [002](#decision-002-root-level-eslint-9-and-prettier-ruff-for-ai-service)                                                                                           | Root-level ESLint 9 and Prettier; Ruff for ai-service                                                                                             | Mon 16 Nov 2026 | S1                       | Accepted | None (development tooling)                                    |
+| [003](#decision-003-sd-jwt-vc-flat-claim-layout-instead-of-json-ld)                                                                                                 | SD-JWT VC flat claim layout (W3C VC model); subject claims selectively disclosable                                                                | Tue 17 Nov 2026 | S1                       | Accepted | FR-ISS-01, FR-ISS-02, FR-VER-01, FR-VER-03, FR-BAK-01, NFR-01 |
+| [004](#decision-004-data-minimisation-in-credential-schemas)                                                                                                        | Data minimisation in the credential schemas                                                                                                       | Tue 17 Nov 2026 | S1                       | Accepted | FR-ISS-01, FR-VER-03, NFR-08                                  |
+| [005](#decision-005-derived-age_over_18-claim-and-under-18-handling)                                                                                                | Derived `age_over_18` claim and under-18 handling                                                                                                 | Tue 17 Nov 2026 | S1                       | Accepted | FR-ISS-01, FR-ISS-03, FR-VER-03, NFR-08                       |
+| [006](#decision-006-sd-jwt-library-selection-sd-jwtcore)                                                                                                            | SD-JWT library: `@sd-jwt/core` pinned to 0.25.0                                                                                                   | Thu 19 Nov 2026 | S1                       | Accepted | FR-ISS-02, FR-VER-02, FR-WAL-06, NFR-01                       |
+| [007](#decision-007-es256-for-holder-key-binding)                                                                                                                   | ES256 for holder key binding; issuer signatures stay RS256                                                                                        | Thu 19 Nov 2026 | S1                       | Accepted | NFR-01, FR-WAL-06, FR-VER-02                                  |
+| [008](#decision-008-postgresql-with-embedded-pglite-for-development-and-hand-written-migrations)                                                                    | PostgreSQL, with embedded PGlite for development and hand-written migrations                                                                      | Fri 20 Nov 2026 | S1                       | Accepted | FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08 |
+| [009](#decision-009-issuer-staff-authentication-jwt-database-re-check-and-lockout)                                                                                  | Issuer staff authentication (JWT, database re-check and lockout)                                                                                  | Fri 20 Nov 2026 | S1                       | Accepted | FR-ISS-01, NFR-06, NFR-08                                     |
+| [010](#decision-010-credential-signing-deferred-to-wallet-redemption-holder-binding)                                                                                | Credential signing deferred to wallet redemption (holder binding)                                                                                 | Fri 20 Nov 2026 | S1                       | Accepted | FR-ISS-01, FR-ISS-02, NFR-01, NFR-06, NFR-08                  |
+| [011](#decision-011-openid4vci-pre-authorised-code-offer-format)                                                                                                    | OpenID4VCI pre-authorised code offer format                                                                                                       | Fri 20 Nov 2026 | S1                       | Accepted | FR-ISS-01, NFR-01, NFR-06, NFR-08                             |
+| [012](#decision-012-reissue-supersedes-immediately-status-changes-recorded-as-append-only-events)                                                                   | Reissue supersedes immediately; status changes recorded as append-only events                                                                     | Tue 24 Nov 2026 | S2 (Sprint 1 carry-over) | Accepted | FR-ISS-03, FR-BAK-01, NFR-06, NFR-08                          |
+| [013](#decision-013-per-credential-status-endpoint-ietf-token-status-list-as-future-work)                                                                           | Per-credential status endpoint; IETF Token Status List as future work                                                                             | Tue 24 Nov 2026 | S2 (Sprint 1 carry-over) | Accepted | FR-VER-02, FR-WAL-05, FR-ISS-03, FR-BAK-01, NFR-06, NFR-08    |
+| [014](#decision-014-encrypted-key-file-or-encrypted-env-bundle-decrypted-once-in-a-central-key-store-kmshsm-as-future-work)                                         | Encrypted key file or encrypted env bundle, decrypted once in a central key store; KMS/HSM as future work                                         | Tue 24 Nov 2026 | S2 (Sprint 1 carry-over) | Accepted | NFR-01, FR-ISS-02, NFR-08                                     |
+| [015](#decision-015-frontend-stack-react--vite--ts-react-router-tanstack-query-tailwind--shadcnui-react-i18next-shared-portal-ui-package)                           | Frontend stack: React + Vite + TS, React Router, TanStack Query, Tailwind + shadcn/ui, react-i18next, shared portal-ui package                    | Tue 24 Nov 2026 | S2 (Sprint 1 carry-over) | Accepted | NFR-02, NFR-04, NFR-05, NFR-08, FR-ISS-01                     |
+| [016](#decision-016-staff-token-in-memory--sessionstorage-never-localstorage-httponly-cookie-as-future-work)                                                        | Staff token in memory + sessionStorage, never localStorage; httpOnly cookie as future work                                                        | Tue 24 Nov 2026 | S2 (Sprint 1 carry-over) | Accepted | NFR-02, NFR-04, NFR-05, NFR-08, FR-ISS-01                     |
+| [017](#decision-017-dashboard-demo-data-via-the-real-services-marked-by-an-inactive-staff-account-reset-lifts-the-append-only-guard-in-one-transaction)             | Dashboard demo data via the real services, marked by an inactive staff account; reset lifts the append-only guard in one transaction              | Wed 25 Nov 2026 | S2                       | Accepted | FR-ISS-01, FR-ISS-03, NFR-08                                  |
+| [018](#decision-018-one-shared-claims-validation-package-the-portal-precompiles-the-schemas-at-build-time)                                                          | One shared claims-validation package; the portal precompiles the schemas at build time                                                            | Thu 26 Nov 2026 | S2                       | Accepted | FR-ISS-01, NFR-02, NFR-05, NFR-08                             |
+| [019](#decision-019-issuance-form-is-read-only-and-previewed-server-side)                                                                                           | Issuance form is read-only and previewed server-side; schema limited by issuer type                                                               | Thu 26 Nov 2026 | S2 (Sprint 1 carry-over) | Accepted | FR-ISS-01, FR-ISS-02, FR-WAL-06                               |
+| [020](#decision-020-portrait-embedded-in-the-credential-size-limited-and-selectively-disclosable)                                                                   | Portrait embedded in the credential, size-limited (40 KB) and selectively disclosable                                                             | Thu 26 Nov 2026 | S2 (Sprint 1 carry-over) | Accepted | NFR-03, NFR-06, NFR-08, FR-WAL-06                             |
+| [021](#decision-021-pre-authorised-code-kept-only-in-portal-memory-qr-never-re-shown)                                                                               | Pre-authorised code kept only in portal memory; QR never re-shown; tx_code deferred                                                               | Thu 26 Nov 2026 | S2 (Sprint 1 carry-over) | Accepted | FR-ISS-01, NFR-06, NFR-08                                     |
+| [022](#decision-022-expo-router--expo-go-for-sprint-2-development-build-when-push-notifications-or-os-level-offer-links-are-needed)                                 | Expo Router + Expo Go for Sprint 2; development build when push notifications or OS-level offer links are needed                                  | Fri 27 Nov 2026 | S2                       | Accepted | NFR-05, NFR-06                                                |
+| [023](#decision-023-wallet-storage-tiers-secure-store-for-keys-and-credential-secrets-encrypted-vault-for-credentials-asyncstorage-only-for-non-secret-preferences) | Wallet storage tiers: secure store for keys and credential secrets, encrypted vault for credentials, AsyncStorage only for non-secret preferences | Fri 27 Nov 2026 | S2                       | Accepted | FR-WAL-03, NFR-08                                             |
+| [024](#decision-024-one-shared-navy-and-azure-palette-for-all-three-apps-portals-distinguished-by-a-role-tag)                                                       | One shared 'Navy and azure' palette for all three apps, portals distinguished by a role tag                                                       | Fri 27 Nov 2026 | S2                       | Accepted | NFR-05, NFR-04                                                |
+| [025](#decision-025-wallet-pin-6-digits-salted-slow-kdf-verifier-in-the-secure-store-this-device-only-attempt-limits-in-app-lock)                                   | Wallet PIN: 6 digits, salted slow KDF verifier in the secure store (this device only), attempt limits in app lock                                 | Sat 28 Nov 2026 | S2                       | Accepted | FR-WAL-07, FR-WAL-03, NFR-08                                  |
+| [026](#decision-026-biometric-unlock-via-a-secure-store-secret-released-only-after-os-biometric-authentication-strong-biometrics-only-app-pin-as-the-only-fallback) | Biometric unlock via a secure-store secret released only after OS biometric authentication; strong biometrics only; app PIN as the only fallback  | Sat 28 Nov 2026 | S2                       | Accepted | FR-WAL-07, FR-WAL-03, NFR-08                                  |
+| [027](#decision-027-holder-keys-es256-software-keys-in-the-secure-store-one-per-credential-plus-an-installation-key-hardware-backed-keys-as-future-work)            | Holder keys: ES256 software keys in the secure store, one per credential plus an installation key; hardware-backed keys as future work            | Sun 29 Nov 2026 | S2                       | Accepted | FR-WAL-03, FR-WAL-06, NFR-01, NFR-08                          |
+| [028](#decision-028-credential-vault-aes-256-gcm-files-with-a-secure-store-key-opened-only-while-unlocked)                                                          | Credential vault: AES-256-GCM files with a secure-store key, opened only while unlocked                                                           | Sun 29 Nov 2026 | S2                       | Accepted | FR-WAL-03, NFR-08                                             |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -501,7 +504,8 @@ A custom module will not be developed. It remains a documented fallback.
 
 - **Date:** Thu 19 Nov 2026
 - **Sprint:** S1
-- **Status:** Proposed (to be confirmed at the Sprint 1 review on 22 November 2026)
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** NFR-01 (refined by this decision), FR-WAL-06, FR-VER-02
 - **Related:** [SD-JWT spike README](../spikes/sd-jwt/README.md) (sections 1 and 5, L1–L3),
   [credentials-api.md](../api/credentials-api.md) (`signCredential` holder key rules)
@@ -599,7 +603,8 @@ proofs shall use ES256._
 
 - **Date:** Fri 20 Nov 2026
 - **Sprint:** S1
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08
 - **Related:** [database-design.md](../database/database-design.md),
   [`backend/migrations/`](../../backend/migrations/),
@@ -682,7 +687,8 @@ Queries use **Drizzle ORM**; `src/db/schema.ts` mirrors the SQL and a test check
 
 - **Date:** Fri 20 Nov 2026
 - **Sprint:** S1
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-ISS-01, NFR-06, NFR-08
 - **Related:** [issuer-staff-authentication.md](../security/issuer-staff-authentication.md),
   migration `backend/migrations/0002_staff_login_protection.sql`
@@ -754,7 +760,8 @@ Use option 3:
 
 - **Date:** Fri 20 Nov 2026
 - **Sprint:** S1
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-ISS-01, FR-ISS-02, NFR-01, NFR-06, NFR-08
 - **Related:** [credentials-api.md](../api/credentials-api.md) (sections 1, 2 and 4),
   [database-design.md](../database/database-design.md) (`credential_records`)
@@ -828,7 +835,8 @@ Use option 3:
 
 - **Date:** Fri 20 Nov 2026
 - **Sprint:** S1
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-ISS-01, NFR-01, NFR-06, NFR-08
 - **Related:** [credential-offers-api.md](../api/credential-offers-api.md), migration
   `backend/migrations/0004_offer_invalidation.sql`;
@@ -926,7 +934,8 @@ portal keeps the code in memory only (Decision 021).
 
 - **Date:** Tue 24 Nov 2026
 - **Sprint:** S2 (Sprint 1 carry-over)
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-ISS-03, FR-BAK-01, NFR-06, NFR-08
 - **Related:** [credentials-api.md](../api/credentials-api.md) (sections 2 and 6),
   [credential-offers-api.md](../api/credential-offers-api.md) (section 4),
@@ -1042,7 +1051,8 @@ accountability), given that the credential row only holds its current state.
 
 - **Date:** Tue 24 Nov 2026
 - **Sprint:** S2 (Sprint 1 carry-over)
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-VER-02, FR-WAL-05, FR-ISS-03, FR-BAK-01, NFR-06, NFR-08
 - **Related:** [status-api.md](../api/status-api.md),
   [credentials-api.md](../api/credentials-api.md) (sections 2, 4 and 6.4),
@@ -1155,7 +1165,8 @@ expires_at`) and computed, never stored. The issuer portal's `effectiveStatus` f
 
 - **Date:** Tue 24 Nov 2026
 - **Sprint:** S2 (Sprint 1 carry-over)
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** NFR-01, FR-ISS-02, NFR-08
 - **Related:** [issuer-key-management.md](../security/issuer-key-management.md),
   [issuer-keys-api.md](../api/issuer-keys-api.md), Decision 006 (library), Decision 010 (signing
@@ -1272,7 +1283,8 @@ depending on where it happened.
 
 - **Date:** Tue 24 Nov 2026
 - **Sprint:** S2 (Sprint 1 carry-over)
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** NFR-02, NFR-04, NFR-05, NFR-08, FR-ISS-01
 - **Related:** [issuer-portal.md](../frontend/issuer-portal.md),
   [portal-ui/README.md](../../portal-ui/README.md), Decision 001 (TypeScript), Decision 002
@@ -1383,7 +1395,8 @@ five-week schedule.
 
 - **Date:** Tue 24 Nov 2026
 - **Sprint:** S2 (Sprint 1 carry-over)
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** NFR-02, NFR-04, NFR-05, NFR-08, FR-ISS-01
 - **Related:** [issuer-portal.md](../frontend/issuer-portal.md) (sections 3 and 6), Decision 009
   (staff authentication: short-lived HS256 JWT, database re-check), Decision 015
@@ -1491,7 +1504,8 @@ JavaScript can read.
 
 - **Date:** Wed 25 Nov 2026
 - **Sprint:** S2
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-ISS-01, FR-ISS-03, NFR-08
 - **Related:** [dashboard-api.md](../api/dashboard-api.md) (section 8), Decision 012
   (append-only status events), Decision 013 (computed expiry), Decision 010 (signing at
@@ -1592,7 +1606,8 @@ domain>`, `is_active = false`, random password never stored in clear): demo cred
 
 - **Date:** Thu 26 Nov 2026
 - **Sprint:** S2
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-ISS-01, NFR-02, NFR-05, NFR-08
 - **Related:** [credential-schemas.md](../schemas/credential-schemas.md), Decision 003, Decision
   004, Decision 005 (`age_over_18` is calculated by the server), Decision 015 (frontend stack)
@@ -1673,7 +1688,8 @@ Two constraints:
 
 - **Date:** Thu 26 Nov 2026
 - **Sprint:** S2 (Sprint 1 carry-over)
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-ISS-01, FR-ISS-02, FR-WAL-06
 - **Related:** [credentials-api.md](../api/credentials-api.md) (`POST /credentials/preview`),
   [credential-schemas-api.md](../api/credential-schemas-api.md),
@@ -1771,7 +1787,8 @@ VALIDATION_ERROR` on `credentialType`: the request is wrong; the role is not, so
 
 - **Date:** Thu 26 Nov 2026
 - **Sprint:** S2 (Sprint 1 carry-over)
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** NFR-03, NFR-06, NFR-08, FR-WAL-06
 - **Related:** [credential-schemas.md](../schemas/credential-schemas.md) §4, §5 and §11,
   Decision 003 (SD-JWT VC, every subject claim selectively disclosable), Decision 004 (data
@@ -1851,7 +1868,8 @@ as a JPEG data URI rather than referenced. The v1 limit (`maxLength` 70 000 char
 
 - **Date:** Thu 26 Nov 2026
 - **Sprint:** S2 (Sprint 1 carry-over)
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-ISS-01, NFR-06, NFR-08
 - **Related:** Decision 011 (OpenID4VCI pre-authorised offer), Decision 016 (staff token never
   in localStorage), [credential-offers-api.md](../api/credential-offers-api.md),
@@ -1944,7 +1962,8 @@ And, independently, for the offer itself:
 
 - **Date:** Fri 27 Nov 2026
 - **Sprint:** S2
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** NFR-05, NFR-06
 - **Related:** Decision 001 (TypeScript), Decision 006 (`@sd-jwt/core`), Decision 007 (ES256
   holder keys), Decision 015 (portal stack and shared portal-ui),
@@ -2047,7 +2066,8 @@ and iOS bundle id), scheme `univault`.
 
 - **Date:** Fri 27 Nov 2026
 - **Sprint:** S2
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-WAL-03, NFR-08
 - **Related:** Decision 007 (ES256 holder keys), Decision 016 (portal staff token never in
   localStorage), Decision 020 (portrait inside the credential), Decision 022 (Expo Go modules
@@ -2145,7 +2165,8 @@ Sri Lanka's PDPA (NFR-08) applies to the personal data in the credentials.
 
 - **Date:** Fri 27 Nov 2026
 - **Sprint:** S2
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** NFR-05, NFR-04
 - **Related:** Decision 015 (shared portal-ui package), Decision 022 (wallet tokens from
   portal-ui), Decision 023 (wallet storage), [design-system.md](../design/design-system.md),
@@ -2221,7 +2242,8 @@ checked for WCAG AA in both themes, instead of one list per app.
 
 - **Date:** Sat 28 Nov 2026
 - **Sprint:** S2
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-WAL-07, FR-WAL-03, NFR-08
 - **Related:** Decision 007 (ES256 holder keys), Decision 022 (Expo Go modules only),
   Decision 023 (storage tiers), [wallet-pin.md](../security/wallet-pin.md),
@@ -2297,12 +2319,20 @@ has 1,000,000 values, so no KDF can make an extracted verifier strong by itself.
 - The PIN string must never be logged, put in route params, errors or storage; tests enforce it.
 - The weak-PIN list was compiled from the patterns in published PIN studies, not copied from a
   table: check it against them before release.
+- **Unreadable verifier (added 29 Nov; wallet-authentication.md §10):** none, valid, damaged and
+  unavailable are told apart (one retry, then a probe of the store). Damaged, or missing while keys
+  exist, opens Recovery (Reset wallet only); a new PIN is never offered while wallet data exists. An
+  unavailable store deletes nothing. `createFirstPin()` writes only on a fresh wallet. This replaces
+  "a malformed record counts as no PIN".
+- **Fresh-install detection (added 29 Nov):** a random `installationId` in AsyncStorage; missing at
+  start-up → every UniVault secure-store item is deleted (the iOS Keychain survives uninstalling).
 
 ## Decision 026: Biometric unlock via a secure-store secret released only after OS biometric authentication; strong biometrics only; app PIN as the only fallback
 
 - **Date:** Sat 28 Nov 2026
 - **Sprint:** S2
-- **Status:** Draft – review
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
 - **Requirements:** FR-WAL-07, FR-WAL-03, NFR-08
 - **Related:** Decision 022 (Expo Go in Sprint 2), Decision 023 (storage tiers), Decision 025
   (PIN verifier and attempt record), [wallet-authentication.md](../security/wallet-authentication.md)
@@ -2389,3 +2419,151 @@ passcode is often known to family members. Sprint 2 runs in Expo Go (Decision 02
   mitigated: biometrics of other people enrolled before; the setup step and Settings → Security
   therefore tell the holder to turn it on only if every enrolled fingerprint / face is theirs
   (wallet-authentication.md §8).
+
+## Decision 027: Holder keys: ES256 software keys in the secure store, one per credential plus an installation key; hardware-backed keys as future work
+
+- **Date:** Sun 29 Nov 2026
+- **Sprint:** S2
+- **Status:** Accepted
+- Accepted 29 Nov 2026 – design decisions delegated to the author by the supervisor at the Sprint 1 review (29 Nov 2026).
+- **Requirements:** FR-WAL-03, FR-WAL-06, NFR-01, NFR-08
+- **Related:** Decision 007 (ES256), Decision 010 (signing at redemption, `cnf`), Decision 022 (Expo
+  Go in Sprint 2), Decision 023 (storage tiers), Decisions 025 and 026 (PIN, `authenticate()`),
+  [holder-keys.md](../security/holder-keys.md)
+- **Evidence:** `wallet/src/security/keys.ts`, `wallet/test/keys.test.ts` (signatures checked with
+  Node's own crypto; private material in no export, return value, log, error, index or AsyncStorage;
+  randomness check; item sizes), `wallet/test/keys-flow.test.tsx` (setup, gate, reset, Diagnostics)
+
+### Context
+
+Every credential is bound to a wallet key (`cnf`), and the wallet must sign an OpenID4VCI proof when
+receiving and a key-binding JWT when presenting (Decision 007: ES256). The next task (receiving a
+credential) needs those keys. `cnf.jwk` is always visible to verifiers, so the choice of keys is also
+a privacy choice. Sprint 2 runs in Expo Go, which has no native signing API.
+
+### Options considered
+
+1. **One key for all credentials:** the simplest, one item to protect. But the same public key is in
+   every credential, so verifiers can link a holder's credentials without any disclosed claim.
+2. **One key per credential plus an installation key, software keys in the secure store (chosen).**
+   No common value between two credentials; runs in Expo Go. More items, and the private scalar is
+   in JavaScript memory while it signs.
+3. **Hardware-backed keys now** (Secure Enclave / StrongBox) through a development build: the private
+   key can never be read, not even by the app. Needs a native module and a build per platform, which
+   gives up Expo Go (Decision 022) in the middle of the sprint.
+
+### Decision
+
+**Option 2.**
+
+- `src/security/keys.ts` is the only module that touches private keys; nothing returns or exports
+  one. ES256 / P-256 with `@noble/curves` 2.4.0; kid = RFC 7638 thumbprint (crypto-core).
+- Randomness only from the `crypto.getRandomValues` set up at app start, asserted before every
+  generation; failure is an error, never a fallback.
+- One secure-store item per private key and a paged public index, all this-device-only, no OS prompt
+  (`authenticate()` gates sensitive actions).
+- One installation key, created in setup right after the PIN; the gate needs both. Each received
+  credential gets its own key.
+- No export or backup. Hardware-backed keys are future work, with the development build.
+
+### Reason
+
+- **Unlinkability (NFR-08):** per-credential keys remove the one value that would join two
+  credentials.
+- **Holder control (FR-WAL-03):** keys are made and kept on the phone and cannot be copied.
+- **Standards (NFR-01, FR-WAL-06):** ES256, JWK thumbprints and compact JWS are what OpenID4VCI and
+  SD-JWT expect, and the code was proven on a phone by the spike.
+- **Delivery:** the same API (by kid) can later be backed by hardware keys without changing callers.
+
+### Consequences
+
+- **Key loss on a new or reset phone is by design;** recovery is reissue (FR-WAL-04, Decision 012).
+- **The index is paged** (3 entries per item, at most about 1.1 KB; 48 keys): a single index item
+  would pass the 2 KB guidance at about six keys.
+- **A PIN without an installation key** (interrupted setup) opens "Finish setting up", which asks for
+  the PIN before it creates the key.
+- **Write order with a pending state (29 Nov):** entry pending → names → private key → active; delete
+  in the same spirit. The start-up check removes pending entries with their private keys, so a kill
+  between any two writes leaves no orphan. A names item per page lets a wipe find the keys of a lost
+  page.
+- **A damaged index** (unparseable, wrong count, missing page, duplicate) is never overwritten: it opens
+  the Recovery screen, whose only action deletes everything; recovery is reissue.
+- **One prefix and one registry** for secure-store names (`src/security/secure-items.ts`), so that a
+  wipe finds every item; a fresh install wipes left-overs.
+- **Wallets from before the installationId are wiped once** at their first start with it (development
+  installs only; nothing is released).
+- Overwriting private bytes is best effort in JavaScript; software keys can be read by code running
+  inside the app on a rooted phone (holder-keys.md §8).
+- Two showings of the SAME credential remain linkable (same `cnf.jwk`, `jti` and issuer signature);
+  batch issuance is future work.
+- crypto-core gained `bytesToBase64Url` / `base64UrlToBytes`, so the wallet needs no encoding of its
+  own and no direct dependency on `@sd-jwt/core`.
+
+## Decision 028: Credential vault: AES-256-GCM files with a secure-store key, opened only while unlocked
+
+- **Date:** Sun 29 Nov 2026
+- **Sprint:** S2
+- **Status:** Accepted (29 Nov 2026)
+- **Requirements:** FR-WAL-03, NFR-08
+- **Related:** Decision 020 (portrait of up to 40 KB in a credential), Decision 022 (Expo Go), Decision
+  023 (storage tiers), Decisions 025 and 026 (PIN, app lock), Decision 027 (holder keys),
+  [credential-vault.md](../security/credential-vault.md)
+- **Evidence:** `wallet/src/vault/`, `wallet/test/vault.test.ts` (published GCM vectors, tampering,
+  swapping, nonces, locking, no plaintext in files, names, logs or errors), `wallet/test/vault-ui.test.tsx`
+  (list, detail, error card, lock, Recovery, backup plugin); expo-crypto 58.0.9 and expo-file-system
+  58.0.15 native source
+
+### Context
+
+The wallet is about to receive credentials: signed SD-JWTs with every disclosure (names, NIC numbers,
+dates of birth, a portrait). They are personal data (PDPA), too large for the secure store, and must be
+readable only by the holder on this phone.
+
+### Options considered
+
+1. **AsyncStorage, plaintext:** the simplest; readable from backups and on rooted phones. Forbidden by
+   Decision 023.
+2. **Secure store, one item per credential:** strong protection, but made for small values (about 2 KB)
+   and it cannot list its items.
+3. **Encrypted files with a key in the secure store (chosen).**
+4. **As 3, with the key wrapped by a PIN-derived key:** decryption would need the PIN itself, not only
+   the app's lock. But 1,000,000 PINs do not protect an extracted wrapped key, biometric unlock would
+   need a second wrapping, and a PIN change would put the only key at risk.
+
+### Decision
+
+**Option 3.** One AES-256-GCM file per credential and one encrypted index; `expo-crypto`'s native
+implementation; a fresh random 12-byte nonce for every encryption; the file's id as associated data; a
+random 32-byte key in the secure store (this device only); every operation refused while the wallet is
+locked, and everything decrypted dropped on every lock. Nothing in Android backups (config plugin).
+
+### Reason
+
+- **Envelope pattern:** small secret in the keystore, large data encrypted under it; works in Expo Go.
+- **Native cipher:** the operating system's own code, no new dependency, and published test vectors
+  prove it on the phone (self-test).
+- **Authenticated encryption with the id:** a damaged or swapped file can never show wrong content.
+- **One file per credential:** one damaged file costs one credential, not the wallet.
+- **Tied to the app lock:** one lock for the holder; a programming mistake gets `VaultLockedError`, not
+  data.
+
+### Consequences
+
+- **The privacy text was corrected** to what is true (issuers keep their own records; phone backups may
+  hold unreadable files): `privacy-v2`, so every holder sees onboarding once more.
+- **iOS backups** may contain the ciphertext: excluding files needs a native module (future work, with
+  the development build). Expo Go on Android is not covered by the backup rules.
+- **Vault data counts as wallet data** in the security status: without its key, a PIN or holder keys the
+  wallet opens Recovery.
+- **A credential file is never replaced** (a move over an existing file is not atomic on iOS). Status
+  values therefore live in the index summary, which can be replaced (clarified 29 Nov).
+- **Holder keys are deleted only for a removed credential (29 Nov follow-up):** a file that is missing is
+  shown as "This credential is missing from this phone"; only Remove deletes its entry and key. The index
+  marks a removal as `deleting` first, so an interrupted one is finished automatically.
+- **Rollback protection of the index (29 Nov follow-up):** a version inside the encrypted index and a
+  counter in the secure store; an older index opens Recovery. Because the version is encrypted, it is
+  checked after the unlock. A missing or damaged index is still rebuilt, with every status back to "not
+  checked".
+- **Not covered:** an old credential file put back together with a deleted index (its holder key is
+  gone, so it cannot be presented), and one step of rollback while the counter is not yet repaired.
+- A hardware-bound vault key and PIN wrapping remain future options.

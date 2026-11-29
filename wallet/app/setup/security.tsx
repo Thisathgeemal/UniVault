@@ -3,6 +3,14 @@
  *
  *   intro → create → confirm → saving (full screen) → success "PIN set" → Continue →
  *   stepAfterPinCreated()
+ *   saving: the PIN is stored, then the installation key is created (Decision 027; nothing extra
+ *   is shown). Key creation failed → finish ("Finish setting up", Try again): only the key is
+ *   created again, the PIN stays.
+ *   A PIN is already stored but there is no installation key (the app was closed in between, or an
+ *   update added the key) → starts at finish; its button asks for the PIN first (authenticate,
+ *   pinOnly), so nobody can replace the PIN or get past it here. Afterwards the wallet opens.
+ *   The PIN is saved only on a fresh wallet (createFirstPin): if anything else is found at that
+ *   moment, nothing is written and the app is loaded again (Recovery, or finish).
  *
  * - Create: the PIN must pass the rules (src/security/pin-rules.ts); a weak one is refused with
  *   one plain message and the entry is cleared.
@@ -36,8 +44,10 @@ import {
 } from '../../src/components';
 import { withMinimumDuration, yieldToUi } from '../../src/lib/timing';
 import { SecurityIllustration } from '../../src/onboarding/illustrations';
+import { createFirstPin } from '../../src/onboarding/security-setup';
 import { useSetup } from '../../src/onboarding/SetupProvider';
-import { savePin } from '../../src/security/pin';
+import { useAuthenticate } from '../../src/security/authenticate';
+import { createKey } from '../../src/security/keys';
 import { pinProblem } from '../../src/security/pin-rules';
 import { useBlockScreenCapture } from '../../src/security/screen-capture';
 import { unavailableMessageKey } from '../../src/security/biometrics';
@@ -45,8 +55,8 @@ import { stepAfterPinCreated, type AfterPinStep } from '../../src/security/setup
 import { MAX_READABLE_WIDTH } from '../../src/theme';
 import { useTheme } from '../../src/theme/use-theme';
 
-export type PinPhase = 'intro' | 'create' | 'confirm' | 'saving' | 'success';
-type Message = 'weak' | 'mismatch' | 'restart' | 'saveFailed' | null;
+export type PinPhase = 'intro' | 'create' | 'confirm' | 'saving' | 'finish' | 'success';
+type Message = 'weak' | 'mismatch' | 'restart' | 'saveFailed' | 'keyFailed' | null;
 
 /** Mismatches allowed in the confirm step before starting again. */
 export const MAX_CONFIRM_MISMATCHES = 3;
@@ -56,6 +66,7 @@ const MESSAGE_KEYS = {
   mismatch: 'setup.mismatch',
   restart: 'setup.restart',
   saveFailed: 'setup.saveFailed',
+  keyFailed: 'setup.notCompleted',
 } as const;
 
 export default function SetupSecurityScreen() {
@@ -63,10 +74,14 @@ export default function SetupSecurityScreen() {
   const theme = useTheme();
   const router = useRouter();
   const toast = useToast();
-  const { completeSecuritySetup } = useSetup();
+  const { state: setup, completeSecuritySetup, reload } = useSetup();
+  const authenticate = useAuthenticate();
   useBlockScreenCapture();
 
-  const [phase, setPhase] = useState<PinPhase>('intro');
+  // a PIN from an earlier run without its installation key: only the key is missing
+  const [resumed] = useState(setup.security === 'key-missing');
+  const pinChecked = useRef(false);
+  const [phase, setPhase] = useState<PinPhase>(resumed ? 'finish' : 'intro');
   const [entry, setEntry] = useState('');
   const [message, setMessage] = useState<Message>(null);
   const [errorCount, setErrorCount] = useState(0);
@@ -115,22 +130,65 @@ export default function SetupSecurityScreen() {
   };
 
   /**
-   * Hash and store behind the full-screen progress state (the keypad is gone, so nothing more can
-   * be typed), shown for at least PROCESSING_MIN_MS and drawn before scrypt starts; "PIN set" only
-   * once the save resolved. A failure starts again at Create PIN with a plain message.
+   * Hash and store, then create the installation key, behind the full-screen progress state (the
+   * keypad is gone, so nothing more can be typed), shown for at least PROCESSING_MIN_MS and drawn
+   * before scrypt starts; "PIN set" only once both resolved. A failed PIN save starts again at
+   * Create PIN with a plain message; a failed key keeps the PIN and offers Try again.
    */
   const save = async (pin: string) => {
     setPhase('saving');
     setMessage(null);
     await yieldToUi();
+    const stored = { pin: false };
     try {
-      await withMinimumDuration(() => savePin(pin));
+      const status = await withMinimumDuration(async () => {
+        const found = await createFirstPin(pin);
+        if (found !== 'fresh') return found;
+        stored.pin = true;
+        await createKey('installation');
+        return found;
+      });
+      if (status !== 'fresh') {
+        reload();
+        return;
+      }
       firstPin.current = null;
       mismatches.current = 0;
       setAfter(await stepAfterPinCreated());
       setPhase('success');
     } catch {
-      restart('saveFailed');
+      if (stored.pin) keyFailed();
+      else restart('saveFailed');
+    }
+  };
+
+  const keyFailed = () => {
+    firstPin.current = null;
+    setMessage('keyFailed');
+    setPhase('finish');
+  };
+
+  /** Creates the missing installation key (the PIN is already stored). */
+  const finishKey = async () => {
+    if (resumed && !pinChecked.current) {
+      const result = await authenticate({ reason: t('setup.finish.reason'), pinOnly: true });
+      if (!result.ok) return;
+      pinChecked.current = true;
+    }
+    setPhase('saving');
+    setMessage(null);
+    await yieldToUi();
+    try {
+      await withMinimumDuration(() => createKey('installation'));
+      if (resumed) {
+        // biometric unlock stays as it is (Settings → Security); the gate opens the wallet
+        if (!(await completeSecuritySetup())) keyFailed();
+        return;
+      }
+      setAfter(await stepAfterPinCreated());
+      setPhase('success');
+    } catch {
+      keyFailed();
     }
   };
 
@@ -268,6 +326,15 @@ export default function SetupSecurityScreen() {
             label={t('setup.intro.cta')}
             onPress={() => setPhase('create')}
             testID="setup-start"
+          />
+        </BottomActions>
+      ) : null}
+      {phase === 'finish' ? (
+        <BottomActions testID="setup-actions">
+          <Button
+            label={t(message === 'keyFailed' ? 'common.tryAgain' : 'setup.finish.cta')}
+            onPress={() => void finishKey()}
+            testID="setup-finish"
           />
         </BottomActions>
       ) : null}

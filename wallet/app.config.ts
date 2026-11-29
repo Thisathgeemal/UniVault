@@ -41,6 +41,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: APP_ID,
+    allowBackup: false,
     adaptiveIcon: {
       foregroundImage: './assets/images/adaptive-icon.png',
       backgroundColor: lightColors.brand,
@@ -51,9 +52,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     'expo-localization',
     'expo-font',
-    // PIN verifier (Decision 025): keeps secure-store entries out of Android auto-backup, so the
-    // verifier never leaves the phone in a backup (its keystore key could not decrypt it anyway)
-    ['expo-secure-store', { configureAndroidBackup: true }],
+    // Nothing of the wallet (secure store, vault files, preferences) in Android backups or device
+    // transfers: our rules replace expo-secure-store's own (Decision 028, credential-vault.md §7).
+    // Development and release builds only; Expo Go has its own manifest.
+    ['expo-secure-store', { configureAndroidBackup: false }],
+    './plugins/with-no-android-backup.js',
     [
       'expo-splash-screen',
       {

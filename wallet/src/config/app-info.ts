@@ -29,9 +29,8 @@ export const diagnosticsEnabled = (): boolean => __DEV__;
 export const uiKitEnabled = (): boolean => __DEV__;
 
 /**
- * Synthetic sample credentials and history entries (src/fixtures/sample-data.ts) are shown in
- * development builds only, until the vault holds real ones. A release build never shows
- * invented credentials.
+ * Synthetic sample history entries (src/fixtures/sample-data.ts) are shown in development builds
+ * only, until the wallet records real ones. The Credentials tab shows the vault.
  */
 export const sampleDataEnabled = (): boolean => __DEV__;
 

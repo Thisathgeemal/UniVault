@@ -48,6 +48,19 @@ export function walletStatusFromBackend(status: unknown): WalletStatus {
   return isBackendStatus(status) ? FROM_BACKEND[status] : 'notChecked';
 }
 
+/**
+ * The state of a stored credential: its last known status, but expired as soon as its date has passed
+ * (the status may be older). Revoked and replaced stay what they are.
+ */
+export function walletStatusOf(
+  credential: { status: { value: BackendStatus } | null; expiresAt: string },
+  now: number = Date.now(),
+): WalletStatus {
+  const status = walletStatusFromBackend(credential.status?.value);
+  const final = status === 'revoked' || status === 'replaced';
+  return !final && Date.parse(credential.expiresAt) <= now ? 'expired' : status;
+}
+
 /** Colour set and icon of each state: every state has its own icon AND its own word. */
 export const STATUS_PRESENTATION: Record<WalletStatus, { set: StatusSet; icon: IconName }> = {
   valid: { set: 'valid', icon: 'checkmark-circle' },

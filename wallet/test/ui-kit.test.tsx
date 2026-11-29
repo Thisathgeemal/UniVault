@@ -165,21 +165,13 @@ describe('UI kit in a release build', () => {
 });
 
 describe('sample data in a release build', () => {
-  it('Credentials and History show their empty states; details say "not found"', async () => {
-    jest.spyOn(appInfo, 'sampleDataEnabled').mockReturnValue(false);
-    await renderRouter(APP_DIR, { initialUrl: ROUTES.credentials });
-    expect(await screen.findByText(en.credentials.emptyTitle)).toBeOnTheScreen();
-    expect(screen.queryByTestId('sample-notice')).toBeNull();
-  });
-
   it('History shows its empty state', async () => {
     jest.spyOn(appInfo, 'sampleDataEnabled').mockReturnValue(false);
     await renderRouter(APP_DIR, { initialUrl: ROUTES.history });
     expect(await screen.findByText(en.history.emptyTitle)).toBeOnTheScreen();
   });
 
-  it('a sample credential id is not found', async () => {
-    jest.spyOn(appInfo, 'sampleDataEnabled').mockReturnValue(false);
+  it('a sample credential id is not found (in any build)', async () => {
     await renderRouter(APP_DIR, { initialUrl: ROUTES.credential('sample-employment-active') });
     expect(await screen.findByText(en.credentials.notFoundTitle)).toBeOnTheScreen();
   });

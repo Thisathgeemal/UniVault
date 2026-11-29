@@ -241,7 +241,7 @@ and **no `tx_code`** (not supported yet, Decision 021); the QR URI has only the
 `credential_issuer` is built from it.
 
 The issuer metadata endpoint and the token/credential exchange that complete
-OpenID4VCI are Sprint 2 work. See Decision 011 (Draft – review).
+OpenID4VCI are Sprint 2 work. See Decision 011.
 
 ## 6. Security
 

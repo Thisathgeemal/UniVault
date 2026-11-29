@@ -24,11 +24,11 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { isExpoGo } from '../config/app-info';
 import { withAuthActivity } from './auth-activity';
-import { SECURE_STORE_OPTIONS } from './pin';
+import { SECURE_ITEMS, SECURE_STORE_OPTIONS } from './secure-items';
 
-export const UNLOCK_SECRET_KEY = 'univault.biometricUnlockSecret';
+export const UNLOCK_SECRET_KEY = SECURE_ITEMS.biometricUnlockSecret;
 /** Non-authenticated flag: "biometric unlock is on" (the secret itself needs the biometric). */
-export const BIOMETRIC_ENABLED_KEY = 'univault.biometricEnabled';
+export const BIOMETRIC_ENABLED_KEY = SECURE_ITEMS.biometricEnabled;
 export const UNLOCK_SECRET_BYTES = 32;
 
 export type BiometricCapabilityKind =

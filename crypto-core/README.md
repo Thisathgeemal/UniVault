@@ -3,10 +3,10 @@
 Shared cryptography for UniVault. It wraps `@sd-jwt/core` (Decision 006) and
 holds the key-management helpers used by the backend.
 
-| Entry point                  | Runs on                         | Contents                                                                                                                                                                                                                        |
-| ---------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@univault/crypto-core`      | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
-| `@univault/crypto-core/node` | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `verifySdJwt`          |
+| Entry point                  | Runs on                         | Contents                                                                                                                                                                                                                                                                |
+| ---------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@univault/crypto-core`      | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, `bytesToBase64Url`, `base64UrlToBytes`, constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
+| `@univault/crypto-core/node` | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `verifySdJwt`                                                  |
 
 Holder presentation and key-binding verification (`verifyPresentation`) are
 planned for Sprint 3.
@@ -15,7 +15,7 @@ planned for Sprint 3.
 
 ```
 npm install
-npm test          # vitest (158 tests)
+npm test          # vitest (165 tests)
 npm run test:coverage # tests + coverage table (fails below the thresholds)
 npm run test:report # tests + coverage, listing every test name
 npm run test:watch # vitest in watch mode
@@ -153,6 +153,12 @@ It also rejects:
 
 `decodeDisclosures` does **not** check the issuer signature. Without that check,
 `_sd` itself could be fake, so use `verifySdJwt` whenever trust matters.
+
+## Base64url of bytes (`bytesToBase64Url`, `base64UrlToBytes`)
+
+Runs on Node.js **and** the phone. The same encoder `@sd-jwt/core` uses, without padding. The
+decoder refuses anything that is not base64url, and its error never repeats the input. The wallet's
+key manager uses both ([holder-keys.md](../docs/security/holder-keys.md)).
 
 ## Holder key thumbprints (`computeEcJwkThumbprint`)
 

@@ -41,7 +41,8 @@ supervisor review every Sunday.
 
 ```
 crypto-core/      shared crypto library (TypeScript) – @univault/crypto-core
-  src/common/       universal (Node + React Native): decodeDisclosures, validateDisclosures, decodeSdJwt, sha256Hasher, computeEcJwkThumbprint
+  src/common/       universal (Node + React Native): decodeDisclosures, validateDisclosures, decodeSdJwt, sha256Hasher, computeEcJwkThumbprint,
+                    bytesToBase64Url, base64UrlToBytes
   src/node/         Node only: generateIssuerKeys, save/loadIssuer*, toJwks, computeRsaJwkThumbprint, createSdJwt, verifySdJwt
   examples/         demo scripts (npm run demo:issue | demo:verify | demo:disclosures)
 claims-validation/ @univault/claims-validation (Decision 018): the ONE Ajv configuration, error
@@ -130,13 +131,19 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
                     Screen, AppText, ErrorBoundary, ChoiceList (radio group), Checkbox, PinPad,
                     BottomActions (onboarding/setup footer), Section (heading + content)
   src/onboarding/   steps.ts (order), gate.ts (THE gate rule, PRIVACY_POLICY_VERSION), SetupProvider
-                    (setup state + actions), security-setup.ts (isSecuritySetupComplete = PIN verifier exists),
+                    (setup state + actions), security-setup.ts (readSecurityStatus: fresh … damaged, unavailable; createFirstPin),
+                    StartupProblem (Recovery / unavailable screen, replaces the app),
                     OnboardingStep (frame: Skip, Back/Next, swipe, Android back, progress),
                     illustrations (react-native-svg, tokens only)
   src/security/     pin.ts (scrypt verifier in the secure store, verifyPin, attempt record),
                     pin-rules.ts, constant-time.ts, screen-capture.ts, setup-flow.ts (biometric step),
                     biometrics.ts (capability, OS-released unlock secret), pin-attempts.ts (limits),
-                    authenticate.tsx (authenticate(), AuthenticationProvider, PinPrompt), PinCheck
+                    authenticate.tsx (authenticate(), AuthenticationProvider, PinPrompt), PinCheck,
+                    keys.ts (THE holder key manager, only owner of private keys), key-self-test.ts,
+                    secure-items.ts (names, damaged vs unavailable), wallet-reset.ts (wipe, installationId)
+  src/vault/        THE credential vault: vault.ts (put/get/list/delete/wipe), cipher.ts (AES-256-GCM),
+                    files.ts, record.ts, VaultLockBridge, use-vault.ts, dev-tools.ts (dev only)
+  plugins/          with-no-android-backup.js (Expo config plugin: nothing in Android backups)
   src/credentials/  status.ts: walletStatusFromBackend() = THE backend → wallet status mapping
   src/navigation/   routes.ts = THE route table (ROUTES, ROUTE_FILES), tabs.ts, TabStack, stack-options,
                     status-bar.tsx (the ONE computed StatusBar), navigation-theme.ts
@@ -179,7 +186,7 @@ cleanly.)
 
 - `@sd-jwt/core` 0.25.0 (pre-1.0, pinned on purpose; Decision 006)
 - `@noble/hashes` 2.4.0 (crypto-core); `@noble/curves` 2.4.0 (root dev dependency,
-  used by the SD-JWT spike; the wallet will use it for ES256, Decision 007)
+  used by the SD-JWT spike; wallet dependency for ES256, Decisions 007 and 027)
 - Express 5.3, zod 4, pino 10, Drizzle ORM 0.45, PGlite 0.5, jose 6, ajv 8.20,
   Vitest 5.1.1 (backend: express 5.3.0, zod 4.6.7, pino 10.4.0, drizzle-orm 0.45.4,
   @electric-sql/pglite 0.5.17, jose 6.2.18)
@@ -198,9 +205,9 @@ cleanly.)
   @expo-google-fonts/noto-sans 0.4.2 and noto-sans-sinhala 0.4.2 (imported per weight: 5 font files),
   @expo/vector-icons 15.1.1,
   @react-native-async-storage/async-storage 2.2.0, react-native-svg 15.16.0, expo-secure-store
-  58.0.3, expo-screen-capture 58.0.6, expo-local-authentication 58.0.3, react-native-gesture-handler
+  58.0.3, expo-file-system 58.0.15, expo-screen-capture 58.0.6, expo-local-authentication 58.0.3, react-native-gesture-handler
   3.3.0, react-native-reanimated 4.7.1, react-native-worklets 0.13.0, @noble/hashes 2.4.0 (as
-  crypto-core), jest 30.5.2, jest-expo
+  crypto-core), @noble/curves 2.4.0, jest 30.5.2, jest-expo
   58.0.16, @testing-library/react-native 14.1.0, test-renderer 1.3.1, @expo/ngrok 4.1.3. Add
   Expo-managed packages ONLY with `npx expo install <pkg>`, then pin the installed version
   exactly; `npm run doctor` must stay 20/20.
@@ -234,11 +241,11 @@ migrations by hand.
 ## Commands
 
 ```
-cd crypto-core && npm test                  # crypto-core tests (158) + coverage: npm run test:coverage
+cd crypto-core && npm test                  # crypto-core tests (165) + coverage: npm run test:coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation (23 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (101 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 810 tests; doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1049 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd issuer-portal && npm run dev             # http://localhost:5173 (backend: npm run dev in backend/)
 cd issuer-portal && npm test | test:coverage | typecheck | build | preview   # 424 tests; build also checks the bundle
@@ -381,25 +388,40 @@ of `D:/...`. See Sprint 1, Issue 6.
     `PREFERENCE_KEYS` (`src/lib/preferences.ts`; test-enforced: only these keys, each only with its
     allowed values): `univault.language` (`en`|`si`), `univault.appearance`
     (`system`|`light`|`dark`), `univault.onboardingCompleted` (`true`),
-    `univault.privacyAcknowledgedAt` (JSON `{ at: ISO instant, version: "privacy-v1" }`),
-    `univault.lockDelay` (`immediately`|`30s`|`1m`|`5m`). Keys,
+    `univault.privacyAcknowledgedAt` (JSON `{ at: ISO instant, version: "privacy-v2" }`),
+    `univault.lockDelay` (`immediately`|`30s`|`1m`|`5m`), `univault.installationId` (random hex). Keys,
     credentials, SD-JWTs, claims, tokens, PIN material and anything personal go in secure storage
     (`expo-secure-store`), never AsyncStorage: today `univault.pinVerifier` and
-    `univault.pinAttempts` (Decision 025). All of it is
+    `univault.pinAttempts` (Decision 025), the biometric items (Decision 026) and
+    `univault.holderKey.<kid>` / `univault.holderKeyIndex.<n>` / `univault.holderKeyNames.<n>` (Decision 027), `univault.vaultKey` and
+    `univault.vaultIndexVersion` (Decision 028). Keep every item well
+    below 2 KB. **Secure-store prefix rule:** every secure-store key starts with `univault.` and is
+    in `SECURE_ITEMS` (`src/security/secure-items.ts`) or built in `keys.ts`; the store cannot list
+    its items, so any other name could never be wiped (`test/recovery.test.tsx` checks the files). All of it is
     restored before the first frame (root layout waits for `restoreAppState()` under the splash
     screen: no flash of the wrong language, theme or screen).
   - **Gate rule (`src/onboarding/gate.ts`, `requiredArea()`): the tabs are reachable only when
-    onboarding is complete AND `isSecuritySetupComplete()` is true.** Not onboarded →
+    onboarding is complete AND the security status is `complete`.** Not onboarded →
     `/onboarding/language`; onboarded without security → `/setup/security`. "Onboarding complete"
     = `onboardingCompleted` + an acknowledgement of the CURRENT `PRIVACY_POLICY_VERSION` (bump it
     when the privacy text changes). Every layout that can be opened (`app/index.tsx`, `(tabs)`,
     `onboarding`, `setup`) redirects with `useGateRedirect(area)`, so deep links and typed URLs
     are handled like the app start. NO route may let a holder skip security setup: Skip stops at
     Privacy, `/setup/security` has no way into the tabs except completing setup.
-    `isSecuritySetupComplete()` (`src/onboarding/security-setup.ts`) is the ONE security check: a
-    well-formed PIN verifier in the secure store (async, awaited under the splash: no tab flash).
+    `readSecurityStatus()` (`src/onboarding/security-setup.ts`) is the ONE security check (async,
+    awaited under the splash: no tab flash): `complete` = a valid PIN verifier AND the installation
+    key; `key-missing` → setup starts at "Finish setting up" and asks for the PIN.
+  - **Never offer a new PIN while wallet data exists (docs/security/wallet-authentication.md §10).**
+    `damaged` (verifier malformed, unreadable, or missing while keys exist; damaged index) → Recovery,
+    whose only action is Reset wallet; `unavailable` (the store as a whole does not work: one retry,
+    then a probe) → "Unlock your phone and try again", nothing deleted. Both replace the whole app
+    (`StartupProblem` in the root layout). Setup saves a PIN only through `createFirstPin()`; "no
+    item" never means "fresh" by itself (Android answers null for undecryptable items). Only a
+    confirmed reset (`resetWallet()`) or a missing `installationId` (new installation) deletes, never a
+    failed read. The vault counts in `readSecurityStatus()` (`inspectVault()`) and is wiped; new wallet data must too.
+    After `useSetup().reload()` the app is mounted anew and starts locked.
     Change setup state only through `SetupProvider` (`acknowledgePrivacy`, `completeSecuritySetup`,
-    `resetOnboarding`, which also deletes the PIN data).
+    `resetOnboarding` = `resetWallet()`).
   - **PIN (Decision 025, `docs/security/wallet-pin.md`):** 6 digits, weak ones refused
     (`src/security/pin-rules.ts`). Store ONLY a verifier `{ v: 1, alg: "scrypt", params, salt,
 hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
@@ -427,6 +449,30 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     store). Turning biometric unlock off needs `pinOnly`. iOS Expo Go: PIN only. Wherever
     biometric unlock can be turned on, show `SharedBiometricNotice` (the OS cannot tell whose
     enrolled biometric matched).
+  - **Holder keys (Decision 027, `docs/security/holder-keys.md`): private keys never leave
+    `src/security/keys.ts`.** Everything else uses `createKey`, `getPublicJwk`, `sign`, `signJwt`
+    by kid; never add a function that returns or exports a private key, never log keys, signatures
+    or the index, and throw only `HolderKeyError` (fixed messages, no cause). ES256 via
+    `@noble/curves`, kid via crypto-core's `computeEcJwkThumbprint`, randomness only through
+    `secureRandomBytes()` (`src/lib/crypto-setup.ts`; no fallback). Each received credential gets its
+    own `createKey('credential')` (unlinkability); the installation key (created in setup, once)
+    identifies the wallet installation only and never goes into a credential. Write order: entry
+    pending → names → private key → active (delete likewise); `inspectKeys()` cleans pending entries at
+    start-up. A damaged index is
+    an error (Recovery), never "no keys", never overwritten. `test/keys.test.ts` checks the module's side of these rules.
+  - **Credential vault (Decision 028, `docs/security/credential-vault.md`): credential data only through
+    `src/vault`; never write credential plaintext anywhere** (files, names, AsyncStorage, secure store,
+    logs, errors, route params). Only `src/vault/files.ts` uses expo-file-system and only `cipher.ts`
+    the AES functions; `seal()` draws a fresh 12-byte nonce for every encryption and binds the file's id
+    as associated data. Only `VaultLockBridge` calls `openVault()`; locked → `VaultLockedError`. Screens
+    read through `useVaultList()` / `useVaultRecord()` (they drop decrypted data on every lock). A
+    credential file is written once and never replaced (a move over a file is not atomic on iOS); the
+    index is rebuildable and the ONLY place for status values (`summary.status`). Never delete a holder
+    key because a file is missing: list it as missing; only `delete(id)` (Remove, confirmed) deletes the
+    entry and the key, marked `deleting` first. Save the index only with `saveIndex()` (version + 1, then
+    the counter `univault.vaultIndexVersion`); an older index is `VaultRolledBack` → Recovery. Developer tools
+    (`dev-tools.ts`) start with an inline `if (!__DEV__) throw`. A change of the privacy text bumps
+    `PRIVACY_POLICY_VERSION`.
   - **App lock (`src/security/app-lock.tsx`): every protected screen sits behind the
     LockProvider; never persist the unlocked state.** It starts locked once setup is complete,
     locks only on AppState 'background' (never 'inactive') after the "Lock after leaving the app"
@@ -436,7 +482,7 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     re-checks via `onAuthActivityEnd`), blocks screen capture for the whole wallet in release
     builds (`useAppScreenCaptureBlock()`; dev: Diagnostics switch, memory only), shows the
     privacy cover whenever the app is not active, and calls
-    `onLock` listeners on every lock (the vault must clear decrypted data there). Unlock only via
+    `onLock` listeners on every lock (the vault closes and clears decrypted data there). Unlock only via
     `unlock()` (= authenticate()). Tests of other features start unlocked (`lockOnAppStart`
     mocked in test/setup.ts).
   - **Theme:** `useTheme()` uses the EFFECTIVE scheme (`src/theme/appearance.tsx`): Settings →
@@ -610,7 +656,7 @@ removes only them plus credentials chained to them via `replaces_credential_id` 
 reissues of demo credentials, transitively) with their offers and events (it lifts the append-only trigger on `credential_status_events` inside its
 one transaction). Prints counts per status only. The e2e backend runs it too.
 
-**Revoke and reissue (Decision 012, draft).** Revoke is admin-only; reissue is
+**Revoke and reissue (Decision 012).** Revoke is admin-only; reissue is
 officer or admin. Both run in one transaction: revoke sets `revoked_at`,
 `revoked_by_staff_id`, `revocation_reason`; reissue locks the old credential and
 the holder, builds the replacement from the holder's **current** record through
@@ -658,7 +704,7 @@ key rotation when `ISSUER_KEY_SOURCE=env`); `KEY_PASSPHRASE_NOT_CONFIGURED`
 **Pending means not signed** because the credential must be bound to the
 holder's wallet key (`cnf`), which is only known when the wallet redeems the QR
 offer (Sprint 2). Signing therefore happens at redemption. Never sign without
-a holder key (Decision 010, draft).
+a holder key (Decision 010).
 
 **Issuance preview (Decision 019): claims are never assembled or edited in the portal;
 preview and issuance share one backend path.** `POST /credentials/preview` and `POST
@@ -763,12 +809,13 @@ documented, unavoidable third-party noise only and is empty). Fix the cause, nev
   calls".
 - A test that expects an error (ErrorBoundary) mocks `console.error` itself. `clearMocks` is on
   (fresh call counts per test).
-- `test/setup.ts` installs the official AsyncStorage mock and an in-memory `expo-secure-store`
+- `test/setup.ts` runs expo-crypto's AES on its WebCrypto backend, empties the in-memory vault files
+  (jest-expo's expo-file-system mock; `test/vault-helpers.ts`), installs the official AsyncStorage mock and an in-memory `expo-secure-store`
   mock (`mockStore`; `expo-crypto` random bytes from Node's CSPRNG), both cleared before each
   test and then seeded with a holder who finished onboarding and has a PIN verifier for
-  `TEST_PIN` (`test/setup-state.ts`,
-  so the gate opens the tabs; gate / onboarding tests start with `freshInstall()` or
-  `seedOnboardedWithoutSecurity()`) and mocks the Sinhala font and splash screen for the root
+  `TEST_PIN` and an installation key (`test/setup-state.ts`,
+  so the gate opens the tabs; gate / onboarding tests start with `freshInstall()`,
+  `seedOnboardedWithoutSecurity()` or `seedPinWithoutKey()`) and mocks the Sinhala font and splash screen for the root
   layout. The mock's `setItem` goes through `multiSet` (a write shows in both call lists). **Never `jest.spyOn` + restore the
   AsyncStorage mock's functions:** they are `jest.fn`s and restoring removes their in-memory
   store (later tests then pass against a dead store). Use `(AsyncStorage.getItem as
@@ -864,51 +911,58 @@ secrets or personal data may appear in responses or logs.
   retrospective.
 - **Decisions:** `docs/dev-log/decisions.md` (with a decision index at the
   top). Add a new numbered decision for any significant design choice; never
-  renumber existing ones.
+  renumber existing ones. Design decisions are delegated to the author (29 Nov 2026): write new ones
+  as "Accepted" with the date.
+- **Thesis notes:** When a task makes a design decision, finds a limitation or fixes a notable defect,
+  add or update an entry in docs/thesis/comparison-notes.md (UniVault side only: what we do, why,
+  strengths and limitations, decision reference). Never add claims about other systems unless I provide
+  a source; mark anything unconfirmed as (verify).
 
-  | #   | Decision                                                                      | Status         |
-  | --- | ----------------------------------------------------------------------------- | -------------- |
-  | 001 | TypeScript for all JavaScript components                                      | Accepted       |
-  | 002 | Root-level ESLint 9 and Prettier; Ruff for ai-service                         | Accepted       |
-  | 003 | SD-JWT VC flat claim layout instead of JSON-LD                                | Accepted       |
-  | 004 | Data minimisation in credential schemas                                       | Accepted       |
-  | 005 | Derived age_over_18 claim and under-18 handling                               | Accepted       |
-  | 006 | SD-JWT library selection (@sd-jwt/core 0.25.0)                                | Accepted       |
-  | 007 | ES256 for holder key binding (issuer stays RS256)                             | Proposed       |
-  | 008 | PostgreSQL, with embedded PGlite and hand-written migrations                  | Draft – review |
-  | 009 | Issuer staff authentication (JWT, database re-check and lockout)              | Draft – review |
-  | 010 | Credential signing deferred to wallet redemption                              | Draft – review |
-  | 011 | OpenID4VCI pre-authorised code offer format                                   | Draft – review |
-  | 012 | Reissue supersedes immediately; status changes as append-only events          | Draft – review |
-  | 013 | Per-credential status endpoint; IETF Token Status List as future work         | Draft – review |
-  | 014 | Encrypted key file or env bundle, one key store; KMS/HSM future work          | Draft – review |
-  | 015 | Frontend stack: React + Vite + TS, TanStack Query, shared portal-ui           | Draft – review |
-  | 016 | Staff token in memory + sessionStorage, never localStorage                    | Draft – review |
-  | 017 | Dashboard demo data via real services; dev-only append-only reset             | Draft – review |
-  | 018 | Shared claims-validation package; portal precompiles the schemas              | Draft – review |
-  | 019 | Issuance form read-only, previewed server-side; schema by issuer type         | Draft – review |
-  | 020 | Portrait embedded, size-limited (40 KB), selectively disclosable              | Draft – review |
-  | 021 | Offer code only in portal memory; QR never re-shown; tx_code deferred         | Draft – review |
-  | 022 | Expo Router + Expo Go for S2; development build for push / OS offer links     | Draft – review |
-  | 023 | Wallet storage tiers: secure store, encrypted vault, AsyncStorage prefs       | Draft – review |
-  | 024 | One shared "Navy and azure" palette, portals told apart by a role tag         | Draft – review |
-  | 025 | Wallet PIN: salted scrypt verifier in the secure store, attempt limits        | Draft – review |
-  | 026 | Biometric unlock = OS-released secure-store secret; strong only; PIN fallback | Draft – review |
+  | #   | Decision                                                                      | Status   |
+  | --- | ----------------------------------------------------------------------------- | -------- |
+  | 001 | TypeScript for all JavaScript components                                      | Accepted |
+  | 002 | Root-level ESLint 9 and Prettier; Ruff for ai-service                         | Accepted |
+  | 003 | SD-JWT VC flat claim layout instead of JSON-LD                                | Accepted |
+  | 004 | Data minimisation in credential schemas                                       | Accepted |
+  | 005 | Derived age_over_18 claim and under-18 handling                               | Accepted |
+  | 006 | SD-JWT library selection (@sd-jwt/core 0.25.0)                                | Accepted |
+  | 007 | ES256 for holder key binding (issuer stays RS256)                             | Accepted |
+  | 008 | PostgreSQL, with embedded PGlite and hand-written migrations                  | Accepted |
+  | 009 | Issuer staff authentication (JWT, database re-check and lockout)              | Accepted |
+  | 010 | Credential signing deferred to wallet redemption                              | Accepted |
+  | 011 | OpenID4VCI pre-authorised code offer format                                   | Accepted |
+  | 012 | Reissue supersedes immediately; status changes as append-only events          | Accepted |
+  | 013 | Per-credential status endpoint; IETF Token Status List as future work         | Accepted |
+  | 014 | Encrypted key file or env bundle, one key store; KMS/HSM future work          | Accepted |
+  | 015 | Frontend stack: React + Vite + TS, TanStack Query, shared portal-ui           | Accepted |
+  | 016 | Staff token in memory + sessionStorage, never localStorage                    | Accepted |
+  | 017 | Dashboard demo data via real services; dev-only append-only reset             | Accepted |
+  | 018 | Shared claims-validation package; portal precompiles the schemas              | Accepted |
+  | 019 | Issuance form read-only, previewed server-side; schema by issuer type         | Accepted |
+  | 020 | Portrait embedded, size-limited (40 KB), selectively disclosable              | Accepted |
+  | 021 | Offer code only in portal memory; QR never re-shown; tx_code deferred         | Accepted |
+  | 022 | Expo Router + Expo Go for S2; development build for push / OS offer links     | Accepted |
+  | 023 | Wallet storage tiers: secure store, encrypted vault, AsyncStorage prefs       | Accepted |
+  | 024 | One shared "Navy and azure" palette, portals told apart by a role tag         | Accepted |
+  | 025 | Wallet PIN: salted scrypt verifier in the secure store, attempt limits        | Accepted |
+  | 026 | Biometric unlock = OS-released secure-store secret; strong only; PIN fallback | Accepted |
+  | 027 | Holder keys: ES256 in the secure store, one per credential + installation key | Accepted |
+  | 028 | Credential vault: AES-256-GCM files, secure-store key, only while unlocked    | Accepted |
 
 - **Evidence screenshots:** `docs/dev-log/evidence/s<sprint>-<YYYY-MM-DD>-<feature>-<what>.png`.
 - **Commits:** include the Jira key, e.g. `SCRUM-XX: <summary>`.
 
 ## Done so far (Sprint 1, and Sprint 2 from 27 Nov)
 
-Test totals (28 Nov 2026, wallet PIN and typography pass; other packages unchanged since 27 Nov): **crypto-core 158 tests** (6 files; 97.63%
-statements, 93.89% branches, 100% functions, 99.14% lines), **backend
+Test totals (29 Nov 2026, wallet and crypto-core re-run for the holder keys; other packages as on 28 Nov): **crypto-core 165 tests** (7 files; 97.68%
+statements, 94.03% branches, 100% functions, 99.15% lines), **backend
 571 tests** (23 files in two Vitest projects; 90.74% statements, 88.08% branches, 94.52% functions,
 91.13% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 424 tests** (18
 files; 97.56% statements, 92.2% branches, 98.02% functions, 98.57% lines;
 thresholds 96 / 91 / 97 / 98) plus **10 Playwright e2e tests**, **portal-ui 101
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 810 tests** (25 files, Jest + RNTL; 99.36% statements,
-96.18% branches, 99.26% functions, 99.88% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 1049 tests** (30 files, Jest + RNTL; 99.36% statements,
+96.79% branches, 99.21% functions, 99.91% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 23 tests** (1 file; 98.63%
 statements, 90.47% branches, 100% functions, 98.57% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1088,5 +1142,19 @@ replaces }`.
   limited to min(delay, 30 s) (longer → lock, prompt dismissed as cancelled, re-check on every
   prompt end); whole-wallet screen-capture block in release builds (blank Android recents card),
   dev-only Diagnostics switch.
+- **Holder keys** (29 Nov, Sprint 2, `docs/security/holder-keys.md`, Decision 027,
+  `docs/frontend/mobile-wallet.md` §20): key manager `src/security/keys.ts` (ES256, one secure-store
+  item per private key, paged public index, `signJwt`, no export), `secureRandomBytes()`, installation
+  key created in setup and required by the gate, "Finish setting up" for a PIN without a key, Reset
+  onboarding deletes keys, Diagnostics "Holder keys" card with a self-test; crypto-core
+  `bytesToBase64Url` / `base64UrlToBytes`. Follow-up (29 Nov):
+  security states with Recovery / unavailable screens, fresh-install wipe (`installationId`), pending
+  write order, secure-store registry. Next: `createKey('credential')` per received credential.
+- **Encrypted credential vault** (29 Nov, Sprint 2, `docs/security/credential-vault.md`, Decision 028,
+  `docs/frontend/mobile-wallet.md` §22): AES-256-GCM files (`expo-crypto`, GCM spec vectors), encrypted
+  index, vault key in the secure store, open only while unlocked, unreadable records isolated with an
+  error card, files without a key → Recovery, wiped by reset and fresh install; Credentials tab and detail
+  read it; Diagnostics → Vault (dev); Android backup exclusion plugin; privacy text `privacy-v2`. All
+  decisions Accepted (29 Nov review).
 - **Planned routes (return `501` until built):** wallet redemption
   (`/credential-offers/token`, `/credential`), verifications.

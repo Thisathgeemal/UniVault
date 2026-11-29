@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { BackHandler } from 'react-native';
 import { en } from '../src/i18n/locales/en';
 import { ROUTES } from '../src/navigation/routes';
+import * as vault from '../src/vault/vault';
+import { newRecord } from './vault-helpers';
 
 const APP_DIR = join(__dirname, '..', 'app');
 
@@ -43,6 +45,14 @@ function installBackHandler() {
 }
 
 afterEach(() => jest.restoreAllMocks());
+
+/** One credential in the vault, as an earlier session left it. */
+async function storedCredential(): Promise<string> {
+  vault.openVault();
+  const id = await vault.put(await newRecord());
+  vault.closeVault();
+  return id;
+}
 
 async function openApp(url: string) {
   await renderRouter(APP_DIR, { initialUrl: url });
@@ -91,10 +101,11 @@ describe('tabs', () => {
 describe('stacks: in and back out with the header back button', () => {
   it('Credentials → credential detail → back', async () => {
     const user = userEvent.setup();
+    const id = await storedCredential();
     await openApp(ROUTES.credentials);
-    await user.press(await screen.findByTestId('credential-sample-employment-active'));
+    await user.press(await screen.findByTestId(`credential-${id}`, {}, { timeout: 5000 }));
     expect(await screen.findByTestId('credential-detail-screen')).toBeOnTheScreen();
-    expect(screen).toHavePathname(ROUTES.credential('sample-employment-active'));
+    expect(screen).toHavePathname(ROUTES.credential(id));
     expect(screen.getByRole('header', { name: en.credentials.detailTitle })).toBeOnTheScreen();
 
     await user.press(screen.getByTestId('stack-header-back'));
@@ -130,19 +141,17 @@ describe('stacks: in and back out with the header back button', () => {
 
   it('a deep link to a detail keeps the list underneath (Back goes to the list)', async () => {
     const user = userEvent.setup();
-    await openApp(ROUTES.credential('sample-kyc-expired'));
+    await openApp(ROUTES.credential('f'.repeat(32)));
     expect(await screen.findByTestId('credential-detail-screen')).toBeOnTheScreen();
     await user.press(screen.getByTestId('stack-header-back'));
     expect(screen).toHavePathname(ROUTES.credentials);
   });
 
-  it('History detail links to its credential in the Credentials tab', async () => {
-    const user = userEvent.setup();
+  it('a sample History entry names its credential type, without a link (it is not in the vault)', async () => {
     await openApp(ROUTES.historyEntry('sample-history-1'));
     await screen.findByTestId('history-detail-screen');
-    await user.press(screen.getByRole('button', { name: /Credential, Employment credential/ }));
-    expect(await screen.findByTestId('credential-detail-screen')).toBeOnTheScreen();
-    expect(screen).toHavePathname(ROUTES.credential('sample-employment-active'));
+    expect(screen.getByText(en.credentialTypes.EmploymentCredential)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /Employment credential/ })).toBeNull();
   });
 });
 
@@ -150,9 +159,10 @@ describe('Android hardware back button', () => {
   it('pops a stack, then leaves the app only from the Credentials root', async () => {
     const pressBack = installBackHandler();
     const user = userEvent.setup();
+    const id = await storedCredential();
     await openApp(ROUTES.credentials);
-    await user.press(await screen.findByTestId('credential-sample-kyc-active'));
-    expect(screen).toHavePathname(ROUTES.credential('sample-kyc-active'));
+    await user.press(await screen.findByTestId(`credential-${id}`, {}, { timeout: 5000 }));
+    expect(screen).toHavePathname(ROUTES.credential(id));
 
     expect(await pressBack()).toBe(true);
     expect(screen).toHavePathname(ROUTES.credentials);

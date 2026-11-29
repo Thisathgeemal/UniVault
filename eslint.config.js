@@ -106,6 +106,7 @@ export default defineConfig([
   {
     files: [
       'wallet/*.{js,ts}',
+      'wallet/plugins/**/*',
       'wallet/scripts/**/*',
       'wallet/test/**/*',
       'wallet/jest.config.js',

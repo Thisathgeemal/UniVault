@@ -50,6 +50,7 @@ import {
   type OnboardingStepId,
 } from '../src/onboarding/steps';
 import { darkColors, lightColors } from '../src/theme';
+import type { SecurityStatus } from '../src/onboarding/security-setup';
 import { useSetup } from '../src/onboarding/SetupProvider';
 import { renderWithProviders } from './render';
 import { PIN_ATTEMPTS_KEY, PIN_VERIFIER_KEY } from '../src/security/pin';
@@ -117,17 +118,15 @@ describe('the gate (rule)', () => {
   const onboarded = {
     onboardingCompleted: true,
     privacyAcknowledgement: ACKNOWLEDGED,
-    securitySetupComplete: false,
+    security: 'fresh' as SecurityStatus,
   };
 
   it('onboarding → setup → app, in that order only', () => {
     expect(requiredArea(INITIAL_SETUP_STATE)).toBe('onboarding');
     expect(requiredArea(onboarded)).toBe('setup');
-    expect(requiredArea({ ...onboarded, securitySetupComplete: true })).toBe('app');
+    expect(requiredArea({ ...onboarded, security: 'complete' })).toBe('app');
     // security without onboarding still means onboarding: setup can't be used to skip it
-    expect(requiredArea({ ...INITIAL_SETUP_STATE, securitySetupComplete: true })).toBe(
-      'onboarding',
-    );
+    expect(requiredArea({ ...INITIAL_SETUP_STATE, security: 'complete' })).toBe('onboarding');
   });
 
   it('needs the completed flag AND an acknowledgement of the current privacy text', () => {
@@ -140,7 +139,7 @@ describe('the gate (rule)', () => {
       }),
     ).toBe(false);
     expect(isOnboardingComplete({ ...onboarded, onboardingCompleted: false })).toBe(false);
-    expect(PRIVACY_POLICY_VERSION).toBe('privacy-v1');
+    expect(PRIVACY_POLICY_VERSION).toBe('privacy-v2');
   });
 
   it('gateRedirect: null where the holder belongs, else the area entry', () => {
@@ -149,9 +148,7 @@ describe('the gate (rule)', () => {
     expect(gateRedirect(INITIAL_SETUP_STATE, 'setup')).toBe(ROUTES.onboardingLanguage);
     expect(gateRedirect(onboarded, 'app')).toBe(ROUTES.setupSecurity);
     expect(gateRedirect(onboarded, 'onboarding')).toBe(ROUTES.setupSecurity);
-    expect(gateRedirect({ ...onboarded, securitySetupComplete: true }, 'setup')).toBe(
-      ROUTES.credentials,
-    );
+    expect(gateRedirect({ ...onboarded, security: 'complete' }, 'setup')).toBe(ROUTES.credentials);
   });
 
   it('steps: order, numbers, next / previous, Skip only on the explanation steps', () => {
@@ -280,7 +277,7 @@ describe('every step renders in English and Sinhala', () => {
     await openApp(ROUTES.onboardingPrivacyDetails);
     expect(await screen.findByTestId('privacy-details-screen')).toBeOnTheScreen();
     expect(screen.getByText(si.onboarding.privacyDetails.univault)).toBeOnTheScreen();
-    expect(screen.getByTestId('privacy-version')).toHaveTextContent(/privacy-v1/);
+    expect(screen.getByTestId('privacy-version')).toHaveTextContent(/privacy-v2/);
   });
 
   it('the three-step illustration labels issuer, holder and verifier', async () => {
@@ -323,10 +320,11 @@ describe('Language step', () => {
 
   it('says so if the language could not be saved', async () => {
     await freshInstall();
-    (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
     const user = userEvent.setup();
     await openApp(ROUTES.onboardingLanguage);
-    await user.press(await screen.findByTestId('onboarding-language-si'));
+    const choice = await screen.findByTestId('onboarding-language-si'); // installationId saved
+    (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
+    await user.press(choice);
     expect(await screen.findByText(si.settings.languageNotSaved)).toBeOnTheScreen();
   });
 });
@@ -454,7 +452,7 @@ describe('Privacy: "I understand" and the acknowledgement', () => {
     const stored = JSON.parse(
       (await AsyncStorage.getItem(PREFERENCE_KEYS.privacyAcknowledgedAt)) ?? 'null',
     ) as { at: string; version: string };
-    expect(stored.version).toBe('privacy-v1');
+    expect(stored.version).toBe('privacy-v2');
     expect(stored.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     expect(Date.parse(stored.at)).toBeGreaterThanOrEqual(before - 1000);
     expect(Date.parse(stored.at)).toBeLessThanOrEqual(Date.now());
@@ -463,10 +461,10 @@ describe('Privacy: "I understand" and the acknowledgement', () => {
   });
 
   it('a failed save still moves on this session and says so', async () => {
-    multiSet.mockRejectedValueOnce(new Error('disk'));
     const user = userEvent.setup();
     await openApp(ROUTES.onboardingPrivacy);
     await user.press(await screen.findByTestId('onboarding-understand'));
+    multiSet.mockRejectedValueOnce(new Error('disk')); // (the installationId is already saved)
     await user.press(screen.getByTestId('onboarding-next'));
     expect(await screen.findByText(en.onboarding.privacy.notSaved)).toBeOnTheScreen();
     expect(await screen.findByTestId('setup-security-screen')).toBeOnTheScreen();

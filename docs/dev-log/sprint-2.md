@@ -481,11 +481,103 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
   `appearance.test.tsx` (status bar), `pin-check.test.tsx` (16), `status-colours.test.ts` (11),
   `portal-ui/test/tokens.test.ts`.
 
+### Sun 29 Nov (holder keys: generation and secure storage)
+
+- **Done:** **Key manager** `wallet/src/security/keys.ts` (the only module that touches private
+  keys): ES256 / P-256 with `@noble/curves` 2.4.0 (added to the wallet, pinned), kid = RFC 7638
+  thumbprint (crypto-core), `createKey`, `listKeys`, `getPublicJwk`, `getInstallationKey`, `sign`,
+  `signJwt` (OpenID4VCI proofs and key binding), `deleteKey`, `deleteAllKeys`; no export; one
+  secure-store item per private key (43 bytes) and a paged public index (at most 1,002 bytes per
+  item); `secureRandomBytes()` asserts the start-up `getRandomValues` before every generation.
+  **Installation key:** created behind "Securing your PIN…" before the biometric step, once;
+  failure → plain error with Try again; the gate needs the PIN verifier AND the key; a PIN without a
+  key opens "Finish setting up" (PIN asked first); Reset onboarding deletes every key.
+  **Diagnostics → Holder keys** with a self-test. **crypto-core:** `bytesToBase64Url` /
+  `base64UrlToBytes`. Docs: holder-keys.md, **Decision 027**. Wallet tests 810 → **861** (27 files);
+  coverage 99.43 / 96.45 / 99.33 / 99.89. crypto-core 158 → **165**.
+- **Next:** Receive a credential (OpenID4VCI): a new `credential` key per credential, the proof with
+  `signJwt()`. Record the self-test on the phone; native-speaker review of 13 new Sinhala strings
+  (one more reworded).
+- **Blockers:** None.
+- **Evidence:** `wallet/test/keys.test.ts` (38), `keys-flow.test.tsx` (13),
+  `crypto-core/test/base64url.test.ts` (7); screenshots to be recorded:
+  [s2-wallet-keys-guide.md](evidence/s2-wallet-keys-guide.md).
+
+### Sun 29 Nov (follow-up: damaged security data, fresh installs, orphaned keys)
+
+- **Done:** **Security status** (`readSecurityStatus()`): fresh, key-missing, complete, damaged,
+  unavailable. A failed read is retried once, then the store is probed (write, read, delete): the
+  store works but the item does not → damaged; the store does not work → unavailable. **Recovery
+  screen** (only "Reset wallet") instead of the app for a damaged or missing verifier with keys and for
+  a damaged index; **"Unlock your phone and try again"** for an unavailable store, nothing deleted;
+  a new PIN is never offered while wallet data exists (`createFirstPin()`). **Fresh-install
+  detection:** random `installationId` in AsyncStorage; missing → wipe, then onboarding. **Key index:**
+  pending → names → private key → active, pending entries cleaned at start-up; missing pages, wrong
+  counts and duplicates are damage; one prefix and registry for secure-store names. After a retry or
+  reset the app is mounted anew and starts locked. Wallet tests 861 → **920** (28 files); coverage
+  99.42 / 96.66 / 99.21 / 99.9. Decisions 025 and 027 (consequences), wallet-authentication.md §10,
+  holder-keys.md §4.
+- **Next:** Check the fresh-install wipe on a phone (iOS: uninstall and reinstall, development build);
+  count vault data as wallet data in the vault task; native-speaker review of 8 more Sinhala strings.
+- **Blockers:** None.
+- **Evidence:** `wallet/test/recovery.test.tsx` (38), `keys.test.ts` (60), `keys-flow.test.tsx` (13).
+
+### Sun 29 Nov (supervisor review)
+
+- **Done:** Progress review with the supervisor: **progress approved**; design decisions delegated to
+  the author (all draft and proposed decisions are now Accepted; Decision index and CLAUDE.md updated).
+- **Next:** Complete development and bring the **full project on 20 Dec**; in the two weeks after that,
+  viva preparation (comparison with existing solutions, strengths and limitations) and the thesis.
+- **Blockers:** None.
+- **Evidence:** `docs/dev-log/decisions.md`; running notes for the comparison in
+  [comparison-notes.md](../thesis/comparison-notes.md).
+
+### Sun 29 Nov (encrypted credential vault)
+
+- **Done:** **Vault** (`wallet/src/vault`): AES-256-GCM with `expo-crypto` (native, in Expo Go), checked
+  with the GCM specification's test cases 13–16; one file per credential with a random name, the id as
+  associated data, a fresh nonce per encryption, an encrypted index that is rebuilt when damaged; the
+  vault key in the secure store; locked → `VaultLockedError`, every lock clears the cache and the
+  screens; an unreadable record gets its own error card with Remove; files without a key → Recovery;
+  reset and fresh-install wipe delete files and key; deleting a credential deletes its holder key.
+  **Credentials tab and detail** read the vault (sample data only in History and the UI kit).
+  **Diagnostics → Vault** (dev only). **Android backups:** config plugin excludes everything.
+  **Privacy text** corrected (`privacy-v2`). `expo-file-system` 58.0.15. **Decision 028**,
+  credential-vault.md. Wallet tests 920 → **1019** (30 files); coverage 99.34 / 96.64 / 99.21 / 99.91.
+- **Next:** Receive a credential (OpenID4VCI) into the vault. Self-test on the phone; native-speaker
+  review of 22 new or changed Sinhala strings; a development build to check the backup rules.
+- **Blockers:** None.
+- **Evidence:** `wallet/test/vault.test.ts` (72), `vault-ui.test.tsx` (27);
+  [s2-wallet-vault-guide.md](evidence/s2-wallet-vault-guide.md).
+
+### Sun 29 Nov (follow-up: vault safety, rollback protection, status plan)
+
+- **Done:** **Holder keys are never deleted automatically:** a credential whose file is missing is shown as
+  "This credential is missing from this phone"; only Remove (confirmed) deletes its entry and key.
+  Removals are marked `deleting` in the index first; an interrupted one is finished by the next listing.
+  **Rollback protection:** `indexVersion` inside the encrypted index and a counter in the secure store;
+  older → Recovery (after the unlock), ahead by one → accepted and repaired. An index replacement
+  interrupted on iOS is finished at start-up. **Status** moved out of the immutable credential file into
+  the index summary (`{ value, checkedAt }` or null). Every vault string in `si.ts` has its own review
+  marker (25, tested). Acceptance note in decisions.md dated "Sprint 1 review (29 Nov 2026)". Wallet tests
+  1019 → **1049**; coverage 99.36 / 96.79 / 99.21 / 99.91. **Run the tests on mains power:** battery
+  throttling caused the timeouts of Issue 17.
+- **Next:** Receive a credential (OpenID4VCI) into the vault; later the status task (backlog).
+- **Blockers:** None.
+- **Evidence:** `wallet/test/vault.test.ts` (99), `vault-ui.test.tsx` (30);
+  [credential-vault.md](../security/credential-vault.md) §3, §4, §9.
+
 ## Backlog
 
+- **Status task:** store a new status by rewriting the index summary (`summary.status = { value, checkedAt
+}`) as one index save; never the credential file (credential-vault.md §3).
+- **iOS backup exclusion and a hardware-bound vault key** (native module, development build; Decision
+  028).
+- **Hardware-backed holder keys** (Secure Enclave / StrongBox) with the development build
+  (Decision 027 future work); batch issuance so repeated showings cannot be linked.
 - **Sample data in the release bundle:** `src/fixtures/sample-data.ts` (synthetic, never shown
-  in a release build) is still bundled because the list screens import it; remove it when the
-  vault provides real credentials.
+  in a release build) is still bundled because the History screens import it (the Credentials tab reads the vault); remove it
+  when the wallet records real history.
 - **npm audit: 24 moderate findings in the wallet** (27 Nov 2026; 0 high, 0 critical), all in
   the Expo toolchain: three advisories, in `glob` and `minimatch` (through Jest and
   `@expo/fingerprint`, the Expo CLI's build fingerprinting) and `uuid` 3.4.0 (through
@@ -519,28 +611,32 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
 
 Record the tests that show the sprint goal is met, with links to output in `evidence/`.
 
-| Test / check                         | Type (unit / integration / manual)           | Result         | Evidence                                                                          |
-| ------------------------------------ | -------------------------------------------- | -------------- | --------------------------------------------------------------------------------- |
-| Wallet unit and component tests      | unit / component (Jest + RNTL)               | 810 passed     |
-| Shared PIN check flow                | component (all PIN entry points)             | 16 passed      | `wallet/test/pin-check.test.tsx`                                                  |
-| Status colours only for status       | unit (source scan, wallet and portals)       | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`             |
-| App lock and re-authentication       | component (mocked AppState, fake clock)      | 33 passed      | `wallet/test/app-lock.test.tsx`                                                   |
-| Swipe-to-dismiss toasts              | component (gesture-handler test utilities)   | 13 passed      | `wallet/test/toast.test.tsx`                                                      |
-| Biometric unlock and PIN fallback    | unit / component (mocked OS prompt)          | 59 passed      | `wallet/test/biometrics.test.tsx`                                                 |
-| Biometrics on real phones            | manual (Android Expo Go; iOS dev build)      | to be recorded | [s2-wallet-biometrics-guide.md](evidence/s2-wallet-biometrics-guide.md)           | `wallet/test/` |
-| Onboarding gate and flows            | component (real `app/` tree)                 | 83 passed      | `wallet/test/onboarding.test.tsx`                                                 |
-| Appearance setting and status bar    | component (simulated system changes)         | 23 passed      | `wallet/test/appearance.test.tsx`                                                 |
-| Onboarding on the phone              | manual (Expo Go)                             | to be recorded | [s2-wallet-onboarding-guide.md](evidence/s2-wallet-onboarding-guide.md)           |
-| PIN rules, verifier, flow, secrecy   | unit / component (Jest + RNTL)               | 105 passed     | `wallet/test/pin-rules.test.ts`, `pin.test.ts`, `pin-flow.test.tsx`               |
-| PIN hashing time on a phone          | manual (Diagnostics, dev build)              | to be recorded | [s2-wallet-pin-guide.md](evidence/s2-wallet-pin-guide.md)                         |
-| Wallet status words = issuer portal  | unit (parity test, en + si)                  | passed         | `wallet/test/status.test.tsx`                                                     |
-| WCAG AA contrast, light and dark     | unit (91 / 90 design + component pairs)      | passed         | `wallet/test/contrast.test.ts`                                                    |
-| One primary action per page / screen | component (portal and wallet)                | passed         | `issuer-portal/test/design-system.test.tsx`, `wallet/test/design-system.test.tsx` |
-| No hex colour outside tokens.ts      | unit (scans every app's source)              | passed         | `portal-ui/test/tokens.test.ts`                                                   |
-| theme.css generated from tokens.ts   | unit (replaces the byte-identical CSS check) | passed         | `portal-ui/test/tokens.test.ts`                                                   |
-| Wallet shell on the phone            | manual (Expo Go)                             | to be recorded | [s2-wallet-shell-guide.md](evidence/s2-wallet-shell-guide.md)                     |
-| Expo SDK alignment and config checks | tooling (expo-doctor)                        | 20/20 passed   | `npm run doctor`                                                                  |
-| crypto-core on the phone (Hermes)    | manual (Expo Go, Diagnostics)                | to be recorded | [s2-wallet-init-guide.md](evidence/s2-wallet-init-guide.md)                       |
+| Test / check                              | Type (unit / integration / manual)               | Result         | Evidence                                                                          |
+| ----------------------------------------- | ------------------------------------------------ | -------------- | --------------------------------------------------------------------------------- |
+| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1049 passed    |
+| Shared PIN check flow                     | component (all PIN entry points)                 | 16 passed      | `wallet/test/pin-check.test.tsx`                                                  |
+| Status colours only for status            | unit (source scan, wallet and portals)           | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`             |
+| Holder keys (generation, storage, setup)  | unit / component (Node crypto as the verifier)   | 73 passed      | `wallet/test/keys.test.ts`, `keys-flow.test.tsx`                                  |
+| Damaged / unavailable data, fresh install | component (real `app/` tree)                     | 38 passed      | `wallet/test/recovery.test.tsx`                                                   |
+| Credential vault                          | unit / component (GCM vectors, real `app/` tree) | 129 passed     | `wallet/test/vault.test.ts`, `vault-ui.test.tsx`                                  |
+| Holder keys on the phone                  | manual (Diagnostics self-test, Expo Go)          | to be recorded | [s2-wallet-keys-guide.md](evidence/s2-wallet-keys-guide.md)                       |
+| App lock and re-authentication            | component (mocked AppState, fake clock)          | 33 passed      | `wallet/test/app-lock.test.tsx`                                                   |
+| Swipe-to-dismiss toasts                   | component (gesture-handler test utilities)       | 13 passed      | `wallet/test/toast.test.tsx`                                                      |
+| Biometric unlock and PIN fallback         | unit / component (mocked OS prompt)              | 59 passed      | `wallet/test/biometrics.test.tsx`                                                 |
+| Biometrics on real phones                 | manual (Android Expo Go; iOS dev build)          | to be recorded | [s2-wallet-biometrics-guide.md](evidence/s2-wallet-biometrics-guide.md)           | `wallet/test/` |
+| Onboarding gate and flows                 | component (real `app/` tree)                     | 83 passed      | `wallet/test/onboarding.test.tsx`                                                 |
+| Appearance setting and status bar         | component (simulated system changes)             | 23 passed      | `wallet/test/appearance.test.tsx`                                                 |
+| Onboarding on the phone                   | manual (Expo Go)                                 | to be recorded | [s2-wallet-onboarding-guide.md](evidence/s2-wallet-onboarding-guide.md)           |
+| PIN rules, verifier, flow, secrecy        | unit / component (Jest + RNTL)                   | 105 passed     | `wallet/test/pin-rules.test.ts`, `pin.test.ts`, `pin-flow.test.tsx`               |
+| PIN hashing time on a phone               | manual (Diagnostics, dev build)                  | to be recorded | [s2-wallet-pin-guide.md](evidence/s2-wallet-pin-guide.md)                         |
+| Wallet status words = issuer portal       | unit (parity test, en + si)                      | passed         | `wallet/test/status.test.tsx`                                                     |
+| WCAG AA contrast, light and dark          | unit (91 / 90 design + component pairs)          | passed         | `wallet/test/contrast.test.ts`                                                    |
+| One primary action per page / screen      | component (portal and wallet)                    | passed         | `issuer-portal/test/design-system.test.tsx`, `wallet/test/design-system.test.tsx` |
+| No hex colour outside tokens.ts           | unit (scans every app's source)                  | passed         | `portal-ui/test/tokens.test.ts`                                                   |
+| theme.css generated from tokens.ts        | unit (replaces the byte-identical CSS check)     | passed         | `portal-ui/test/tokens.test.ts`                                                   |
+| Wallet shell on the phone                 | manual (Expo Go)                                 | to be recorded | [s2-wallet-shell-guide.md](evidence/s2-wallet-shell-guide.md)                     |
+| Expo SDK alignment and config checks      | tooling (expo-doctor)                            | 20/20 passed   | `npm run doctor`                                                                  |
+| crypto-core on the phone (Hermes)         | manual (Expo Go, Diagnostics)                    | to be recorded | [s2-wallet-init-guide.md](evidence/s2-wallet-init-guide.md)                       |
 
 ## Sprint review (Sun 29 Nov)
 
@@ -550,7 +646,9 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 
 ### Supervisor feedback
 
--
+- Progress approved; design decisions delegated to the author. Complete development and bring the full
+  project on 20 Dec; viva preparation (comparison with existing solutions, strengths and limitations) and
+  the thesis in the two weeks after.
 
 ### Actions
 
@@ -802,3 +900,15 @@ jest.advanceTimersByTime(PROCESSING_MIN_MS + 100); })`; otherwise wait with `fin
   `get()` / `set()`, as the React Compiler lint requires.
 - **Lesson:** Check a native library's Jest story before building on it; when the official mock
   does not load, mock only the surface the app uses and map every path to it.
+
+### Issue 17: Wallet tests timed out on battery (29 Nov 2026)
+
+- **Task:** Credential vault
+- **Symptom:** A full run had 19 timeouts (30 s) in files that had passed all day, each followed by
+  act() warnings from the aborted test; even `theme.test.ts` took 15 s instead of 3 s.
+- **Cause:** The laptop was on battery and Windows had throttled the CPU to 35 % (2.2 GHz); the first
+  test of a file, which compiles the whole route tree, no longer fitted into 30 s.
+- **Resolution:** No code change. Re-run with `npx jest --maxWorkers=3 --testTimeout=180000`, or on mains
+  power.
+- **Lesson:** Run the tests on mains power. When every file is slow, check power and CPU frequency before
+  looking for a bug.

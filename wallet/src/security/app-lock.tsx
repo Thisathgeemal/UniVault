@@ -19,7 +19,8 @@
  *   position after unlock) but is hidden from accessibility and gets no touches. Unlock only
  *   through authenticate(); one automatic prompt per app-start / background lock; Android back
  *   leaves the app.
- * - `onLock(listener)`: called on every lock (the encrypted vault will clear decrypted data).
+ * - `onLock(listener)`: called on every lock (the credential vault closes and clears its cache:
+ *   VaultLockBridge; screens drop decrypted data: src/vault/use-vault.ts).
  */
 import {
   createContext,
@@ -49,6 +50,7 @@ import { useBrandStatusBarWhile } from '../navigation/status-bar';
 import { requiredArea } from '../onboarding/gate';
 import { useSetup } from '../onboarding/SetupProvider';
 import { useTheme } from '../theme/use-theme';
+import { VaultLockBridge } from '../vault/VaultLockBridge';
 import { isAuthActive } from './auth-activity';
 import { useAuthControl, useAuthenticate, useLockMessage } from './authenticate';
 import { onAuthActivityEnd } from './auth-activity';
@@ -109,7 +111,7 @@ export function LockProvider({
 }) {
   const { t } = useTranslation();
   const authenticate = useAuthenticate();
-  const { state: setup } = useSetup();
+  const { state: setup, reload } = useSetup();
   const protectedArea = requiredArea(setup) === 'app';
   const [startLocked] = useState(() => lockOnAppStart() && protectedArea);
   const [locked, setLocked] = useState(startLocked);
@@ -143,9 +145,11 @@ export function LockProvider({
     async ({ pinOnly = false }: { pinOnly?: boolean } = {}) => {
       const result = await authenticate({ reason: t('lock.reason'), pinOnly });
       if (result.ok) setLocked(false);
+      // the PIN verifier cannot be read any more: look at the security data again
+      else if (result.reason === 'no-pin') reload();
       return result.ok;
     },
-    [authenticate, t],
+    [authenticate, reload, t],
   );
 
   const setDelay = useCallback(async (next: LockDelay) => {
@@ -239,6 +243,7 @@ export function LockProvider({
 
   return (
     <LockContext.Provider value={api}>
+      <VaultLockBridge locked={isLocked} onLock={onLock} />
       <View
         style={styles.fill}
         testID="lock-content"

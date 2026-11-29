@@ -1,45 +1,77 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { AppText, Card, EmptyState, ListItem, Screen, StatusBadge } from '../../../src/components';
-import { sampleDataEnabled } from '../../../src/config/app-info';
-import { findSampleCredential, sampleStatus } from '../../../src/fixtures/sample-data';
+import {
+  AppText,
+  Card,
+  EmptyState,
+  ErrorState,
+  ListItem,
+  LoadingState,
+  Screen,
+  StatusBadge,
+} from '../../../src/components';
+import { walletStatusOf } from '../../../src/credentials/status';
 import { formatDate } from '../../../src/lib/format';
 import { ROUTES } from '../../../src/navigation/routes';
+import { useVaultRecord } from '../../../src/vault/use-vault';
 
-/** Credential detail (placeholder on sample data; the vault and sharing come later). */
+/** Credential detail from the vault (claims and sharing come with later tasks). */
 export default function CredentialDetailScreen() {
   const { t, i18n } = useTranslation();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const credential =
-    sampleDataEnabled() && typeof id === 'string' ? findSampleCredential(id) : undefined;
+  const data = useVaultRecord(String(id));
+  const backToList = () => router.dismissTo(ROUTES.credentials);
 
-  if (!credential) {
+  if (data.state === 'loading') {
+    return (
+      <Screen testID="credential-detail-screen">
+        <LoadingState testID="credential-detail-loading" />
+      </Screen>
+    );
+  }
+
+  if (data.state !== 'ready') {
+    return (
+      <Screen testID="credential-detail-screen">
+        <ErrorState
+          title={t('credentials.unreadable.title')}
+          message={t(
+            data.state === 'unreadable'
+              ? 'credentials.unreadable.message'
+              : 'credentials.loadFailed',
+          )}
+          onRetry={backToList}
+          retryLabel={t('credentials.backToList')}
+          testID="credential-detail-unreadable"
+        />
+      </Screen>
+    );
+  }
+
+  const record = data.value;
+  if (!record) {
     return (
       <Screen testID="credential-detail-screen">
         <EmptyState
           icon="document-outline"
           title={t('credentials.notFoundTitle')}
           message={t('credentials.notFoundMessage')}
-          action={{
-            label: t('credentials.backToList'),
-            onPress: () => router.dismissTo(ROUTES.credentials),
-          }}
+          action={{ label: t('credentials.backToList'), onPress: backToList }}
         />
       </Screen>
     );
   }
 
-  const status = sampleStatus(credential);
   return (
-    <Screen testID="credential-detail-screen" title={t(`credentialTypes.${credential.type}`)}>
-      <StatusBadge status={status} />
+    <Screen testID="credential-detail-screen" title={t(`credentialTypes.${record.credentialType}`)}>
+      <StatusBadge status={walletStatusOf(record)} />
       <Card>
-        <ListItem label={t('credentials.fields.issuer')} title={credential.issuerName} />
-        <ListItem label={t('credentials.fields.holder')} title={credential.holderName} />
+        <ListItem label={t('credentials.fields.issuer')} title={record.issuer.name} />
+        <ListItem label={t('credentials.fields.holder')} title={record.holderDisplayName} />
         <ListItem
           label={t('credentials.fields.expires')}
-          title={formatDate(credential.expiresAt, i18n.language)}
+          title={formatDate(record.expiresAt, i18n.language)}
         />
       </Card>
       <AppText tone="muted">{t('credentials.detailPlaceholder')}</AppText>

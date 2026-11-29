@@ -5,13 +5,8 @@
  * straight away) and saves it as non-secret preferences; it resolves false when saving failed.
  */
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
-import {
-  clearSetupProgress,
-  loadOnboardingProgress,
-  saveOnboardingCompleted,
-} from '../lib/preferences';
-import { disableBiometricUnlock } from '../security/biometrics';
-import { deletePinData } from '../security/pin';
+import { loadOnboardingProgress, saveOnboardingCompleted } from '../lib/preferences';
+import { ensureInstallation, resetWallet } from '../security/wallet-reset';
 import {
   gateRedirect,
   INITIAL_SETUP_STATE,
@@ -19,36 +14,54 @@ import {
   type GateArea,
   type SetupState,
 } from './gate';
-import { isSecuritySetupComplete } from './security-setup';
+import { readSecurityStatus } from './security-setup';
 
 export interface SetupApi {
   state: SetupState;
   /** Privacy screen, "Set up security": stores the acknowledgement (now + text version). */
   acknowledgePrivacy: (now?: Date) => Promise<boolean>;
   /**
-   * After the PIN flow (and, later, biometrics): re-checks isSecuritySetupComplete() (a PIN
-   * verifier in the secure store); resolves true when the gate may open the tabs.
+   * After the PIN flow (and, later, biometrics): re-checks readSecurityStatus() (a PIN
+   * verifier and the installation key in the secure store); resolves true when the gate may open the tabs.
    */
   completeSecuritySetup: () => Promise<boolean>;
   /**
    * Diagnostics (development builds only): back to the first onboarding screen; removes the
-   * onboarding flags, the PIN verifier, the attempt record and the biometric unlock secret.
+   * onboarding flags and every secure-store item (resetWallet()).
    */
   resetOnboarding: () => Promise<boolean>;
+  /**
+   * Reads everything again as at app start and mounts the app anew (locked if a PIN exists), or
+   * shows StartupProblem. For a security status that turns out wrong while the app is open; with
+   * 'damaged' it goes to Recovery in any case (damage the start-up check cannot see).
+   */
+  reload: (problem?: 'damaged') => void;
 }
 
 const SetupContext = createContext<SetupApi | null>(null);
 
-/** Reads the saved setup state (never rejects: failed reads count as "not done"). */
+/**
+ * Reads the saved setup state; never rejects. A new installation is wiped first
+ * (src/security/wallet-reset.ts); if that cannot be decided or finished now: 'unavailable'.
+ */
 export async function restoreSetupState(): Promise<SetupState> {
-  const [progress, securitySetupComplete] = await Promise.all([
-    loadOnboardingProgress(),
-    isSecuritySetupComplete(),
-  ]);
-  return { ...progress, securitySetupComplete };
+  if (!(await ensureInstallation())) return { ...INITIAL_SETUP_STATE, security: 'unavailable' };
+  const progress = await loadOnboardingProgress();
+  return { ...progress, security: await readSecurityStatus() };
 }
 
-export function SetupProvider({ initial, children }: { initial: SetupState; children: ReactNode }) {
+const noReload = () => undefined;
+
+export function SetupProvider({
+  initial,
+  onReload = noReload,
+  children,
+}: {
+  initial: SetupState;
+  /** The root layout's reload (default for tests of single screens: nothing). */
+  onReload?: (problem?: 'damaged') => void;
+  children: ReactNode;
+}) {
   const [state, setState] = useState<SetupState>(initial);
 
   const acknowledgePrivacy = useCallback(async (now: Date = new Date()) => {
@@ -58,26 +71,27 @@ export function SetupProvider({ initial, children }: { initial: SetupState; chil
   }, []);
 
   const completeSecuritySetup = useCallback(async () => {
-    const complete = await isSecuritySetupComplete();
-    setState((s) => ({ ...s, securitySetupComplete: complete }));
-    return complete;
-  }, []);
+    const security = await readSecurityStatus();
+    if (security === 'damaged' || security === 'unavailable') onReload();
+    else setState((s) => ({ ...s, security }));
+    return security === 'complete';
+  }, [onReload]);
 
   const resetOnboarding = useCallback(async () => {
-    const [cleared, pinDeleted] = await Promise.all([
-      clearSetupProgress(),
-      deletePinData(),
-      disableBiometricUnlock(), // the unlock secret belonged to the old setup
-    ]);
-    if (cleared && pinDeleted) {
-      setState(INITIAL_SETUP_STATE);
-    }
-    return cleared && pinDeleted;
+    const done = await resetWallet();
+    if (done) setState(INITIAL_SETUP_STATE);
+    return done;
   }, []);
 
   const api = useMemo(
-    () => ({ state, acknowledgePrivacy, completeSecuritySetup, resetOnboarding }),
-    [state, acknowledgePrivacy, completeSecuritySetup, resetOnboarding],
+    () => ({
+      state,
+      acknowledgePrivacy,
+      completeSecuritySetup,
+      resetOnboarding,
+      reload: onReload,
+    }),
+    [state, acknowledgePrivacy, completeSecuritySetup, resetOnboarding, onReload],
   );
   return <SetupContext.Provider value={api}>{children}</SetupContext.Provider>;
 }

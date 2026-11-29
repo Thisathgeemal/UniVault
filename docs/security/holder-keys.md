@@ -1,0 +1,167 @@
+# Holder keys
+
+**Sprint:** 2 · **Requirements:** FR-WAL-03 (holder control), FR-WAL-06, NFR-01 (signatures), NFR-08
+(PDPA) · **Decisions:** 027, 007 (ES256), 023 (storage tiers) · **Code:**
+[`wallet/src/security/keys.ts`](../../wallet/src/security/keys.ts) · **Tests:**
+`wallet/test/keys.test.ts`, `keys-flow.test.tsx`, `crypto-core/test/base64url.test.ts`
+
+The wallet makes its own key pairs on the phone. The private keys stay there; everything else in
+UniVault only ever sees public keys and signatures.
+
+## 1. What the keys are for
+
+| Use                                     | What is signed                                                                                                       | Who checks it             | Built in         |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------- | ---------------- |
+| **OpenID4VCI proof** (receiving)        | A `openid4vci-proof+jwt` with the issuer's nonce and audience; its header carries the public `jwk`                   | The backend at redemption | Next wallet task |
+| **`cnf` binding** (inside a credential) | Nothing: the issuer puts the public key (`kty`, `crv`, `x`, `y`) in `cnf.jwk`, so the credential belongs to that key | –                         | Backend (S1)     |
+| **Key-binding JWT** (presenting)        | A `kb+jwt` with the verifier's nonce and audience and the hash of what is shown: proves possession and stops replay  | The verifier              | Sprint 3         |
+
+All of them use **ES256** (ECDSA, P-256, SHA-256; Decision 007). Issuers keep RS256.
+
+## 2. Key types and why there are several
+
+- **Installation key** (`purpose: installation`): exactly one, created by setup right after the PIN
+  is stored. It identifies this **wallet installation only**. It is never put in a credential and
+  never shown to a verifier.
+- **Credential keys** (`purpose: credential`): **each received credential gets its own key**
+  (`createKey('credential')`; the receive-credential task calls it).
+
+The reason is correlation. `cnf.jwk` is always visible to every verifier. With one key for all
+credentials, two verifiers (or an issuer and a verifier) could compare it and learn that the
+Employment credential and the KYC credential belong to the same person, even when no shared claim
+was disclosed. Separate keys have nothing in common.
+
+**Limit of this protection:** one credential shown twice carries the same `cnf.jwk`, `jti` and issuer
+signature both times, so those two showings can be linked. Preventing that needs batch issuance
+(several copies, each with its own key) or a different signature scheme; future work.
+
+## 3. Generation
+
+1. `secureRandomBytes(48)` (`wallet/src/lib/crypto-setup.ts`). Before **every** generation it checks
+   that `crypto.getRandomValues` exists and is the very function set up at app start (on Hermes the
+   `expo-crypto` polyfill), and that the result is not all zeros. Otherwise generation fails with
+   `RANDOMNESS_UNAVAILABLE`. There is no fallback and no `Math.random`.
+2. The 48 bytes are reduced to a scalar in 1 … n−1 (FIPS 186-5 A.2.1, `@noble/curves` 2.4.0
+   `randomSecretKey`), so the result has no measurable bias. Seed and scalar bytes are overwritten.
+3. Public JWK `{ kty, crv, x, y, kid, alg: "ES256", use: "sig" }`; `kid` = the RFC 7638 thumbprint
+   from crypto-core's `computeEcJwkThumbprint` (the backend stores the same value as
+   `holder_key_thumbprint`).
+
+## 4. Storage
+
+Everything is in `expo-secure-store` (iOS Keychain, Android Keystore-encrypted) with
+`WHEN_UNLOCKED_THIS_DEVICE_ONLY` and `requireAuthentication: false`; nothing is in AsyncStorage
+(Decision 023). App-level `authenticate()` (Decision 026) gates the sensitive actions.
+
+| Item                          | Content                                                                                                   | Size                                       |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `univault.holderKey.<kid>`    | One private scalar, base64url, nothing else                                                               | 43 bytes                                   |
+| `univault.holderKeyIndex.<n>` | Page n: `{ v, page, count, entries }`, entry = `{ kid, purpose, publicJwk, createdAt, state }`, at most 3 | about 350 bytes an entry, 1,094 bytes full |
+| `univault.holderKeyNames.<n>` | The kids of page n again                                                                                  | at most 139 bytes                          |
+
+Every name starts with the fixed prefix `univault.` (`src/security/secure-items.ts`), as every
+secure-store item of the wallet does. The secure store cannot list its items, so a wipe must be able
+to derive every name: the fixed ones from `SECURE_ITEMS`, private keys from the kids.
+
+**Why the index is paged:** one item holding every entry would pass the 2 KB guidance at about six
+keys. There are at most 16 pages (48 keys, then `INDEX_FULL`), so the start-up check and a wipe can
+visit every possible page. A deleted entry leaves a free place that the next key fills.
+
+### Order of writes
+
+| Create                           | Delete                           |
+| -------------------------------- | -------------------------------- |
+| 1. page with the entry `pending` | 1. page with the entry `pending` |
+| 2. names                         | 2. private key item removed      |
+| 3. private key item              | 3. page without the entry        |
+| 4. page with the entry `active`  | 4. names                         |
+
+A private key item therefore never exists without an entry and a name that lead to it. A `pending`
+entry is never listed or used. **At start-up** `inspectKeys()` removes the private key item of every
+pending entry, then the entry. If the app is killed between any two writes, the next start leaves no
+orphan (tested for every position). A failed write in a running app is undone at once if possible,
+otherwise at the next start.
+
+### Damaged index
+
+`INDEX_INVALID`, never "no keys", never overwritten, and the Recovery screen at start-up
+([wallet-authentication.md](wallet-authentication.md) §10). Damage is:
+
+- a page that cannot be parsed, or can never be read although the store works;
+- a wrong version, page number, or `count` that differs from the entries;
+- an entry whose kid is not the thumbprint of its key, or with an unknown purpose or state; a kid
+  listed twice;
+- a missing page: its names item exists without it (this also finds the first and the last page), or
+  a later page exists after a gap.
+
+The names item is the reason a wipe still finds the private keys of a page that is lost: kids are
+collected from the page text, however damaged, and from the names.
+
+## 5. Rules
+
+- **Private keys never leave `src/security/keys.ts`.** There is no function that returns or exports
+  one. The API is `createKey`, `listKeys`, `getPublicJwk`, `getInstallationKey`,
+  `inspectKeys`, `sign`, `signJwt`, `deleteKey`, `deleteAllKeys`. A test checks the exports
+  and every return value, and that no other file names the stored keys or signs with P-256.
+- A stored private key is read only inside `sign()`. Its byte array is overwritten afterwards.
+  **Best effort only:** the secure store hands over a JavaScript string, which cannot be overwritten,
+  and the engine or noble's big-integer arithmetic may leave copies until garbage collection.
+- Nothing is logged: not keys, not signatures, not the index.
+- `HolderKeyError` has a code and a fixed message, no cause: `RANDOMNESS_UNAVAILABLE`,
+  `KEY_NOT_FOUND`, `INDEX_INVALID`, `INDEX_FULL`, `STORE_FAILED`, `SIGN_FAILED`.
+- `signJwt()` always sets `alg: ES256` and adds no `kid` (an OpenID4VCI proof may not carry both
+  `jwk` and `kid`).
+
+## 6. Setup and the gate
+
+- `/setup/security` creates the installation key right after `savePin()`, behind the same "Securing
+  your PIN…" screen and before the biometric step. `createKey('installation')` returns the existing
+  key if there is one, so a repeat never makes a second one.
+- **Failure:** "Something went wrong. Please try again." with **Try again**. The PIN stays; only the
+  key is created again.
+- **Gate:** the tabs need the security status `complete`: a PIN verifier **and** the installation key
+  (`readSecurityStatus()`; all states and Recovery: wallet-authentication.md §10).
+- **Never a new PIN in front of existing keys:** the first PIN is saved by `createFirstPin()`, which
+  writes only when the status is `fresh`.
+- **PIN without a key** (the app was closed in between, or the wallet was set up before this
+  feature): setup opens at "Finish setting up", not at "Create PIN". Its button asks for the PIN
+  (`authenticate({ pinOnly: true })`) first, so nobody can replace the PIN or get past it here; then
+  the key is created and the wallet opens.
+- **Reset wallet** (Recovery) and **Reset onboarding** (development builds only) delete every
+  UniVault secure-store item.
+
+## 7. No export, and a new phone
+
+There is no key export or backup, by design: a key that can be copied no longer proves that the
+credential is on this phone. The items are this-device-only, so a device backup or a phone
+migration does not carry them. **A lost, replaced or reset phone loses the keys, and with them the
+credentials bound to them; recovery is reissue by the issuer (FR-WAL-04)**, which replaces the old
+credential with one bound to the new phone's key (Decision 012).
+
+iOS keeps Keychain items when an app is deleted. They are **not** reused: a new installation has no
+`installationId`, so everything left over is wiped at the first start (wallet-authentication.md §10).
+
+## 8. Limitations
+
+- **Both a page and its names item lost** (and every page after them): not noticeable, because
+  nothing is left to notice. With the PIN still readable the wallet then looks like an interrupted
+  setup, and the private keys of that page are unreachable. If the wallet holds credentials this is
+  noticed (vault data without holder keys is damaged).
+- **An active entry whose private key item is missing** is only found when it has to sign
+  (`KEY_NOT_FOUND`): private items are never read outside `sign()`.
+- **Software keys.** The keys are protected at rest by the OS secure store, but to sign, the private
+  scalar is in the app's JavaScript memory for a few milliseconds. On a rooted or jailbroken phone,
+  code running inside the app could read it. A **hardware-backed, non-exportable** key (Secure
+  Enclave on iOS, StrongBox or TEE Keystore on Android) signs inside the hardware and never exposes
+  the scalar. That needs a native module, so a development build instead of Expo Go (Decision 022):
+  future work. The API already works by `kid`, so callers would not change.
+- **No OS prompt per signature.** The app's `authenticate()` is the gate, not the keystore.
+- **No side-channel protection:** JavaScript big-integer arithmetic is not constant time.
+- **Performance:** pure JavaScript; the spike measured 212 ms for the first key on the test phone.
+
+## 9. Diagnostics (development builds only)
+
+The "Holder keys" card shows the number of keys, the shortened installation kid, the algorithm and
+the creation date. **Run key self-test** creates a temporary key, signs a test message, verifies it
+with the public key, checks that a changed message fails, deletes the temporary key and shows Pass /
+Fail. Private material is never shown.

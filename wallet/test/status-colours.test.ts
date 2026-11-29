@@ -17,6 +17,10 @@ const ALLOWED: Record<string, { sets: readonly StatusSet[]; why: string }> = {
   'src/components/StatusBadge.tsx': { sets: ALL, why: 'a credential status' },
   'src/components/Badge.tsx': { sets: ALL, why: "StatusBadge's pill (status sets + neutral)" },
   'src/components/StateIcon.tsx': { sets: ['revoked'], why: 'the error state icon' },
+  'src/components/UnreadableCredentialCard.tsx': {
+    sets: ['revoked'],
+    why: 'an error: the credential cannot be read',
+  },
   'src/components/AppText.tsx': { sets: ['revoked'], why: 'tone="error": error messages' },
   'src/theme/index.ts': { sets: ALL, why: 'toneColors (badges); the destructive button' },
   'src/theme/contrast.ts': { sets: ALL, why: 'checks the status pairs' },

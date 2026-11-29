@@ -1,0 +1,429 @@
+/**
+ * THE CREDENTIAL VAULT (Decision 028, docs/security/credential-vault.md). Credential data goes
+ * through this module only; credential plaintext is never written anywhere.
+ *
+ * - One AES-256-GCM file per credential and one encrypted index (src/vault/cipher.ts, files.ts).
+ * - The vault key (32 random bytes) is a secure-store item, created by the first put(). It is read
+ *   for one operation at a time and its bytes are overwritten afterwards (best effort, as in
+ *   src/security/keys.ts).
+ * - LOCKED unless openVault() was called. Only VaultLockBridge (src/vault/VaultLockBridge.tsx,
+ *   inside the LockProvider) calls it. Locked: every operation throws VaultLockedError, and one
+ *   that is still running when the lock comes never returns decrypted data. closeVault() also drops
+ *   the in-memory cache.
+ * - wipe() and inspectVault() work while locked: they decrypt nothing.
+ * - The index holds each credential's summary (with its replaceable status), file hash, holder key
+ *   and whether it is being deleted. A missing or damaged index is rebuilt by list() from the files
+ *   (statuses then start again at "not checked").
+ * - ROLLBACK: every save writes version n + 1 inside the encrypted index and then the same number to
+ *   a counter in the secure store. An index older than the counter is refused (VaultRolledBack).
+ * - A holder key is deleted only for a credential the holder removed. A file that is simply missing
+ *   is listed as missing, nothing more.
+ */
+import { base64UrlToBytes, bytesToBase64Url, sha256Hasher } from '@univault/crypto-core';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import type { AESEncryptionKey } from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
+import { secureRandomBytes } from '../lib/crypto-setup';
+import { deleteKey } from '../security/keys';
+import { readSecureItem, SECURE_ITEMS, SECURE_STORE_OPTIONS } from '../security/secure-items';
+import { importKey, open, seal } from './cipher';
+import {
+  VaultError,
+  VaultKeyMissing,
+  VaultLockedError,
+  VaultRecordUnreadable,
+  VaultRolledBack,
+  VaultStoreError,
+} from './errors';
+import {
+  deleteAllVaultFiles,
+  deleteVaultFile,
+  hasVaultFiles,
+  INDEX_ID,
+  isRecordId,
+  listRecordIds,
+  readVaultFile,
+  settleTempFiles,
+  writeVaultFile,
+} from './files';
+import {
+  parseIndex,
+  parseRecord,
+  serializeIndex,
+  summaryOf,
+  type IndexEntry,
+  type NewVaultRecord,
+  type StatusCache,
+  type VaultCredential,
+  type VaultIndex,
+  type VaultRecord,
+  type VaultSummary,
+} from './record';
+
+export type VaultListItem =
+  | { id: string; state: 'readable'; summary: VaultSummary }
+  | { id: string; state: 'unreadable' }
+  /** The index knows it, its file is gone. */
+  | { id: string; state: 'missing'; summary: VaultSummary };
+
+// ---------------------------------------------------------------------------------------------
+// Lock state and cache (memory only)
+
+let unlocked = false;
+/** Changes on every lock: work started before it must not deliver anything after it. */
+let generation = 0;
+const cache = new Map<string, VaultCredential>();
+
+/** ONLY for VaultLockBridge: the wallet has been unlocked. */
+export function openVault(): void {
+  unlocked = true;
+}
+
+/** Locks the vault and drops everything decrypted. */
+export function closeVault(): void {
+  unlocked = false;
+  generation += 1;
+  cache.clear();
+}
+
+/** Drops the cached credentials (Diagnostics, after changing a file behind the vault's back). */
+export function dropVaultCache(): void {
+  cache.clear();
+}
+
+/** One operation at a time (the index is read, changed and written). */
+let queue: Promise<unknown> = Promise.resolve();
+function exclusive<T>(task: () => Promise<T>): Promise<T> {
+  const result = queue.then(task);
+  queue = result.catch(() => undefined);
+  return result;
+}
+
+/**
+ * Runs an operation that needs the vault open, before and after, and lets only vault errors out
+ * (any other error could quote data).
+ */
+async function whileOpen<T>(task: (assertOpen: () => void) => Promise<T>): Promise<T> {
+  const started = generation;
+  const assertOpen = () => {
+    if (!unlocked || generation !== started) throw new VaultLockedError();
+  };
+  assertOpen();
+  return exclusive(async () => {
+    assertOpen();
+    try {
+      const result = await task(assertOpen);
+      assertOpen();
+      return result;
+    } catch (error) {
+      throw error instanceof VaultError ? error : new VaultStoreError();
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The vault key
+
+const KEY_FORMAT = /^[A-Za-z0-9_-]{43}$/; // 32 bytes
+
+async function importStoredKey(stored: string): Promise<AESEncryptionKey> {
+  const bytes = base64UrlToBytes(stored);
+  try {
+    return await importKey(bytes);
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+/** The stored key, or null if there is none. VaultKeyMissing if it is malformed. */
+async function readKey(): Promise<AESEncryptionKey | null> {
+  const stored = await SecureStore.getItemAsync(SECURE_ITEMS.vaultKey, SECURE_STORE_OPTIONS);
+  if (stored === null) return null;
+  if (!KEY_FORMAT.test(stored)) throw new VaultKeyMissing();
+  return importStoredKey(stored);
+}
+
+/** The key for reading existing files. */
+async function requireKey(): Promise<AESEncryptionKey> {
+  const key = await readKey();
+  if (!key) throw new VaultKeyMissing();
+  return key;
+}
+
+/** The key for writing: created once, and never while files of an older key exist. */
+async function requireOrCreateKey(): Promise<AESEncryptionKey> {
+  const existing = await readKey();
+  if (existing) return existing;
+  if (await hasVaultFiles()) throw new VaultKeyMissing();
+  const bytes = secureRandomBytes(32);
+  const stored = bytesToBase64Url(bytes);
+  bytes.fill(0);
+  await SecureStore.setItemAsync(SECURE_ITEMS.vaultKey, stored, SECURE_STORE_OPTIONS);
+  return importStoredKey(stored);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Index
+
+const digest = (content: string): string => bytesToBase64Url(sha256Hasher(content));
+
+const VERSION_FORMAT = /^[1-9]\d{0,14}$/;
+
+/** The counter, 0 if there is none yet. */
+async function readCounter(): Promise<number> {
+  const stored = await SecureStore.getItemAsync(
+    SECURE_ITEMS.vaultIndexVersion,
+    SECURE_STORE_OPTIONS,
+  );
+  if (stored === null) return 0;
+  if (!VERSION_FORMAT.test(stored)) throw new VaultRolledBack();
+  return Number(stored);
+}
+
+const writeCounter = (version: number): Promise<void> =>
+  SecureStore.setItemAsync(SECURE_ITEMS.vaultIndexVersion, String(version), SECURE_STORE_OPTIONS);
+
+/**
+ * The index, checked against the counter:
+ *   equal             accepted
+ *   ahead by one      accepted: the app was stopped between the two writes; the counter is repaired
+ *   lower             VaultRolledBack: an older index was put back
+ *   further ahead     VaultRolledBack: impossible unless the counter was lost or put back (a missing
+ *                     counter counts as 0, so it is fine for the very first save only)
+ * A missing or unreadable index is empty (list() rebuilds it) and continues from the counter.
+ */
+async function loadIndex(key: AESEncryptionKey): Promise<VaultIndex> {
+  const counter = await readCounter();
+  const content = await readVaultFile(INDEX_ID);
+  let index: VaultIndex | null = null;
+  try {
+    if (content !== null) index = parseIndex(await open(key, INDEX_ID, content));
+  } catch {
+    // damaged: rebuilt
+  }
+  if (index === null) return { indexVersion: counter, entries: [] };
+  if (index.indexVersion < counter || index.indexVersion > counter + 1) throw new VaultRolledBack();
+  if (index.indexVersion !== counter) await writeCounter(index.indexVersion);
+  return index;
+}
+
+/** Saves the entries as the next version: the file first, then the counter. */
+async function saveIndex(
+  key: AESEncryptionKey,
+  previous: VaultIndex,
+  entries: readonly IndexEntry[],
+): Promise<VaultIndex> {
+  const indexVersion = previous.indexVersion + 1;
+  const content = await seal(key, INDEX_ID, serializeIndex(indexVersion, entries));
+  await writeVaultFile(INDEX_ID, content, { replace: true });
+  await writeCounter(indexVersion);
+  return { indexVersion, entries: [...entries] };
+}
+
+const entryOf = (
+  id: string,
+  content: string,
+  record: VaultRecord,
+  status: StatusCache | null,
+): IndexEntry => ({
+  id,
+  sha256: digest(content),
+  holderKid: record.holderKid,
+  state: 'active',
+  summary: summaryOf(record, status),
+});
+
+// ---------------------------------------------------------------------------------------------
+// API
+
+/** Stores a credential, with its status if one is known, and returns its new random id. */
+export function put(input: NewVaultRecord, status: StatusCache | null = null): Promise<string> {
+  return whileOpen(async (assertOpen) => {
+    // serialise and parse: exactly what get() would accept, and a copy of its own
+    const record = parseRecord(JSON.stringify({ ...input, v: 1 }));
+    const key = await requireOrCreateKey();
+    const index = await loadIndex(key); // a rolled-back vault takes nothing new
+    const id = bytesToHex(secureRandomBytes(16));
+    const content = await seal(key, id, JSON.stringify(record));
+    assertOpen();
+    await writeVaultFile(id, content);
+    try {
+      await saveIndex(key, index, [...index.entries, entryOf(id, content, record, status)]);
+    } catch {
+      // the credential is stored; list() adds it to the index (with status "not checked")
+    }
+    return id;
+  });
+}
+
+/** A credential, or null if there is no file with this id. Throws VaultRecordUnreadable. */
+export function get(id: string): Promise<VaultCredential | null> {
+  return whileOpen(async (assertOpen) => {
+    const cached = cache.get(id);
+    if (cached) return cached;
+    if (!isRecordId(id)) return null;
+    const content = await readVaultFile(id);
+    if (content === null) return null;
+    const key = await requireKey();
+    const { entries } = await loadIndex(key);
+    const record = parseRecord(await open(key, id, content));
+    const status = entries.find((entry) => entry.id === id)?.summary.status ?? null;
+    assertOpen();
+    const credential = { ...record, status };
+    cache.set(id, credential);
+    return credential;
+  });
+}
+
+/**
+ * Every credential, for the list screen, in the order they were stored. Only new or changed files
+ * are decrypted. One that cannot be read, or whose file is missing, is listed as such and does not
+ * affect the others. Finishes deletions the holder started ('deleting'); deletes nothing else.
+ */
+export function list(): Promise<VaultListItem[]> {
+  return whileOpen(async (assertOpen) => {
+    const ids = await listRecordIds();
+    if (ids.length === 0 && !(await hasVaultFiles())) return [];
+    const key = await requireKey();
+    const index = await loadIndex(key);
+    const entries: IndexEntry[] = [];
+    const items: VaultListItem[] = [];
+
+    /** One credential file: unchanged (from the index), or decrypted. */
+    const visit = async (id: string, entry: IndexEntry | null) => {
+      const content = (await readVaultFile(id)) ?? '';
+      let current = entry;
+      if (entry?.sha256 !== digest(content)) {
+        try {
+          const record = parseRecord(await open(key, id, content));
+          current = entryOf(id, content, record, entry?.summary.status ?? null);
+        } catch {
+          items.push({ id, state: 'unreadable' });
+          if (entry) entries.push(entry); // keeps its holder key for remove()
+          return;
+        }
+      }
+      entries.push(current!);
+      items.push({ id, state: 'readable', summary: current!.summary });
+    };
+
+    for (const entry of index.entries) {
+      if (entry.state === 'deleting') {
+        if (!(await finishDeletion(entry))) entries.push(entry); // next time
+      } else if (ids.includes(entry.id)) {
+        await visit(entry.id, entry);
+      } else {
+        entries.push(entry);
+        items.push({ id: entry.id, state: 'missing', summary: entry.summary });
+      }
+    }
+    const known = new Set(index.entries.map((entry) => entry.id));
+    for (const id of ids) if (!known.has(id)) await visit(id, null);
+
+    assertOpen();
+    if (JSON.stringify(entries) !== JSON.stringify(index.entries)) {
+      await saveIndex(key, index, entries).catch(() => undefined); // next time
+    }
+    return items;
+  });
+}
+
+/** Deletes the file and the holder key of a credential the holder removed; false if it failed. */
+async function finishDeletion(entry: IndexEntry): Promise<boolean> {
+  try {
+    await deleteVaultFile(entry.id);
+    await deleteKey(entry.holderKid);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Deletes a credential the holder removed (readable, unreadable or missing) with its holder key. The
+ * index entry is marked 'deleting' first, so that an interruption is finished by list().
+ */
+export function remove(id: string): Promise<void> {
+  return whileOpen(async () => {
+    if (!isRecordId(id)) return;
+    const key = await readKey();
+    if (!key) {
+      await deleteVaultFile(id); // nothing can be known about it
+      return;
+    }
+    const index = await loadIndex(key);
+    const entry = index.entries.find((known) => known.id === id) ?? (await entryFromFile(key, id));
+    cache.delete(id);
+    if (!entry) {
+      await deleteVaultFile(id); // unreadable, and unknown to the index: its holder key is unknown
+      return;
+    }
+    const others = index.entries.filter((known) => known.id !== id);
+    const marked = await saveIndex(key, index, [...others, { ...entry, state: 'deleting' }]);
+    if (!(await finishDeletion(entry))) throw new VaultStoreError();
+    await saveIndex(key, marked, others);
+  });
+}
+
+/** The entry of a file the index does not know; null if it cannot be read. */
+async function entryFromFile(key: AESEncryptionKey, id: string): Promise<IndexEntry | null> {
+  const content = await readVaultFile(id);
+  if (content === null) return null;
+  try {
+    return entryOf(id, content, parseRecord(await open(key, id, content)), null);
+  } catch {
+    return null;
+  }
+}
+
+export { remove as delete };
+
+/** Deletes every vault file, the vault key, the version counter and the cache. Works while locked. */
+export function wipe(): Promise<void> {
+  cache.clear();
+  return exclusive(async () => {
+    try {
+      await deleteAllVaultFiles();
+      await SecureStore.deleteItemAsync(SECURE_ITEMS.vaultKey, SECURE_STORE_OPTIONS);
+      await SecureStore.deleteItemAsync(SECURE_ITEMS.vaultIndexVersion, SECURE_STORE_OPTIONS);
+    } catch {
+      throw new VaultStoreError();
+    }
+  });
+}
+
+/**
+ * The start-up check (src/onboarding/security-setup.ts): settles left-over temporary files and says
+ * whether vault data exists and whether its key and version counter can be used. Decrypts nothing (so
+ * the index version itself is checked after the unlock); never rejects.
+ */
+export type VaultInspection =
+  { state: 'ok'; hasData: boolean } | { state: 'damaged' } | { state: 'unavailable' };
+
+export function inspectVault(): Promise<VaultInspection> {
+  return exclusive(async () => {
+    try {
+      await settleTempFiles();
+      const files = await hasVaultFiles();
+      const read = await readSecureItem(SECURE_ITEMS.vaultKey);
+      if (read.state !== 'ok') return { state: read.state };
+      const counter = await readSecureItem(SECURE_ITEMS.vaultIndexVersion);
+      if (counter.state !== 'ok') return { state: counter.state };
+      if (counter.value !== null && !VERSION_FORMAT.test(counter.value))
+        return { state: 'damaged' };
+      if (read.value === null)
+        return files ? { state: 'damaged' } : { state: 'ok', hasData: false };
+      return KEY_FORMAT.test(read.value) ? { state: 'ok', hasData: true } : { state: 'damaged' };
+    } catch {
+      return { state: 'unavailable' };
+    }
+  });
+}
+
+export {
+  VaultKeyMissing,
+  VaultLockedError,
+  VaultRecordUnreadable,
+  VaultRolledBack,
+  VaultStoreError,
+};

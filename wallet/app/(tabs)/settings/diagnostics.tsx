@@ -1,13 +1,15 @@
 /**
  * Diagnostics (DEVELOPMENT BUILDS ONLY): build facts, the configured API URL, a crypto-core
  * check on a bundled synthetic SD-JWT, an API reachability check (GET /health), the PIN hashing
- * time (scrypt with the default parameters) and "Reset onboarding" (clears the onboarding and
- * privacy flags and deletes the PIN verifier and attempt record; keeps language and appearance;
+ * time (scrypt with the default parameters), the holder keys (public facts and a self-test), the
+ * vault (count, sample, self-test, raw ciphertext, corrupt one record) and
+ * "Reset onboarding" (clears the onboarding and privacy flags and deletes the PIN verifier, the
+ * attempt record and every holder key; keeps language and appearance;
  * the gate then opens onboarding).
  * In a release build (`__DEV__` false) the screen shows only "not available"; the inline
  * `!__DEV__` gate lets Metro drop everything below it from release bundles.
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, View } from 'react-native';
 import {
@@ -27,8 +29,19 @@ import {
 } from '../../../src/config/app-info';
 import { getApiConfig } from '../../../src/config/env';
 import { runCryptoCoreCheck, type CryptoCheckResult } from '../../../src/lib/crypto-check';
+import { formatDate } from '../../../src/lib/format';
+import { runKeySelfTest, type KeySelfTestResult } from '../../../src/security/key-self-test';
+import { listKeys, type HolderKeyInfo } from '../../../src/security/keys';
 import { DEFAULT_KDF_PARAMS, measurePinHashing } from '../../../src/security/pin';
 import { useSetup } from '../../../src/onboarding/SetupProvider';
+import {
+  addSampleCredential,
+  corruptOneRecord,
+  runVaultSelfTest,
+  showRawFile,
+  type VaultSelfTestResult,
+} from '../../../src/vault/dev-tools';
+import { useVaultListWhileMounted } from '../../../src/vault/use-vault';
 import { useLock } from '../../../src/security/app-lock';
 import {
   setDevScreenCaptureBlock,
@@ -114,6 +127,194 @@ function PinHashingCard() {
         onPress={() => void run()}
         testID="run-pin-hashing"
       />
+    </Card>
+  );
+}
+
+/** "AbCdEfGh…WxYz": enough to recognise a kid (a public value). */
+const shortKid = (kid: string) => `${kid.slice(0, 8)}…${kid.slice(-4)}`;
+
+/** Holder keys: public facts only (src/security/keys.ts), and a self-test on a temporary key. */
+function HolderKeysCard() {
+  const { t, i18n } = useTranslation();
+  /** null = not read yet. */
+  const [keys, setKeys] = useState<HolderKeyInfo[] | 'unreadable' | null>(null);
+  const [result, setResult] = useState<KeySelfTestResult | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    listKeys().then(
+      (found) => active && setKeys(found),
+      () => active && setKeys('unreadable'),
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const run = async () => {
+    setBusy(true);
+    setResult(await runKeySelfTest());
+    setKeys(await listKeys().catch(() => 'unreadable' as const));
+    setBusy(false);
+  };
+
+  const list = Array.isArray(keys) ? keys : null;
+  const installation = list?.find((key) => key.purpose === 'installation');
+  return (
+    <Card title={t('diagnostics.keysTitle')} testID="holder-keys">
+      <AppText tone="muted">{t('diagnostics.keysDescription')}</AppText>
+      {keys === 'unreadable' ? (
+        <AppText tone="error" testID="holder-keys-unreadable">
+          {t('diagnostics.keysUnreadable')}
+        </AppText>
+      ) : null}
+      {list ? (
+        <>
+          <Row
+            label={t('diagnostics.keysCount')}
+            value={String(list.length)}
+            testID="holder-keys-count"
+          />
+          <Row
+            label={t('diagnostics.keysInstallation')}
+            value={installation ? shortKid(installation.kid) : t('diagnostics.keysNone')}
+            mono={installation !== undefined}
+            testID="holder-keys-kid"
+          />
+        </>
+      ) : null}
+      {installation ? (
+        <>
+          <Row
+            label={t('diagnostics.keysAlgorithm')}
+            value={`${installation.publicJwk.alg} (${installation.publicJwk.crv})`}
+            testID="holder-keys-algorithm"
+          />
+          <Row
+            label={t('diagnostics.keysCreated')}
+            value={formatDate(installation.createdAt, i18n.language)}
+            testID="holder-keys-created"
+          />
+        </>
+      ) : null}
+      <ResultBadge pass={result ? result.pass : null} testID="holder-keys-result" />
+      {result ? (
+        <AppText variant="caption" tone="muted">
+          {t('diagnostics.duration', { ms: result.durationMs })}
+        </AppText>
+      ) : null}
+      {result?.failure ? (
+        <AppText tone="error">{t('diagnostics.reason', { reason: result.failure })}</AppText>
+      ) : null}
+      <Button
+        variant="secondary"
+        label={busy ? t('common.running') : t('diagnostics.keysRun')}
+        loading={busy}
+        onPress={() => void run()}
+        testID="run-key-self-test"
+      />
+    </Card>
+  );
+}
+
+/** The credential vault (development builds only): never a credential's contents. */
+function VaultCard() {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const { data, reload } = useVaultListWhileMounted();
+  const [result, setResult] = useState<VaultSelfTestResult | null>(null);
+  const [raw, setRaw] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  /** Runs one tool; null = the vault is empty, a string = a message to show. */
+  const act = async (tool: () => Promise<string | null | void>) => {
+    setBusy(true);
+    try {
+      const message = await tool();
+      if (message !== undefined) toast.show({ message: message ?? t('diagnostics.vaultEmpty') });
+    } catch {
+      toast.show({ message: t('diagnostics.vaultFailed'), tone: 'danger' });
+    }
+    await reload();
+    setBusy(false);
+  };
+
+  const items = data.state === 'ready' ? data.value : null;
+  const buttons = [
+    [
+      'vault-add',
+      t('diagnostics.vaultAdd'),
+      async () => {
+        await addSampleCredential();
+        return t('diagnostics.vaultAdded');
+      },
+    ],
+    [
+      'vault-self-test',
+      t('diagnostics.vaultSelfTest'),
+      async () => {
+        setResult(await runVaultSelfTest());
+      },
+    ],
+    [
+      'vault-raw',
+      t('diagnostics.vaultRaw'),
+      async () => {
+        const content = await showRawFile();
+        setRaw(content);
+        return content === null ? null : undefined;
+      },
+    ],
+    [
+      'vault-corrupt',
+      t('diagnostics.vaultCorrupt'),
+      async () => ((await corruptOneRecord()) ? t('diagnostics.vaultCorrupted') : null),
+    ],
+  ] as const;
+
+  return (
+    <Card title={t('diagnostics.vaultTitle')} testID="vault-card">
+      <AppText tone="muted">{t('diagnostics.vaultDescription')}</AppText>
+      {items ? (
+        <>
+          <Row
+            label={t('diagnostics.vaultCount')}
+            value={String(items.length)}
+            testID="vault-count"
+          />
+          <Row
+            label={t('diagnostics.vaultUnreadable')}
+            value={String(items.filter((item) => item.state !== 'readable').length)}
+            testID="vault-unreadable"
+          />
+        </>
+      ) : null}
+      <ResultBadge pass={result ? result.pass : null} testID="vault-result" />
+      {result ? (
+        <AppText variant="caption" tone="muted">
+          {t('diagnostics.duration', { ms: result.durationMs })}
+        </AppText>
+      ) : null}
+      {result?.failure ? (
+        <AppText tone="error">{t('diagnostics.reason', { reason: result.failure })}</AppText>
+      ) : null}
+      {raw ? (
+        <AppText variant="mono" selectable testID="vault-raw-content">
+          {raw}
+        </AppText>
+      ) : null}
+      {buttons.map(([testID, label, tool]) => (
+        <Button
+          key={testID}
+          variant="secondary"
+          label={label}
+          disabled={busy}
+          onPress={() => void act(tool)}
+          testID={testID}
+        />
+      ))}
     </Card>
   );
 }
@@ -312,6 +513,10 @@ export default function DiagnosticsScreen() {
       </Card>
 
       <PinHashingCard />
+
+      <HolderKeysCard />
+
+      <VaultCard />
 
       <ScreenCaptureCard />
 

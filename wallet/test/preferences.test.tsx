@@ -28,7 +28,7 @@ import {
   saveLockDelayPreference,
 } from '../src/lib/preferences';
 import { ROUTES } from '../src/navigation/routes';
-import * as SecureStore from 'expo-secure-store';
+import { ensureInstallation } from '../src/security/wallet-reset';
 import { freshInstall } from './setup-state';
 
 const APP_DIR = join(__dirname, '..', 'app');
@@ -161,17 +161,15 @@ describe('appearance and onboarding preferences', () => {
   });
 
   it('restoreAppState reads everything together and never rejects', async () => {
-    // five AsyncStorage reads (language, appearance, the two onboarding keys, the lock delay) and
-    // the PIN verifier
-    for (let i = 0; i < 5; i++) getItem.mockRejectedValueOnce(new Error('disk'));
-    (SecureStore.getItemAsync as jest.Mock).mockRejectedValueOnce(new Error('keystore'));
+    // language, appearance, the installationId, the lock delay
+    for (let i = 0; i < 4; i++) getItem.mockRejectedValueOnce(new Error('disk'));
     expect(await restoreAppState()).toEqual({
       language: 'en',
       appearance: 'system',
       setup: {
         onboardingCompleted: false,
         privacyAcknowledgement: null,
-        securitySetupComplete: false,
+        security: 'unavailable', // the installationId could not be read: nothing is wiped
       },
       lockDelay: 'immediately',
     });
@@ -184,6 +182,7 @@ const ALLOWED_VALUES: Record<string, (value: string) => boolean> = {
   'univault.appearance': (v) => ['system', 'light', 'dark'].includes(v),
   'univault.onboardingCompleted': (v) => v === 'true',
   'univault.privacyAcknowledgedAt': (v) => parsePrivacyAcknowledgement(v) !== null,
+  'univault.installationId': (v) => /^[0-9a-f]{32}$/.test(v),
   'univault.lockDelay': (v) => ['immediately', '30s', '1m', '5m'].includes(v),
 };
 
@@ -195,13 +194,15 @@ describe('storage rule: preferences only', () => {
     await saveOnboardingCompleted({ at: new Date().toISOString(), version: 'privacy-v1' });
     for (const value of ['30s', '1m', '5m', 'immediately'] as const)
       await saveLockDelayPreference(value);
+    await AsyncStorage.removeItem(PREFERENCE_KEYS.installationId);
+    expect(await ensureInstallation()).toBe(true);
 
     const writes: [string, string][] = [
       ...(setItem.mock.calls as [string, string][]),
       ...(multiSet.mock.calls as [[string, string][]][]).flatMap(([pairs]) => pairs),
     ];
     // (the official mock's setItem goes through multiSet, so a write can appear in both lists)
-    expect(new Set(writes.map(([key]) => key)).size).toBe(5);
+    expect(new Set(writes.map(([key]) => key)).size).toBe(6);
     for (const [key, value] of writes) {
       expect([key, ALLOWED_VALUES[key]?.(value) ?? 'not a preference key']).toEqual([key, true]);
     }

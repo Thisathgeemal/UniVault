@@ -1,0 +1,164 @@
+# UniVault comparison notes (for the thesis and viva)
+
+Running notes on how UniVault compares with existing digital identity solutions. Add a point whenever a design decision, limitation or interesting finding comes up during development. These notes feed the related-work, design-justification, evaluation and limitations sections of the thesis, and the viva questions the supervisor expects: how others solve the same problem, why UniVault is or isn't special, and where others are better.
+
+Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–29 Nov).
+
+**How to use this file**
+
+- One entry per topic: what UniVault does, how others do it, where UniVault is stronger, where it is weaker, and the decision it links to.
+- Anything about another system that is marked **(verify)** was written from general knowledge and must be checked against a primary source before it goes into the thesis.
+- Sources are listed at the end. Add a source whenever you add a claim about another system.
+
+---
+
+## 1. Systems to compare against
+
+| System                                              | What it is                                                                                           | Formats and protocols                                                                                         | Relevance                                                                           |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| EU Digital Identity Wallet (EUDI Wallet, eIDAS 2.0) | The EU's reference architecture and wallets for every member state                                   | SD-JWT VC and ISO/IEC 18013-5 mdoc; OpenID4VCI 1.0 for issuance, OpenID4VP 1.0 for presentation, HAIP profile | The closest model: UniVault follows the same standards for the remote (online) flow |
+| Sri Lanka Unique Digital Identity (SL-UDI)          | Sri Lanka's national foundational digital ID, built on MOSIP, with biometrics and the "e-Locker" app | Centralised identity platform with biometric enrolment and authentication services                            | The most important local comparison: shows what UniVault adds or complements        |
+| Microsoft Entra Verified ID                         | Enterprise verifiable credentials service                                                            | JWT-VC (W3C data model as JWT), did:web identifiers, Self-Issued OpenID Provider v2                           | Comparable for the employment-credential use case                                   |
+| Apple Wallet / Google Wallet digital IDs            | Platform wallets holding government IDs and driving licences                                         | ISO/IEC 18013-5 mdoc (verify)                                                                                 | Comparable for device security and user experience                                  |
+| Hyperledger Indy / Aries (AnonCreds)                | Blockchain-based self-sovereign identity stack                                                       | AnonCreds (zero-knowledge proof credentials), DIDs on a ledger (verify)                                       | Contrast for the non-blockchain choice and for unlinkability                        |
+
+---
+
+## 2. Comparison points so far
+
+### 2.1 Credential format: SD-JWT VC with selective disclosure
+
+- **UniVault:** Employment and KYC credentials as SD-JWT VC. Issuer signature RS256; every personal claim selectively disclosable; envelope claims (issuer, type, dates, credential ID) always visible. (Decisions 003, 006)
+- **Others:** the EUDI Wallet uses SD-JWT VC and mdoc. Microsoft Entra Verified ID lists JWT-VC as its credential format, which signs the whole credential, so selective disclosure is not part of that format. AnonCreds offers selective disclosure through zero-knowledge proofs (verify).
+- **UniVault is stronger:** same format as the EU framework, so it is standards-aligned and interoperable (NFR-06); selective disclosure meets the survey finding that 76.8% of respondents had been asked for more information than necessary.
+- **UniVault is weaker:** no mdoc, so no proximity (offline Bluetooth/NFC) presentation; SD-JWT is less private than zero-knowledge credentials (see 2.6).
+
+### 2.2 Issuance protocol: OpenID4VCI 1.0 with a pre-authorised offer
+
+- **UniVault:** OpenID4VCI 1.0 (Final), pre-authorised code flow, offer shown as a QR code with a 5-minute lifetime. (Decisions 011, 021)
+- **Others:** the EU framework references OpenID4VCI 1.0 Final and OpenID4VP 1.0 Final; the OpenID Foundation reports many jurisdictions selecting these specifications. Entra Verified ID historically used its own issuance protocol, with OpenID4VCI planned (verify the current status).
+- **UniVault is stronger:** final, widely adopted standard; no proprietary protocol.
+- **UniVault is weaker:** no transaction code (`tx_code`) as a second factor for the offer, because there is no SMS or email channel yet; OpenID4VCI and the EU profile support one.
+
+### 2.3 Credential bound to the holder's wallet
+
+- **UniVault:** the credential is signed only when the wallet redeems the offer, so the holder's public key is embedded in `cnf` and every credential is bound to a wallet key. (Decision 010)
+- **Others:** holder binding through a key-binding JWT is the normal SD-JWT VC and EUDI approach.
+- **UniVault is stronger:** binding is guaranteed by design: no credential exists without a wallet key, and pending credentials are never signed.
+- **UniVault is weaker:** nothing beyond the standard here.
+
+### 2.4 Holder keys: software keys in the secure store, one per credential
+
+- **UniVault:** ES256 (P-256) keys generated with a vetted library and stored in the phone's secure store (Keystore/Keychain, this device only). An installation key plus one key per credential, so different credentials can't be linked through a shared key. No private-key export function. (Decisions 007, 027)
+- **Others:** the EU framework expects keys protected by secure hardware and wallet attestation (verify the exact ARF/HAIP requirement). Apple and Google platform wallets use the device's secure hardware (verify).
+- **UniVault is stronger:** per-credential keys for unlinkability; clear separation so private keys never leave one module.
+- **UniVault is weaker:** two showings of the same credential use the same key; in Expo Go the keys are software keys protected by the secure store, not generated inside the security chip; hardware-backed, non-exportable keys need a development build (future work). No wallet attestation.
+
+### 2.5 Issuer trust and key discovery: no blockchain, no DIDs
+
+- **UniVault:** issuers publish public keys as a JWKS, keys identified by RFC 7638 thumbprints, with `/.well-known/jwt-vc-issuer` planned for Sprint 2. Non-blockchain architecture (MPR design decision).
+- **Others:** Entra Verified ID uses `did:web` (trust anchored in the organisation's web domain). Indy/Aries anchors issuer identifiers on a ledger (verify). The EUDI Wallet uses trust lists of registered issuers and verifiers.
+- **UniVault is stronger:** simpler, faster, no ledger to run or pay for, standard web infrastructure.
+- **UniVault is weaker:** no trust list or registry proving that an issuer is a legitimate organisation; trust in the issuer's domain and key is assumed. A national trust list would be needed for real deployment.
+
+### 2.6 Privacy: what can still be linked
+
+- **UniVault:** selective disclosure; per-credential keys; the status check reveals no personal data; data minimisation in the schemas. (Decisions 004, 013, 027)
+- **Others:** AnonCreds and BBS-style credentials can make repeated presentations of the same credential unlinkable (verify). The EUDI ecosystem uses batch issuance (several copies of a credential) to reduce linkability (verify).
+- **UniVault is stronger:** privacy considered at every layer, and documented honestly; the privacy text shown to holders was checked against the implementation and corrected (Decision 028).
+- **UniVault is weaker:** presenting the same SD-JWT credential twice is linkable (same signature and credential ID); no batch issuance yet.
+
+### 2.7 Derived age claim: `age_over_18`
+
+- **UniVault:** a derived `age_over_18` claim calculated by the server and recalculated at signing; under-18 KYC credentials expire on the 18th birthday and are then renewed. (Decision 005)
+- **Others:** ISO mdoc defines `age_over_NN` attributes, and the EUDI PID includes age-over attributes (verify both).
+- **UniVault is stronger:** proves age without revealing the date of birth (70.7% of survey respondents were willing to prove age this way); handles the 18th-birthday transition automatically.
+- **UniVault is weaker:** only one threshold (18).
+
+### 2.8 Revocation and status checking
+
+- **UniVault:** a public per-credential status endpoint returning only valid, revoked, superseded or expired, with no reason or personal data; revoke and reissue with linked credentials and an append-only history. (Decisions 012, 013)
+- **Others:** the IETF Token Status List (used in the EU ecosystem) hides each credential among many in a shared bit list. Entra and older W3C systems used StatusList2021 (verify).
+- **UniVault is stronger:** simple, privacy-conscious response; full audit trail on the issuer side; reissue links old and new credentials.
+- **UniVault is weaker:** per-credential checks let the issuer see when a credential is being checked ("phone home"); Token Status List is future work. The push half of status synchronisation (FR-BAK-01) is still being built.
+
+### 2.9 Issuer-side security
+
+- **UniVault:** encrypted issuer keys loaded through one key store; start-up checks that each key matches its published key ID; production refuses to start with a weak passphrase; secret scanning in the repository; the offer's one-time code is kept only in the portal's memory and the server stores only hashes. (Decisions 014, 021)
+- **Others:** Entra Verified ID keeps issuer keys in Azure Key Vault (a managed, hardware-backed key service).
+- **UniVault is stronger:** careful handling at a small scale, with every rule tested.
+- **UniVault is weaker:** the decrypted issuer key lives in server memory; a cloud key-management service or HSM would be needed in production.
+
+### 2.10 Wallet authentication: PIN, biometrics and app lock
+
+- **UniVault:**
+  - 6-digit PIN stored as a salted scrypt verifier in the secure store, with increasing lockouts. (Decision 025)
+  - Biometric unlock only through a secret the operating system releases after a strong biometric check, never a simple yes/no; the phone's own passcode cannot be used instead. (Decision 026)
+  - Automatic lock on leaving the app, a privacy cover in the recent-apps view, and authentication before every disclosure (FR-WAL-07).
+  - Damaged security data leads to a full reset, never a new PIN over existing keys.
+- **Others:** banking apps and platform wallets use device biometrics with an app PIN fallback (verify specific examples before citing).
+- **UniVault is stronger:** OS-enforced biometric release; documented threat model; a review found and fixed a lock bypass (an open prompt during a long absence).
+- **UniVault is weaker, platform limits shared by most apps:**
+  - any fingerprint enrolled on the phone can unlock the wallet (the app is warned of later enrolments only)
+  - camera-based face unlock is excluded because it's weak (Class 2)
+  - iPhone Face ID needs a development build
+
+### 2.11 Device loss and recovery
+
+- **UniVault:** keys are "this device only" and never in backups, so credentials can be opened on this phone only. Android builds exclude the whole wallet from backups and device transfers. Damaged or missing key data leads to a full reset, never to a new PIN over existing data. (Decisions 025, 027, 028) A lost phone means the credentials are reissued (FR-WAL-04, planned for Sprint 4).
+- **Others:** some wallets offer cloud backup of credentials (verify examples); platform wallets tie IDs to the device and require re-provisioning (verify).
+- **UniVault is stronger:** no key and no readable credential leaves the phone.
+- **UniVault is weaker:** recovery depends on issuers reissuing credentials; no backup option. On iPhone, device backups may contain the encrypted vault files (unreadable without the key); excluding them needs a native module (future work).
+
+### 2.12 Local fit: Sri Lanka, two languages, plain language
+
+- **UniVault:** English and Sinhala from the first screen, plain-language onboarding for users with lower digital literacy (NFR-02, NFR-04), every colour pair checked for WCAG AA, and a privacy acknowledgement aligned with Sri Lanka's PDPA (NFR-08).
+- **Others:** the EUDI Wallet and the platform wallets are not designed around Sinhala or Sri Lankan sector credentials.
+- **UniVault is stronger:** designed for the local context and the survey findings.
+- **UniVault is weaker:** Tamil is not yet supported; native-speaker review of the Sinhala text is still pending.
+
+### 2.13 Credential storage on the phone: encrypted vault
+
+- **UniVault:** one AES-256-GCM file per credential and one encrypted index; random file names; a fresh random nonce per encryption; the file's id as associated data, so a swapped file cannot be opened; the key in the phone's secure store; every read refused while the wallet is locked, and decrypted data dropped on every lock. (Decision 028)
+- **Others:** not compared yet (add only with a source).
+- **UniVault is stronger:** platform cipher checked against published test vectors (with a self-test that runs them on the phone); an older index is refused (version counter in the secure store); a key is deleted only when the holder removes a credential, never because a file is missing; one damaged file costs one credential, not the wallet; nothing about issuer, holder or type in file names; tests search every file, log and error for plaintext.
+- **UniVault is weaker:** the key is not bound to secure hardware and not wrapped with the PIN (a 6-digit PIN would add little against an extracted key); rollback protection covers the index, not every case (an old credential file put back after deleting the index reappears as "not checked", without its key); file count and sizes are visible on a rooted phone.
+
+### 2.14 Relationship to SL-UDI
+
+- **UniVault:** a holder-controlled wallet for sector credentials (employment, bank KYC), issued by organisations, with selective disclosure.
+- **SL-UDI:** a national foundational identity on MOSIP with biometric enrolment, a unique ID number and the e-Locker app, owned by the Department for Registration of Persons. It is still being rolled out (pilot planned for the end of 2026).
+- **How they relate:** complementary rather than competing. SL-UDI establishes who a person is; UniVault lets organisations issue verifiable attestations that the person controls and shares selectively. A future version could use SL-UDI to verify a holder before issuance, or treat the national registry as an issuer.
+- **UniVault is weaker:** no government backing, legal recognition or national enrolment; adoption would depend on issuers and verifiers joining.
+
+---
+
+## 3. Points from engineering quality (for "why UniVault is special")
+
+- Automated tests across all packages (backend 571, issuer portal 424 plus 10 end-to-end, wallet 1049, crypto library 165, UI library 101 as of 29 Nov).
+- Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
+- 28 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
+
+---
+
+## 4. To research before writing the chapter
+
+- [ ] Apple Wallet and Google Wallet ID: formats, device security, how verification works.
+- [ ] Indy/Aries/AnonCreds: unlinkability and the cost of running a ledger.
+- [ ] EUDI ARF: exact requirements for holder key protection, wallet attestation, trust lists and batch issuance.
+- [ ] EUDI PID rulebook: the age-over attributes.
+- [ ] Entra Verified ID: current issuance protocol and status mechanism.
+- [ ] SL-UDI: latest rollout status and whether it plans to support verifiable credentials or selective disclosure.
+- [ ] Other academic SSI wallet prototypes, for the related-work chapter.
+
+---
+
+## Sources
+
+- [OpenID Foundation – EUDI Wallet community page](https://openid.net/eudiw_community_page/) (EU framework specs and formats)
+- [Microsoft Entra Verified ID – supported standards](https://learn.microsoft.com/en-us/entra/verified-id/verifiable-credentials-standards)
+- [ICTA – SLUDI project](https://www.icta.lk/projects/digital-government/sludi)
+- [Biometric Update – Sri Lanka targets year-end digital ID pilot (Sep 2026)](https://www.biometricupdate.com/202609/sri-lanka-targets-year-end-digital-id-pilot-as-funding-talks-with-india-continue)
+- [IETF datatracker – Token Status List](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list/)
+- [OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)
+- UniVault MPR (survey figures in 2.1 and 2.7)

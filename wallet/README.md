@@ -135,10 +135,15 @@ wallet/
                            SectionHeader, LoadingState, EmptyState, ErrorState, OfflineNotice,
                            Toast, ConfirmDialog, Icon, Screen, AppText, ErrorBoundary, ChoiceList,
                            Checkbox
-    onboarding/            steps, gate (THE gate rule), SetupProvider, security-setup (PIN exists?),
+    onboarding/            steps, gate (THE gate rule), SetupProvider, security-setup (security status),
+                           StartupProblem (Recovery / unavailable),
                            OnboardingStep, illustrations (react-native-svg)
     security/              pin (verifier, verifyPin, attempt record), pin-rules, constant-time,
-                           screen-capture (release builds), setup-flow (biometric hook)
+                           screen-capture (release builds), setup-flow (biometric hook), keys (THE key
+                           manager: private keys never leave it), key-self-test (Diagnostics),
+                           secure-items (names, reads), wallet-reset (wipe, fresh install)
+    vault/                 the encrypted credential vault (AES-256-GCM files): vault, cipher, files,
+                           record, VaultLockBridge, use-vault, dev-tools (Diagnostics)
     credentials/           status.ts: backend status → wallet state (the one mapping)
     theme/                 the shared tokens (design names, light/dark); useTheme; appearance
                            (Appearance setting); reduce-motion; contrast.ts
@@ -152,6 +157,7 @@ wallet/
     fixtures/              synthetic SD-JWT for Diagnostics; sample-data (dev builds only)
   assets/images/           placeholder icon, adaptive icon, splash marks (generated)
   assets/fonts/            NotoSansSinhala-OFL.txt (licence of the bundled font)
+  plugins/                 with-no-android-backup (Expo config plugin)
   scripts/                 fixture and artwork generators (Node, development only)
   test/                    Jest tests
 ```
@@ -160,23 +166,36 @@ wallet/
 
 `@react-native-async-storage/async-storage` holds **non-secret preferences only** (Decision 023):
 `univault.language`, `univault.appearance`, `univault.onboardingCompleted`,
-`univault.privacyAcknowledgedAt` (ISO date + privacy text version). It is unencrypted: never put
+`univault.privacyAcknowledgedAt` (ISO date + privacy text version), `univault.installationId` (a random
+marker of this installation; missing = a new installation, everything in the secure store is wiped). It is unencrypted: never put
 a key, credential, SD-JWT, claim, token, PIN or anything personal in it. Those go in secure
-storage (`expo-secure-store`): today the PIN verifier (`univault.pinVerifier`) and the
-failed-attempt record (`univault.pinAttempts`), readable only on this phone while it is unlocked. Every
+storage (`expo-secure-store`): today the PIN verifier (`univault.pinVerifier`), the
+failed-attempt record (`univault.pinAttempts`), the biometric items and the holder keys
+(`univault.holderKey.<kid>`, `univault.holderKeyIndex.<n>`, `univault.holderKeyNames.<n>`;
+[holder-keys.md](../docs/security/holder-keys.md)), readable only on this phone while it is unlocked. Every
 AsyncStorage key is listed in `src/lib/preferences.ts` (table in
 [mobile-wallet.md](../docs/frontend/mobile-wallet.md) §9).
 
 ## First start and the gate
 
 A fresh install opens onboarding (`/onboarding/language` … `/onboarding/privacy`), then
-`/setup/security` (create and confirm the PIN), and only then the tabs; any URL into the tabs
+`/setup/security` (create and confirm the PIN; the installation key is created with it), and only
+then the tabs; any URL into the tabs
 before that is redirected (`src/onboarding/gate.ts`, [mobile-wallet.md](../docs/frontend/mobile-wallet.md)
 §15–16). Screenshots are blocked on the PIN screen in release builds only, so development
 screenshots work. To see onboarding again: **Settings → Diagnostics → Reset onboarding**
-(development builds only; deletes the PIN, keeps the language and appearance). **Settings →
+(development builds only; deletes the PIN and all holder keys, keeps the language and
+appearance). **Settings → Diagnostics → Holder keys** runs a key self-test. **Settings →
 Diagnostics → PIN hashing time** shows how long one PIN derivation takes on your phone (target
 250–500 ms).
+
+Credentials are kept in the **encrypted vault** ([credential-vault.md](../docs/security/credential-vault.md)):
+never write credential data anywhere else. Settings → Diagnostics → Vault adds a sample credential and
+runs the self-test.
+
+**Damaged security data** opens the Recovery screen (Reset wallet) and a locked phone "Unlock your phone
+and try again": [wallet-authentication.md](../docs/security/wallet-authentication.md) §10. A wallet set
+up before 29 Nov 2026 is wiped once at its next start (no installationId yet).
 
 ## Testing fingerprint and face unlock on a phone
 

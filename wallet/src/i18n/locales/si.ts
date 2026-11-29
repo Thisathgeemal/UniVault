@@ -66,7 +66,33 @@ export const si: Messages = {
     emptyTitle: 'තවම අක්තපත්‍ර නැත',
     emptyMessage:
       'සේවා යෝජකයෙකුගෙන් හෝ බැංකුවකින් ඔබට ලැබෙන අක්තපත්‍ර මෙහි දිස්වේ. එකක් එක් කිරීමට, නිකුත්කරු පෙන්වන QR කේතය ස්කෑන් ටැබයෙන් ස්කෑන් කරන්න.',
-    detailPlaceholder: 'අක්තපත්‍ර පසුම්බියේ ගබඩා කළ පසු සම්පූර්ණ විස්තර සහ බෙදා ගැනීමේ විකල්ප මෙහි දිස්වේ.',
+    // needs native-speaker review
+    detailPlaceholder: 'සම්පූර්ණ විස්තර සහ බෙදා ගැනීමේ විකල්ප පසු අනුවාදයක මෙහි දිස්වේ.',
+    // needs native-speaker review
+    loadFailed: 'ඔබේ අක්තපත්‍ර විවෘත කළ නොහැකි විය. කරුණාකර නැවත උත්සාහ කරන්න.',
+    unreadable: {
+      // needs native-speaker review
+      title: 'මෙම අක්තපත්‍රය කියවිය නොහැක',
+      // needs native-speaker review
+      message: 'මෙම දුරකථනයේ ඇති එහි දත්ත හානි වී ඇත. එය ඉවත් කර නැවත නිකුත් කරන ලෙස ආයතනයෙන් ඉල්ලන්න.',
+      // needs native-speaker review
+      remove: 'ඉවත් කරන්න',
+      // needs native-speaker review
+      confirmTitle: 'මෙම අක්තපත්‍රය ඉවත් කරන්නද?',
+      // needs native-speaker review
+      confirmMessage: 'එය මෙම දුරකථනයෙන් මකා දැමේ. මෙය ආපසු හැරවිය නොහැක.',
+      // needs native-speaker review
+      removeFailed: 'අක්තපත්‍රය ඉවත් කළ නොහැකි විය. කරුණාකර නැවත උත්සාහ කරන්න.',
+    },
+    missing: {
+      // needs native-speaker review
+      title: 'මෙම අක්තපත්‍රය මෙම දුරකථනයේ නැත',
+      // needs native-speaker review
+      message: 'එය ඉවත් කර නැවත නිකුත් කරන ලෙස ආයතනයෙන් ඉල්ලන්න.',
+      // needs native-speaker review
+      confirmMessage:
+        'එහි යතුර මෙම දුරකථනයෙන් මකා දැමෙන බැවින් එය තවදුරටත් භාවිත කළ නොහැක. මෙය ආපසු හැරවිය නොහැක.',
+    },
     notFoundTitle: 'අක්තපත්‍රය හමු නොවීය',
     notFoundMessage: 'මෙම අක්තපත්‍රය ඔබගේ පසුම්බියේ නැත.',
     backToList: 'මගේ අක්තපත්‍ර වෙත ආපසු',
@@ -281,7 +307,8 @@ export const si: Messages = {
       lead: 'එය භාවිත කළ හැක්කේ ඔබට පමණි.',
       pin: 'සෑම බෙදා ගැනීමකටම පෙර ඔබ ඔබේ PIN අංකය හෝ ඇඟිලි සලකුණ භාවිත කරයි.',
       encrypted: 'ඔබේ අක්තපත්‍ර මෙම දුරකථනයේ සංකේතනය කර ඇත.',
-      offline: 'එය අන්තර්ජාලය නොමැතිව ක්‍රියා කරයි.',
+      // needs native-speaker review
+      offline: 'අන්තර්ජාලය නොමැතිව ඔබේ අක්තපත්‍ර විවෘත කළ හැක.',
     },
     privacy: {
       title: 'ඔබේ රහස්‍යතාව',
@@ -299,8 +326,9 @@ export const si: Messages = {
     privacyDetails: {
       title: 'රහස්‍යතා විස්තර',
       onPhoneTitle: 'මෙම දුරකථනයේ පවතින දේ',
+      // needs native-speaker review
       onPhone:
-        'ඔබේ අක්තපත්‍ර සහ ඔබේ ඉතිහාසය සංකේතනය කර මෙම දුරකථනයේ පමණක් තබා ඇත. UniVault සතුව පිටපතක් නැත.',
+        'ඔබේ අක්තපත්‍ර සංකේතනය කර මෙම දුරකථනයේ තබා ඇත. කිසිදු සේවාදායකයක් ඒවායේ පිටපතක් තබා නොගනී. ඔබට අක්තපත්‍රයක් ලබා දුන් ආයතනය ඔබ පිළිබඳ එහිම වාර්තා තබා ගනී. ඔබේ දුරකථනයේ උපස්ථයක සංකේතනය කළ ගොනු තිබිය හැක, නමුත් වෙනත් දුරකථනයක ඒවා විවෘත කළ නොහැක.',
       sharingTitle: 'බෙදා ගන්නා දේ සහ එය සිදු වන විට',
       sharing:
         'යමෙකු අක්තපත්‍රයක් පරීක්ෂා කිරීමට ඉල්ලූ විට, ඉල්ලන්නේ කවුදැයි සහ ඉල්ලන්නේ කුමක්දැයි ඔබට පෙනේ. ඔබ අනුමත කරන දේ පමණක් ඔවුන් වෙත කෙලින්ම යවනු ලැබේ.',
@@ -331,6 +359,12 @@ export const si: Messages = {
       body: 'UniVault විවෘත කිරීමට සහ සෑම බෙදා ගැනීමක්ම අනුමත කිරීමට ඔබ මෙම PIN අංකය භාවිත කරයි.',
       cta: 'ඉදිරියට',
     },
+    finish: {
+      title: 'සැකසීම අවසන් කරන්න',
+      body: 'ඔබේ PIN අංකය සකසා ඇත. තව එක් පියවරකින් UniVault සූදානම්.',
+      cta: 'ඉදිරියට',
+      reason: 'සැකසීම අවසන් කිරීමට ඔබේ PIN අංකය ඇතුළත් කරන්න',
+    },
     weak: 'මෙම PIN අංකය අනුමාන කිරීමට පහසුය. පුනරාවර්තන හෝ අනුක්‍රමික අංක භාවිත නොකරන්න.',
     mismatch: 'PIN අංක නොගැළපේ. ඔබේ නව PIN අංකය නැවත ඇතුළත් කරන්න.',
     restart: 'අපි නැවත ආරම්භ කරමු',
@@ -338,6 +372,21 @@ export const si: Messages = {
     saving: 'ඔබේ PIN අංකය ආරක්ෂා කරමින්…',
     startAgain: 'නැවත ආරම්භ කරන්න',
     notCompleted: 'යමක් වැරදී ඇත. කරුණාකර නැවත උත්සාහ කරන්න.',
+  },
+  // needs native-speaker review (startup, setup.finish, diagnostics.keys*)
+  startup: {
+    damaged: {
+      title: 'ඔබේ පසුම්බිය යළි සැකසිය යුතුය',
+      body: 'UniVault හි ආරක්ෂක දත්ත හානි වී ඇත. ඔබේ අක්තපත්‍ර ආරක්ෂා කිරීමට පසුම්බිය යළි සැකසිය යුතුය. ඔබ නව PIN අංකයක් සකසා, ඔබේ අක්තපත්‍ර නැවත නිකුත් කරන ලෙස ආයතනවලින් ඉල්ලනු ඇත.',
+      reset: 'පසුම්බිය යළි සකසන්න',
+      confirmTitle: 'පසුම්බිය යළි සකසන්නද?',
+      confirmMessage: 'මෙම දුරකථනයේ ඇති ඔබේ PIN අංකය, යතුරු සහ අක්තපත්‍ර මකා දැමේ. මෙය ආපසු හැරවිය නොහැක.',
+      failed: 'පසුම්බිය යළි සැකසිය නොහැකි විය. ඔබේ දුරකථනය අගුළු හැර නැවත උත්සාහ කරන්න.',
+    },
+    unavailable: {
+      title: 'ඔබේ පසුම්බිය දැන් විවෘත කළ නොහැක',
+      body: 'ඔබේ දුරකථනය අගුළු හැර නැවත උත්සාහ කරන්න.',
+    },
   },
   pin: {
     dots: 'ඉලක්කම් {{total}} න් {{count}} ක් ඇතුළත් කර ඇත',
@@ -481,7 +530,7 @@ export const si: Messages = {
     },
     resetTitle: 'පළමු ආරම්භය',
     resetDescription:
-      'පළමු ආරම්භක තිර නැවත පෙන්වයි. පළමු ආරම්භය සහ රහස්‍යතා සලකුණු ඉවත් කර PIN අංකය (සත්‍යාපකය සහ උත්සාහ වාර්තාව) මකයි; භාෂාව සහ පෙනුම තබා ගනී.',
+      'පළමු ආරම්භක තිර නැවත පෙන්වයි. පළමු ආරම්භය සහ රහස්‍යතා සලකුණු ඉවත් කර PIN අංකය (සත්‍යාපකය සහ උත්සාහ වාර්තාව) සහ සියලු හිමිකරු යතුරු මකයි; භාෂාව සහ පෙනුම තබා ගනී.',
     resetButton: 'පළමු ආරම්භය යළි සකසන්න',
     resetConfirmTitle: 'පළමු ආරම්භය යළි සකසන්නද?',
     resetConfirmMessage: 'යෙදුම පළමු ආරම්භක තිර විවෘත කරයි. ඔබේ භාෂාව සහ පෙනුම එලෙසම පවතී.',
@@ -493,6 +542,41 @@ export const si: Messages = {
       'පෙරනිමි PIN පරාමිතීන් සමඟ අහඹු දත්ත මත (කිසි විටෙක PIN අංකයක් නොවේ) එක් scrypt ව්‍යුත්පන්නයක කාලය මනියි. ඉලක්කය: මධ්‍යම පෙළේ Android දුරකථනයක මිලිතත්පර 250–500.',
     pinParams: 'scrypt N = {{N}}, r = {{r}}, p = {{p}} ({{mib}} MiB)',
     pinResult: 'මිලිතත්පර {{ms}}',
+    keysTitle: 'හිමිකරු යතුරු',
+    keysDescription:
+      'පසුම්බියේ යතුරු යුගල: පොදු තොරතුරු පමණි. ස්වයං පරීක්ෂාව තාවකාලික යතුරක් සාදා, අත්සන් කර, සත්‍යාපනය කර, මකා දමයි.',
+    keysCount: 'යතුරු ගණන',
+    keysInstallation: 'ස්ථාපන යතුර',
+    keysNone: 'නැත',
+    keysAlgorithm: 'ඇල්ගොරිතමය',
+    keysCreated: 'සෑදූ දිනය',
+    keysRun: 'යතුරු ස්වයං පරීක්ෂාව ධාවනය කරන්න',
+    keysUnreadable: 'යතුරු කියවිය නොහැකි විය.',
+    // needs native-speaker review
+    vaultTitle: 'ආරක්ෂිත ගබඩාව',
+    // needs native-speaker review
+    vaultDescription:
+      'සංකේතනය කළ අක්තපත්‍ර ගොනු. අමු ගොනුව සංකේතනය කළ දත්ත වේ: අක්තපත්‍රවල අන්තර්ගතය මෙහි කිසිවිට නොපෙන්වයි.',
+    // needs native-speaker review
+    vaultCount: 'අක්තපත්‍ර ගණන',
+    // needs native-speaker review
+    vaultUnreadable: 'ඉන් කියවිය නොහැකි ගණන',
+    // needs native-speaker review
+    vaultAdd: 'නියැදි අක්තපත්‍රයක් එක් කරන්න',
+    // needs native-speaker review
+    vaultAdded: 'නියැදි අක්තපත්‍රය එක් කළා',
+    // needs native-speaker review
+    vaultSelfTest: 'ගබඩා ස්වයං පරීක්ෂාව ධාවනය කරන්න',
+    // needs native-speaker review
+    vaultRaw: 'අමු ගොනුව පෙන්වන්න',
+    // needs native-speaker review
+    vaultCorrupt: 'එක් වාර්තාවක් හානි කරන්න',
+    // needs native-speaker review
+    vaultCorrupted: 'එක් වාර්තාවක් හානි කළා',
+    // needs native-speaker review
+    vaultEmpty: 'ගබඩාව හිස්ය.',
+    // needs native-speaker review
+    vaultFailed: 'එය සාර්ථක නොවීය.',
   },
   errors: {
     title: 'යම් දෝෂයක් සිදු විය',

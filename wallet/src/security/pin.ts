@@ -23,15 +23,12 @@ import { getRandomValues } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { constantTimeEqual } from './constant-time';
 import { isAcceptablePin, isPinFormat } from './pin-rules';
+import { readSecureItem, SECURE_ITEMS, SECURE_STORE_OPTIONS } from './secure-items';
 
-export const PIN_VERIFIER_KEY = 'univault.pinVerifier';
-export const PIN_ATTEMPTS_KEY = 'univault.pinAttempts';
+export { SECURE_STORE_OPTIONS };
 
-/** Options for every secure-store call: this device only, while unlocked, no OS prompt. */
-export const SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-  requireAuthentication: false,
-};
+export const PIN_VERIFIER_KEY = SECURE_ITEMS.pinVerifier;
+export const PIN_ATTEMPTS_KEY = SECURE_ITEMS.pinAttempts;
 
 export interface ScryptParams {
   /** CPU/memory cost (a power of two); memory = 128 × r × N bytes. */
@@ -147,12 +144,13 @@ export async function savePin(
   if (!isAcceptablePin(pin)) throw new PinStoreError('PIN_REJECTED');
   try {
     const verifier = await createPinVerifier(pin, params);
+    await clearPinAttempts();
+    // last: after any failure before it there is no verifier, and setup can start again
     await SecureStore.setItemAsync(
       PIN_VERIFIER_KEY,
       JSON.stringify(verifier),
       SECURE_STORE_OPTIONS,
     );
-    await clearPinAttempts();
   } catch {
     throw new PinStoreError('STORE_FAILED');
   }
@@ -179,20 +177,22 @@ export async function verifyPin(pin: string): Promise<boolean> {
   }
 }
 
-/** A well-formed verifier is stored (the gate's security check). */
-export async function hasPinVerifier(): Promise<boolean> {
-  return (await readVerifier()) !== null;
+/**
+ * none: the store has no verifier. damaged: there is one, but it is malformed or cannot be read
+ * although the store works. unavailable: the store does not work now (src/security/secure-items.ts).
+ */
+export type PinVerifierState = 'none' | 'valid' | 'damaged' | 'unavailable';
+
+export async function readPinVerifierState(): Promise<PinVerifierState> {
+  const read = await readSecureItem(PIN_VERIFIER_KEY);
+  if (read.state !== 'ok') return read.state;
+  if (read.value === null) return 'none';
+  return parsePinVerifier(read.value) ? 'valid' : 'damaged';
 }
 
-/** Removes the verifier and the attempt record (Diagnostics → Reset onboarding, dev only). */
-export async function deletePinData(): Promise<boolean> {
-  try {
-    await SecureStore.deleteItemAsync(PIN_VERIFIER_KEY, SECURE_STORE_OPTIONS);
-    await SecureStore.deleteItemAsync(PIN_ATTEMPTS_KEY, SECURE_STORE_OPTIONS);
-    return true;
-  } catch {
-    return false;
-  }
+/** A well-formed verifier can be read now (authenticate()). */
+export async function hasPinVerifier(): Promise<boolean> {
+  return (await readVerifier()) !== null;
 }
 
 // ---------------------------------------------------------------------------------------------

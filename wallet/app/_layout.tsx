@@ -10,6 +10,9 @@
  *   lock (LockProvider: lock screen and privacy cover above the navigator) and an ErrorBoundary
  *   around the navigator. EVERY protected screen sits behind the LockProvider; the unlocked
  *   state is never persisted.
+ * If the security data is damaged or the secure store is unavailable (src/onboarding/security-setup.ts),
+ * StartupProblem replaces the whole app; useSetup().reload() and its buttons read everything again
+ * and mount the app anew (key), so the lock always starts from the saved state.
  * The splash screen stays up until the fonts (or their failure: system font) AND the saved state
  * are ready.
  *
@@ -27,7 +30,7 @@ import { NotoSansSinhala_600SemiBold } from '@expo-google-fonts/noto-sans-sinhal
 import { useFonts } from 'expo-font';
 import { Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -39,6 +42,7 @@ import { useNavigationTheme } from '../src/navigation/navigation-theme';
 import { useStackScreenOptions } from '../src/navigation/stack-options';
 import { StatusBarProvider } from '../src/navigation/status-bar';
 import { SetupProvider } from '../src/onboarding/SetupProvider';
+import { StartupProblem } from '../src/onboarding/StartupProblem';
 import { LockProvider } from '../src/security/app-lock';
 import { AuthenticationProvider } from '../src/security/authenticate';
 import { AppearanceProvider } from '../src/theme/appearance';
@@ -64,18 +68,23 @@ function RootNavigator() {
 }
 
 /** The saved language (applied), appearance and setup state; null until they are read. */
-function useRestoredAppState(): RestoredAppState | null {
-  const [restored, setRestored] = useState<RestoredAppState | null>(null);
+function useRestoredAppState() {
+  const [restored, setRestored] = useState<{ state: RestoredAppState; run: number } | null>(null);
   useEffect(() => {
     let active = true;
     void restoreAppState().then((state) => {
-      if (active) setRestored(state);
+      if (active) setRestored({ state, run: 0 });
     });
     return () => {
       active = false;
     };
   }, []);
-  return restored;
+  const reload = useCallback(async (problem?: 'damaged') => {
+    const state = await restoreAppState();
+    if (problem) state.setup = { ...state.setup, security: problem };
+    setRestored((previous) => ({ state, run: (previous?.run ?? 0) + 1 }));
+  }, []);
+  return { restored, reload };
 }
 
 export default function RootLayout() {
@@ -87,7 +96,7 @@ export default function RootLayout() {
     NotoSansSinhala_400Regular,
     NotoSansSinhala_600SemiBold,
   });
-  const restored = useRestoredAppState();
+  const { restored, reload } = useRestoredAppState();
   const ready = (fontsLoaded || fontError !== null) && restored !== null;
 
   useEffect(() => {
@@ -95,15 +104,28 @@ export default function RootLayout() {
   }, [ready]);
 
   if (!ready) return null;
-  return (
-    <GestureHandlerRootView style={styles.root}>
+  const { state, run } = restored;
+  const { security } = state.setup;
+  if (security === 'damaged' || security === 'unavailable') {
+    return (
       <SafeAreaProvider>
-        <AppearanceProvider initial={restored.appearance}>
-          <SetupProvider initial={restored.setup}>
+        <AppearanceProvider initial={state.appearance}>
+          <StatusBarProvider>
+            <StartupProblem status={security} onRetry={() => reload()} />
+          </StatusBarProvider>
+        </AppearanceProvider>
+      </SafeAreaProvider>
+    );
+  }
+  return (
+    <GestureHandlerRootView key={run} style={styles.root}>
+      <SafeAreaProvider>
+        <AppearanceProvider initial={state.appearance}>
+          <SetupProvider initial={state.setup} onReload={(problem) => void reload(problem)}>
             <StatusBarProvider>
               <ToastProvider>
                 <AuthenticationProvider>
-                  <LockProvider initialDelay={restored.lockDelay}>
+                  <LockProvider initialDelay={state.lockDelay}>
                     <ErrorBoundary>
                       <RootNavigator />
                     </ErrorBoundary>

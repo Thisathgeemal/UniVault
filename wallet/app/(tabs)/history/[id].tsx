@@ -40,7 +40,6 @@ export default function HistoryEntryScreen() {
           <ListItem
             label={t('history.fields.credential')}
             title={t(`credentialTypes.${credential.type}`)}
-            onPress={() => router.navigate(ROUTES.credential(credential.id))}
           />
         ) : null}
       </Card>

@@ -59,3 +59,38 @@ export function assertCryptoRuntime(): void {
 
 installGetRandomValues();
 assertCryptoRuntime();
+
+/** The secure source installed (or found) at start-up; anything else is not trusted. */
+const trustedGetRandomValues = (globalThis as CryptoGlobal).crypto?.getRandomValues;
+
+/** Thrown instead of ever generating a key from weak randomness. */
+export class SecureRandomUnavailableError extends Error {
+  constructor() {
+    super('Secure randomness is not available');
+    this.name = 'SecureRandomUnavailableError';
+  }
+}
+
+/**
+ * Random bytes for key generation from crypto.getRandomValues. Fails loudly when the function is
+ * missing, is not the one set up at start-up (something replaced it), throws, or leaves the array
+ * empty (a stub). There is no fallback: never Math.random.
+ */
+export function secureRandomBytes(length: number): Uint8Array {
+  const { crypto } = globalThis as CryptoGlobal;
+  if (
+    typeof crypto?.getRandomValues !== 'function' ||
+    crypto.getRandomValues !== trustedGetRandomValues
+  ) {
+    throw new SecureRandomUnavailableError();
+  }
+  const bytes = new Uint8Array(length);
+  try {
+    crypto.getRandomValues(bytes);
+  } catch {
+    throw new SecureRandomUnavailableError();
+  }
+  // a whole key's worth of zeros cannot come from a working CSPRNG
+  if (bytes.every((byte) => byte === 0)) throw new SecureRandomUnavailableError();
+  return bytes;
+}

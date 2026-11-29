@@ -23,6 +23,10 @@ export {
   SuccessState,
   type SuccessStateProps,
 } from './SuccessState';
+export {
+  UnreadableCredentialCard,
+  type UnreadableCredentialCardProps,
+} from './UnreadableCredentialCard';
 export { Toggle, type ToggleProps } from './Toggle';
 export { Screen, type ScreenProps } from './Screen';
 export { Section, SectionHeader, type SectionHeaderProps } from './SectionHeader';

@@ -12,7 +12,6 @@ import {
   clearPinAttempts,
   createPinVerifier,
   DEFAULT_KDF_PARAMS,
-  deletePinData,
   hasPinVerifier,
   isValidParams,
   measurePinHashing,
@@ -28,13 +27,13 @@ import {
   verifyPin,
   writePinAttempts,
 } from '../src/security/pin';
-import { isSecuritySetupComplete } from '../src/onboarding/security-setup';
+import { createKey } from '../src/security/keys';
+import { readSecurityStatus } from '../src/onboarding/security-setup';
 import { freshInstall, secureStore } from './setup-state';
 
 const PIN = '582047';
 const setItemAsync = SecureStore.setItemAsync as jest.Mock;
 const getItemAsync = SecureStore.getItemAsync as jest.Mock;
-const deleteItemAsync = SecureStore.deleteItemAsync as jest.Mock;
 
 const stored = () =>
   JSON.parse(secureStore.get(PIN_VERIFIER_KEY) ?? 'null') as Record<string, unknown>;
@@ -210,22 +209,14 @@ describe('verifier and parameter parsing', () => {
 });
 
 describe('the gate check', () => {
-  it('isSecuritySetupComplete() is true only with a valid verifier', async () => {
-    expect(await isSecuritySetupComplete()).toBe(false);
+  it('the status is complete only with a valid verifier and an installation key', async () => {
+    expect(await readSecurityStatus()).toBe('fresh');
     await savePin(PIN);
-    expect(await isSecuritySetupComplete()).toBe(true);
+    expect(await readSecurityStatus()).toBe('key-missing');
+    await createKey('installation');
+    expect(await readSecurityStatus()).toBe('complete');
     secureStore.set(PIN_VERIFIER_KEY, '{"v":1}');
-    expect(await isSecuritySetupComplete()).toBe(false);
-  });
-
-  it('deletePinData removes the verifier and the attempt record', async () => {
-    await savePin(PIN);
-    await writePinAttempts({ failedAttempts: 2, lockedUntil: null });
-    expect(await deletePinData()).toBe(true);
-    expect(secureStore.size).toBe(0);
-    expect(deleteItemAsync).toHaveBeenCalledWith(PIN_VERIFIER_KEY, SECURE_STORE_OPTIONS);
-    deleteItemAsync.mockRejectedValueOnce(new Error('keystore'));
-    expect(await deletePinData()).toBe(false);
+    expect(await readSecurityStatus()).toBe('damaged');
   });
 });
 

@@ -1,7 +1,7 @@
 # Wallet authentication: biometrics with PIN fallback
 
 **Sprint:** 2 · **Requirements:** FR-WAL-07 (wallet lock), FR-WAL-03 (holder control), NFR-08 ·
-**Decision:** 026 (draft), building on 025 ([wallet-pin.md](wallet-pin.md)) · **Code:**
+**Decision:** 026, building on 025 ([wallet-pin.md](wallet-pin.md)) · **Code:**
 [`wallet/src/security/`](../../wallet/src/security/) (`authenticate.tsx`, `biometrics.ts`,
 `pin-attempts.ts`) · **Tests:** `wallet/test/biometrics.test.tsx`
 
@@ -272,10 +272,102 @@ stateDiagram-v2
   calls `BackHandler.exitApp()` (the app goes to the background). A deep link while locked
   navigates behind the lock screen and is shown after unlock.
 - **`onLock(listener)`**: called on every lock with the reason (app-start, background, manual),
-  so the encrypted vault can drop decrypted data. `lastLockReason` is shown in Diagnostics (dev).
+  so the credential vault closes and drops decrypted data, and screens drop theirs. `lastLockReason` is shown in Diagnostics (dev).
 
-## 10. Never
+## 10. The state of the security data, Recovery and fresh installs
 
+**Rule: a new PIN is never offered while wallet data exists.** Otherwise anyone who could make the
+PIN verifier unreadable could set their own PIN in front of the holder's keys.
+
+### 10.1 States
+
+`readSecurityStatus()` (`src/onboarding/security-setup.ts`) combines the PIN verifier and the key
+index:
+
+| PIN verifier | Key index            | Status        | What the holder sees                    |
+| ------------ | -------------------- | ------------- | --------------------------------------- |
+| unavailable  | any                  | `unavailable` | "Unlock your phone and try again."      |
+| any          | unavailable          | `unavailable` | the same                                |
+| damaged      | any                  | `damaged`     | Recovery                                |
+| any          | damaged              | `damaged`     | Recovery                                |
+| none         | has keys             | `damaged`     | Recovery (the verifier is gone)         |
+| none         | no keys              | `fresh`       | Onboarding, then a first PIN            |
+| valid        | installation key     | `complete`    | Lock screen, then the tabs              |
+| valid        | no keys              | `key-missing` | "Finish setting up": asks for the PIN   |
+| valid        | credential keys only | `damaged`     | Recovery (the installation key is gone) |
+
+`unavailable` wins over `damaged`: while one item cannot be read nothing is concluded. A damaged
+verifier means Recovery even without keys (there is nothing to lose, and no second rule to get
+wrong). The credential vault counts too: its files without a usable key, or vault data without a PIN
+verifier or without holder keys, are `damaged`; a vault that cannot be read now is `unavailable`
+([credential-vault.md](credential-vault.md) §6).
+
+### 10.2 Damaged or only unavailable?
+
+`readSecureItem()` (`src/security/secure-items.ts`):
+
+1. Read. If it throws: wait 300 ms and **read once more**.
+2. If it throws again: **probe the store**: write, read back and delete a test item with the same
+   options. The probe fails → **unavailable**.
+3. The probe works: read a last time (the phone may have been unlocked in between). It works → fine.
+   It throws → **damaged**: the store is fine, only this item is not. Exception: iOS's "User
+   interaction is not allowed" (phone locked) is always unavailable.
+
+So the decision is a test of behaviour, not of error texts, which differ per platform and version.
+Doubt ends in `unavailable`, where nothing is ever deleted. A value that is read but malformed is
+damaged.
+
+**What the platforms do** (expo-secure-store 58.0.3 source): iOS throws while the phone is locked and
+returns null only for a missing item. Android does **not** throw for an item it can no longer
+decrypt: it deletes it and returns null. A null is therefore not proof of a fresh wallet, which is
+why a missing verifier with keys present counts as damage.
+
+### 10.3 Recovery
+
+`StartupProblem` replaces the **whole app** in the root layout (no navigator, no routes), so no deep
+link gets past it. Damaged: the text, and one action, **Reset wallet** (destructive, ConfirmDialog).
+No path keeps the keys with a new PIN. `resetWallet()` (`src/security/wallet-reset.ts`):
+
+1. the probe must work, otherwise nothing happens ("Unlock your phone and try again");
+2. forget the onboarding and privacy flags and the `installationId` (language, appearance and lock
+   delay stay);
+3. delete every vault file and the vault key;
+4. delete every UniVault secure-store item: all holder keys (every possible index page), then the
+   fixed names (verifier, attempts, biometric secret and flag);
+5. save a new `installationId`; onboarding starts.
+
+The `installationId` goes **first**: an interrupted reset is finished by the next start (10.4).
+Anyone holding the unlocked phone can press Reset in this state; that destroys data, but never
+discloses any, and credentials can be reissued.
+
+Damage found while the app is open (setup completing; the lock screen finding no verifier) reads
+everything again and lands on the same screen. After "Try again" succeeds the app is mounted anew and
+**starts locked**.
+
+### 10.4 Fresh-install detection
+
+The iOS Keychain survives uninstalling an app. A random `installationId` (16 bytes, hex) in
+AsyncStorage, which does not survive, marks the installation. `ensureInstallation()` runs at start-up
+before anything is read from the secure store:
+
+- present → nothing is wiped;
+- **missing → new installation:** `resetWallet()`, then onboarding. Android "clear data" removes both
+  stores, so there it finds nothing to delete;
+- **cannot be read → unavailable:** a failed read is not a missing id; nothing is wiped;
+- the secure store does not work now → unavailable; nothing is wiped and no id is created.
+
+The id is not a secret, says nothing about the holder and is never sent anywhere.
+
+**Consequence:** a wallet from before this change has no id and is wiped once, at its first start
+with it.
+
+## 11. Never
+
+- Never offer a new PIN, or overwrite a key index, while wallet data exists or may exist.
+- Never delete anything because a read failed: only a confirmed reset or a missing `installationId`
+  deletes.
+- Never give a secure-store item a name outside `SECURE_ITEMS` / the holder key items (it could never
+  be wiped).
 - Never use a bare `authenticateAsync()` (or any boolean) as proof of the holder.
 - Never put the unlock secret anywhere but its authenticated item.
 - Never log the secret or the PIN, put them in route params, AsyncStorage, an error or a result.
