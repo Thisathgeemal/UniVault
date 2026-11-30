@@ -2,14 +2,15 @@
  * Credential status (FR-BAK-01, Decision 013).
  *
  * effectiveStatus() is the ONE place that decides what a credential's status means at a
- * given moment. It is used by the public status endpoint (GET /api/v1/status/:id) and by
+ * given moment. It is used by the public status endpoints (GET /api/v1/status/:id for verifiers and
+ * POST <issuer>/status for wallets, both through publicStatus()) and by
  * the issuer portal's credential metadata (GET /credentials, GET /credentials/:id), so the
  * two can never disagree.
  *
  * 'expired' is computed, never stored: the database keeps the stored status ('valid') and
  * expires_at, and nothing writes 'expired'.
  */
-import { and, eq, gt, lte, type SQL } from 'drizzle-orm';
+import { and, eq, gt, inArray, lte, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { credentialRecords } from '../db/schema.js';
 import { AppError } from '../lib/errors.js';
@@ -60,12 +61,43 @@ export interface PublicCredentialStatus {
   checkedAt: string;
 }
 
+/** One entry of the wallets' batch answer: exactly these two keys. */
+export interface BatchCredentialStatus {
+  credentialId: string;
+  status: PublicCredentialStatus['status'] | 'unknown';
+}
+
 export interface CredentialStatusService {
   /**
    * Public status of a SIGNED credential (issued_at set). Unknown ids and credentials that were
    * never signed – pending, or revoked while pending – get the same 404.
    */
   lookup(credentialId: string): Promise<PublicCredentialStatus>;
+  /**
+   * Statuses of credentials of ONE issuer at `at`, in the order asked for. Ids that do not exist,
+   * belong to another issuer or were never signed are all 'unknown'.
+   */
+  lookupMany(
+    issuerId: string,
+    credentialIds: readonly string[],
+    at: Date,
+  ): Promise<BatchCredentialStatus[]>;
+}
+
+/**
+ * THE public status of a record, used by both public endpoints; null when it has none.
+ *
+ * Visibility rule: only a credential that was signed (issued_at, set by signCredential at
+ * redemption) ever reached a wallet, so only it has a public status. A credential revoked while
+ * pending is 'revoked' for the issuer (effectiveStatus is unchanged) but hidden here.
+ */
+function publicStatus(
+  record: { status: CredentialStatus; expiresAt: Date; issuedAt: Date | null } | undefined,
+  at: Date,
+): PublicCredentialStatus['status'] | null {
+  if (!record || record.issuedAt === null) return null;
+  const status = effectiveStatus(record, at);
+  return status === 'pending' ? null : status;
 }
 
 /** One error object shape for "unknown" and "never signed", so they cannot be told apart. */
@@ -90,18 +122,38 @@ export function createCredentialStatusService(
         .from(credentialRecords)
         .where(eq(credentialRecords.id, credentialId));
       const checkedAt = now();
-      // Visibility rule: only a credential that was signed (issued_at, set by signCredential at
-      // redemption) ever reached a wallet, so only it has a public status. A credential revoked
-      // while pending is 'revoked' for the issuer (effectiveStatus is unchanged) but hidden here.
-      const visible = row !== undefined && row.issuedAt !== null;
-      const status = visible ? effectiveStatus(row, checkedAt) : 'pending';
-      if (!visible || status === 'pending') throw credentialStatusNotFound();
+      const status = publicStatus(row, checkedAt);
+      if (!row || !status) throw credentialStatusNotFound();
       return {
         credentialId,
         status,
         expiresAt: row.expiresAt.toISOString(),
         checkedAt: checkedAt.toISOString(),
       };
+    },
+
+    async lookupMany(issuerId, credentialIds, at) {
+      // One query for the whole request, whatever the ids are; then one rule for every id
+      const rows = await db
+        .select({
+          id: credentialRecords.id,
+          status: credentialRecords.status,
+          expiresAt: credentialRecords.expiresAt,
+          issuedAt: credentialRecords.issuedAt,
+        })
+        .from(credentialRecords)
+        .where(
+          and(
+            eq(credentialRecords.issuerId, issuerId),
+            inArray(credentialRecords.id, [...credentialIds]),
+          ),
+        );
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      return credentialIds.map((credentialId) => ({
+        credentialId,
+        // the database returns UUIDs in lower case, whatever case was asked for
+        status: publicStatus(byId.get(credentialId.toLowerCase()), at) ?? 'unknown',
+      }));
     },
   };
 }

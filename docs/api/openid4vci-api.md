@@ -89,6 +89,7 @@ sequenceDiagram
   "credential_issuer": "https://api.example.lk/api/v1/issuers/employer-a",
   "credential_endpoint": "https://api.example.lk/api/v1/issuers/employer-a/credential",
   "nonce_endpoint": "https://api.example.lk/api/v1/issuers/employer-a/nonce",
+  "univault_status_endpoint": "https://api.example.lk/api/v1/issuers/employer-a/status",
   "display": [{ "name": "Serendib Trading Company (Demo)", "locale": "en" }],
   "credential_configurations_supported": {
     "EmploymentCredential": {
@@ -128,6 +129,9 @@ sequenceDiagram
 - `display` has `en` only: the issuer record has one name. A Sinhala name needs a column (backlog).
 - No `authorization_servers`: the issuer is its own authorization server (§12.2.4).
 - `scope`: without it §12.2.4 says the only way to request the credential is `authorization_details` (section 8).
+
+`univault_status_endpoint` is UniVault's own parameter (§12.2.4: "Additional Credential Issuer metadata parameters MAY be defined and used", and wallets
+ignore those they do not know): where a wallet asks for statuses ([status-api.md](status-api.md) §11).
 
 ### 4.2 GET `/.well-known/oauth-authorization-server/api/v1/issuers/:issuerId` (RFC 8414, §12.3)
 

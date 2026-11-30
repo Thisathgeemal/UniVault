@@ -15,7 +15,7 @@ planned for Sprint 3.
 
 ```
 npm install
-npm test          # vitest (454 tests, 259 of them Wycheproof RSA vectors)
+npm test          # vitest (478 tests, 259 of them Wycheproof RSA vectors)
 npm run test:coverage # tests + coverage table (fails below the thresholds)
 npm run test:report # tests + coverage, listing every test name
 npm run test:watch # vitest in watch mode

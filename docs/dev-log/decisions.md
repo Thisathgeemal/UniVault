@@ -47,6 +47,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [030](#decision-030-rs256-on-the-phone-in-pure-javascript-one-shared-verifier)                                                                                      | RS256 on the phone in pure JavaScript; one shared verifier                                                                                        | Sun 29 Nov 2026 | S2                       | Accepted | FR-WAL-06, FR-VER-02, NFR-01                                  |
 | [031](#decision-031-dpop-bound-access-tokens-and-a-single-holder-key-per-redemption)                                                                                | DPoP-bound access tokens and a single holder key per redemption                                                                                   | Mon 30 Nov 2026 | S2                       | Accepted | FR-ISS-02, FR-WAL-03, NFR-01, NFR-06                          |
 | [032](#decision-032-signed-at-delivery-with-bounded-re-delivery-to-the-same-key)                                                                                    | Signed-at-delivery with bounded re-delivery to the same key                                                                                       | Mon 30 Nov 2026 | S2                       | Accepted | FR-ISS-02, FR-WAL-03, NFR-01, NFR-08                          |
+| [033](#decision-033-per-issuer-signed-batch-status-pull-via-post)                                                                                                   | Per-issuer signed batch status pull via POST                                                                                                      | Mon 30 Nov 2026 | S2                       | Accepted | FR-BAK-01, FR-WAL-03, NFR-01, NFR-08                          |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -2792,3 +2793,65 @@ on the way (a phone changing networks) left a `valid` credential that nobody had
   one repetition fails too or the app is locked or closed: it keeps the token and key in memory for one attempt only.
 - Migration 0011: `issuance_access_tokens.deliveries`; tokens used before it count as used up.
 - Response encryption and the notification endpoint remain future work.
+
+## Decision 033: Per-issuer signed batch status pull via POST
+
+- **Date:** Mon 30 Nov 2026
+- **Sprint:** S2
+- **Status:** Accepted (30 Nov 2026)
+- **Requirements:** FR-BAK-01, FR-WAL-03, NFR-01, NFR-08
+- **Related:** Decisions 013 (status endpoint), 014 (key store), 029 (issuer identifier), 030 (RS256 on the phone);
+  [status-api.md](../api/status-api.md) §11
+- **Evidence:** `backend/test/issuer-status.test.ts`, `wallet/test/status-client.test.ts`, `backend/test/wallet-receive.test.ts`,
+  `crypto-core/test/jwt.test.ts`, `scripts/evidence/s2-status-batch.ps1`
+
+### Context
+
+The wallet must show whether its credentials are still good. The public endpoint of Decision 013 answers one id per request, in the
+URL, as unsigned JSON: with several credentials that is several requests, ids in URLs, and an answer that anyone who serves it can change.
+
+### Options considered
+
+1. **The single GET endpoint, once per credential:** nothing new; many requests, ids in URLs, unsigned.
+2. **One batch request over all issuers** to the backend: one request; tells one server everything the wallet holds, and cannot work with
+   issuers on different servers.
+3. **Token Status List** (draft-ietf-oauth-status-list): signed and with herd privacy; a list service, indices in every credential and a
+   change of the credential format. Stays future work (Decision 013).
+4. **Push messages:** need a third party (Expo, Google, Apple) and a development build; cannot be the only way.
+5. **A batch per issuer, by POST, as a signed answer** (chosen).
+
+For the `typ`: a registered one (none fits: `statuslist+jwt`, `token-introspection+jwt` and `trust-mark-status-response+jwt` mean other
+things); **`univault-status+jwt`, served as `application/jwt`** (chosen).
+
+### Decision
+
+- **`POST <issuer identifier>/status`** with 1 to 50 different ids; public, rate limited per request, `no-store`, any origin. Any
+  invalid id refuses the whole request.
+- The answer is a **JWS by the issuer's active key** with `iss`, `iat`, `exp` (300 s) and one `{ credentialId, status }` per id. `unknown` for what
+  does not exist, is another issuer's or was never signed, by one code path.
+- Both public endpoints take the status from one function; the GET endpoint does not change and stays the verifiers'.
+- Advertised in the issuer metadata as `univault_status_endpoint`.
+- **The wallet believes nothing it did not check:** signature with the issuer's published keys, `typ`, `iss`, its own nonce, times, and exactly the ids
+  asked for.
+- **A nonce of the wallet in every request** (16 random bytes, required, returned in the signed payload; added the same day). It proves freshness, so the
+  clocks may differ by 10 minutes.
+- Signing and verifying are in crypto-core (`createJwt()`, `verifyJwt()`), which require an explicit `typ`.
+
+### Reason
+
+- **POST:** no ids in URLs and logs.
+- **Per issuer:** every issuer learns only about its own credentials.
+- **Signed:** the status comes from the party that decides it, whatever the connection; the wallet already has the verifier and finds the keys
+  the way it does for credentials.
+- **All or nothing:** a partial answer could hide a revocation.
+
+### Consequences
+
+- One issuer key signs credentials and statuses: **every verifier must require the `typ`** (the verifier portal in Sprint 3 too).
+- No herd privacy: the issuer sees when a wallet asks.
+- **Replay is stopped by the nonce,** not by the clock: a recorded answer is refused even within its 300 s. An answer can only be delayed or withheld.
+- **A phone clock up to 10 minutes wrong works** (before the nonce: 60 s slow or 300 s fast). Receiving a credential still needs a clock right to 60 s.
+- Because of the nonce every answer is signed for one request: it cannot be cached or stapled by others (a Token Status List can).
+- The typ rule is tested both ways in the wallet: a status answer is refused as a credential, a credential as a status answer.
+- An RSA signature per request, bounded by the rate limit. An issuer without a usable key cannot answer (503); the wallet keeps its last status.
+- UniVault-specific: other vendors' wallets will not find the endpoint.

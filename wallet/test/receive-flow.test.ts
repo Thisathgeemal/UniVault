@@ -39,6 +39,7 @@ import {
   ORIGIN,
   otherRsa,
   SERVER,
+  signAsIssuer,
   VC_ISSUER,
   VCT,
   type Endpoint,
@@ -1003,6 +1004,9 @@ describe('verification before saving', () => {
     ['another algorithm', { header: { alg: 'RS512' } }],
     ['alg none', { header: { alg: 'none' } }],
     ['another typ', { header: { typ: 'JWT' } }],
+    ['no typ', { header: { typ: undefined } }],
+    // a whole credential, signed by the issuer: only its typ is wrong (Decision 033)
+    ['the typ of a status answer', { header: { typ: 'univault-status+jwt' } }],
     ['a critical extension', { header: { crit: ['x'] } }],
     ['another iss', { payload: { iss: `${ISSUER}x` } }],
     ['another vct', { payload: { vct: 'urn:univault:vct:KYCCredential:1' } }],
@@ -1048,6 +1052,14 @@ describe('verification before saving', () => {
     ['a key-binding JWT attached', (s) => `${s}a.b.c`],
     ['only the JWT', jwt],
     ['not an SD-JWT', () => 'hello~'],
+    [
+      'a status answer of the same issuer and key',
+      () => {
+        const iat = Math.floor(Date.now() / 1000);
+        const payload = { iss: ISSUER, iat, exp: iat + 300, nonce: 'A'.repeat(22), statuses: [] };
+        return `${signAsIssuer({ alg: 'RS256', typ: 'univault-status+jwt', kid: KID }, payload)}~`;
+      },
+    ],
     ['a header that is not an object', () => `${b64('null')}.${b64({})}.x~`],
     ['empty', () => ''],
   ])('%s', async (_name, change) => kept({}, change));

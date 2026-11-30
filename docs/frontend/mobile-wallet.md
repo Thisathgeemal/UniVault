@@ -461,7 +461,7 @@ OS-level offer links are needed (Sprint 4–5 at the latest for the Android rele
 
 ## 14. Tests
 
-`wallet/test/` (Jest + React Native Testing Library), 40 files, 1642 tests. `test/setup.ts`
+`wallet/test/` (Jest + React Native Testing Library), 41 files, 1714 tests. `test/setup.ts`
 fails any test that writes an unexpected `console.error` or `console.warn` (fix the cause;
 the allow-list for unavoidable third-party noise is empty), so the suite runs silent. It also
 installs AsyncStorage's official in-memory mock (emptied before every test, then seeded with a
@@ -1139,7 +1139,7 @@ Online, a stale status shows the marker and "Last checked …" without the reque
 - **Test mode** (`test/no-network.ts`): for the unlock, list, detail, photo, vault, onboarding and navigation tests, fetch,
   XMLHttpRequest, WebSocket and EventSource fail at once, and a test in which anything tries fails. It is on for those
   files in every run. Result: **nothing tried.** Deliberate attempts are caught (tested).
-- **Source:** only `safe-fetch.ts` (receive flow) and `api-client.ts` (Diagnostics, development) can fetch. Pictures come
+- **Source:** only `safe-fetch.ts` (receive flow; the status client, which no screen uses yet) and `api-client.ts` (Diagnostics, development) can fetch. Pictures come
   only from the credential (`data:`), drawings are code, no package that calls home is installed (tested).
 - **Release bundle** (30 Nov, Android and iOS export): the five text fonts and the icon font are files in the app;
   NetInfo's configuration is in it. Addresses in the bundle are texts of libraries (documentation links, NetInfo's unused

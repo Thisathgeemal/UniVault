@@ -735,8 +735,27 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
 - **Evidence:** `backend/test/openid4vci.test.ts` (175), `backend/test/wallet-receive.test.ts` (6), `wallet/test/receive-flow.test.ts`
   (151), `scripts/evidence/s2-openid4vci.ps1` (all sections as expected).
 
+### Mon 30 Nov (signed batch status for wallets)
+
+- **Done:** Public `POST <issuer identifier>/status` (1 to 50 ids, one issuer, signed JWS `univault-status+jwt`, 300 s; Decision 033), both public
+  endpoints on one status function, `univault_status_endpoint` in the issuer metadata, crypto-core `createJwt()` / `verifyJwt()`, wallet
+  `fetchStatuses()` with typed errors (no UI yet); the wallet's client runs against the real backend in a test and in the evidence script. No registered
+  `typ` fits (IANA list searched). Worker limit in the Vitest configurations (Issue 18) and a leak test made exact (Issue 19). Tests: crypto-core 454 →
+  **478** (10 files; 98.73 / 96.1 / 100 / 99.29), backend 761 → **794** (26 files; 92.8 / 90.05 / 95.93 / 93.2), wallet 1642 → **1700** (41 files;
+  99.47 / 97.38 / 99.36 / 99.94).
+- **Follow-up (same day):** Required nonce (16 random bytes by the wallet, returned in the signed answer), so a replayed answer is refused and the clocks may
+  differ by 10 minutes. Type confusion checked: the receive flow already required `dc+sd-jwt` and the status client its own `typ`; tests added in which only
+  the `typ` is wrong, both ways, also with the real backend's answers. Backend 794 → **808** (92.8 / 90.05 / 95.94 / 93.2), wallet 1700 → **1714**
+  (99.47 / 97.39 / 99.36 / 99.94). Evidence script: REPLAYED RESPONSE, MALFORMED NONCE.
+- **Next:** Wallet status sync (pull-to-refresh, Check now) with this client.
+- **Blockers:** None. One wallet run failed right after the other suites (the first route test took more than 30 s, as in Issue 17); the file alone and the
+  repeated full run passed.
+- **Evidence:** `backend/test/issuer-status.test.ts` (45), `wallet/test/status-client.test.ts`, `backend/test/wallet-receive.test.ts` (8),
+  `crypto-core/test/jwt.test.ts` (24), `scripts/evidence/s2-status-batch.ps1` (all sections as expected).
+
 ## Backlog
 
+- **Verifier portal (Sprint 3): require `typ` `dc+sd-jwt`** when verifying a credential: the issuer key also signs status answers (Decision 033).
 - **Credential response encryption** (OpenID4VCI 1.0 section 10) and the **notification endpoint** (section 11): future work (Decision 032).
 - **Interoperability of the same-key rule** (Decision 031): try another vendor's wallet and issuer; make the rule configurable if needed.
 - **Sprint 5 testing checklist** (release Android build, task 5.6):
@@ -801,43 +820,44 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
 
 Record the tests that show the sprint goal is met, with links to output in `evidence/`.
 
-| Test / check                              | Type (unit / integration / manual)               | Result         | Evidence                                                                                      |
-| ----------------------------------------- | ------------------------------------------------ | -------------- | --------------------------------------------------------------------------------------------- |
-| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1642 passed    |
-| Shared PIN check flow                     | component (all PIN entry points)                 | 16 passed      | `wallet/test/pin-check.test.tsx`                                                              |
-| Status colours only for status            | unit (source scan, wallet and portals)           | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`                         |
-| Holder keys (generation, storage, setup)  | unit / component (Node crypto as the verifier)   | 73 passed      | `wallet/test/keys.test.ts`, `keys-flow.test.tsx`                                              |
-| Damaged / unavailable data, fresh install | component (real `app/` tree)                     | 38 passed      | `wallet/test/recovery.test.tsx`                                                               |
-| Credential vault                          | unit / component (GCM vectors, real `app/` tree) | 130 passed     | `wallet/test/vault.test.ts`, `vault-ui.test.tsx`                                              |
-| Credential list                           | unit / component (real `app/` tree)              | 66 passed      | `wallet/test/credential-sections.test.ts`, `credential-list.test.tsx`                         |
-| Credential detail and claims              | unit / component (real `app/` tree)              | 89 passed      | `wallet/test/claim-view.test.ts`, `credential-detail.test.tsx`                                |
-| Credential detail on the phone            | manual (Expo Go)                                 | to be recorded | [s2-wallet-detail-guide.md](evidence/s2-wallet-detail-guide.md)                               |
-| Offline use and no-network audit          | unit / component (every request fails)           | 61 passed      | `wallet/test/offline.test.tsx`, `no-network.ts`                                               |
-| Offline use on the phone                  | manual (Expo Go)                                 | to be recorded | [s2-wallet-offline-guide.md](evidence/s2-wallet-offline-guide.md)                             |
-| Credential list on the phone              | manual (Expo Go)                                 | to be recorded | [s2-wallet-list-guide.md](evidence/s2-wallet-list-guide.md)                                   |
-| Wallet receive flow                       | unit / component / integration                   | 189 passed     | `wallet/test/receive-flow.test.ts`, `receive.test.tsx`, `backend/test/wallet-receive.test.ts` |
-| RS256 verification                        | unit (Wycheproof, OpenSSL)                       | 289 passed     | `crypto-core/test/rs256.test.ts`, `sd-jwt-verifier-universal.test.ts`                         |
-| Receiving on the phone                    | manual (Expo Go)                                 | to be recorded | [s2-wallet-receive-guide.md](evidence/s2-wallet-receive-guide.md)                             |
-| OpenID4VCI wallet endpoints               | integration (supertest, PGlite, crypto-core)     | 175 passed     | `backend/test/openid4vci.test.ts`, `scripts/evidence/s2-openid4vci.ps1`                       |
-| Offer scanning                            | unit / component (real `app/` tree)              | 161 passed     | `wallet/test/parse-offer.test.ts`, `scan.test.tsx`                                            |
-| Holder keys on the phone                  | manual (Diagnostics self-test, Expo Go)          | to be recorded | [s2-wallet-keys-guide.md](evidence/s2-wallet-keys-guide.md)                                   |
-| App lock and re-authentication            | component (mocked AppState, fake clock)          | 33 passed      | `wallet/test/app-lock.test.tsx`                                                               |
-| Swipe-to-dismiss toasts                   | component (gesture-handler test utilities)       | 13 passed      | `wallet/test/toast.test.tsx`                                                                  |
-| Biometric unlock and PIN fallback         | unit / component (mocked OS prompt)              | 59 passed      | `wallet/test/biometrics.test.tsx`                                                             |
-| Biometrics on real phones                 | manual (Android Expo Go; iOS dev build)          | to be recorded | [s2-wallet-biometrics-guide.md](evidence/s2-wallet-biometrics-guide.md)                       | `wallet/test/` |
-| Onboarding gate and flows                 | component (real `app/` tree)                     | 83 passed      | `wallet/test/onboarding.test.tsx`                                                             |
-| Appearance setting and status bar         | component (simulated system changes)             | 23 passed      | `wallet/test/appearance.test.tsx`                                                             |
-| Onboarding on the phone                   | manual (Expo Go)                                 | to be recorded | [s2-wallet-onboarding-guide.md](evidence/s2-wallet-onboarding-guide.md)                       |
-| PIN rules, verifier, flow, secrecy        | unit / component (Jest + RNTL)                   | 105 passed     | `wallet/test/pin-rules.test.ts`, `pin.test.ts`, `pin-flow.test.tsx`                           |
-| PIN hashing time on a phone               | manual (Diagnostics, dev build)                  | to be recorded | [s2-wallet-pin-guide.md](evidence/s2-wallet-pin-guide.md)                                     |
-| Wallet status words = issuer portal       | unit (parity test, en + si)                      | passed         | `wallet/test/status.test.tsx`                                                                 |
-| WCAG AA contrast, light and dark          | unit (105 / 104 design + component pairs)        | passed         | `wallet/test/contrast.test.ts`                                                                |
-| One primary action per page / screen      | component (portal and wallet)                    | passed         | `issuer-portal/test/design-system.test.tsx`, `wallet/test/design-system.test.tsx`             |
-| No hex colour outside tokens.ts           | unit (scans every app's source)                  | passed         | `portal-ui/test/tokens.test.ts`                                                               |
-| theme.css generated from tokens.ts        | unit (replaces the byte-identical CSS check)     | passed         | `portal-ui/test/tokens.test.ts`                                                               |
-| Wallet shell on the phone                 | manual (Expo Go)                                 | to be recorded | [s2-wallet-shell-guide.md](evidence/s2-wallet-shell-guide.md)                                 |
-| Expo SDK alignment and config checks      | tooling (expo-doctor)                            | 20/20 passed   | `npm run doctor`                                                                              |
-| crypto-core on the phone (Hermes)         | manual (Expo Go, Diagnostics)                    | to be recorded | [s2-wallet-init-guide.md](evidence/s2-wallet-init-guide.md)                                   |
+| Test / check                              | Type (unit / integration / manual)               | Result         | Evidence                                                                                                          |
+| ----------------------------------------- | ------------------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1714 passed    |
+| Shared PIN check flow                     | component (all PIN entry points)                 | 16 passed      | `wallet/test/pin-check.test.tsx`                                                                                  |
+| Status colours only for status            | unit (source scan, wallet and portals)           | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`                                             |
+| Holder keys (generation, storage, setup)  | unit / component (Node crypto as the verifier)   | 73 passed      | `wallet/test/keys.test.ts`, `keys-flow.test.tsx`                                                                  |
+| Damaged / unavailable data, fresh install | component (real `app/` tree)                     | 38 passed      | `wallet/test/recovery.test.tsx`                                                                                   |
+| Credential vault                          | unit / component (GCM vectors, real `app/` tree) | 130 passed     | `wallet/test/vault.test.ts`, `vault-ui.test.tsx`                                                                  |
+| Credential list                           | unit / component (real `app/` tree)              | 66 passed      | `wallet/test/credential-sections.test.ts`, `credential-list.test.tsx`                                             |
+| Credential detail and claims              | unit / component (real `app/` tree)              | 89 passed      | `wallet/test/claim-view.test.ts`, `credential-detail.test.tsx`                                                    |
+| Credential detail on the phone            | manual (Expo Go)                                 | to be recorded | [s2-wallet-detail-guide.md](evidence/s2-wallet-detail-guide.md)                                                   |
+| Offline use and no-network audit          | unit / component (every request fails)           | 61 passed      | `wallet/test/offline.test.tsx`, `no-network.ts`                                                                   |
+| Offline use on the phone                  | manual (Expo Go)                                 | to be recorded | [s2-wallet-offline-guide.md](evidence/s2-wallet-offline-guide.md)                                                 |
+| Credential list on the phone              | manual (Expo Go)                                 | to be recorded | [s2-wallet-list-guide.md](evidence/s2-wallet-list-guide.md)                                                       |
+| Wallet receive flow                       | unit / component / integration                   | 194 passed     | `wallet/test/receive-flow.test.ts`, `receive.test.tsx`, `backend/test/wallet-receive.test.ts`                     |
+| RS256 verification                        | unit (Wycheproof, OpenSSL)                       | 289 passed     | `crypto-core/test/rs256.test.ts`, `sd-jwt-verifier-universal.test.ts`                                             |
+| Receiving on the phone                    | manual (Expo Go)                                 | to be recorded | [s2-wallet-receive-guide.md](evidence/s2-wallet-receive-guide.md)                                                 |
+| OpenID4VCI wallet endpoints               | integration (supertest, PGlite, crypto-core)     | 175 passed     | `backend/test/openid4vci.test.ts`, `scripts/evidence/s2-openid4vci.ps1`                                           |
+| Signed batch status                       | integration (supertest, PGlite), unit            | 114 passed     | `backend/test/issuer-status.test.ts`, `wallet/test/status-client.test.ts`, `scripts/evidence/s2-status-batch.ps1` |
+| Offer scanning                            | unit / component (real `app/` tree)              | 161 passed     | `wallet/test/parse-offer.test.ts`, `scan.test.tsx`                                                                |
+| Holder keys on the phone                  | manual (Diagnostics self-test, Expo Go)          | to be recorded | [s2-wallet-keys-guide.md](evidence/s2-wallet-keys-guide.md)                                                       |
+| App lock and re-authentication            | component (mocked AppState, fake clock)          | 33 passed      | `wallet/test/app-lock.test.tsx`                                                                                   |
+| Swipe-to-dismiss toasts                   | component (gesture-handler test utilities)       | 13 passed      | `wallet/test/toast.test.tsx`                                                                                      |
+| Biometric unlock and PIN fallback         | unit / component (mocked OS prompt)              | 59 passed      | `wallet/test/biometrics.test.tsx`                                                                                 |
+| Biometrics on real phones                 | manual (Android Expo Go; iOS dev build)          | to be recorded | [s2-wallet-biometrics-guide.md](evidence/s2-wallet-biometrics-guide.md)                                           | `wallet/test/` |
+| Onboarding gate and flows                 | component (real `app/` tree)                     | 83 passed      | `wallet/test/onboarding.test.tsx`                                                                                 |
+| Appearance setting and status bar         | component (simulated system changes)             | 23 passed      | `wallet/test/appearance.test.tsx`                                                                                 |
+| Onboarding on the phone                   | manual (Expo Go)                                 | to be recorded | [s2-wallet-onboarding-guide.md](evidence/s2-wallet-onboarding-guide.md)                                           |
+| PIN rules, verifier, flow, secrecy        | unit / component (Jest + RNTL)                   | 105 passed     | `wallet/test/pin-rules.test.ts`, `pin.test.ts`, `pin-flow.test.tsx`                                               |
+| PIN hashing time on a phone               | manual (Diagnostics, dev build)                  | to be recorded | [s2-wallet-pin-guide.md](evidence/s2-wallet-pin-guide.md)                                                         |
+| Wallet status words = issuer portal       | unit (parity test, en + si)                      | passed         | `wallet/test/status.test.tsx`                                                                                     |
+| WCAG AA contrast, light and dark          | unit (105 / 104 design + component pairs)        | passed         | `wallet/test/contrast.test.ts`                                                                                    |
+| One primary action per page / screen      | component (portal and wallet)                    | passed         | `issuer-portal/test/design-system.test.tsx`, `wallet/test/design-system.test.tsx`                                 |
+| No hex colour outside tokens.ts           | unit (scans every app's source)                  | passed         | `portal-ui/test/tokens.test.ts`                                                                                   |
+| theme.css generated from tokens.ts        | unit (replaces the byte-identical CSS check)     | passed         | `portal-ui/test/tokens.test.ts`                                                                                   |
+| Wallet shell on the phone                 | manual (Expo Go)                                 | to be recorded | [s2-wallet-shell-guide.md](evidence/s2-wallet-shell-guide.md)                                                     |
+| Expo SDK alignment and config checks      | tooling (expo-doctor)                            | 20/20 passed   | `npm run doctor`                                                                                                  |
+| crypto-core on the phone (Hermes)         | manual (Expo Go, Diagnostics)                    | to be recorded | [s2-wallet-init-guide.md](evidence/s2-wallet-init-guide.md)                                                       |
 
 ## Sprint review (Sun 29 Nov)
 

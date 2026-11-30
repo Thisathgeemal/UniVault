@@ -11,7 +11,7 @@
  *   6. an RS256 signature with the issuer's private key (FR-ISS-02, NFR-01)
  * Output: `<issuer-signed JWT>~<disclosure 1>~…~<disclosure n>~`
  */
-import { createHash, createPrivateKey, createSign, randomBytes, type KeyObject } from 'node:crypto';
+import { createHash, createSign, randomBytes, type KeyObject } from 'node:crypto';
 import { SdJwtInstance } from '@sd-jwt/core';
 import {
   NON_DISCLOSABLE_CLAIMS,
@@ -20,6 +20,7 @@ import {
   SD_JWT_VC_TYP,
 } from '../common/constants.js';
 import { ISSUER_KEY_ALG } from '../common/constants.js';
+import { toPrivateKeyObject } from './private-key.js';
 
 /** The issuer key used for signing: its key ID and decrypted private key. */
 export interface IssuerSigningKey {
@@ -36,14 +37,6 @@ export interface CreateSdJwtOptions {
 
 /** A claims object: visible envelope claims plus the subject claims. */
 export type CredentialClaims = Record<string, unknown> & { iss: string };
-
-function toPrivateKeyObject(key: KeyObject | string): KeyObject {
-  const keyObject = typeof key === 'string' ? createPrivateKey(key) : key;
-  if (keyObject.type !== 'private' || keyObject.asymmetricKeyType !== 'rsa') {
-    throw new Error('Issuer signing key must be an RSA private key');
-  }
-  return keyObject;
-}
 
 function validateInput(claims: CredentialClaims, disclosableFields: readonly string[]): void {
   if (claims === null || typeof claims !== 'object' || Array.isArray(claims)) {

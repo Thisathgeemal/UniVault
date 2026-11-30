@@ -74,6 +74,12 @@ export function issueSdJwt(holderJwk: object, options: SdJwtOptions = {}): strin
   return `${input}.${signature.toString('base64url')}~${disclosures.map((d) => `${d}~`).join('')}`;
 }
 
+/** A JWT of the issuer (signed status answers), or of another key. */
+export function signAsIssuer(header: object, payload: object, key = rsa.privateKey): string {
+  const input = `${b64(header)}.${b64(payload)}`;
+  return `${input}.${sign('sha256', Buffer.from(input), key).toString('base64url')}`;
+}
+
 export interface FakeRequest {
   url: string;
   method: string;
@@ -89,7 +95,8 @@ export interface FakeAnswer {
 }
 type Handler = (request: FakeRequest) => FakeAnswer | Promise<FakeAnswer>;
 
-export type Endpoint = 'issuer' | 'server' | 'vc' | 'jwks' | 'token' | 'nonce' | 'credential';
+export type Endpoint =
+  'issuer' | 'server' | 'vc' | 'jwks' | 'token' | 'nonce' | 'credential' | 'status';
 const PATHS: Record<Endpoint, string> = {
   issuer: '/.well-known/openid-credential-issuer/api/v1/issuers/employer-a',
   server: '/.well-known/oauth-authorization-server/api/v1/issuers/employer-a',
@@ -98,6 +105,7 @@ const PATHS: Record<Endpoint, string> = {
   token: '/api/v1/issuers/employer-a/token',
   nonce: '/api/v1/issuers/employer-a/nonce',
   credential: '/api/v1/issuers/employer-a/credential',
+  status: '/api/v1/issuers/employer-a/status',
 };
 
 const named = (en: string, si: string) => [
@@ -109,6 +117,7 @@ export const METADATA = {
   credential_issuer: ISSUER,
   credential_endpoint: `${ISSUER}/credential`,
   nonce_endpoint: `${ISSUER}/nonce`,
+  univault_status_endpoint: `${ISSUER}/status`,
   display: [{ name: ISSUER_NAME, locale: 'en' }],
   credential_configurations_supported: {
     EmploymentCredential: {
@@ -273,6 +282,7 @@ export class FakeIssuer {
           : { status: 401, json: { error: 'invalid_token' } };
       return problem ?? this.credential(request);
     },
+    status: () => ({ status: 404, json: {} }), // test/status-client.test.ts answers it
   };
 
   /** Issues a credential for the key of the proof, changed as asked. */

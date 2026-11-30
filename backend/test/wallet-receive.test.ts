@@ -7,6 +7,7 @@
  * OPTIONAL: the backend suite does not depend on wallet/. Without the wallet's dependencies every test here
  * is skipped, with a message.
  */
+import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -64,6 +65,12 @@ interface Parser {
     raw: string,
     options: { allowPrivateHttp: boolean },
   ): Promise<{ ok: boolean; offer: { preAuthorizedCode: string } }>;
+}
+interface StatusClient {
+  fetchStatuses(
+    issuer: string,
+    ids: string[],
+  ): Promise<{ serverTime: string; statuses: { credentialId: string; status: string }[] }>;
 }
 interface Keys {
   listKeys(): Promise<{ kid: string; publicJwk: Record<string, string> }[]>;
@@ -269,6 +276,99 @@ describe.skipIf(!walletInstalled)(title, () => {
       .from(issuanceAccessTokens)
       .where(eq(issuanceAccessTokens.offerId, offerId));
     expect(token).toMatchObject({ deliveries: 2, dpopJkt: key!.kid });
+  });
+
+  it('status client: asks the real issuer and believes only its signed answer', async () => {
+    const { fetchStatuses } = await wallet<StatusClient>('status/status-client.ts');
+    const issuer = `${origin}/api/v1/issuers/employer-a`;
+    const { offer, credentialId } = await scannedOffer('employer-a');
+    const unknown = '00000000-0000-4000-8000-000000000000';
+    const ask = async () => (await fetchStatuses(issuer, [credentialId, unknown])).statuses;
+    const is = (status: string) => [
+      { credentialId, status },
+      { credentialId: unknown, status: 'unknown' },
+    ];
+    expect(await ask()).toEqual(is('unknown')); // still pending
+    await receive(offer);
+    expect(await ask()).toEqual(is('valid'));
+    await revokeOpen('employer-a');
+    expect(await ask()).toEqual(is('revoked'));
+    const many = await fetchStatuses(
+      issuer,
+      Array.from({ length: 51 }, () => randomUUID()),
+    );
+    expect(many.statuses).toHaveLength(51);
+    expect(Math.abs(Date.parse(many.serverTime) - Date.now())).toBeLessThan(60_000);
+
+    // somebody on the way turns "revoked" into "valid"
+    app = ((req: IncomingMessage, res: ServerResponse) => {
+      if (req.url!.endsWith('/status')) {
+        const end = res.end.bind(res) as (text: string) => void;
+        res.end = ((body: Buffer) => {
+          const [head, payload, signature] = body.toString().split('.');
+          const text = Buffer.from(payload!, 'base64url').toString().replace('revoked', 'valid');
+          const changed = `${head}.${Buffer.from(text).toString('base64url')}.${signature}`;
+          res.setHeader('Content-Length', changed.length);
+          end(changed);
+        }) as never;
+      }
+      return t.app(req as never, res as never) as unknown;
+    }) as unknown as Express;
+    try {
+      await expect(ask()).rejects.toMatchObject({ problem: 'bad-signature' });
+    } finally {
+      app = t.app;
+    }
+    // ... or repeats an answer of the same issuer that was right earlier; or sends a credential instead
+    const right = await fetch(`${issuer}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nonce: 'A'.repeat(22), credentialIds: [credentialId, unknown] }),
+    });
+    const credential = String(mocks.saved[0]!.record.sdJwt);
+    for (const [text, problem] of [
+      [await right.text(), 'wrong-nonce'],
+      [credential.split('~')[0]!, 'malformed'],
+      [credential, 'malformed'],
+    ] as const) {
+      app = ((req: IncomingMessage, res: ServerResponse) => {
+        if (!req.url!.endsWith('/status')) return t.app(req as never, res as never) as unknown;
+        return res.setHeader('Content-Type', 'application/jwt').end(text);
+      }) as unknown as Express;
+      try {
+        await expect(ask()).rejects.toMatchObject({ problem });
+      } finally {
+        app = t.app;
+      }
+    }
+    expect(await ask()).toEqual(is('revoked'));
+    await expect(
+      fetchStatuses(`${origin}/api/v1/issuers/nobody-here`, [unknown]),
+    ).rejects.toMatchObject({ problem: 'network' });
+  });
+
+  it('a real status answer presented as the credential is refused, and nothing is kept', async () => {
+    const { offer } = await scannedOffer('employer-a');
+    const answer = await fetch(`${origin}/api/v1/issuers/employer-a/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nonce: 'A'.repeat(22),
+        credentialIds: ['00000000-0000-4000-8000-000000000000'],
+      }),
+    });
+    const body = JSON.stringify({ credentials: [{ credential: `${await answer.text()}~` }] });
+    app = ((req: IncomingMessage, res: ServerResponse) => {
+      if (!req.url!.endsWith('/credential')) return t.app(req as never, res as never) as unknown;
+      return res.setHeader('Content-Type', 'application/json').end(body);
+    }) as unknown as Express;
+    try {
+      expect(await receive(offer)).toMatchObject({ step: 'error', reason: 'unverified' });
+    } finally {
+      app = t.app;
+    }
+    expect(mocks.saved).toEqual([]);
+    expect(await keys.listKeys()).toEqual([]);
   });
 
   it('the backend cannot be reached', async () => {

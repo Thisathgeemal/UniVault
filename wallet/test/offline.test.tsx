@@ -659,13 +659,16 @@ describe('no-network audit', () => {
     ).toEqual([]);
   });
 
-  it('and only the receive flow and the developer screen use them', () => {
+  it('and only the receive flow, the status client and the developer screen use them', () => {
     expect(using(/from '[^']*safe-fetch'/)).toEqual([
       'src/offers/dpop.ts',
       'src/offers/issuer-metadata.ts',
       'src/offers/parse-offer.ts',
       'src/offers/receive-flow.ts',
+      'src/status/status-client.ts',
     ]);
+    // no screen uses the status client yet (the status task: pull-to-refresh, never by itself)
+    expect(using(/status-client'/)).toEqual([]);
     expect(using(/from '[^']*api-client'/)).toEqual(['app/(tabs)/settings/diagnostics.tsx']);
     // what the list, the detail and unlocking take from the offer code is pure text handling
     for (const file of files.filter((f) =>

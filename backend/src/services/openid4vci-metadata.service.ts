@@ -41,6 +41,9 @@ export function createOpenId4VciMetadataService(
         credential_issuer: identifier,
         credential_endpoint: `${identifier}/credential`,
         nonce_endpoint: `${identifier}/nonce`,
+        // UniVault's own parameter (§12.2.4 allows additional ones, wallets ignore unknown ones):
+        // where a wallet asks for the statuses of its credentials (docs/api/status-api.md)
+        univault_status_endpoint: `${identifier}/status`,
         // The issuer record has one name; a Sinhala one is added when the record gets it
         display: [{ name: issuer.name, locale: 'en' }],
         credential_configurations_supported: {

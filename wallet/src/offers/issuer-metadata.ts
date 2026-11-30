@@ -87,6 +87,8 @@ const issuerSchema = z.object({
   credential_configurations_supported: z.record(z.string(), z.unknown()),
 });
 
+const statusSchema = z.object({ credential_issuer: text, univault_status_endpoint: text });
+
 const serverSchema = z.object({
   issuer: text,
   token_endpoint: text,
@@ -230,11 +232,39 @@ export async function loadIssuerPlan(
   }
 }
 
+export type StatusEndpointResult =
+  { ok: true; endpoint: string } | { ok: false; reason: MetadataProblem };
+
+/**
+ * Where this issuer answers for the statuses of its credentials: UniVault's own metadata parameter
+ * (docs/api/status-api.md). Other issuers do not have it: 'unsupported'.
+ */
+export async function loadStatusEndpoint(
+  credentialIssuer: string,
+  options: FetchOptions,
+): Promise<StatusEndpointResult> {
+  try {
+    const url = wellKnown('openid-credential-issuer', credentialIssuer, options);
+    const issuer = read(statusSchema, await load(url, options));
+    if (issuer.credential_issuer !== credentialIssuer) throw unsupported();
+    const endpoint = issuer.univault_status_endpoint;
+    const address = checkUrl(endpoint, options);
+    const own = checkUrl(credentialIssuer, options);
+    if (!address.ok || !own.ok || address.origin !== own.origin) throw unsupported();
+    return { ok: true, endpoint };
+  } catch (error) {
+    return problem(error);
+  }
+}
+
 export type KeysResult =
   { ok: true; keys: IssuerPublicJwk[] } | { ok: false; reason: MetadataProblem };
 
 /** The issuer's RS256 keys, found through jwt-vc-issuer (never through the received credential). */
-export async function loadIssuerKeys(plan: IssuerPlan, options: FetchOptions): Promise<KeysResult> {
+export async function loadIssuerKeys(
+  plan: Pick<IssuerPlan, 'credentialIssuer'>,
+  options: FetchOptions,
+): Promise<KeysResult> {
   try {
     const url = wellKnown('jwt-vc-issuer', plan.credentialIssuer, options);
     const metadata = read(jwtVcIssuerSchema, await load(url, options));

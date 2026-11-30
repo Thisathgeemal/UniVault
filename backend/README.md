@@ -17,7 +17,7 @@ npm run dev                 # http://localhost:4000/api/v1/health
 | `npm run dev`           | Start with auto-restart on file changes (tsx)                                                                                                                                                                                                                                               |
 | `npm run build`         | Compile TypeScript to `dist/`                                                                                                                                                                                                                                                               |
 | `npm start`             | Run the compiled server (`dist/server.js`)                                                                                                                                                                                                                                                  |
-| `npm test`              | Unit, HTTP, database and server-process tests (Vitest; 761 tests, 25 files). Two projects: `fast` (parallel), then `heavy` (one file at a time)                                                                                                                                             |
+| `npm test`              | Unit, HTTP, database and server-process tests (Vitest; 808 tests, 26 files). Two projects: `fast` (parallel), then `heavy` (one file at a time)                                                                                                                                             |
 | `npm run test:fast`     | Only the fast, in-process tests (parallel)                                                                                                                                                                                                                                                  |
 | `npm run test:heavy`    | Only the heavy tests: real processes and on-disk PGlite (one file at a time)                                                                                                                                                                                                                |
 | `npm run test:coverage` | Tests with a coverage report; fails below 90 / 86 / 93 / 90 % (stmts / branches / funcs / lines)                                                                                                                                                                                            |
@@ -67,6 +67,7 @@ src/
   routes/openid4vci.routes.ts         PUBLIC wallet issuance: .well-known metadata, token, nonce, credential (OAuth errors)
   routes/dashboard.routes.ts          issuer dashboard summary (officer/admin, own issuer, no-store)
   routes/status.routes.ts             PUBLIC credential status (open CORS, rate limit, no-store)
+  routes/issuer-status.routes.ts      PUBLIC signed batch status for wallets (POST <issuer>/status)
   routes/verifications.routes.ts      verification sessions (planned)
   services/issuer-keys.service.ts  key generation, rotation, JWKS publication
   services/holders.service.ts      holder records (schema-validated, issuer-scoped)
@@ -79,7 +80,8 @@ src/
   services/dpop-proof.ts           the DPoP proof (RFC 9449, ES256; Decision 031)
   services/credential-schemas.ts   loads docs/schemas and validates claims (rules and messages
                                    from @univault/claims-validation, shared with the portal)
-  services/credential-status.ts    effectiveStatus() + its SQL twin effectiveStatusCondition(), public lookup
+  services/credential-status.ts    effectiveStatus() + its SQL twin effectiveStatusCondition(), public lookups
+  services/status-response.ts      the signed batch answer (JWS by the issuer's active key; Decision 033)
   services/dashboard.service.ts    dashboard counts (one aggregate query) and recent activity
   db/schema.ts           Drizzle table definitions and relations
   db/client.ts           database connection (embedded PGlite or PostgreSQL server)
@@ -131,6 +133,7 @@ OpenID4VCI (own body parsers, OAuth errors) → JSON body (size-limited) → `/a
 | POST   | `/issuers/:issuerId/nonce`                                                                                                     | Public           | ✅ Implemented (single use, 5 min)                                                                              |
 | POST   | `/issuers/:issuerId/credential`                                                                                                | Access token     | ✅ Implemented (key proof, signs; at most 3 deliveries to the same key, Decision 032)                           |
 | GET    | `/status/:credentialId`                                                                                                        | Public           | ✅ Implemented (any origin, rate limited, `no-store`)                                                           |
+| POST   | `/issuers/:issuerId/status`                                                                                                    | Public           | ✅ Implemented (nonce, 1–50 ids, signed `application/jwt`, rate limited, `no-store`)                            |
 | POST   | `/verifications`                                                                                                               | Public           | 501 – Sprint 3                                                                                                  |
 | GET    | `/verifications/:verificationId/request`                                                                                       | Public           | 501 – Sprint 3                                                                                                  |
 | POST   | `/verifications/:verificationId/response`                                                                                      | Public           | 501 – Sprint 3                                                                                                  |
@@ -143,7 +146,8 @@ Credentials are **signed when the wallet redeems its offer** (`docs/api/openid4v
 only creates the pending record. `POST /credential-offers` turns it into a one-time
 QR offer. Revoke and reissue invalidate a credential's open offers, and every status
 change is recorded in `credential_status_events` (Decision 012). Verifiers check a
-credential with the public `GET /status/:credentialId` (Decision 013). See
+credential with the public `GET /status/:credentialId` (Decision 013), wallets theirs with the signed
+`POST /issuers/:issuerId/status` (Decision 033). See
 `docs/api/credentials-api.md`, `docs/api/credential-offers-api.md` and
 `docs/api/status-api.md`.
 

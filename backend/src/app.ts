@@ -3,8 +3,8 @@
  * import time) lets tests create it with any configuration and no open port.
  *
  * Middleware order:
- *   request ID + logging → security headers → CORS (open for GET /status, allow-list for
- *   everything else) → OpenID4VCI (own body parsers and error format) → JSON body parsing →
+ *   request ID + logging → security headers → CORS (open for the public status routes, allow-list
+ *   for everything else) → batch status (own body parser) → OpenID4VCI (own body parsers and error format) → JSON body parsing →
  *   /api/v1 routes → 404 → central error handler
  */
 import { randomUUID } from 'node:crypto';
@@ -22,6 +22,11 @@ import { keyStoreFromConfig, type KeyStore } from './keys/key-store.js';
 import { AppError } from './lib/errors.js';
 import { createErrorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { apiRouter } from './routes/index.js';
+import {
+  isIssuerStatusPath,
+  ISSUER_STATUS_ROUTE_TEMPLATE,
+  issuerStatusRouter,
+} from './routes/issuer-status.routes.js';
 import { isWalletEndpoint, openId4VciRouter } from './routes/openid4vci.routes.js';
 import { STATUS_ROUTE_TEMPLATE } from './routes/status.routes.js';
 import { loadCredentialSchemas } from './services/credential-schemas.js';
@@ -33,6 +38,7 @@ import { createHoldersService } from './services/holders.service.js';
 import { createIssuerKeysService } from './services/issuer-keys.service.js';
 import { createOpenId4VciMetadataService } from './services/openid4vci-metadata.service.js';
 import { createOpenId4VciService } from './services/openid4vci.service.js';
+import { createStatusResponseService } from './services/status-response.js';
 
 export const API_PREFIX = '/api/v1';
 export const APP_VERSION = '0.1.0';
@@ -52,6 +58,15 @@ export interface AppDependencies {
 /** Paths of the public status route, which has its own CORS policy. */
 const STATUS_PATH = `${API_PREFIX}/status`;
 const isStatusPath = (path: string) => path === STATUS_PATH || path.startsWith(`${STATUS_PATH}/`);
+const isPublicStatusPath = (path: string) => isStatusPath(path) || isIssuerStatusPath(path);
+
+/** What logs show of a URL: never a credential id, and no query string of a wallet endpoint. */
+function loggedUrl(url: string): string {
+  const path = url.split('?')[0]!;
+  if (isStatusPath(path)) return STATUS_ROUTE_TEMPLATE;
+  if (isIssuerStatusPath(path)) return ISSUER_STATUS_ROUTE_TEMPLATE;
+  return isWalletEndpoint(path) ? path : url;
+}
 
 export function createApp(config: AppConfig, logger: Logger, deps: AppDependencies = {}): Express {
   const app = express();
@@ -71,14 +86,14 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
         res.setHeader('X-Request-ID', id);
         return id;
       },
-      // The public status route logs at debug (CORS preflights included), so credential IDs
+      // The public status routes log at debug (CORS preflights included), so credential IDs
       // in its URL are never written at info level; a 429 there is still a warning
       customLogLevel: (req, res, err) => {
         if (err || res.statusCode >= 500) return 'error';
         const path = ((req as { originalUrl?: string }).originalUrl ?? req.url ?? '').split(
           '?',
         )[0]!;
-        if (isStatusPath(path) && res.statusCode !== 429) return 'debug';
+        if (isPublicStatusPath(path) && res.statusCode !== 429) return 'debug';
         return res.statusCode >= 400 ? 'warn' : 'info';
       },
       // Keep request logs short: method, URL and status are enough. A status request logs the
@@ -86,15 +101,11 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       // by any req.log line bound to the request (the 429 warning included). A wallet endpoint
       // is logged without its query string: a code sent there by mistake is not written either
       serializers: {
-        req: (req: { id: string; method: string; url: string }) => {
-          const path = (req.url ?? '').split('?')[0]!;
-          const url = isWalletEndpoint(path) ? path : req.url;
-          return {
-            id: req.id,
-            method: req.method,
-            url: isStatusPath(path) ? STATUS_ROUTE_TEMPLATE : url,
-          };
-        },
+        req: (req: { id: string; method: string; url: string }) => ({
+          id: req.id,
+          method: req.method,
+          url: loggedUrl(req.url ?? ''),
+        }),
         res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
       },
     }),
@@ -106,17 +117,18 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
   // 3. CORS
   //    a) GET /api/v1/status/* is public: any origin may read it (no cookies or credentials;
   //       Access-Control-Allow-Origin: *). Verifier web apps call it from their own origin.
-  app.use(
-    STATUS_PATH,
+  //       POST /api/v1/issuers/:id/status (wallets) likewise; its JSON body needs Content-Type.
+  const openCors = (method: 'GET' | 'POST', headers: string[]) =>
     cors({
       origin: '*',
-      methods: ['GET'],
-      allowedHeaders: ['X-Request-ID'],
+      methods: [method],
+      allowedHeaders: ['X-Request-ID', ...headers],
       exposedHeaders: ['X-Request-ID'],
       credentials: false,
       maxAge: 600,
-    }),
-  );
+    });
+  app.use(STATUS_PATH, openCors('GET', []));
+  const issuerStatusCors = openCors('POST', ['Content-Type']);
   //    b) Everything else: only the issuer and verifier portals listed in CORS_ORIGINS may call
   //       the API from a browser. Requests without an Origin header (the mobile wallet, curl)
   //       are allowed.
@@ -134,6 +146,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
   const allowListCors = cors(corsOptions);
   app.use((req, res, next) => {
     if (isStatusPath(req.path)) next();
+    else if (isIssuerStatusPath(req.path)) issuerStatusCors(req, res, next);
     else allowListCors(req, res, next);
   });
 
@@ -170,6 +183,15 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
   const credentialStatus = deps.database
     ? createCredentialStatusService(deps.database.db, { now })
     : undefined;
+  const statusResponses =
+    deps.database && keyStore && credentialStatus
+      ? createStatusResponseService(deps.database.db, {
+          status: credentialStatus,
+          keyStore,
+          publicBaseUrl: config.PUBLIC_BASE_URL,
+          now,
+        })
+      : undefined;
   const dashboard = deps.database ? createDashboardService(deps.database.db, { now }) : undefined;
   const credentialOffers = deps.database
     ? createCredentialOffersService(deps.database.db, {
@@ -216,6 +238,15 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       },
       ...(issuanceMetadata ? { metadata: issuanceMetadata } : {}),
       ...(issuance ? { issuance } : {}),
+    }),
+  );
+  app.use(
+    issuerStatusRouter({
+      rateLimit: {
+        max: config.STATUS_RATE_LIMIT_MAX,
+        windowMinutes: config.STATUS_RATE_LIMIT_WINDOW_MINUTES,
+      },
+      ...(statusResponses ? { responses: statusResponses } : {}),
     }),
   );
   app.use(express.json({ limit: config.REQUEST_BODY_LIMIT }));

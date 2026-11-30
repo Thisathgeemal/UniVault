@@ -158,6 +158,7 @@ wallet/
     offers/                parse-offer (THE reader of scanned text), pending-offer (memory only), scanner
                            parts, safe-fetch (THE fetch of offers), issuer-metadata, receive-flow (OpenID4VCI),
                            verify-credential (before every save)
+    status/                status-client: fetchStatuses(), the issuer's signed statuses (Decision 033; no UI yet)
     vault/                 the encrypted credential vault (AES-256-GCM files): vault, cipher, files,
                            record, VaultLockBridge, use-vault, dev-tools (Diagnostics)
     credentials/           status.ts: backend status → wallet state (the one mapping); claims.ts: groups, values
@@ -263,6 +264,12 @@ Token and credential requests carry DPoP proofs (RFC 9449, `src/offers/dpop.ts`)
 `unsupported` (it does not offer DPoP): update both together. The phone's clock must be right to 60 seconds. If the
 answer with the credential is lost, the wallet asks for it once more with the same token and key (Decision 032); a backend without
 migration 0011 refuses that, and the credential must then be issued again.
+
+## Status client
+
+`fetchStatuses(issuerIdentifier, ids)` (`src/status/status-client.ts`) asks one issuer for the statuses of its credentials and
+accepts only its signed answer to this very request (a random nonce; Decision 033, [status-api.md](../docs/api/status-api.md) §11). No screen calls it yet: the wallet sync task will.
+After a change in crypto-core (`verifyJwt()` is new), run `npm run build` in `crypto-core/`.
 
 ## Identifiers
 

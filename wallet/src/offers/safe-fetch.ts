@@ -1,10 +1,11 @@
 /**
  * Requests to addresses that came from a scanned code or from an issuer's metadata: UNTRUSTED
- * (docs/security/offer-scanning.md). The only fetch of the offer and receive flows.
+ * (docs/security/offer-scanning.md). The only fetch of the offer and receive flows and of the status client.
  *
  * URL rules: the authority must be a plain ASCII host with an optional port (so no user name or
  * password, no look-alike characters, no "@" tricks), no fragment, no white space. https only, except
- * http to a private-network address in development builds. 10 s, a size limit, JSON, no redirects.
+ * http to a private-network address in development builds. 10 s, a size limit, JSON (or a JWT, if asked
+ * for), no redirects.
  * Nothing here logs, and no result or error quotes an address, a request or a response.
  */
 
@@ -60,6 +61,8 @@ export interface SafeRequest {
   method?: 'GET' | 'POST';
   headers?: Record<string, string>;
   body?: string;
+  /** Default json. jwt: a 200 must be application/jwt; an error is JSON all the same. */
+  accept?: 'json' | 'jwt';
   /** Default MAX_RESPONSE_BYTES. */
   maxBytes?: number;
 }
@@ -100,7 +103,10 @@ async function readLimited(response: Response, limit: number): Promise<string | 
 const wellFormedNonce = (value: string | null): string | null =>
   value !== null && value.length <= 512 && /^[\x21\x23-\x5b\x5d-\x7e]+$/.test(value) ? value : null;
 
-/** A JSON response (as text) with its status. Anything else is 'fetch-failed'. Never throws. */
+const JSON_TYPE = /^application\/([\w.-]+\+)?json\s*(;|$)/i;
+const JWT_TYPE = /^application\/jwt\s*(;|$)/i;
+
+/** A JSON response (as text; or a JWT, if asked for) with its status. Anything else is 'fetch-failed'. Never throws. */
 export async function safeFetch(url: string, request: SafeRequest): Promise<SafeResponse> {
   const address = checkUrl(url, request);
   if (!address.ok) return address;
@@ -118,7 +124,7 @@ export async function safeFetch(url: string, request: SafeRequest): Promise<Safe
   const load = async (): Promise<SafeResponse> => {
     const response = await (request.fetchImpl ?? fetch)(url, {
       method: request.method ?? 'GET',
-      headers: { Accept: 'application/json', ...request.headers },
+      headers: { Accept: `application/${request.accept ?? 'json'}`, ...request.headers },
       ...(request.body === undefined ? {} : { body: request.body }),
       credentials: 'omit',
       cache: 'no-store',
@@ -131,8 +137,8 @@ export async function safeFetch(url: string, request: SafeRequest): Promise<Safe
     if (response.redirected || (response.url && origin !== address.origin))
       return { ok: false, reason: 'fetch-failed' };
     const type = response.headers.get('content-type') ?? '';
-    if (!/^application\/([\w.-]+\+)?json\s*(;|$)/i.test(type))
-      return { ok: false, reason: 'fetch-failed' };
+    const expected = request.accept === 'jwt' && response.status === 200 ? JWT_TYPE : JSON_TYPE;
+    if (!expected.test(type)) return { ok: false, reason: 'fetch-failed' };
     const text = await readLimited(response, request.maxBytes ?? MAX_RESPONSE_BYTES);
     return text === null
       ? { ok: false, reason: 'too-large' }

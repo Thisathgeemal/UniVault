@@ -6,6 +6,7 @@ export * from './common/disclosures.js';
 export * from './common/jwk-thumbprint.js';
 export * from './common/base64url.js';
 export * from './common/rs256.js';
+export * from './common/jwt.js';
 export {
   verifySdJwt,
   type CheckName,

@@ -41,9 +41,9 @@ supervisor review every Sunday.
 
 ```
 crypto-core/      shared crypto library (TypeScript) – @univault/crypto-core
-  src/common/       universal (Node + React Native): decodeDisclosures, validateDisclosures, decodeSdJwt, verifySdJwt, verifyRs256, sha256Hasher, computeEcJwkThumbprint,
+  src/common/       universal (Node + React Native): decodeDisclosures, validateDisclosures, decodeSdJwt, verifySdJwt, verifyRs256, verifyJwt, sha256Hasher, computeEcJwkThumbprint,
                     bytesToBase64Url, base64UrlToBytes
-  src/node/         Node only: generateIssuerKeys, save/loadIssuer*, toJwks, computeRsaJwkThumbprint, createSdJwt, verifySdJwt
+  src/node/         Node only: generateIssuerKeys, save/loadIssuer*, toJwks, computeRsaJwkThumbprint, createSdJwt, createJwt, verifySdJwt
   examples/         demo scripts (npm run demo:issue | demo:verify | demo:disclosures)
 claims-validation/ @univault/claims-validation (Decision 018): the ONE Ajv configuration, error
                   mapping (path + code + message) and reference rule for holder claims; index.ts is
@@ -56,13 +56,13 @@ backend/          Node.js + Express 5 API (TypeScript)
   src/services/             issuer-keys, holders, credentials (pending, signCredential, revoke,
                             reissue, events), credential-offers (QR offers + findOfferByCode),
                             openid4vci (token, nonce, credential), openid4vci-metadata, credential-proof, dpop-proof,
-                            credential-status (effectiveStatus + SQL twin + public lookup),
+                            credential-status (effectiveStatus + SQL twin + public lookups), status-response (signed batch),
                             dashboard (summary counts + recent activity), credential-schemas
   src/keys/                 key-store.ts = the ONLY owner of issuer private keys (file or env
                             bundle, decrypt once, KeyStoreError); startup-check.ts
   src/lib/, src/middleware/ logger, AppError, scrypt passwords; validate(), error handler
-  src/routes/               one router per resource under /api/v1; status.routes.ts = PUBLIC
-                            status; dev.routes.ts = TEMPORARY dev-only simulated redemption
+  src/routes/               one router per resource under /api/v1; status.routes.ts and
+                            issuer-status.routes.ts = PUBLIC status; dev.routes.ts = TEMPORARY dev-only simulated redemption
                             and expiry (mounted only if DEV_SIMULATE_REDEMPTION=true; remove
                             in Sprint 2)
   src/db/                   Drizzle schema, PGlite/pg client, migration runner, seed, CLI,
@@ -147,6 +147,7 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
   src/offers/       parse-offer.ts (THE reader of scanned / pasted text), pending-offer.ts (memory only),
                     use-offer-reader, Viewfinder, camera-permission, safe-fetch.ts (THE fetch), issuer-metadata,
                     receive-flow.ts (OpenID4VCI), verify-credential.ts (before every save)
+  src/status/       status-client.ts: fetchStatuses() = THE signed batch status request (no UI yet)
   plugins/          with-no-android-backup.js (Expo config plugin: nothing in Android backups)
   src/credentials/  status.ts: walletStatusFromBackend() = THE backend → wallet status mapping, displayStatus() = THE
                     state shown; sections.ts (the list), claim-view.ts (the detail), stale.ts,
@@ -251,17 +252,17 @@ migrations by hand.
 ## Commands
 
 ```
-cd crypto-core && npm test                  # crypto-core tests (454) + coverage: npm run test:coverage
+cd crypto-core && npm test                  # crypto-core tests (478) + coverage: npm run test:coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation (23 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (101 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1642 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1714 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd issuer-portal && npm run dev             # http://localhost:5173 (backend: npm run dev in backend/)
 cd issuer-portal && npm test | test:coverage | typecheck | build | preview   # 427 tests; build also checks the bundle
 cd issuer-portal && npm run test:e2e        # Playwright (10 tests), Chromium; own backend on :4100 + portal on :5180
                                             # (first time: npx playwright install chromium)
-cd backend && npm test                      # backend tests (761; rebuilds crypto-core and claims-validation first)
+cd backend && npm test                      # backend tests (808; rebuilds crypto-core and claims-validation first)
 cd backend && npm run test:fast             # only the fast (parallel) project; test:heavy = only the heavy one
 cd backend && npm run test:coverage         # fails below thresholds: 90 / 86 / 93 / 90 (stmts/branches/funcs/lines)
 cd backend && npm run typecheck             # tsc --noEmit (also rebuilds crypto-core first)
@@ -278,6 +279,7 @@ powershell -ExecutionPolicy Bypass -File scripts/evidence/s1-revocation.ps1   # 
 powershell -ExecutionPolicy Bypass -File scripts/evidence/s1-status.ps1       # public status evidence
 powershell -ExecutionPolicy Bypass -File scripts/evidence/s1-keys.ps1         # key store evidence (self-contained)
 powershell -ExecutionPolicy Bypass -File scripts/evidence/s2-openid4vci.ps1   # wallet issuance evidence (self-contained, port 4210)
+powershell -ExecutionPolicy Bypass -File scripts/evidence/s2-status-batch.ps1 # signed batch status evidence (self-contained, port 4211)
 ```
 
 `s1-keys.ps1` needs no running backend: it creates its own throwaway folder,
@@ -684,6 +686,16 @@ rate limit `STATUS_RATE_LIMIT_MAX` (60) per `STATUS_RATE_LIMIT_WINDOW_MINUTES`
 included). Lookups are logged at **debug** only (credential id +
 result, never an IP) and never stored.
 
+**Batch status for wallets (Decision 033, `docs/api/status-api.md` §11):** public `POST /api/v1/issuers/:issuerId/status`
+`{ nonce, credentialIds }` (16–64 bytes Base64URL; 1–50 different UUIDs; else 400 for the whole request) → `application/jwt`: a JWS by the issuer's active key, `typ`
+`univault-status+jwt`, `{ iss, iat, exp: iat + 300, nonce, statuses: [{ credentialId, status }] }`; `unknown` for not existing, another issuer's
+and never signed (one code path). Both public endpoints use `publicStatus()`; never add a second rule or another member. Rate limited like
+GET /status (own counter, one per request), CORS `*` POST only, `no-store`; logged at debug with the route template and the NUMBER of ids.
+Mounted before the API's JSON parser. Advertised as `univault_status_endpoint` in the issuer metadata. Issuer statements that are not
+credentials are signed with crypto-core `createJwt()` and checked with `verifyJwt()`, both with a required `typ`; a verifier of credentials
+must require `dc+sd-jwt` (one key signs both). Wallet: only `fetchStatuses()` (`wallet/src/status/status-client.ts`), which checks
+everything (its own nonce = freshness; clocks ± 10 min) and throws `StatusError` (all or nothing); no screen calls it yet.
+
 **Issuer dashboard:** `GET /api/v1/dashboard/summary` (officer/admin; issuer ONLY from
 the token; `Cache-Control: no-store`; `docs/api/dashboard-api.md`). One aggregate query
 (`COUNT(*) FILTER`) with the injected clock: `issued` = signed (`issued_at IS NOT NULL`);
@@ -1025,21 +1037,22 @@ secrets or personal data may appear in responses or logs.
   | 030 | RS256 on the phone in pure JavaScript; one shared verifier                    | Accepted |
   | 031 | DPoP-bound access tokens and a single holder key per redemption               | Accepted |
   | 032 | Signed-at-delivery with bounded re-delivery to the same key                   | Accepted |
+  | 033 | Per-issuer signed batch status pull via POST                                  | Accepted |
 
 - **Evidence screenshots:** `docs/dev-log/evidence/s<sprint>-<YYYY-MM-DD>-<feature>-<what>.png`.
 - **Commits:** include the Jira key, e.g. `SCRUM-XX: <summary>`.
 
 ## Done so far (Sprint 1, and Sprint 2 from 27 Nov)
 
-Test totals (wallet, backend and issuer-portal 30 Nov 2026, the others 29 Nov; portal-ui as on 28 Nov): **crypto-core 454 tests** (9 files; 98.56%
-statements, 95.61% branches, 100% functions, 99.21% lines), **backend
-761 tests** (25 files in two Vitest projects; 92.61% statements, 89.85% branches, 95.79% functions,
-93.04% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 427 tests** (18
+Test totals (crypto-core, wallet, backend and issuer-portal 30 Nov 2026, claims-validation 29 Nov; portal-ui as on 28 Nov): **crypto-core 478 tests** (10 files; 98.73%
+statements, 96.1% branches, 100% functions, 99.29% lines), **backend
+808 tests** (26 files in two Vitest projects; 92.8% statements, 90.05% branches, 95.94% functions,
+93.2% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 427 tests** (18
 files; 97.56% statements, 92.25% branches, 98.02% functions, 98.57% lines;
 thresholds 96 / 91 / 97 / 98) plus **10 Playwright e2e tests**, **portal-ui 101
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 1642 tests** (40 files, Jest + RNTL; 99.46% statements,
-97.32% branches, 99.35% functions, 99.94% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 1714 tests** (41 files, Jest + RNTL; 99.47% statements,
+97.39% branches, 99.36% functions, 99.94% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 23 tests** (1 file; 98.63%
 statements, 90.47% branches, 100% functions, 98.57% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1255,4 +1268,6 @@ replaces }`.
   security settings authenticate first. Not run on a phone yet.
 - **Offline listing and viewing** (30 Nov, Sprint 2, `docs/frontend/mobile-wallet.md` §27): `useConnectivity()`, offline
   banner, "May be out of date" after 24 h, receiving off without any connection, no-network test mode and audit. Not run on a phone yet.
+- **Signed batch status** (30 Nov, Sprint 2, `docs/api/status-api.md` §11, Decision 033): `POST <issuer>/status`, crypto-core
+  `createJwt()` / `verifyJwt()`, wallet `fetchStatuses()` (no UI), `scripts/evidence/s2-status-batch.ps1`.
 - **Planned routes (return `501` until built):** verifications.
