@@ -350,6 +350,60 @@ export function LanguageIllustration() {
   );
 }
 
+/** A QR code with an accent arrow to the phone it is scanned with: the empty wallet. */
+export function EmptyWalletIllustration() {
+  const c = useIllustrationColors();
+  const finder = [
+    [44, 46],
+    [92, 46],
+    [44, 94],
+  ] as const;
+  const dots = [
+    [78, 50],
+    [78, 64],
+    [48, 78],
+    [64, 80],
+    [80, 82],
+    [98, 80],
+    [112, 88],
+    [96, 98],
+    [84, 106],
+    [108, 108],
+  ] as const;
+  return (
+    <Drawing testID="illustration-empty-wallet">
+      <Rect
+        x={30}
+        y={32}
+        width={100}
+        height={100}
+        rx={10}
+        fill={c.body}
+        stroke={c.line}
+        strokeWidth={W}
+      />
+      {finder.map(([x, y]) => (
+        <Rect
+          key={`${x}-${y}`}
+          x={x}
+          y={y}
+          width={24}
+          height={24}
+          rx={4}
+          fill={c.navy}
+          stroke={c.line}
+          strokeWidth={W}
+        />
+      ))}
+      {dots.map(([x, y]) => (
+        <Rect key={`${x}-${y}`} x={x} y={y} width={8} height={8} fill={c.line} />
+      ))}
+      <Arrow x1={146} x2={196} y={82} />
+      <Phone x={216} y={22} />
+    </Drawing>
+  );
+}
+
 /** A phone holding a credential, with a shield: your identity on your phone. */
 export function WelcomeIllustration() {
   return (

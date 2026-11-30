@@ -7,6 +7,10 @@ export { Checkbox, type CheckboxProps } from './Checkbox';
 export { ChoiceList, type Choice, type ChoiceListProps } from './ChoiceList';
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export { CredentialCard, issuerInitial, type CredentialCardProps } from './CredentialCard';
+export {
+  CredentialSectionHeader,
+  type CredentialSectionHeaderProps,
+} from './CredentialSectionHeader';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { ErrorBoundary, ErrorFallback } from './ErrorBoundary';
 export { ErrorState, type ErrorStateProps } from './ErrorState';
@@ -28,7 +32,7 @@ export {
   type UnreadableCredentialCardProps,
 } from './UnreadableCredentialCard';
 export { Toggle, type ToggleProps } from './Toggle';
-export { Screen, type ScreenProps } from './Screen';
+export { Screen, SCREEN_CONTENT, type ScreenProps } from './Screen';
 export { Section, SectionHeader, type SectionHeaderProps } from './SectionHeader';
 export { StatusBadge, type StatusBadgeProps } from './StatusBadge';
 export {

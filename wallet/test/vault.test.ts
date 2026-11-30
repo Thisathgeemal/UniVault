@@ -11,6 +11,8 @@ import * as SecureStore from 'expo-secure-store';
 import { createDecipheriv } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { buildCredentialSections } from '../src/credentials/sections';
+import { DIAGNOSTICS_CREDENTIAL } from '../src/fixtures/diagnostics-credential';
 import * as cryptoSetup from '../src/lib/crypto-setup';
 import { readSecurityStatus } from '../src/onboarding/security-setup';
 import * as keys from '../src/security/keys';
@@ -19,6 +21,7 @@ import { ensureInstallation, resetWallet } from '../src/security/wallet-reset';
 import * as cipher from '../src/vault/cipher';
 import { gcmDecrypt, gcmEncrypt, importKey, open, seal } from '../src/vault/cipher';
 import {
+  addMixedSamples,
   addSampleCredential,
   corruptOneRecord,
   runVaultSelfTest,
@@ -183,9 +186,11 @@ describe('put, get, list, delete', () => {
         state: 'readable',
         summary: {
           credentialType: record.credentialType,
+          issuerId: record.issuer.id,
           issuerName: record.issuer.name,
           holderDisplayName: record.holderDisplayName,
           expiresAt: record.expiresAt,
+          receivedAt: record.receivedAt,
           status: STATUS,
         },
       },
@@ -536,6 +541,18 @@ describe('status', () => {
       expect(() => parseIndex(text(bad))).toThrow(VaultRecordUnreadable);
     }
     expect(() => parseIndex(text({ ...entry, state: 'gone' }))).toThrow(VaultRecordUnreadable);
+    // issuerId and receivedAt: both (since 30 Nov 2026), or neither (older); anything else is damage
+    const grouped = (more: object) => text({ ...entry, summary: { ...entry.summary, ...more } });
+    const receivedAt = '2026-11-29T08:00:00Z';
+    expect(parseIndex(grouped({ issuerId: 'x', receivedAt })).entries).toHaveLength(1);
+    for (const bad of [
+      { issuerId: 'x' },
+      { receivedAt },
+      { issuerId: '', receivedAt },
+      { issuerId: 'x', receivedAt: 'soon' },
+    ]) {
+      expect(() => parseIndex(grouped(bad))).toThrow(VaultRecordUnreadable);
+    }
   });
 });
 
@@ -683,6 +700,57 @@ describe('index', () => {
     await vault.list();
     expect(decrypt.mock.calls.map(([, fileId]) => fileId)).toEqual(['index']);
     expect(documentFiles()).toEqual(before); // nothing rewritten
+  });
+
+  /** Rewrites the index as the version before 30 Nov 2026 saved it. */
+  async function makeIndexOld(): Promise<void> {
+    const index = JSON.parse(nodeDecrypt('index.json')) as {
+      entries: { summary: Record<string, unknown> }[];
+    };
+    for (const entry of index.entries) {
+      delete entry.summary.issuerId;
+      delete entry.summary.receivedAt;
+    }
+    const key = await importKey(new Uint8Array(rawKey()));
+    writeRaw('index.json', await seal(key, 'index', JSON.stringify(index)));
+    vault.dropVaultCache();
+  }
+
+  it('an older index is completed once: statuses, missing and unreadable entries stay', async () => {
+    const record = await newRecord();
+    const good = await vault.put(record, STATUS);
+    const gone = await vault.put(await newRecord(), STATUS);
+    const bad = await vault.put(await newRecord());
+    deleteRaw(`${gone}.json`);
+    writeRaw(`${bad}.json`, '{');
+    await makeIndexOld();
+    const decrypt = jest.spyOn(cipher, 'open');
+    const expected = [
+      {
+        id: good,
+        state: 'readable',
+        summary: { issuerId: record.issuer.id, receivedAt: record.receivedAt, status: STATUS },
+      },
+      { id: gone, state: 'missing', summary: { issuerName: record.issuer.name } },
+      { id: bad, state: 'unreadable' },
+    ];
+    expect(await vault.list()).toMatchObject(expected);
+    expect(decrypt.mock.calls.map(([, id]) => id)).toContain(good);
+    decrypt.mockClear();
+    expect(await vault.list()).toMatchObject(expected);
+    expect(decrypt.mock.calls.map(([, id]) => id)).not.toContain(good); // from the index now
+    await vault.delete(bad); // its holder key is still known
+    expect(await keys.listKeys()).toHaveLength(3); // installation key, good, gone
+  });
+
+  it('an older index also finishes a deletion that was interrupted', async () => {
+    const record = await newRecord();
+    const id = await vault.put(record);
+    jest.spyOn(keys, 'deleteKey').mockRejectedValueOnce(new keys.HolderKeyError('STORE_FAILED'));
+    await expect(vault.delete(id)).rejects.toThrow(VaultStoreError);
+    await makeIndexOld();
+    expect(await vault.list()).toEqual([]);
+    expect((await keys.listKeys()).map((k) => k.kid)).not.toContain(record.holderKid);
   });
 
   it.each<[string, () => void]>([
@@ -1021,6 +1089,35 @@ describe('developer tools', () => {
     expect(await keys.listKeys()).toEqual(before);
   });
 
+  it('adds mixed samples: two organisations, one per state, one unreadable; synthetic only', async () => {
+    const now = new Date('2026-11-30T10:00:00Z');
+    await addMixedSamples(now);
+    const items = await vault.list();
+    const { needsAttention, sections, totals } = buildCredentialSections(items, now.getTime());
+    expect(totals).toEqual({ credentials: 5, organisations: 2 });
+    expect(needsAttention).toMatchObject([{ state: 'unreadable' }]);
+    expect(sections.map((s) => [s.issuerName, s.issuerHost, s.items.map((i) => i.status)])).toEqual(
+      [
+        ['Serendib Trading Company (Demo)', 'serendib-trading.example', ['valid', 'replaced']],
+        ['UniVault Demo Bank', 'demo-bank.example', ['notChecked', 'expired', 'revoked']],
+      ],
+    );
+    const expired = sections[1]!.items[1]!.summary;
+    expect(expired.status?.value).toBe('valid'); // only the date says that it has expired
+    for (const { id, summary } of sections.flatMap((s) => s.items)) {
+      expect(summary.holderDisplayName).toBe('Sample Holder One');
+      expect(summary.issuerId).toMatch(/^https:\/\/[a-z-]+\.example\//);
+      expect((await vault.get(id))?.sdJwt).toBe(DIAGNOSTICS_CREDENTIAL.sdJwt);
+    }
+  });
+
+  it('mixed samples that cannot be stored leave no key behind', async () => {
+    const before = await keys.listKeys();
+    jest.spyOn(vault, 'put').mockRejectedValueOnce(new Error('disk'));
+    await expect(addMixedSamples()).rejects.toThrow('disk');
+    expect(await keys.listKeys()).toEqual(before);
+  });
+
   it('shows ciphertext only, and corrupts exactly one record', async () => {
     expect(await showRawFile()).toBeNull();
     expect(await corruptOneRecord()).toBe(false);
@@ -1081,7 +1178,13 @@ describe('developer tools', () => {
     const dev = global as unknown as { __DEV__: boolean };
     dev.__DEV__ = false;
     try {
-      for (const tool of [addSampleCredential, corruptOneRecord, showRawFile, runVaultSelfTest]) {
+      for (const tool of [
+        addSampleCredential,
+        addMixedSamples,
+        corruptOneRecord,
+        showRawFile,
+        runVaultSelfTest,
+      ]) {
         await expect(tool()).rejects.toThrow('Development builds only');
       }
     } finally {

@@ -1,28 +1,58 @@
 import { useRouter } from 'expo-router';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { RefreshControl, SectionList, View } from 'react-native';
 import {
+  AppText,
   CredentialCard,
+  CredentialSectionHeader,
   EmptyState,
   ErrorState,
   LoadingState,
   Screen,
+  SCREEN_CONTENT,
   UnreadableCredentialCard,
   useToast,
 } from '../../../src/components';
-import { walletStatusOf } from '../../../src/credentials/status';
+import { lastCheckedText } from '../../../src/credentials/last-checked';
+import { refreshStatuses } from '../../../src/credentials/refresh-statuses';
+import {
+  buildCredentialSections,
+  type CredentialItem,
+  type NeedsAttentionItem,
+} from '../../../src/credentials/sections';
+import { isPastExpiry } from '../../../src/credentials/status';
+import { useNow } from '../../../src/lib/use-now';
 import { ROUTES } from '../../../src/navigation/routes';
+import { EmptyWalletIllustration } from '../../../src/onboarding/illustrations';
+import { SECTION_GAP } from '../../../src/theme';
+import { useTheme } from '../../../src/theme/use-theme';
 import { useVaultList } from '../../../src/vault/use-vault';
 import * as vault from '../../../src/vault/vault';
 
+type Row = CredentialItem | NeedsAttentionItem;
+
+/** One group of the list; `host` only for an organisation. */
+interface ListSection {
+  key: string;
+  title: string;
+  host?: string;
+  data: readonly Row[];
+}
+
 /**
- * Credentials tab root: the vault's list (src/vault). A credential that cannot be read, or whose
- * file is missing, is an error card of its own; the others work as usual.
+ * Credentials tab root: the vault's index summaries (src/vault) grouped by organisation
+ * (src/credentials/sections.ts). What cannot be read, or whose file is missing, comes first, each an
+ * error card of its own; the others work as usual. Pull to refresh re-reads the vault.
  */
 export default function CredentialsScreen() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const router = useRouter();
   const toast = useToast();
+  const theme = useTheme();
+  const now = useNow();
   const { data, reload } = useVaultList();
+  const [refreshing, setRefreshing] = useState(false);
 
   const remove = async (id: string) => {
     try {
@@ -32,6 +62,14 @@ export default function CredentialsScreen() {
     }
     await reload();
   };
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await refreshStatuses();
+    await reload();
+    setRefreshing(false);
+  };
+  const onRefresh = () => void refresh();
 
   if (data.state === 'loading') {
     return (
@@ -53,46 +91,115 @@ export default function CredentialsScreen() {
     );
   }
 
-  if (data.value.length === 0) {
-    return (
-      <Screen testID="credentials-screen">
-        <EmptyState
-          icon="wallet-outline"
-          title={t('credentials.emptyTitle')}
-          message={t('credentials.emptyMessage')}
-        />
-      </Screen>
-    );
+  const { needsAttention, sections, totals } = buildCredentialSections(
+    data.value,
+    now,
+    i18n.language,
+  );
+  const listed: ListSection[] = sections.map((section) => ({
+    key: section.issuerId,
+    title: section.issuerName,
+    host: section.issuerHost,
+    data: section.items,
+  }));
+  if (needsAttention.length > 0) {
+    listed.unshift({
+      key: 'needs-attention',
+      title: t('credentials.needsAttention'),
+      data: needsAttention,
+    });
   }
 
+  const renderRow = (row: Row) => {
+    if ('state' in row) {
+      return (
+        <UnreadableCredentialCard
+          testID={`${row.state}-${row.id}`}
+          problem={row.state}
+          {...(row.state === 'missing'
+            ? {
+                details: `${t(`credentialTypes.${row.summary.credentialType}`)} · ${row.summary.issuerName}`,
+              }
+            : {})}
+          onRemove={() => remove(row.id)}
+        />
+      );
+    }
+    const { id, summary, status } = row;
+    return (
+      <CredentialCard
+        testID={`credential-${id}`}
+        issuerName={summary.issuerName}
+        typeLabel={t(`credentialTypes.${summary.credentialType}`)}
+        holderName={summary.holderDisplayName}
+        expiresAt={summary.expiresAt}
+        status={status}
+        pastExpiry={isPastExpiry(summary.expiresAt, now)}
+        lastChecked={lastCheckedText(t, summary.status?.checkedAt, now, i18n.language)}
+        onPress={() => router.push(ROUTES.credential(id))}
+      />
+    );
+  };
+
   return (
-    <Screen testID="credentials-screen">
-      {data.value.map((item) =>
-        item.state === 'readable' ? (
-          <CredentialCard
-            key={item.id}
-            testID={`credential-${item.id}`}
-            issuerName={item.summary.issuerName}
-            typeLabel={t(`credentialTypes.${item.summary.credentialType}`)}
-            holderName={item.summary.holderDisplayName}
-            expiresAt={item.summary.expiresAt}
-            status={walletStatusOf(item.summary)}
-            onPress={() => router.push(ROUTES.credential(item.id))}
+    <Screen testID="credentials-screen" list>
+      <SectionList<Row, ListSection>
+        testID="credentials-list"
+        sections={listed}
+        keyExtractor={(row) => row.id}
+        contentContainerStyle={SCREEN_CONTENT}
+        stickySectionHeadersEnabled={false}
+        initialNumToRender={20}
+        onRefresh={onRefresh}
+        refreshing={refreshing}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={theme.colors.accent}
+            colors={[theme.colors.accent]}
+            progressBackgroundColor={theme.colors.surface}
           />
-        ) : (
-          <UnreadableCredentialCard
-            key={item.id}
-            testID={`${item.state}-${item.id}`}
-            problem={item.state}
-            {...(item.state === 'missing'
-              ? {
-                  details: `${t(`credentialTypes.${item.summary.credentialType}`)} · ${item.summary.issuerName}`,
-                }
-              : {})}
-            onRemove={() => remove(item.id)}
+        }
+        ListHeaderComponent={
+          totals.credentials > 0 ? (
+            <AppText tone="muted" testID="credentials-summary">
+              {t('credentials.summary', {
+                credentials: t('credentials.credentialCount', { count: totals.credentials }),
+                organisations: t('credentials.organisationCount', { count: totals.organisations }),
+              })}
+            </AppText>
+          ) : (
+            <></>
+          )
+        }
+        ListEmptyComponent={
+          <EmptyState
+            testID="credentials-empty"
+            illustration={<EmptyWalletIllustration />}
+            title={t('credentials.emptyTitle')}
+            message={t('credentials.emptyMessage')}
+            action={{
+              label: t('credentials.scanQr'),
+              onPress: () => router.navigate(ROUTES.scan),
+              testID: 'credentials-scan',
+            }}
           />
-        ),
-      )}
+        }
+        renderSectionHeader={({ section }) => (
+          <View style={{ paddingTop: SECTION_GAP }}>
+            <CredentialSectionHeader
+              testID={`section-${section.key}`}
+              title={section.title}
+              {...(section.host ? { host: section.host } : {})}
+              count={t('credentials.credentialCount', { count: section.data.length })}
+            />
+          </View>
+        )}
+        renderItem={({ item }) => (
+          <View style={{ paddingTop: theme.space(3) }}>{renderRow(item)}</View>
+        )}
+      />
     </Screen>
   );
 }

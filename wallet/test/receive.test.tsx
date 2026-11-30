@@ -282,7 +282,11 @@ describe('success', () => {
     await u.press(screen.getByTestId('receive-done'));
     expect(await screen.findByTestId('credentials-screen')).toBeOnTheScreen();
     expect(screen).toHavePathname(ROUTES.credentials);
-    expect(await screen.findByText(ISSUER_NAME)).toBeOnTheScreen();
+    const heading = await screen.findByTestId(/^section-/);
+    expect(heading.props.accessibilityLabel).toContain(`${ISSUER_NAME}, `);
+    expect(
+      screen.getByRole('button', { name: /, status Valid, .*Checked just now$/ }),
+    ).toBeOnTheScreen();
   });
 
   it('no secret is in the routes, on the screens or in storage', async () => {

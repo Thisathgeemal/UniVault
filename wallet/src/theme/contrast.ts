@@ -262,6 +262,12 @@ export function colorPairs(c: ThemeColors, scheme: 'light' | 'dark'): ColorPair[
     { use: 'error state icon', fg: c.statusRevoked, bg: c.statusRevokedBg, kind: 'icon' },
     // CredentialCard: issuer avatar initial on role-tag-bg over brand
     { use: 'avatar initial', fg: c.onBrand, bg: c.roleTagBg, under: c.brand, kind: 'text' },
+    // CredentialCard, replaced: dimmed with tokens, not with opacity (also while pressed)
+    { use: 'replaced card title', fg: c.text, bg: c.surfaceSunken, kind: 'text' },
+    { use: 'replaced card text', fg: c.textMuted, bg: c.surfaceSunken, kind: 'text' },
+    { use: 'replaced card title, pressed', fg: c.text, bg: c.brandSoft, kind: 'text' },
+    { use: 'replaced card text, pressed', fg: c.textMuted, bg: c.brandSoft, kind: 'text' },
+    { use: 'replaced card avatar initial', fg: c.text, bg: c.surface, kind: 'text' },
     // Toast: inverted (text colour as the background)
     { use: 'toast', fg: c.bg, bg: c.text, kind: 'text' },
     // Onboarding (src/onboarding/illustrations.tsx): drawings on the brand-soft panel: text

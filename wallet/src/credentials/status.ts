@@ -48,17 +48,26 @@ export function walletStatusFromBackend(status: unknown): WalletStatus {
   return isBackendStatus(status) ? FROM_BACKEND[status] : 'notChecked';
 }
 
+/** True from the expiry instant on (inclusive, as in the backend's effectiveStatus()). */
+export const isPastExpiry = (expiresAt: string, now: number): boolean =>
+  now >= Date.parse(expiresAt);
+
 /**
- * The state of a stored credential: its last known status, but expired as soon as its date has passed
- * (the status may be older). Revoked and replaced stay what they are.
+ * THE state shown for a stored credential, from its cached status and this phone's clock (so it works
+ * offline). The first rule that matches:
+ *   1. cached revoked → revoked; cached superseded → replaced (final)
+ *   2. now >= expiresAt → expired, whatever is cached, also if nothing is
+ *   3. never checked → notChecked
+ *   4. the cached value: valid, or expired (the issuer said so; a phone clock that is behind must not
+ *      turn that into valid)
  */
-export function walletStatusOf(
+export function displayStatus(
   credential: { status: { value: BackendStatus } | null; expiresAt: string },
-  now: number = Date.now(),
+  now: number,
 ): WalletStatus {
-  const status = walletStatusFromBackend(credential.status?.value);
-  const final = status === 'revoked' || status === 'replaced';
-  return !final && Date.parse(credential.expiresAt) <= now ? 'expired' : status;
+  const cached = walletStatusFromBackend(credential.status?.value);
+  if (cached === 'revoked' || cached === 'replaced') return cached;
+  return isPastExpiry(credential.expiresAt, now) ? 'expired' : cached;
 }
 
 /** Colour set and icon of each state: every state has its own icon AND its own word. */

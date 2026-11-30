@@ -2,7 +2,8 @@
  * The vault in the app, on the REAL app/ tree: Credentials list and detail read it, the empty state,
  * the error card with Remove, nothing decrypted behind the lock screen (the vault closes, the screens
  * drop their data) and everything back after the unlock, a missing key → Recovery, the Diagnostics
- * card (hidden in production builds), the Android backup plugin, and walletStatusOf().
+ * card (hidden in production builds) and the Android backup plugin. The list itself (sections, cards,
+ * states): credential-list.test.tsx.
  */
 import { act, screen, userEvent, waitFor, within } from '@testing-library/react-native';
 import { renderRouter } from 'expo-router/testing-library';
@@ -13,7 +14,6 @@ import { StyleSheet } from 'react-native';
 import DiagnosticsScreen from '../app/(tabs)/settings/diagnostics';
 import appConfig from '../app.config';
 import * as appInfo from '../src/config/app-info';
-import { walletStatusOf } from '../src/credentials/status';
 import { en } from '../src/i18n/locales/en';
 import { si } from '../src/i18n/locales/si';
 import { ROUTES } from '../src/navigation/routes';
@@ -330,6 +330,22 @@ describe('Diagnostics: Vault', () => {
     await idle();
   });
 
+  it('add mixed samples: six credentials, one unreadable, all in the list', async () => {
+    const u = await openCard();
+    await u.press(screen.getByTestId('vault-mixed'));
+    await waitFor(() => expect(screen.getByTestId('vault-count')).toHaveTextContent('6'), SLOW);
+    expect(screen.getByTestId('vault-unreadable')).toHaveTextContent('1');
+    expect(screen.getByText(en.diagnostics.vaultMixedAdded)).toBeOnTheScreen();
+    await idle();
+    await u.press(screen.getByTestId('tab-credentials'));
+    expect(await screen.findByTestId('credentials-summary', {}, SLOW)).toHaveTextContent(
+      '5 credentials from 2 organisations',
+    );
+    for (const status of ['valid', 'expired', 'revoked', 'replaced', 'notChecked']) {
+      expect(screen.getByTestId(`status-${status}`)).toBeOnTheScreen();
+    }
+  });
+
   it('the self-test: Pass, nothing left behind', async () => {
     const u = await openCard();
     await u.press(screen.getByTestId('vault-self-test'));
@@ -365,7 +381,7 @@ describe('Diagnostics: Vault', () => {
     jest.spyOn(appInfo, 'diagnosticsEnabled').mockReturnValue(false);
     await renderWithProviders(<DiagnosticsScreen />);
     expect(screen.getByText(en.diagnostics.unavailable)).toBeOnTheScreen();
-    for (const id of ['vault-card', 'vault-add', 'vault-raw', 'vault-corrupt']) {
+    for (const id of ['vault-card', 'vault-add', 'vault-mixed', 'vault-raw', 'vault-corrupt']) {
       expect(screen.queryByTestId(id)).toBeNull();
     }
     const source = readFileSync(join(APP_DIR, '(tabs)/settings/diagnostics.tsx'), 'utf8');
@@ -413,21 +429,5 @@ describe('Android backup exclusion (development and release builds)', () => {
     } finally {
       rmSync(dir, { recursive: true });
     }
-  });
-});
-
-describe('walletStatusOf', () => {
-  const at = (value: 'valid' | 'revoked' | 'superseded' | 'expired') => ({ value });
-  it.each([
-    [at('valid'), '2027-01-01T00:00:00Z', 'valid'],
-    [at('valid'), '2026-01-01T00:00:00Z', 'expired'],
-    [null, '2027-01-01T00:00:00Z', 'notChecked'],
-    [null, '2026-01-01T00:00:00Z', 'expired'],
-    [at('revoked'), '2026-01-01T00:00:00Z', 'revoked'],
-    [at('superseded'), '2026-01-01T00:00:00Z', 'replaced'],
-  ] as const)('%j until %s → %s', (status, expiresAt, expected) => {
-    expect(walletStatusOf({ status, expiresAt }, Date.parse('2026-11-29T00:00:00Z'))).toBe(
-      expected,
-    );
   });
 });

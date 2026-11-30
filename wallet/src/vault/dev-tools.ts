@@ -12,7 +12,7 @@ import { gcmDecrypt, gcmEncrypt, importKey, type Envelope } from './cipher';
 import { VaultRecordUnreadable } from './errors';
 import { deleteVaultFile, listRecordIds, readVaultFile, writeVaultFile } from './files';
 import { GCM_VECTORS } from './gcm-vectors';
-import type { NewVaultRecord } from './record';
+import type { NewVaultRecord, StatusCache } from './record';
 import * as vault from './vault';
 
 export class DevOnlyError extends Error {
@@ -23,7 +23,10 @@ export class DevOnlyError extends Error {
 }
 
 /** The synthetic Diagnostics SD-JWT as a vault record, with a holder key of its own. */
-async function sampleRecord(now: Date): Promise<NewVaultRecord> {
+async function sampleRecord(
+  now: Date,
+  overrides: Partial<NewVaultRecord> = {},
+): Promise<NewVaultRecord> {
   if (!__DEV__) throw new DevOnlyError();
   const { claims } = await decodeSdJwt(DIAGNOSTICS_CREDENTIAL.sdJwt);
   const instant = (seconds: unknown) => new Date(Number(seconds) * 1000).toISOString();
@@ -38,19 +41,69 @@ async function sampleRecord(now: Date): Promise<NewVaultRecord> {
     issuedAt: instant(claims.iat),
     expiresAt: instant(claims.exp),
     receivedAt: now.toISOString(),
+    ...overrides,
   };
+}
+
+/** Stores a sample; its holder key does not outlive a failure. */
+async function storeSample(record: NewVaultRecord, status: StatusCache | null): Promise<string> {
+  if (!__DEV__) throw new DevOnlyError();
+  try {
+    return await vault.put(record, status);
+  } catch (error) {
+    await deleteKey(record.holderKid).catch(() => undefined);
+    throw error;
+  }
 }
 
 /** "Add sample credential to vault". */
 export async function addSampleCredential(now: Date = new Date()): Promise<string> {
   if (!__DEV__) throw new DevOnlyError();
-  const record = await sampleRecord(now);
-  try {
-    return await vault.put(record);
-  } catch (error) {
-    await deleteKey(record.holderKid).catch(() => undefined);
-    throw error;
+  return storeSample(await sampleRecord(now), null);
+}
+
+/**
+ * "Add mixed samples": one credential per state of the list, from two invented organisations (an
+ * employer and a bank), and one that cannot be read. All carry the synthetic Diagnostics SD-JWT.
+ */
+export async function addMixedSamples(now: Date = new Date()): Promise<void> {
+  if (!__DEV__) throw new DevOnlyError();
+  const minute = 60_000;
+  const day = 24 * 60 * minute;
+  const at = (offset: number) => new Date(now.getTime() + offset).toISOString();
+  const checked = (value: StatusCache['value'], ago: number) => ({ value, checkedAt: at(-ago) });
+  const employer = {
+    credentialType: 'EmploymentCredential',
+    issuer: {
+      id: 'https://serendib-trading.example/issuers/sample-employer',
+      name: 'Serendib Trading Company (Demo)',
+    },
+  } as const;
+  const bank = {
+    credentialType: 'KYCCredential',
+    issuer: { id: 'https://demo-bank.example/issuers/sample-bank', name: 'UniVault Demo Bank' },
+  } as const;
+  // organisation, expires in, received ago (days), cached status
+  const samples = [
+    [employer, 365, 1, checked('valid', 5 * minute)],
+    [employer, 200, 160, checked('superseded', 2 * day)],
+    [bank, -10, 380, checked('valid', 12 * day)], // cached "valid", but past its date
+    [bank, 300, 60, checked('revoked', 3 * 60 * minute)],
+    [bank, 700, 2, null],
+    [employer, 365, 3, null], // made unreadable below
+  ] as const;
+  let last = '';
+  for (const [organisation, expiresIn, receivedAgo, status] of samples) {
+    const record = await sampleRecord(now, {
+      ...organisation,
+      holderDisplayName: 'Sample Holder One',
+      issuedAt: at(-receivedAgo * day),
+      receivedAt: at(-receivedAgo * day),
+      expiresAt: at(expiresIn * day),
+    });
+    last = await storeSample(record, status);
   }
+  await flipByte(last);
 }
 
 /** "Show raw file": the JSON of one credential file (ciphertext), or null for an empty vault. */

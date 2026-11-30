@@ -36,6 +36,7 @@ import { listKeys, type HolderKeyInfo } from '../../../src/security/keys';
 import { DEFAULT_KDF_PARAMS, measurePinHashing } from '../../../src/security/pin';
 import { useSetup } from '../../../src/onboarding/SetupProvider';
 import {
+  addMixedSamples,
   addSampleCredential,
   corruptOneRecord,
   runVaultSelfTest,
@@ -291,6 +292,14 @@ function VaultCard() {
       async () => {
         await addSampleCredential();
         return t('diagnostics.vaultAdded');
+      },
+    ],
+    [
+      'vault-mixed',
+      t('diagnostics.vaultMixed'),
+      async () => {
+        await addMixedSamples();
+        return t('diagnostics.vaultMixedAdded');
       },
     ],
     [

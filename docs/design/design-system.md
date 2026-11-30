@@ -35,7 +35,7 @@ A quick test: blur your eyes at any screen. You should see mostly light grey and
 ### Holder wallet (light and dark themes)
 
 - **60%:** `bg` screens, a `surface` bottom tab bar with a `border` top edge, and `surface` list rows.
-- **30%:** a `brand` header on every tab screen and every screen inside a tab (compact header with back arrow); full-screen flows (onboarding, setup, lock) are the exceptions. Credential cards in `brand` with `radius-lg`. On a card, the credential title is `on-brand`, and the issuer and expiry are `on-brand-muted`. The status badge sits on the card in its own `status-*-bg` badge (`radius-sm`).
+- **30%:** a `brand` header on every tab screen and every screen inside a tab (compact header with back arrow); full-screen flows (onboarding, setup, lock) are the exceptions. Credential cards in `brand` with `radius-lg`. On a card, the credential title is `on-brand`, and the issuer and expiry are `on-brand-muted`. The status badge sits on the card in its own `status-*-bg` badge (`radius-sm`). **A replaced credential's card is dimmed:** `surface-sunken` with a `border` edge, the title in `text`, everything else in `text-muted`, never opacity (contrast).
 - **10%:** the primary action on each screen ("Scan QR", "Accept credential", "Share"), and the active tab icon and label in the bottom bar.
 - **Disclosure screen:** show the verifier's name and logo in a `brand-soft` panel at the top, the attribute checkboxes on `surface`, and one `accent` "Share" button at the bottom. Biometric or PIN confirmation follows.
 - **Offline notice:** a `status-expired-bg` banner with `status-expired-text`, saying when the status was last checked ("Status last checked 2 hours ago").

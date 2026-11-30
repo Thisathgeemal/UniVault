@@ -10,8 +10,9 @@ import {
   Screen,
   StatusBadge,
 } from '../../../src/components';
-import { walletStatusOf } from '../../../src/credentials/status';
+import { displayStatus } from '../../../src/credentials/status';
 import { formatDate } from '../../../src/lib/format';
+import { useNow } from '../../../src/lib/use-now';
 import { ROUTES } from '../../../src/navigation/routes';
 import { useVaultRecord } from '../../../src/vault/use-vault';
 
@@ -21,6 +22,7 @@ export default function CredentialDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const data = useVaultRecord(String(id));
+  const now = useNow();
   const backToList = () => router.dismissTo(ROUTES.credentials);
 
   if (data.state === 'loading') {
@@ -65,7 +67,7 @@ export default function CredentialDetailScreen() {
 
   return (
     <Screen testID="credential-detail-screen" title={t(`credentialTypes.${record.credentialType}`)}>
-      <StatusBadge status={walletStatusOf(record)} />
+      <StatusBadge status={displayStatus(record, now)} />
       <Card>
         <ListItem label={t('credentials.fields.issuer')} title={record.issuer.name} />
         <ListItem label={t('credentials.fields.holder')} title={record.holderDisplayName} />

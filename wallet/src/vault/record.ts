@@ -40,15 +40,26 @@ export type NewVaultRecord = Omit<VaultRecord, 'v'>;
 /** A stored credential with its last known status (null = never checked). */
 export type VaultCredential = VaultRecord & { status: StatusCache | null };
 
-/** What the list screen needs, kept in the encrypted index. */
+/** What the list screen needs, kept in the encrypted index (so listing decrypts no credential). */
 export interface VaultSummary {
   credentialType: CredentialTypeKey;
+  /** The issuer identifier: credentials are grouped by it, not by the name. */
+  issuerId: string;
   issuerName: string;
   holderDisplayName: string;
   expiresAt: string;
+  receivedAt: string;
   /** null = never checked. */
   status: StatusCache | null;
 }
+
+/** A summary as stored: an index saved before 30 Nov 2026 has neither issuerId nor receivedAt. */
+export type StoredSummary = Omit<VaultSummary, 'issuerId' | 'receivedAt'> &
+  (Pick<VaultSummary, 'issuerId' | 'receivedAt'> | { issuerId?: never; receivedAt?: never });
+
+/** False: list() reads the credential file once and completes the entry (its status stays). */
+export const isComplete = (summary: StoredSummary): summary is VaultSummary =>
+  summary.issuerId !== undefined;
 
 export interface IndexEntry {
   id: string;
@@ -57,7 +68,7 @@ export interface IndexEntry {
   holderKid: string;
   /** 'deleting' = the holder removed it; an interrupted deletion is finished by list(). */
   state: 'active' | 'deleting';
-  summary: VaultSummary;
+  summary: StoredSummary;
 }
 
 export interface VaultIndex {
@@ -127,6 +138,11 @@ export function parseRecord(text: string): VaultRecord {
   };
 }
 
+/** Both or neither: a summary with one of them is damage. */
+const isGrouping = ({ issuerId, receivedAt }: Record<string, unknown>): boolean =>
+  (issuerId === undefined && receivedAt === undefined) ||
+  (isText(issuerId) && isInstant(receivedAt));
+
 function isEntry(value: unknown): value is IndexEntry {
   return (
     isObject(value) &&
@@ -139,6 +155,7 @@ function isEntry(value: unknown): value is IndexEntry {
     isText(value.summary.issuerName) &&
     isText(value.summary.holderDisplayName) &&
     isInstant(value.summary.expiresAt) &&
+    isGrouping(value.summary) &&
     isStatus(value.summary.status)
   );
 }
@@ -172,8 +189,10 @@ export const serializeIndex = (indexVersion: number, entries: readonly IndexEntr
 
 export const summaryOf = (record: VaultRecord, status: StatusCache | null): VaultSummary => ({
   credentialType: record.credentialType,
+  issuerId: record.issuer.id,
   issuerName: record.issuer.name,
   holderDisplayName: record.holderDisplayName,
   expiresAt: record.expiresAt,
+  receivedAt: record.receivedAt,
   status,
 });

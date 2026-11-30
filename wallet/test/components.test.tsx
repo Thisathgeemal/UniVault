@@ -505,7 +505,7 @@ describe('CredentialCard', () => {
     const onPress = jest.fn();
     await renderWithProviders(<CredentialCard {...props} status="valid" onPress={onPress} />);
     const card = screen.getByRole('button', {
-      name: 'Employment credential, issued by Serendib Trading Company (Demo), holder Sample Holder, Expires 27 Nov 2027, status Valid',
+      name: 'Employment credential, issued by Serendib Trading Company (Demo), holder Sample Holder, status Valid, Expires 27 Nov 2027',
     });
     // brand navy, radius-lg; title on-brand, issuer and expiry on-brand-muted
     expect(card).toHaveStyle({ backgroundColor: lightColors.brand, borderRadius: radius.lg });

@@ -47,6 +47,7 @@ import {
   writeVaultFile,
 } from './files';
 import {
+  isComplete,
   parseIndex,
   parseRecord,
   serializeIndex,
@@ -54,6 +55,7 @@ import {
   type IndexEntry,
   type NewVaultRecord,
   type StatusCache,
+  type StoredSummary,
   type VaultCredential,
   type VaultIndex,
   type VaultRecord,
@@ -64,7 +66,7 @@ export type VaultListItem =
   | { id: string; state: 'readable'; summary: VaultSummary }
   | { id: string; state: 'unreadable' }
   /** The index knows it, its file is gone. */
-  | { id: string; state: 'missing'; summary: VaultSummary };
+  | { id: string; state: 'missing'; summary: StoredSummary };
 
 // ---------------------------------------------------------------------------------------------
 // Lock state and cache (memory only)
@@ -229,7 +231,7 @@ const entryOf = (
   content: string,
   record: VaultRecord,
   status: StatusCache | null,
-): IndexEntry => ({
+): IndexEntry & { summary: VaultSummary } => ({
   id,
   sha256: digest(content),
   holderKid: record.holderKid,
@@ -287,7 +289,7 @@ export function get(id: string): Promise<VaultCredential | null> {
 
 /**
  * Every credential, for the list screen, in the order they were stored. Only new or changed files
- * are decrypted. One that cannot be read, or whose file is missing, is listed as such and does not
+ * are decrypted, and once those whose summary an older version of the app wrote. One that cannot be read, or whose file is missing, is listed as such and does not
  * affect the others. Finishes deletions the holder started ('deleting'); deletes nothing else.
  */
 export function list(): Promise<VaultListItem[]> {
@@ -302,19 +304,20 @@ export function list(): Promise<VaultListItem[]> {
     /** One credential file: unchanged (from the index), or decrypted. */
     const visit = async (id: string, entry: IndexEntry | null) => {
       const content = (await readVaultFile(id)) ?? '';
-      let current = entry;
-      if (entry?.sha256 !== digest(content)) {
-        try {
-          const record = parseRecord(await open(key, id, content));
-          current = entryOf(id, content, record, entry?.summary.status ?? null);
-        } catch {
-          items.push({ id, state: 'unreadable' });
-          if (entry) entries.push(entry); // keeps its holder key for remove()
-          return;
-        }
+      if (entry?.sha256 === digest(content) && isComplete(entry.summary)) {
+        entries.push(entry);
+        items.push({ id, state: 'readable', summary: entry.summary });
+        return;
       }
-      entries.push(current!);
-      items.push({ id, state: 'readable', summary: current!.summary });
+      try {
+        const record = parseRecord(await open(key, id, content));
+        const current = entryOf(id, content, record, entry?.summary.status ?? null);
+        entries.push(current);
+        items.push({ id, state: 'readable', summary: current.summary });
+      } catch {
+        items.push({ id, state: 'unreadable' });
+        if (entry) entries.push(entry); // keeps its holder key for remove()
+      }
     };
 
     for (const entry of index.entries) {

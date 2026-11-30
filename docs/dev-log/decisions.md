@@ -2568,6 +2568,8 @@ locked, and everything decrypted dropped on every lock. Nothing in Android backu
   counter in the secure store; an older index opens Recovery. Because the version is encrypted, it is
   checked after the unlock. A missing or damaged index is still rebuilt, with every status back to "not
   checked".
+- **The index summary also holds `issuerId` and `receivedAt` (30 Nov):** the list groups and sorts without
+  decrypting a credential. An older index is completed once by `list()` rather than refused.
 - **Not covered:** an old credential file put back together with a deleted index (its holder key is
   gone, so it cannot be presented), and one step of rollback while the counter is not yet repaired.
 - A hardware-bound vault key and PIN wrapping remain future options.

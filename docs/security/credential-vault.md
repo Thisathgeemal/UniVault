@@ -56,6 +56,10 @@ credentialType, issuer { id, name }, holderDisplayName, issuedAt, expiresAt, rec
 - **Index (same format, id `index`):** `{ v: 1, indexVersion, entries }`, entry = `{ id, sha256,
 holderKid, state, summary }`. `sha256` (of the file content) notices a changed file, so listing decrypts
   only the index and what changed. `state` is `active` or `deleting` (§4).
+- **Summary:** `{ credentialType, issuerId, issuerName, holderDisplayName, expiresAt, receivedAt, status }`: all the
+  list screen needs. `issuerId` and `receivedAt` were added on 30 Nov 2026. An index without them is not damaged:
+  `list()` decrypts those credentials once and completes their entries (statuses, missing entries and unfinished
+  removals stay). Rejecting it would have rebuilt the index, which loses all three.
 - **Status:** `summary.status` = `{ value, checkedAt }` or `null` (never checked). **Status values live in
   the index summary, which can be replaced, and never in the immutable credential files.** `put(record,
 status)` stores a first status; the status task adds an update that rewrites the index only (backlog).
@@ -171,7 +175,8 @@ phone are unreadable: the wallet there opens Recovery (files without a key), and
 
 Diagnostics → **Vault**: the number of credentials, Add sample credential (the synthetic Diagnostics
 SD-JWT with a holder key of its own; the fixture's `cnf` is another, discarded key, so it is for
-storage tests only), Run vault self-test (vectors, round trip, swap, tamper; removes what it made),
+storage tests only), Add mixed samples (an employer and a bank, one credential per state and one unreadable, with
+the same SD-JWT: for the list only), Run vault self-test (vectors, round trip, swap, tamper; removes what it made),
 Show raw file (the JSON with the ciphertext) and Corrupt one record. Inline `__DEV__` gates drop the
 card and the tools from release bundles (checked in a minified export; only constants remain, such as the
 public test vectors and the synthetic fixture).

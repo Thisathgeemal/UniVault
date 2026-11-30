@@ -148,7 +148,8 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
                     use-offer-reader, Viewfinder, camera-permission, safe-fetch.ts (THE fetch), issuer-metadata,
                     receive-flow.ts (OpenID4VCI), verify-credential.ts (before every save)
   plugins/          with-no-android-backup.js (Expo config plugin: nothing in Android backups)
-  src/credentials/  status.ts: walletStatusFromBackend() = THE backend → wallet status mapping
+  src/credentials/  status.ts: walletStatusFromBackend() = THE backend → wallet status mapping, displayStatus() = THE
+                    state shown; sections.ts (the list), last-checked.ts, refresh-statuses.ts (empty until the status task)
   src/navigation/   routes.ts = THE route table (ROUTES, ROUTE_FILES), tabs.ts, TabStack, stack-options,
                     status-bar.tsx (the ONE computed StatusBar), navigation-theme.ts
   src/theme/        theme = the tokens (light/dark, design names), useTheme(), appearance.tsx (Appearance
@@ -251,7 +252,7 @@ cd crypto-core && npm test                  # crypto-core tests (454) + coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation (23 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (101 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1382 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1457 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd issuer-portal && npm run dev             # http://localhost:5173 (backend: npm run dev in backend/)
 cd issuer-portal && npm test | test:coverage | typecheck | build | preview   # 426 tests; build also checks the bundle
@@ -385,7 +386,10 @@ of `D:/...`. See Sprint 1, Issue 6.
     design type scale (display … caption, mono = system monospace, Diagnostics only).
     The shared status words and credential type names are COPIED from the issuer portal's
     `credentials.statuses` / `credentialTypes` (en and si); `test/status.test.tsx` fails if they
-    differ. Never colour-only meaning: icon + text for every state.
+    differ. Never colour-only meaning: icon + text for every state. A stored credential's state comes only from
+    `displayStatus(summary, now)` (cached revoked / superseded, then the local date, then the cached value), with
+    `now` from `useNow()`; the list is built only from `vault.list()` summaries by `buildCredentialSections()`
+    (mobile-wallet.md §25). Dim with tokens, never opacity.
   - **Contrast:** every pairing the design system uses is in `DESIGN_PAIRS` and every component
     pair in `colorPairs()` (`src/theme/contrast.ts`); both must pass WCAG AA (4.5:1 text, 3:1
     borders, focus ring, icons, large text) in light AND dark (`test/contrast.test.ts`). Use
@@ -474,7 +478,8 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     as associated data. Only `VaultLockBridge` calls `openVault()`; locked → `VaultLockedError`. Screens
     read through `useVaultList()` / `useVaultRecord()` (they drop decrypted data on every lock). A
     credential file is written once and never replaced (a move over a file is not atomic on iOS); the
-    index is rebuildable and the ONLY place for status values (`summary.status`). Never delete a holder
+    index is rebuildable and the ONLY place for status values (`summary.status`). A new summary member must keep older
+    indexes readable (`isComplete()`: `list()` completes them once), never damaged: a rebuild loses statuses. Never delete a holder
     key because a file is missing: list it as missing; only `delete(id)` (Remove, confirmed) deletes the
     entry and the key, marked `deleting` first. Save the index only with `saveIndex()` (version + 1, then
     the counter `univault.vaultIndexVersion`); an older index is `VaultRolledBack` → Recovery. Developer tools
@@ -990,15 +995,15 @@ secrets or personal data may appear in responses or logs.
 
 ## Done so far (Sprint 1, and Sprint 2 from 27 Nov)
 
-Test totals (29 Nov 2026; portal-ui as on 28 Nov): **crypto-core 454 tests** (9 files; 98.56%
+Test totals (wallet 30 Nov 2026, the others 29 Nov; portal-ui as on 28 Nov): **crypto-core 454 tests** (9 files; 98.56%
 statements, 95.61% branches, 100% functions, 99.21% lines), **backend
 681 tests** (25 files in two Vitest projects; 92.08% statements, 89.13% branches, 95.54% functions,
 92.43% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 426 tests** (18
 files; 97.56% statements, 92.2% branches, 98.02% functions, 98.57% lines;
 thresholds 96 / 91 / 97 / 98) plus **10 Playwright e2e tests**, **portal-ui 101
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 1382 tests** (35 files, Jest + RNTL; 99.49% statements,
-97.09% branches, 99.36% functions, 99.93% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 1457 tests** (37 files, Jest + RNTL; 99.48% statements,
+97.16% branches, 99.38% functions, 99.93% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 23 tests** (1 file; 98.63%
 statements, 90.47% branches, 100% functions, 98.57% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1203,4 +1208,8 @@ replaces }`.
   with the values; crypto-core's universal `verifySdJwt` / `verifyRs256`; `backend/test/wallet-receive.test.ts` runs
   the wallet's code against the real backend (optional: skipped with a message when wallet/node_modules is missing, so
   the backend suite never depends on wallet/). Not yet verified on a phone.
+- **Credential list** (30 Nov, Sprint 2, `docs/frontend/mobile-wallet.md` §25): the Credentials tab in sections per
+  organisation ("Needs attention" first), summary line, last check and offline expiry, dimmed replaced cards, empty
+  state → Scan, pull-to-refresh with the empty `refreshStatuses()` hook, Diagnostics → Add mixed samples; index summaries
+  gained `issuerId` and `receivedAt`. Not run on a phone yet.
 - **Planned routes (return `501` until built):** verifications.

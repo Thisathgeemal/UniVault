@@ -642,6 +642,21 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
 - **Evidence:** `wallet/test/receive-flow.test.ts`, `receive.test.tsx`, `crypto-core/test/rs256.test.ts`,
   `backend/test/wallet-receive.test.ts`.
 
+### Mon 30 Nov (credential list grouped by organisation)
+
+- **Done:** The Credentials tab ([mobile-wallet.md](../frontend/mobile-wallet.md) §25): summary line, "Needs attention"
+  first, one section per organisation (name, web address, count), cards with status, expiry and last check, dimmed
+  replaced cards, a new empty state with "Scan a QR code", pull-to-refresh (`refreshStatuses()` does nothing yet).
+  `displayStatus()` replaces `walletStatusOf()` (cached status, expired offline from the date), also on the detail.
+  The vault's index summary gained `issuerId` and `receivedAt`; an index from before is completed once and keeps its
+  statuses (Decision 028 consequences). Diagnostics → Add mixed samples (development builds only; a release bundle was
+  searched for it). Wallet tests 1382 → **1457** (37 files; 99.48 / 97.16 / 99.38 / 99.93).
+- **Next:** The status task: fill in `refreshStatuses()`. Screenshots on a phone. Native-speaker review of 20 new Sinhala
+  strings (the empty state's two replace older ones).
+- **Blockers:** None. Not run on a phone yet.
+- **Evidence:** `wallet/test/credential-sections.test.ts` (43), `credential-list.test.tsx` (23);
+  [s2-wallet-list-guide.md](evidence/s2-wallet-list-guide.md).
+
 ## Backlog
 
 - **Clean up unused credential keys** left if the app is killed while a credential is being received: only keys never
@@ -703,12 +718,14 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 
 | Test / check                              | Type (unit / integration / manual)               | Result         | Evidence                                                                                      |
 | ----------------------------------------- | ------------------------------------------------ | -------------- | --------------------------------------------------------------------------------------------- |
-| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1382 passed    |
+| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1457 passed    |
 | Shared PIN check flow                     | component (all PIN entry points)                 | 16 passed      | `wallet/test/pin-check.test.tsx`                                                              |
 | Status colours only for status            | unit (source scan, wallet and portals)           | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`                         |
 | Holder keys (generation, storage, setup)  | unit / component (Node crypto as the verifier)   | 73 passed      | `wallet/test/keys.test.ts`, `keys-flow.test.tsx`                                              |
 | Damaged / unavailable data, fresh install | component (real `app/` tree)                     | 38 passed      | `wallet/test/recovery.test.tsx`                                                               |
-| Credential vault                          | unit / component (GCM vectors, real `app/` tree) | 129 passed     | `wallet/test/vault.test.ts`, `vault-ui.test.tsx`                                              |
+| Credential vault                          | unit / component (GCM vectors, real `app/` tree) | 128 passed     | `wallet/test/vault.test.ts`, `vault-ui.test.tsx`                                              |
+| Credential list                           | unit / component (real `app/` tree)              | 66 passed      | `wallet/test/credential-sections.test.ts`, `credential-list.test.tsx`                         |
+| Credential list on the phone              | manual (Expo Go)                                 | to be recorded | [s2-wallet-list-guide.md](evidence/s2-wallet-list-guide.md)                                   |
 | Wallet receive flow                       | unit / component / integration                   | 156 passed     | `wallet/test/receive-flow.test.ts`, `receive.test.tsx`, `backend/test/wallet-receive.test.ts` |
 | RS256 verification                        | unit (Wycheproof, OpenSSL)                       | 289 passed     | `crypto-core/test/rs256.test.ts`, `sd-jwt-verifier-universal.test.ts`                         |
 | Receiving on the phone                    | manual (Expo Go)                                 | to be recorded | [s2-wallet-receive-guide.md](evidence/s2-wallet-receive-guide.md)                             |
@@ -725,7 +742,7 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 | PIN rules, verifier, flow, secrecy        | unit / component (Jest + RNTL)                   | 105 passed     | `wallet/test/pin-rules.test.ts`, `pin.test.ts`, `pin-flow.test.tsx`                           |
 | PIN hashing time on a phone               | manual (Diagnostics, dev build)                  | to be recorded | [s2-wallet-pin-guide.md](evidence/s2-wallet-pin-guide.md)                                     |
 | Wallet status words = issuer portal       | unit (parity test, en + si)                      | passed         | `wallet/test/status.test.tsx`                                                                 |
-| WCAG AA contrast, light and dark          | unit (91 / 90 design + component pairs)          | passed         | `wallet/test/contrast.test.ts`                                                                |
+| WCAG AA contrast, light and dark          | unit (105 / 104 design + component pairs)        | passed         | `wallet/test/contrast.test.ts`                                                                |
 | One primary action per page / screen      | component (portal and wallet)                    | passed         | `issuer-portal/test/design-system.test.tsx`, `wallet/test/design-system.test.tsx`             |
 | No hex colour outside tokens.ts           | unit (scans every app's source)                  | passed         | `portal-ui/test/tokens.test.ts`                                                               |
 | theme.css generated from tokens.ts        | unit (replaces the byte-identical CSS check)     | passed         | `portal-ui/test/tokens.test.ts`                                                               |

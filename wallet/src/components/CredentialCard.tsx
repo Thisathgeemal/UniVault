@@ -15,6 +15,10 @@ export interface CredentialCardProps {
   /** ISO 8601 expiry instant. */
   expiresAt: string;
   status: WalletStatus;
+  /** The date has passed: "Expired on", also on a revoked or replaced card. */
+  pastExpiry?: boolean;
+  /** "Checked 5 minutes ago", already translated; none if the status was never checked. */
+  lastChecked?: string | null;
   onPress?: () => void;
   testID?: string;
 }
@@ -27,7 +31,10 @@ export const issuerInitial = (name: string): string =>
  * One credential, drawn in brand navy with radius-lg (design system: the wallet's 30 %): the
  * credential title in on-brand, the issuer and expiry in on-brand-muted, the holder in on-brand,
  * an issuer initial on a role-tag-bg circle, and the status badge in its OWN status-*-bg pill
- * (a status icon never sits straight on navy). Pressable as ONE element (role "button") whose
+ * (a status icon never sits straight on navy). A REPLACED credential is dimmed with its own tokens,
+ * never with opacity (contrast): surface-sunken with a border, text-muted, and "Replaced by a newer
+ * version". Nothing is cut off at large text sizes except an organisation name beyond two lines, which
+ * the label has in full. Pressable as ONE element (role "button") whose
  * spoken label reads all of it, status included.
  */
 export function CredentialCard({
@@ -36,22 +43,29 @@ export function CredentialCard({
   holderName,
   expiresAt,
   status,
+  pastExpiry = false,
+  lastChecked = null,
   onPress,
   testID,
 }: CredentialCardProps) {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const date = formatDate(expiresAt, i18n.language);
+  const replaced = status === 'replaced';
+  const main = replaced ? 'muted' : 'onBrand';
+  const second = replaced ? 'muted' : 'onBrandMuted';
   const expiry =
-    status === 'expired'
+    status === 'expired' || pastExpiry
       ? t('credentialCard.expiredOn', { date })
       : t('credentialCard.expires', { date });
   const label = [
     typeLabel,
     t('credentialCard.issuedBy', { issuer: issuerName }),
     t('credentialCard.holder', { name: holderName }),
-    expiry,
     t('credentialCard.statusLabel', { status: t(`status.${status}`) }),
+    ...(replaced ? [t('credentialCard.replacedBy')] : []),
+    expiry,
+    ...(lastChecked ? [lastChecked] : []),
   ].join(', ');
 
   const content = (
@@ -62,32 +76,48 @@ export function CredentialCard({
           importantForAccessibility="no-hide-descendants"
           style={[
             styles.avatar,
-            { backgroundColor: theme.colors.roleTagBg, borderRadius: theme.radius.pill },
+            {
+              backgroundColor: replaced ? theme.colors.surface : theme.colors.roleTagBg,
+              borderRadius: theme.radius.pill,
+            },
           ]}
         >
-          <AppText variant="h3" tone="onBrand">
+          <AppText variant="h3" tone={replaced ? 'default' : 'onBrand'}>
             {issuerInitial(issuerName)}
           </AppText>
         </View>
         <View style={styles.titles}>
-          <AppText variant="bodySm" tone="onBrandMuted">
+          <AppText variant="bodySm" tone={second} numberOfLines={2}>
             {issuerName}
           </AppText>
-          <AppText variant="h3" tone="onBrand">
+          <AppText variant="h3" tone={replaced ? 'default' : 'onBrand'}>
             {typeLabel}
           </AppText>
         </View>
       </View>
-      <AppText tone="onBrand">{holderName}</AppText>
-      <AppText variant="caption" tone="onBrandMuted">
+      <AppText variant={replaced ? 'bodySm' : 'body'} tone={main}>
+        {holderName}
+      </AppText>
+      <AppText variant="caption" tone={second}>
         {expiry}
       </AppText>
       <StatusBadge status={status} />
+      {replaced ? (
+        <AppText variant="bodySm" tone="muted">
+          {t('credentialCard.replacedBy')}
+        </AppText>
+      ) : null}
+      {lastChecked ? (
+        <AppText variant="caption" tone={second}>
+          {lastChecked}
+        </AppText>
+      ) : null}
     </>
   );
 
   const cardStyle = {
-    backgroundColor: theme.colors.brand,
+    backgroundColor: replaced ? theme.colors.surfaceSunken : theme.colors.brand,
+    borderColor: replaced ? theme.colors.border : theme.colors.brand,
     borderRadius: theme.radius.lg,
     padding: theme.space(4),
     gap: theme.space(2),
@@ -110,7 +140,9 @@ export function CredentialCard({
       style={({ pressed }) => [
         styles.card,
         cardStyle,
-        pressed ? { backgroundColor: theme.colors.brandHover } : null,
+        pressed
+          ? { backgroundColor: replaced ? theme.colors.brandSoft : theme.colors.brandHover }
+          : null,
       ]}
     >
       {content}
@@ -119,7 +151,7 @@ export function CredentialCard({
 }
 
 const styles = StyleSheet.create({
-  card: { minHeight: MIN_TOUCH_TARGET },
+  card: { minHeight: MIN_TOUCH_TARGET, borderWidth: 1 },
   top: { flexDirection: 'row', alignItems: 'center' },
   // min sizes, not fixed: the initial grows with the OS text size
   avatar: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },

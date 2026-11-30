@@ -56,6 +56,26 @@ export const si: Messages = {
     holder: 'හිමිකරු {{name}}',
     statusLabel: 'තත්ත්වය {{status}}',
     openHint: 'අක්තපත්‍රයේ විස්තර විවෘත කරයි',
+    // needs native-speaker review
+    replacedBy: 'නව අනුවාදයකින් ප්‍රතිස්ථාපනය කර ඇත',
+  },
+  lastChecked: {
+    // needs native-speaker review
+    justNow: 'මේ දැන් පරීක්ෂා කළා',
+    // needs native-speaker review
+    minutes_one: 'මිනිත්තු {{count}} කට පෙර පරීක්ෂා කළා',
+    // needs native-speaker review
+    minutes_other: 'මිනිත්තු {{count}} කට පෙර පරීක්ෂා කළා',
+    // needs native-speaker review
+    hours_one: 'පැය {{count}} කට පෙර පරීක්ෂා කළා',
+    // needs native-speaker review
+    hours_other: 'පැය {{count}} කට පෙර පරීක්ෂා කළා',
+    // needs native-speaker review
+    days_one: 'දින {{count}} කට පෙර පරීක්ෂා කළා',
+    // needs native-speaker review
+    days_other: 'දින {{count}} කට පෙර පරීක්ෂා කළා',
+    // needs native-speaker review
+    onDate: '{{date}} දින පරීක්ෂා කළා',
   },
   sampleData: {
     notice: 'නියැදි දත්ත (සංවර්ධන අනුවාදයේ පමණි). සැබෑ අක්තපත්‍ර පසු අනුවාදයකින් ලැබේ.',
@@ -63,9 +83,24 @@ export const si: Messages = {
   credentials: {
     title: 'මගේ අක්තපත්‍ර',
     detailTitle: 'අක්තපත්‍රය',
-    emptyTitle: 'තවම අක්තපත්‍ර නැත',
-    emptyMessage:
-      'සේවා යෝජකයෙකුගෙන් හෝ බැංකුවකින් ඔබට ලැබෙන අක්තපත්‍ර මෙහි දිස්වේ. එකක් එක් කිරීමට, නිකුත්කරු පෙන්වන QR කේතය ස්කෑන් ටැබයෙන් ස්කෑන් කරන්න.',
+    // needs native-speaker review
+    emptyTitle: 'ඔබේ පසුම්බිය හිස්ය',
+    // needs native-speaker review
+    emptyMessage: 'ආයතනයක් ඔබට අක්තපත්‍රයක් ලබා දෙන විට, එය මෙහි එක් කිරීමට එහි QR කේතය ස්කෑන් කරන්න.',
+    // needs native-speaker review
+    scanQr: 'QR කේතයක් ස්කෑන් කරන්න',
+    // needs native-speaker review
+    summary: '{{organisations}} වෙතින් {{credentials}}',
+    // needs native-speaker review
+    credentialCount_one: 'අක්තපත්‍ර {{count}} ක්',
+    // needs native-speaker review
+    credentialCount_other: 'අක්තපත්‍ර {{count}} ක්',
+    // needs native-speaker review
+    organisationCount_one: 'ආයතන {{count}} ක්',
+    // needs native-speaker review
+    organisationCount_other: 'ආයතන {{count}} ක්',
+    // needs native-speaker review
+    needsAttention: 'අවධානය අවශ්‍යයි',
     // needs native-speaker review
     detailPlaceholder: 'සම්පූර්ණ විස්තර සහ බෙදා ගැනීමේ විකල්ප පසු අනුවාදයක මෙහි දිස්වේ.',
     // needs native-speaker review
@@ -780,6 +815,10 @@ export const si: Messages = {
     vaultAdd: 'නියැදි අක්තපත්‍රයක් එක් කරන්න',
     // needs native-speaker review
     vaultAdded: 'නියැදි අක්තපත්‍රය එක් කළා',
+    // needs native-speaker review
+    vaultMixed: 'මිශ්‍ර නියැදි එක් කරන්න',
+    // needs native-speaker review
+    vaultMixedAdded: 'මිශ්‍ර නියැදි එක් කළා',
     // needs native-speaker review
     vaultSelfTest: 'ගබඩා ස්වයං පරීක්ෂාව ධාවනය කරන්න',
     // needs native-speaker review
