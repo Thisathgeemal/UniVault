@@ -17,6 +17,7 @@
 import { base64urlDecode, Disclosure, getClaims } from '@sd-jwt/core';
 import { base64UrlToBytes } from './base64url.js';
 import { ISSUER_KEY_ALG, SD_HASH_ALG, SD_JWT_VC_TYP, type IssuerPublicJwk } from './constants.js';
+import { isStrictlyDecoded } from './disclosure-json.js';
 import { validateDisclosures, type DisclosureErrorCode } from './disclosures.js';
 import { sha256Hasher } from './hash.js';
 import {
@@ -309,8 +310,11 @@ export async function verifySdJwtWith(
     ...(holder.state === 'valid' ? { holderJwk: holder.jwk } : {}),
   };
   if (valid) {
-    const disclosures = disclosureResult.disclosures.map(({ encoded }) =>
-      Disclosure.fromEncodeSync(encoded, { hasher: sha256Hasher, alg: SD_HASH_ALG }),
+    // decoded and hashed above: not a second time (a portrait is 73 KB of Base64URL)
+    const disclosures = disclosureResult.disclosures.map((d) =>
+      isStrictlyDecoded(d)
+        ? Disclosure.fromArray([d.salt, d.name, d.value], { digest: d.digest, encoded: d.encoded })
+        : Disclosure.fromEncodeSync(d.encoded, { hasher: sha256Hasher, alg: SD_HASH_ALG }),
     );
     result.claims = await getClaims<Record<string, unknown>>(payload, disclosures, sha256Hasher);
   }

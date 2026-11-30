@@ -25,6 +25,13 @@ export function getAppInfo(): AppInfo {
  */
 export const diagnosticsEnabled = (): boolean => __DEV__;
 
+/**
+ * The crypto benchmark screen: a build-time switch, also for production mode (docs/testing/mobile-crypto-performance.md).
+ * Without it metro.config.js leaves the screen's code out of the bundle. Never set it for a release.
+ */
+export const cryptoBenchmarkEnabled = (): boolean =>
+  process.env.EXPO_PUBLIC_CRYPTO_BENCHMARK === 'true';
+
 /** The UI Kit screen (every component and state) exists in development builds only. */
 export const uiKitEnabled = (): boolean => __DEV__;
 

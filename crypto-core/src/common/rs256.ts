@@ -10,6 +10,7 @@
  * Our own limits, which the library leaves to its caller: a modulus of 2048 to 4096 bits and the
  * exponent 65537 (what generateIssuerKeys() makes).
  */
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { PKCS1_SHA256 } from 'micro-rsa-dsa-dh/rsa.js';
 import { base64UrlToBytes } from './base64url.js';
 
@@ -25,8 +26,7 @@ const MAX_MODULUS_BYTES = 512;
 /** 65537 in Base64URL. */
 const EXPONENT = 'AQAB';
 
-const toBigInt = (bytes: Uint8Array): bigint =>
-  BigInt(`0x${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`);
+const toBigInt = (bytes: Uint8Array): bigint => BigInt(`0x${bytesToHex(bytes)}`);
 
 /** True only for a valid signature by an acceptable key. Never throws. */
 export function verifyRs256(

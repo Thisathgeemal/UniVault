@@ -18,7 +18,7 @@ used, cancelled or has expired.
 
 | #   | Step                  | What to do and capture                                                                                                                                                        | File name                   |
 | --- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| 1   | Wallet tests          | `cd wallet; npm run test:coverage`: 1814 passed, 43 suites, the "All files" row                                                                                               | `s2-sync-1814-tests.png`    |
+| 1   | Wallet tests          | `cd wallet; npm run test:coverage`: 1872 passed, 44 suites, the "All files" row                                                                                               | `s2-sync-1872-tests.png`    |
 | 2   | Real backend          | `cd backend; npx vitest run --project fast test/wallet-sync.test.ts`: 3 passed                                                                                                | `s2-sync-integration.png`   |
 | 3   | Privacy details       | Onboarding → Privacy details: "Checking whether credentials are valid"                                                                                                        | `s2-sync-privacy.png`       |
 | 4   | Start                 | Open and unlock the wallet: both cards "Valid", "Checked just now", without touching anything                                                                                 | `s2-sync-start.png`         |

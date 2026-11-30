@@ -137,8 +137,9 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 - **UniVault:** issuers sign with RS256, holders with ES256. The phone verifies RS256 in pure JavaScript (no native RSA in Expo Go, no WebCrypto in Hermes) with the same verifier code as the backend; the wallet never stores a credential that did not pass it. (Decisions 007, 030)
 - **Others:** not compared yet (add only with a source).
+- **Measured, not assumed:** a benchmark runs the same operations, vectors and method on the phone and the PC, with targets tied to NFR-07; it is left out of normal bundles (checked on real exports). Finding on the PC: RS256 is not the expensive part of checking a credential with a photo (0.09 of 1.2 ms; without a JIT 0.16 of 52 ms); hashing and decoding the 40 KB photo is. Decoding each disclosure once and an own Base64URL decoder made the check 4 times faster (2 times without a JIT), with identical results. Whether that holds on a phone is to be measured. (Decision 030; 30 Nov)
 - **UniVault is stronger:** one verifier for server and phone, tested against published vectors and OpenSSL; verification before saving covers signature, issuer, type, holder key, disclosures and dates.
-- **UniVault is weaker:** the RSA library is not audited and slower than native code (0.13 ms on the development PC against 0.03 ms with OpenSSL; phone not measured yet (verify)); an ES256 issuer key would be verified natively on phones.
+- **UniVault is weaker:** the RSA library is not audited and slower than native code (0.09 ms on the development PC after the optimisation of 30 Nov, against 0.03 ms with OpenSSL; **cost on a phone: … ms, to be filled after the benchmark run**, mobile-crypto-performance.md (verify)); an ES256 issuer key would be verified natively on phones.
 
 ### 2.14 Relationship to SL-UDI
 
@@ -151,7 +152,7 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
-- Automated tests across all packages (backend 880, issuer portal 427 plus 10 end-to-end, wallet 1814, crypto library 639, of which 259 are published RSA vectors, UI library 101 as of 30 Nov).
+- Automated tests across all packages (backend 880, issuer portal 427 plus 10 end-to-end, wallet 1872, crypto library 811, of which 259 are published RSA vectors, UI library 101 as of 30 Nov).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
 - 34 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 

@@ -37,7 +37,7 @@ function base64(bytes: Uint8Array): string {
   return text.padEnd(Math.ceil(text.length / 4) * 4, '=');
 }
 
-/** Low level, exported for the known-answer tests: ciphertext || tag. Use seal() everywhere else. */
+/** Low level, exported for the known-answer tests and the benchmark: ciphertext || tag. Use seal() everywhere else. */
 export async function gcmEncrypt(
   key: AESEncryptionKey,
   nonce: Uint8Array,

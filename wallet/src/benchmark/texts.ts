@@ -1,0 +1,146 @@
+// needs native-speaker review (the Sinhala half)
+/**
+ * The benchmark's own texts, in both languages: a namespace of their own, so that a normal bundle does not contain
+ * them. Added to i18next when the screen opens.
+ */
+import { i18n } from '../i18n';
+
+export const en = {
+  intro:
+    'Measures the wallet’s cryptography on this phone with synthetic test data. Nothing is stored and nothing is sent.',
+  devWarning:
+    'Development mode: the times are slower than for a holder. Use production mode to measure.',
+  runsTitle: 'Runs per operation',
+  runs: '{{count}} runs',
+  run: 'Run benchmark',
+  cancel: 'Cancel',
+  share: 'Share results',
+  shareFailed: 'The results could not be shared.',
+  progress: 'Operation {{operation}} of {{operations}}: {{name}} ({{run}} of {{runs}})',
+  preparing: 'Preparing…',
+  failedToStart: 'The benchmark could not start.',
+  resultsTitle: 'Results',
+  figures: 'Median {{median}} ms, p95 {{p95}} ms (min {{min}}, max {{max}}, {{runs}} runs)',
+  target: 'Target: {{target}}',
+  status: {
+    within: 'Within target',
+    over: 'Over target',
+    under: 'Faster than intended',
+    none: 'No target',
+    failed: 'Failed: {{reason}}',
+    unavailable: 'Not available: {{reason}}',
+  },
+  compatibilityTitle: 'Compatibility',
+  environmentTitle: 'Device and software',
+  ops: {
+    'sha256-js-disclosure': 'SHA-256 of a disclosure (JavaScript)',
+    'sha256-js-40kb': 'SHA-256 of 40 KB (JavaScript)',
+    'sha256-native-disclosure': 'SHA-256 of a disclosure (native)',
+    'sha256-native-40kb': 'SHA-256 of 40 KB (native)',
+    'base64url-encode-40kb': 'Base64URL encode 40 KB',
+    'base64url-decode-40kb': 'Base64URL decode 40 KB',
+    salt: 'Salt',
+    'decode-employment': 'Decode Employment credential',
+    'disclosures-employment': 'Check disclosures, Employment',
+    'decode-kyc': 'Decode KYC credential',
+    'disclosures-kyc': 'Check disclosures, KYC',
+    'rs256-verify-2048': 'RS256 verify, 2048 bits',
+    'rs256-verify-3072': 'RS256 verify, 3072 bits',
+    'es256-keygen': 'ES256 key pair',
+    'es256-sign': 'ES256 sign',
+    'es256-verify': 'ES256 verify',
+    presentation: 'Choose 2 claims',
+    'kb-jwt-create': 'Key-binding JWT: create',
+    'kb-jwt-verify': 'Key-binding JWT: verify',
+    'aes-gcm-encrypt-40kb': 'AES-GCM encrypt 40 KB (native)',
+    'aes-gcm-decrypt-40kb': 'AES-GCM decrypt 40 KB (native)',
+    'vault-seal-40kb': 'Vault file: write 40 KB',
+    'vault-open-40kb': 'Vault file: read 40 KB',
+    'scrypt-pin': 'PIN hash (scrypt)',
+    'verify-received-employment': 'Verify received credential, Employment',
+    'verify-received-kyc': 'Verify received credential, KYC',
+  },
+  compat: {
+    random: 'Secure random numbers (expo-crypto)',
+    bigint: 'BigInt arithmetic',
+    text: 'Text encoding',
+    base64: 'Base64URL',
+    collator: 'Sinhala sorting',
+    clock: 'Clock resolution',
+    aes: 'Native AES-GCM',
+    sha256: 'Native SHA-256',
+  },
+};
+
+export const si: typeof en = {
+  intro:
+    'කෘත්‍රිම පරීක්ෂණ දත්ත භාවිතයෙන් මෙම දුරකථනයේ මුදල් පසුම්බියේ ගුප්තකේතන වේගය මනියි. කිසිවක් ගබඩා නොකෙරේ, කිසිවක් යවනු නොලැබේ.',
+  devWarning:
+    'සංවර්ධන ප්‍රකාරය: කාලයන් සැබෑ භාවිතයට වඩා මන්දගාමී වේ. මැනීම සඳහා නිෂ්පාදන ප්‍රකාරය භාවිත කරන්න.',
+  runsTitle: 'එක් මෙහෙයුමකට වාර ගණන',
+  runs: 'වාර {{count}}',
+  run: 'මිනුම ධාවනය කරන්න',
+  cancel: 'අවලංගු කරන්න',
+  share: 'ප්‍රතිඵල බෙදාගන්න',
+  shareFailed: 'ප්‍රතිඵල බෙදාගැනීමට නොහැකි විය.',
+  progress: 'මෙහෙයුම් {{operations}} න් {{operation}}: {{name}} ({{runs}} න් {{run}})',
+  preparing: 'සූදානම් වෙමින්…',
+  failedToStart: 'මිනුම ආරම්භ කිරීමට නොහැකි විය.',
+  resultsTitle: 'ප්‍රතිඵල',
+  figures: 'මධ්‍යස්ථය ms {{median}}, p95 ms {{p95}} (අවම {{min}}, උපරිම {{max}}, වාර {{runs}})',
+  target: 'ඉලක්කය: {{target}}',
+  status: {
+    within: 'ඉලක්කය තුළ',
+    over: 'ඉලක්කය ඉක්මවා ඇත',
+    under: 'අපේක්ෂිත වේගයට වඩා වේගවත්',
+    none: 'ඉලක්කයක් නැත',
+    failed: 'අසාර්ථකයි: {{reason}}',
+    unavailable: 'ලබා ගත නොහැක: {{reason}}',
+  },
+  compatibilityTitle: 'ගැළපුම',
+  environmentTitle: 'උපාංගය සහ මෘදුකාංග',
+  ops: {
+    'sha256-js-disclosure': 'හෙළිදරව්වක SHA-256 (JavaScript)',
+    'sha256-js-40kb': '40 KB ක SHA-256 (JavaScript) ගණනය',
+    'sha256-native-disclosure': 'හෙළිදරව්වක SHA-256 (දේශීය)',
+    'sha256-native-40kb': '40 KB ක SHA-256 (දේශීය)',
+    'base64url-encode-40kb': '40 KB Base64URL කේතනය',
+    'base64url-decode-40kb': '40 KB Base64URL විකේතනය',
+    salt: 'අහඹු ලුණු අගය (salt)',
+    'decode-employment': 'රැකියා අක්තපත්‍රය විකේතනය',
+    'disclosures-employment': 'රැකියා හෙළිදරව් පරීක්ෂාව',
+    'decode-kyc': 'KYC අක්තපත්‍රය විකේතනය',
+    'disclosures-kyc': 'KYC හෙළිදරව් පරීක්ෂාව',
+    'rs256-verify-2048': 'RS256 සත්‍යාපනය, බිටු 2048',
+    'rs256-verify-3072': 'RS256 සත්‍යාපනය, බිටු 3072',
+    'es256-keygen': 'ES256 යතුරු යුගල',
+    'es256-sign': 'ES256 අත්සන් කිරීම',
+    'es256-verify': 'ES256 සත්‍යාපනය',
+    presentation: 'තොරතුරු 2 ක් තේරීම',
+    'kb-jwt-create': 'යතුරු බැඳීමේ JWT සෑදීම',
+    'kb-jwt-verify': 'යතුරු බැඳීමේ JWT සත්‍යාපනය',
+    'aes-gcm-encrypt-40kb': '40 KB AES-GCM සංකේතනය (දේශීය)',
+    'aes-gcm-decrypt-40kb': '40 KB AES-GCM විසංකේතනය (දේශීය)',
+    'vault-seal-40kb': 'සුරක්ෂිතාගාර ගොනුව: 40 KB ලිවීම',
+    'vault-open-40kb': 'සුරක්ෂිතාගාර ගොනුව: 40 KB කියවීම',
+    'scrypt-pin': 'PIN හෑෂ් කිරීම (scrypt)',
+    'verify-received-employment': 'ලැබුණු අක්තපත්‍රය සත්‍යාපනය, රැකියා',
+    'verify-received-kyc': 'ලැබුණු අක්තපත්‍රය සත්‍යාපනය, KYC',
+  },
+  compat: {
+    random: 'ආරක්ෂිත අහඹු සංඛ්‍යා (expo-crypto)',
+    bigint: 'BigInt ගණනය',
+    text: 'පෙළ කේතනය',
+    base64: 'Base64URL කේතනය',
+    collator: 'සිංහල අනුපිළිවෙල',
+    clock: 'ඔරලෝසු නිරවද්‍යතාව',
+    aes: 'දේශීය AES-GCM',
+    sha256: 'දේශීය SHA-256',
+  },
+};
+
+export function registerBenchmarkTexts(): void {
+  if (i18n.hasResourceBundle('en', 'benchmark')) return;
+  i18n.addResourceBundle('en', 'benchmark', en);
+  i18n.addResourceBundle('si', 'benchmark', si);
+}

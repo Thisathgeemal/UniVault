@@ -164,6 +164,10 @@ async function readVerifier(): Promise<PinVerifier | null> {
   }
 }
 
+/** The parameters of the stored verifier (Diagnostics → Crypto benchmark); never its salt or hash. */
+export const readPinParams = async (): Promise<ScryptParams | null> =>
+  (await readVerifier())?.params ?? null;
+
 /** True only for the right PIN; false for a wrong one, no verifier or any failure. Never throws. */
 export async function verifyPin(pin: string): Promise<boolean> {
   try {

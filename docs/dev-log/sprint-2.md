@@ -785,7 +785,19 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
 - **Blockers:** None. The work was interrupted by a network error and finished the same day.
 - **Evidence:** `crypto-core/test/holder-binding.test.ts` and `key-binding.test.ts` (161), `demo:binding` and `scripts/evidence/s2-openid4vci.ps1` (all sections as expected).
 
+### Mon 30 Nov (crypto benchmark for the phone, optimisations)
+
+- **Done:** `@univault/crypto-core/bench` (26 operations, each checked against known values first; statistics, targets, report), `npm run bench` on the PC with the wallet's own credential check, the wallet's
+  benchmark screen with compatibility checks and Share, behind `EXPO_PUBLIC_CRYPTO_BENCHMARK=true` (also in production mode; Metro leaves it out otherwise, checked on real exports). Four optimisations with identical
+  results: checking a credential with a 40 KB photo 4.98 → **1.14 ms** on the PC, 111 → **52 ms** without a JIT. Finding: Expo's server sends unminified code to Hermes even with `--minify`.
+  crypto-core 639 → **811** (14 files; 99.53 / 97.95 / 100 / 99.73), backend **880**, wallet 1814 → **1872** (44 files; 99.48 / 97.56 / 99.29 / 99.95).
+- **Next:** Run it on the phone ([guide](evidence/s2-crypto-bench-guide.md)), fill [mobile-crypto-performance.md](../testing/mobile-crypto-performance.md), then decide about native SHA-256 and the scrypt parameters.
+- **Blockers:** The phone figures need the phone.
+- **Evidence:** `crypto-core/test/bench.test.ts`, `optimisations.test.ts` (172), `wallet/test/benchmark.test.tsx` (56), `npm run check:benchmark-bundle`.
+
 ## Backlog
+
+- **Crypto performance:** native SHA-256 for large disclosures if the phone misses the target; release-build measurements in Sprint 5.
 
 - **History of its own file** (Decision 034, wallet part): today the history of status changes is lost with a damaged vault index.
 - **Live status channel (Decision 034):** Expo Push for the closed wallet (development build); a broker for several server processes; `trust proxy` at deployment, so that limits per address
@@ -858,11 +870,13 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 
 | Test / check                                | Type (unit / integration / manual)                                   | Result         | Evidence                                                                                                          |
 | ------------------------------------------- | -------------------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Wallet unit and component tests             | unit / component (Jest + RNTL)                                       | 1814 passed    |
+| Wallet unit and component tests             | unit / component (Jest + RNTL)                                       | 1872 passed    |
 | Shared PIN check flow                       | component (all PIN entry points)                                     | 16 passed      | `wallet/test/pin-check.test.tsx`                                                                                  |
 | Status colours only for status              | unit (source scan, wallet and portals)                               | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`                                             |
 | Holder keys (generation, storage, setup)    | unit / component (Node crypto as the verifier)                       | 74 passed      | `wallet/test/keys.test.ts`, `keys-flow.test.tsx`                                                                  |
 | Holder binding and key-binding JWT          | unit (RFC 9901 example, `@sd-jwt/core` as the second implementation) | 161 passed     | `crypto-core/test/holder-binding.test.ts`, `key-binding.test.ts`, `npm run demo:binding`                          |
+| Crypto benchmark and optimisations          | unit, component, Node.js run, two production exports                 | 228 passed     | `crypto-core/test/bench.test.ts`, `optimisations.test.ts`, `wallet/test/benchmark.test.tsx`                       |
+| Crypto benchmark on the phone               | manual (Expo Go, production mode)                                    | to be recorded | [s2-crypto-bench-guide.md](evidence/s2-crypto-bench-guide.md)                                                     |
 | Damaged / unavailable data, fresh install   | component (real `app/` tree)                                         | 38 passed      | `wallet/test/recovery.test.tsx`                                                                                   |
 | Credential vault                            | unit / component (GCM vectors, real `app/` tree)                     | 130 passed     | `wallet/test/vault.test.ts`, `vault-ui.test.tsx`                                                                  |
 | Credential list                             | unit / component (real `app/` tree)                                  | 66 passed      | `wallet/test/credential-sections.test.ts`, `credential-list.test.tsx`                                             |

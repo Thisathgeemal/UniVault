@@ -45,6 +45,7 @@ crypto-core/      shared crypto library (TypeScript) – @univault/crypto-core
                     bytesToBase64Url, base64UrlToBytes; holder binding: validateHolderPublicJwk, verifyEs256, createPresentation,
                     createKeyBindingJwt, verifyKeyBinding
   src/node/         Node only: generateIssuerKeys, save/loadIssuer*, toJwks, computeRsaJwkThumbprint, createSdJwt, createJwt, verifySdJwt
+  src/bench/        `@univault/crypto-core/bench`: the crypto benchmark (operations, vectors, runner, targets); bench/ = its Node.js runner (npm run bench) and fixture generator
   examples/         demo scripts (npm run demo:issue | demo:verify | demo:disclosures | demo:binding)
 claims-validation/ @univault/claims-validation (Decision 018): the ONE Ajv configuration, error
                   mapping (path + code + message) and reference rule for holder claims; index.ts is
@@ -150,6 +151,7 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
   src/offers/       parse-offer.ts (THE reader of scanned / pasted text), pending-offer.ts (memory only),
                     use-offer-reader, Viewfinder, camera-permission, safe-fetch.ts (THE fetch), issuer-metadata,
                     receive-flow.ts (OpenID4VCI), verify-credential.ts (before every save)
+  src/benchmark/    crypto benchmark screen (only with EXPO_PUBLIC_CRYPTO_BENCHMARK=true): platform, compatibility, environment, its own texts
   src/status/       status-client.ts (THE signed batch status request), live-channel.ts (THE WebSocket), sync.ts + StatusSync (while
                     unlocked, foreground, online), use-announce (toast), ChangesBanner, announcing
   plugins/          with-no-android-backup.js (Expo config plugin: nothing in Android backups)
@@ -257,12 +259,14 @@ migrations by hand.
 ## Commands
 
 ```
-cd crypto-core && npm test                  # crypto-core tests (639) + coverage: npm run test:coverage
+cd crypto-core && npm test                  # crypto-core tests (811) + coverage: npm run test:coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation (23 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (101 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1814 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1872 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
+cd wallet && npm run check:benchmark-bundle   # two real exports: nothing of the benchmark in a normal bundle (PowerShell)
+cd crypto-core && npm run bench | bench:interpreter [-- --runs 100]   # PC baseline of the crypto benchmark
 cd issuer-portal && npm run dev             # http://localhost:5173 (backend: npm run dev in backend/)
 cd issuer-portal && npm test | test:coverage | typecheck | build | preview   # 427 tests; build also checks the bundle
 cd issuer-portal && npm run test:e2e        # Playwright (10 tests), Chromium; own backend on :4100 + portal on :5180
@@ -556,6 +560,10 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     dev-only screen with an INLINE `!__DEV__ || !gate()` so Metro drops its code from release
     bundles (a function call alone is not folded); the sample-data module is still bundled (never
     shown) until the vault replaces it.
+  - **Crypto benchmark (docs/testing/mobile-crypto-performance.md):** only with `EXPO_PUBLIC_CRYPTO_BENCHMARK=true` (shell, with `--clear`, never `.env`, never a
+    release); `metro.config.js` blocks its route, `src/benchmark` and `@univault/crypto-core/bench` otherwise. Import them from nothing but the route file. Its texts are a
+    namespace of their own (`src/benchmark/texts.ts`, en and si). New operation: `crypto-core/src/bench/operations.ts`, with a check against known values, and a text in both
+    languages. The report holds figures only. `verify-credential.ts` must stay loadable by Node (`npm run bench`): only crypto-core, `lib/display-text` and type imports.
   - **Imports are extensionless** in the wallet (Metro/bundler resolution), unlike the NodeNext
     packages' `.js` rule.
   - **All UI strings and accessibility labels through `t()`**; keys in both `en.ts` and `si.ts`
@@ -598,6 +606,8 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
 - **Database changes:** add a new file `migrations/NNNN_description.sql`.
   **Never edit an applied migration** (it's checksum-protected). Update
   `src/db/schema.ts` to match; `test/db/schema.test.ts` checks the two agree.
+- **crypto-core optimisations change nothing but the time:** `test/optimisations.test.ts` compares results and errors with the old code; a new one needs the same proof
+  and before / after figures in mobile-crypto-performance.md §6. Decode Base64URL with `base64UrlToBytes()` (not the library's).
 - **Reuse `@univault/crypto-core`** for all crypto. Don't re-implement signing,
   hashing or disclosures in the backend.
 - **Holder keys and key binding (Decisions 010, 027; `docs/security/token-binding.md` §7):** a holder's public key from outside goes
@@ -1070,15 +1080,15 @@ secrets or personal data may appear in responses or logs.
 
 ## Done so far (Sprint 1, and Sprint 2 from 27 Nov)
 
-Test totals (crypto-core, wallet, backend and issuer-portal 30 Nov 2026, claims-validation 29 Nov; portal-ui as on 28 Nov): **crypto-core 639 tests** (12 files; 99.2%
-statements, 97.72% branches, 100% functions, 99.54% lines), **backend
+Test totals (crypto-core, wallet, backend and issuer-portal 30 Nov 2026, claims-validation 29 Nov; portal-ui as on 28 Nov): **crypto-core 811 tests** (14 files; 99.53%
+statements, 97.95% branches, 100% functions, 99.73% lines), **backend
 880 tests** (28 files in two Vitest projects; 93.32% statements, 90.08% branches, 96.28% functions,
 93.74% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 427 tests** (18
 files; 97.56% statements, 92.25% branches, 98.02% functions, 98.57% lines;
 thresholds 96 / 91 / 97 / 98) plus **10 Playwright e2e tests**, **portal-ui 101
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 1814 tests** (43 files, Jest + RNTL; 99.45% statements,
-97.45% branches, 99.33% functions, 99.94% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 1872 tests** (44 files, Jest + RNTL; 99.48% statements,
+97.56% branches, 99.29% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 23 tests** (1 file; 98.63%
 statements, 90.47% branches, 100% functions, 98.57% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1302,4 +1312,6 @@ replaces }`.
   Check now, one WebSocket per issuer, toast, banner, History, `privacy-v3`; `backend/test/wallet-sync.test.ts` (the real vault and channel against the real backend). Not run on a phone yet.
 - **Holder binding and key-binding JWTs in crypto-core** (30 Nov, Sprint 2, `docs/security/token-binding.md` §7): `validateHolderPublicJwk()` everywhere, `cnf` made by
   `createSdJwt()`, `verifySdJwt()` holder checks, presentations and KB-JWTs (RFC 9901), `demo:binding`. The verifier and the presentation screens are Sprint 3.
+- **Crypto benchmark** (30 Nov, Sprint 2, `docs/testing/mobile-crypto-performance.md`): `@univault/crypto-core/bench`, `npm run bench`, the wallet's benchmark screen behind a build flag, targets (NFR-07),
+  four optimisations (checking a credential with a photo 4× faster on the PC). **The phone columns of the report are empty until the run on a phone.**
 - **Planned routes (return `501` until built):** verifications.

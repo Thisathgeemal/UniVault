@@ -1,7 +1,12 @@
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Card, ListItem, Screen, Section } from '../../../src/components';
-import { diagnosticsEnabled, getAppInfo, uiKitEnabled } from '../../../src/config/app-info';
+import {
+  cryptoBenchmarkEnabled,
+  diagnosticsEnabled,
+  getAppInfo,
+  uiKitEnabled,
+} from '../../../src/config/app-info';
 import { isLanguage } from '../../../src/i18n';
 import { ROUTES } from '../../../src/navigation/routes';
 import { useAppearance } from '../../../src/theme/appearance';
@@ -15,7 +20,8 @@ export default function SettingsScreen() {
   const router = useRouter();
   const language = isLanguage(i18n.language) ? i18n.language : 'en';
   const { preference: appearance } = useAppearance();
-  const showDeveloper = diagnosticsEnabled() || uiKitEnabled();
+  const showDiagnostics = diagnosticsEnabled() || cryptoBenchmarkEnabled();
+  const showDeveloper = showDiagnostics || uiKitEnabled();
 
   return (
     <Screen testID="settings-screen">
@@ -61,7 +67,7 @@ export default function SettingsScreen() {
       {showDeveloper ? (
         <Section title={t('settings.sections.developer')}>
           <Card>
-            {diagnosticsEnabled() ? (
+            {showDiagnostics ? (
               <ListItem
                 testID="diagnostics-link"
                 icon="pulse-outline"

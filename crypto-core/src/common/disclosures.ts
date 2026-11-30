@@ -11,6 +11,7 @@
  */
 import { base64urlDecode, uint8ArrayToBase64Url } from '@sd-jwt/core';
 import { SD_HASH_ALG } from './constants.js';
+import { decodeDisclosureJson, rememberLenient, type DisclosureJson } from './disclosure-json.js';
 import { sha256Hasher } from './hash.js';
 
 export type DisclosureErrorCode =
@@ -62,12 +63,13 @@ export function decodeDisclosure(encoded: string): DecodedDisclosure {
   if (typeof encoded !== 'string' || !B64URL.test(encoded)) {
     throw new Error('not a Base64URL string');
   }
-  let parsed: unknown;
+  let json: DisclosureJson;
   try {
-    parsed = JSON.parse(base64urlDecode(encoded));
+    json = decodeDisclosureJson(encoded);
   } catch {
     throw new Error('not valid JSON after Base64URL decoding');
   }
+  const { value: parsed, strict } = json;
   if (!Array.isArray(parsed) || parsed.length !== 3) {
     throw new Error('expected a 3-element array [salt, name, value]');
   }
@@ -76,7 +78,9 @@ export function decodeDisclosure(encoded: string): DecodedDisclosure {
     throw new Error('salt must be a non-empty string');
   if (typeof name !== 'string' || name.length === 0)
     throw new Error('claim name must be a non-empty string');
-  return { salt, name, value, digest: disclosureDigest(encoded), encoded };
+  const decoded = { salt, name, value, digest: disclosureDigest(encoded), encoded };
+  if (!strict) rememberLenient(decoded);
+  return decoded;
 }
 
 /**

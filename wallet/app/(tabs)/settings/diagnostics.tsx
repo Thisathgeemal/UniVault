@@ -6,9 +6,11 @@
  * "Reset onboarding" (clears the onboarding and privacy flags and deletes the PIN verifier, the
  * attempt record and every holder key; keeps language and appearance;
  * the gate then opens onboarding).
- * In a release build (`__DEV__` false) the screen shows only "not available"; the inline
+ * In a release build (`__DEV__` false) the screen shows only "not available" (or the way to the crypto
+ * benchmark, if the bundle was made with EXPO_PUBLIC_CRYPTO_BENCHMARK=true); the inline
  * `!__DEV__` gate lets Metro drop everything below it from release bundles.
  */
+import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, View } from 'react-native';
@@ -18,11 +20,13 @@ import {
   Button,
   Card,
   ConfirmDialog,
+  ListItem,
   Screen,
   Toggle,
   useToast,
 } from '../../../src/components';
 import {
+  cryptoBenchmarkEnabled,
   diagnosticsEnabled,
   getAppInfo,
   onboardingResetEnabled,
@@ -32,6 +36,7 @@ import { runCryptoCoreCheck, type CryptoCheckResult } from '../../../src/lib/cry
 import { formatDate } from '../../../src/lib/format';
 import { runRs256Check, type Rs256CheckResult } from '../../../src/lib/rs256-check';
 import { runKeySelfTest, type KeySelfTestResult } from '../../../src/security/key-self-test';
+import { ROUTES } from '../../../src/navigation/routes';
 import { listKeys, type HolderKeyInfo } from '../../../src/security/keys';
 import { DEFAULT_KDF_PARAMS, measurePinHashing } from '../../../src/security/pin';
 import { useSetup } from '../../../src/onboarding/SetupProvider';
@@ -436,6 +441,24 @@ function ResetOnboardingCard() {
   );
 }
 
+/** The way to the benchmark (EXPO_PUBLIC_CRYPTO_BENCHMARK=true only). */
+function BenchmarkCard() {
+  const { t } = useTranslation();
+  const router = useRouter();
+  if (!cryptoBenchmarkEnabled()) return null;
+  return (
+    <Card>
+      <ListItem
+        testID="crypto-benchmark-link"
+        icon="speedometer-outline"
+        title={t('diagnostics.benchmarkTitle')}
+        subtitle={t('diagnostics.benchmarkHint')}
+        onPress={() => router.push(ROUTES.cryptoBenchmark)}
+      />
+    </Card>
+  );
+}
+
 export default function DiagnosticsScreen() {
   const { t } = useTranslation();
   const { lastLockReason } = useLock();
@@ -465,7 +488,11 @@ export default function DiagnosticsScreen() {
   if (!__DEV__ || !diagnosticsEnabled()) {
     return (
       <Screen testID="diagnostics-screen">
-        <AppText>{t('diagnostics.unavailable')}</AppText>
+        {cryptoBenchmarkEnabled() ? (
+          <BenchmarkCard />
+        ) : (
+          <AppText>{t('diagnostics.unavailable')}</AppText>
+        )}
       </Screen>
     );
   }
@@ -562,6 +589,8 @@ export default function DiagnosticsScreen() {
           testID="run-api-check"
         />
       </Card>
+
+      <BenchmarkCard />
 
       <Rs256Card />
 

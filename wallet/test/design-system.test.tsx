@@ -16,6 +16,9 @@ import { freshInstall, seedOnboardedWithoutSecurity } from './setup-state';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PREFERENCE_KEYS } from '../src/lib/preferences';
 
+/** The benchmark's route is only there with its flag (test/benchmark.test.tsx). */
+process.env.EXPO_PUBLIC_CRYPTO_BENCHMARK = 'true';
+
 const APP_DIR = join(__dirname, '..', 'app');
 const flat = (style: unknown) => StyleSheet.flatten(style as never) as Record<string, unknown>;
 
@@ -69,6 +72,7 @@ const TAB_ROUTES: readonly (readonly [string, string, 'root' | 'detail'])[] = [
   [ROUTES.about, 'about-screen', 'detail'],
   [ROUTES.diagnostics, 'diagnostics-screen', 'detail'],
   [ROUTES.uiKit, 'ui-kit-screen', 'detail'],
+  [ROUTES.cryptoBenchmark, 'crypto-benchmark-screen', 'detail'],
 ];
 
 describe('frame', () => {

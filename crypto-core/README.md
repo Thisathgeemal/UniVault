@@ -3,10 +3,11 @@
 Shared cryptography for UniVault. It wraps `@sd-jwt/core` (Decision 006) and
 holds the key-management helpers used by the backend.
 
-| Entry point                  | Runs on                         | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ---------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@univault/crypto-core`      | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, `bytesToBase64Url`, `base64UrlToBytes`, `verifySdJwt`, `verifyJwt`, `verifyRs256` (pure JavaScript RSA, Decision 030); holder binding: `validateHolderPublicJwk`, `verifyEs256`, `createPresentation`, `createKeyBindingJwt`, `verifyKeyBinding`, `sdHash`; constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `KB_JWT_TYP`, `HOLDER_KEY_ALG`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
-| `@univault/crypto-core/node` | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `createJwt`, `verifySdJwt` (the same checks, OpenSSL)                                                                                                                                                                                                                                                              |
+| Entry point                   | Runs on                         | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@univault/crypto-core`       | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, `bytesToBase64Url`, `base64UrlToBytes`, `verifySdJwt`, `verifyJwt`, `verifyRs256` (pure JavaScript RSA, Decision 030); holder binding: `validateHolderPublicJwk`, `verifyEs256`, `createPresentation`, `createKeyBindingJwt`, `verifyKeyBinding`, `sdHash`; constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `KB_JWT_TYP`, `HOLDER_KEY_ALG`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
+| `@univault/crypto-core/node`  | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `createJwt`, `verifySdJwt` (the same checks, OpenSSL)                                                                                                                                                                                                                                                              |
+| `@univault/crypto-core/bench` | Node.js and React Native (Expo) | The crypto benchmark: operations, vectors, runner, statistics, targets, report. Never imported by the other entries; the wallet bundles it only with its flag                                                                                                                                                                                                                                                                                                                                                               |
 
 The verifier service and the wallet's presentation screens, which call the holder-binding functions, are
 Sprint 3.
@@ -15,7 +16,7 @@ Sprint 3.
 
 ```
 npm install
-npm test          # vitest (639 tests, 259 of them Wycheproof RSA vectors)
+npm test          # vitest (811 tests, 259 of them Wycheproof RSA vectors)
 npm run test:coverage # tests + coverage table (fails below the thresholds)
 npm run test:report # tests + coverage, listing every test name
 npm run test:watch # vitest in watch mode
@@ -24,6 +25,8 @@ npm run build     # compile to dist/
 npm run demo:issue # build, create a sample credential and print its contents
 npm run demo:verify # build, verify a genuine and three tampered credentials
 npm run demo:disclosures # build, decode disclosures and show tampering being rejected
+npm run bench     # the PC baseline of the crypto benchmark (needs Node 22.18+)
+npm run bench:interpreter # the same with the JIT compilers off (closer to Hermes)
 npm run demo:binding # build, bind a credential, present two claims with a KB-JWT, show attacks being refused
 ```
 
@@ -228,10 +231,18 @@ It also rejects:
 `decodeDisclosures` does **not** check the issuer signature. Without that check,
 `_sd` itself could be fake, so use `verifySdJwt` whenever trust matters.
 
+## Benchmark (`npm run bench`)
+
+Runs the operations of the wallet's crypto benchmark on Node.js, each checked against published vectors first, and prints the same table and JSON as
+the phone ([mobile-crypto-performance.md](../docs/testing/mobile-crypto-performance.md)). `npm run bench -- --runs 100` changes the number of runs. The credential check is
+the wallet's own file (`wallet/src/offers/verify-credential.ts`, loaded by type stripping); native hash and AES are Node's. Exit code 1 if a check
+fails. `npm run bench:fixtures` makes new synthetic credentials (throwaway issuer key; then run Prettier). The private key in `src/bench/vectors.ts` is the
+published one of RFC 6979 A.2.5: never use it for anything else.
+
 ## Base64url of bytes (`bytesToBase64Url`, `base64UrlToBytes`)
 
 Runs on Node.js **and** the phone. The same encoder `@sd-jwt/core` uses, without padding. The
-decoder refuses anything that is not base64url, and its error never repeats the input. The wallet's
+decoder is our own (table-based, several times faster, the same answers) and refuses anything that is not base64url; its error never repeats the input. The wallet's
 key manager uses both ([holder-keys.md](../docs/security/holder-keys.md)).
 
 ## Holder key thumbprints (`computeEcJwkThumbprint`)

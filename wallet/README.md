@@ -106,18 +106,19 @@ bundle; never put a secret in one.
 
 ## Scripts
 
-| Command                       | What it does                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------ |
-| `npm start`                   | Metro dev server on :8081 (LAN); scan the QR with Expo Go                      |
-| `npm run start:tunnel`        | Same through an ngrok tunnel (`expo start --tunnel ngrok`, as in the spike)    |
-| `npm run android` / `ios`     | Starts Metro and opens an Android emulator / iOS simulator, if installed       |
-| `npm run typecheck`           | `tsc --noEmit` (TypeScript 6.0.3)                                              |
-| `npm run lint`                | Root ESLint config on `wallet/`, 0 warnings allowed                            |
-| `npm test`                    | Jest (jest-expo) + React Native Testing Library                                |
-| `npm run test:coverage`       | Same with coverage; fails below 99 / 96 / 99 / 99 (stmts/branches/funcs/lines) |
-| `npm run doctor`              | `npx expo-doctor`: SDK version alignment, config and dependency checks         |
-| `npm run fixture:diagnostics` | Regenerates the synthetic SD-JWT used by Diagnostics (throwaway keys)          |
-| `npm run art:placeholder`     | Regenerates the placeholder icon and splash PNGs from the design tokens        |
+| Command                          | What it does                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------ |
+| `npm start`                      | Metro dev server on :8081 (LAN); scan the QR with Expo Go                      |
+| `npm run start:tunnel`           | Same through an ngrok tunnel (`expo start --tunnel ngrok`, as in the spike)    |
+| `npm run android` / `ios`        | Starts Metro and opens an Android emulator / iOS simulator, if installed       |
+| `npm run typecheck`              | `tsc --noEmit` (TypeScript 6.0.3)                                              |
+| `npm run lint`                   | Root ESLint config on `wallet/`, 0 warnings allowed                            |
+| `npm test`                       | Jest (jest-expo) + React Native Testing Library                                |
+| `npm run test:coverage`          | Same with coverage; fails below 99 / 96 / 99 / 99 (stmts/branches/funcs/lines) |
+| `npm run doctor`                 | `npx expo-doctor`: SDK version alignment, config and dependency checks         |
+| `npm run check:benchmark-bundle` | Two production exports: the normal one holds nothing of the crypto benchmark   |
+| `npm run fixture:diagnostics`    | Regenerates the synthetic SD-JWT used by Diagnostics (throwaway keys)          |
+| `npm run art:placeholder`        | Regenerates the placeholder icon and splash PNGs from the design tokens        |
 
 Formatting: `npm run format:check` from the repository root.
 
@@ -172,6 +173,7 @@ wallet/
     services/              api-client (EXPO_PUBLIC_API_BASE_URL, GET /health)
     config/                env (API URL parsing), app-info (versions, __DEV__ gates)
     fixtures/              synthetic SD-JWT for Diagnostics; sample-data (dev builds only)
+    benchmark/             the crypto benchmark (only in bundles with EXPO_PUBLIC_CRYPTO_BENCHMARK=true)
   assets/images/           placeholder icon, adaptive icon, splash marks (generated)
   assets/fonts/            NotoSansSinhala-OFL.txt (licence of the bundled font)
   plugins/                 with-no-android-backup (Expo config plugin)
@@ -247,6 +249,27 @@ theme follows the phone unless **Settings → Appearance** fixes it to Light or 
 API checks, PIN hashing time, Reset onboarding) and **UI kit** (every component, variant and status in the current language and
 colour scheme; switch the phone to dark mode to see the dark theme). Neither is reachable in a
 release build.
+
+## Crypto benchmark and production mode
+
+Settings → Diagnostics → **Crypto benchmark** times the wallet's cryptography on the phone with synthetic data
+([mobile-crypto-performance.md](../docs/testing/mobile-crypto-performance.md), steps: [s2-crypto-bench-guide.md](../docs/dev-log/evidence/s2-crypto-bench-guide.md)).
+It exists only in bundles made with `EXPO_PUBLIC_CRYPTO_BENCHMARK=true`; otherwise Metro leaves its route and code out.
+
+```powershell
+# with the benchmark, in production mode (PowerShell, in wallet/)
+npm run build:deps
+$env:EXPO_PUBLIC_CRYPTO_BENCHMARK = 'true'
+npx expo start --no-dev --minify --clear
+
+# without it again
+Remove-Item Env:EXPO_PUBLIC_CRYPTO_BENCHMARK
+npx expo start --no-dev --minify --clear
+```
+
+`--clear` is needed whenever the flag changes (Metro caches bundles). Set the flag in the shell, not in `.env`: it must never reach a release.
+In production mode (`__DEV__` false) the other Diagnostics tools are not there and screenshots are blocked. `npm run check:benchmark-bundle` proves that a
+normal export is free of it. Expo Go in production mode is still not a release build (Sprint 5).
 
 ## Offline use
 

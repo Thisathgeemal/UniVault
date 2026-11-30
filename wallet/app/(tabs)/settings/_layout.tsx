@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { cryptoBenchmarkEnabled } from '../../../src/config/app-info';
 import { TabStack } from '../../../src/navigation/TabStack';
 
 export const unstable_settings = { anchor: 'index' };
@@ -17,6 +18,10 @@ export default function SettingsStack() {
         { name: 'about', title: t('about.title') },
         { name: 'diagnostics', title: t('diagnostics.title') },
         { name: 'ui-kit', title: t('uiKit.title') },
+        // its file is not there otherwise (metro.config.js)
+        ...(cryptoBenchmarkEnabled()
+          ? [{ name: 'crypto-benchmark', title: t('diagnostics.benchmarkTitle') }]
+          : []),
       ]}
     />
   );

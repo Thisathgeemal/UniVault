@@ -771,6 +771,8 @@ export const en = {
   },
   diagnostics: {
     title: 'Diagnostics',
+    benchmarkTitle: 'Crypto benchmark',
+    benchmarkHint: 'Times the wallet’s cryptography on this phone',
     intro:
       'Checks for developers. They use synthetic test data only and never show credential contents.',
     unavailable: 'Diagnostics are only available in development builds.',

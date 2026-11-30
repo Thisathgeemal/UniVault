@@ -9,6 +9,9 @@ import { join, relative, sep } from 'node:path';
 import { ROUTE_FILES, ROUTES } from '../src/navigation/routes';
 import { TAB_ROUTES } from '../src/navigation/tabs';
 
+/** The benchmark's route is only there with its flag (test/benchmark.test.tsx). */
+process.env.EXPO_PUBLIC_CRYPTO_BENCHMARK = 'true';
+
 const APP_DIR = join(__dirname, '..', 'app');
 
 function routeFiles(dir: string): string[] {
@@ -53,6 +56,7 @@ describe('every route renders', () => {
     [ROUTES.about, 'about-screen'],
     [ROUTES.diagnostics, 'diagnostics-screen'],
     [ROUTES.uiKit, 'ui-kit-screen'],
+    [ROUTES.cryptoBenchmark, 'crypto-benchmark-screen'],
   ])('%s', async (path, testID) => {
     await renderRouter(APP_DIR, { initialUrl: path });
     expect(await screen.findByTestId(testID)).toBeOnTheScreen();

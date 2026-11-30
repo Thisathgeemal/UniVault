@@ -12,6 +12,10 @@
     "./node": {
       "types": "./dist/node/index.d.ts",
       "default": "./dist/node/index.js"
+    },
+    "./bench": {
+      "types": "./dist/bench/index.d.ts",
+      "default": "./dist/bench/index.js"
     }
   },
   "files": [
@@ -29,6 +33,9 @@
     "demo:verify": "npm run build && node examples/verify-demo.mjs",
     "demo:disclosures": "npm run build && node examples/disclosures-demo.mjs",
     "demo:binding": "npm run build && node examples/binding-demo.mjs",
+    "bench": "npm run build && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON bench/bench.mjs",
+    "bench:interpreter": "npm run build && node --no-opt --no-maglev --no-sparkplug --regexp-interpret-all --disable-warning=MODULE_TYPELESS_PACKAGE_JSON bench/bench.mjs",
+    "bench:fixtures": "npm run build && node bench/make-fixtures.mjs",
     "test:coverage": "vitest run --coverage",
     "test:report": "vitest run --coverage --reporter=verbose"
   },

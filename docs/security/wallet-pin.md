@@ -129,7 +129,7 @@ than a desktop core; together an estimated 10–40 times slower for this kind of
 code. That puts N = 2^12 at about 150–600 ms on the phone, around the 250–500 ms target; N = 2^13
 would likely be 300 ms–1.2 s. The estimate is uncertain, so:
 
-**Measure and tune:** Settings → Diagnostics → **PIN hashing time** (development builds) runs one
+**Measure and tune:** the crypto benchmark ([mobile-crypto-performance.md](../testing/mobile-crypto-performance.md), production mode) or Settings → Diagnostics → **PIN hashing time** (development builds) runs one
 derivation with the default parameters on random data (never a PIN) and shows the time.
 
 - Under 250 ms on the target phone: raise `DEFAULT_KDF_PARAMS.N` to 2^13 (`src/security/pin.ts`).

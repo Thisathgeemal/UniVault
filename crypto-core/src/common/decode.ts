@@ -5,7 +5,10 @@
  * signature – use the verifier for that (FR-VER-02). It is for displaying a
  * credential in the wallet, debugging, tests and the dev log.
  */
-import { decodeSdJwt as decodeWithLibrary, getClaims } from '@sd-jwt/core';
+import { decodeSdJwt as decodeWithLibrary, Disclosure, getClaims } from '@sd-jwt/core';
+import { SD_HASH_ALG } from './constants.js';
+import { decodeDisclosureJson } from './disclosure-json.js';
+import { disclosureDigest } from './disclosures.js';
 import { sha256Hasher } from './hash.js';
 
 export interface InspectedDisclosure {
@@ -33,8 +36,38 @@ export interface DecodedSdJwt {
   keyBindingJwt?: { header: Record<string, unknown>; payload: Record<string, unknown> };
 }
 
+/** A disclosure as the library would read it; null for anything but a well-formed [salt, name, value]. */
+function readDisclosure(encoded: string): Disclosure<unknown> | null {
+  try {
+    const { value, strict } = decodeDisclosureJson(encoded);
+    if (!strict || !Array.isArray(value) || value.length !== 3) return null;
+    return Disclosure.fromArray(value as [string, string, unknown], {
+      digest: disclosureDigest(encoded),
+      encoded,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The library's decoding, with the disclosures read by our faster Base64URL. Whatever is unusual goes to the library
+ * as a whole, so every answer and every error is its own.
+ */
+async function decode(sdJwt: string): ReturnType<typeof decodeWithLibrary> {
+  const [jwt, ...rest] = String(sdJwt).split('~');
+  const last = rest.pop();
+  const disclosures = rest.map(readDisclosure);
+  if (last !== undefined && disclosures.every((d) => d !== null)) {
+    const decoded = await decodeWithLibrary(`${jwt}~${last}`, sha256Hasher);
+    const alg = decoded.jwt.payload._sd_alg;
+    if (alg === undefined || alg === SD_HASH_ALG) return { ...decoded, disclosures };
+  }
+  return decodeWithLibrary(sdJwt, sha256Hasher);
+}
+
 export async function decodeSdJwt(sdJwt: string): Promise<DecodedSdJwt> {
-  const decoded = await decodeWithLibrary(sdJwt, sha256Hasher);
+  const decoded = await decode(sdJwt);
   const disclosures: InspectedDisclosure[] = decoded.disclosures.map((d) => {
     if (d.key === undefined) {
       throw new Error('Array-element disclosures are not used by UniVault credentials');

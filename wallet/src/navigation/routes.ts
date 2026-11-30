@@ -28,6 +28,8 @@ export const ROUTES = {
   about: '/settings/about',
   diagnostics: '/settings/diagnostics',
   uiKit: '/settings/ui-kit',
+  /** Only in bundles made with EXPO_PUBLIC_CRYPTO_BENCHMARK=true. */
+  cryptoBenchmark: '/settings/crypto-benchmark',
   // First start (src/onboarding/steps.ts holds the order), then security setup (the gate:
   // src/onboarding/gate.ts)
   onboardingLanguage: '/onboarding/language',
@@ -70,6 +72,7 @@ export const ROUTE_FILES: readonly { file: string; pattern: string | null }[] = 
   { file: '(tabs)/settings/about.tsx', pattern: ROUTES.about },
   { file: '(tabs)/settings/diagnostics.tsx', pattern: ROUTES.diagnostics },
   { file: '(tabs)/settings/ui-kit.tsx', pattern: ROUTES.uiKit },
+  { file: '(tabs)/settings/crypto-benchmark.tsx', pattern: ROUTES.cryptoBenchmark },
   { file: 'onboarding/_layout.tsx', pattern: null },
   { file: 'onboarding/language.tsx', pattern: ROUTES.onboardingLanguage },
   { file: 'onboarding/welcome.tsx', pattern: ROUTES.onboardingWelcome },

@@ -202,6 +202,12 @@ jest.mock('expo-crypto', () => ({
         .requireActual<typeof import('node:crypto')>('node:crypto')
         .webcrypto.getRandomValues(array as unknown as Uint8Array) as unknown as T,
   ),
+  // native too; Node's hash
+  digest: jest.fn(async (algorithm: string, data: Uint8Array) => {
+    const { createHash } = jest.requireActual<typeof import('node:crypto')>('node:crypto');
+    const hash = createHash(algorithm.replace('-', '').toLowerCase()).update(data).digest();
+    return new Uint8Array(hash).buffer;
+  }),
 }));
 
 // expo-crypto's AES-GCM is native; jest-expo's mock of it is empty. Use the library's own WebCrypto

@@ -24,6 +24,8 @@
     "test": "jest",
     "pretest:coverage": "npm run build:deps",
     "test:coverage": "jest --coverage",
+    "precheck:benchmark-bundle": "npm run build:deps",
+    "check:benchmark-bundle": "node scripts/check-benchmark-bundle.mjs",
     "doctor": "npx expo-doctor",
     "fixture:diagnostics": "npm --prefix ../crypto-core run build && node scripts/make-diagnostics-fixture.mjs",
     "art:placeholder": "node scripts/make-placeholder-art.mjs"

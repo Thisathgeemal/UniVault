@@ -10,8 +10,8 @@
  * - not expired, not from the future, with an id and dates.
  */
 import { base64UrlToBytes, verifySdJwt, type IssuerPublicJwk } from '@univault/crypto-core';
+import { displayText } from '../lib/display-text';
 import type { HolderPublicJwk } from '../security/keys';
-import { displayText } from './parse-offer';
 
 /** How far the issuer's clock may be ahead of the phone's. */
 export const CLOCK_SKEW_SECONDS = 60;

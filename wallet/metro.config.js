@@ -20,6 +20,10 @@
  * Guards: only crypto-core's universal entry (".") may be bundled ("./node" needs node:crypto),
  * and nothing from portal-ui except the tokens (the rest is React DOM / Tailwind).
  *
+ * THE CRYPTO BENCHMARK (src/benchmark, its route and @univault/crypto-core/bench) is bundled only when
+ * EXPO_PUBLIC_CRYPTO_BENCHMARK=true. Otherwise its files do not exist for Metro: the route is not there, and an import of
+ * them fails the build instead of reaching a release. scripts/check-benchmark-bundle.mjs checks real exports.
+ *
  * Paths are built with path.join/resolve and the blockList regex accepts either separator, so
  * this works on Windows as well as macOS/Linux.
  */
@@ -31,16 +35,21 @@ const cryptoCore = path.resolve(projectRoot, '../crypto-core');
 const portalUi = path.resolve(projectRoot, '../portal-ui');
 const tokensFile = path.join(portalUi, 'src', 'tokens.ts');
 
-/** A RegExp matching everything below `dir`, with either path separator. */
-const below = (/** @type {string} */ dir) =>
-  new RegExp(
-    `^${dir
-      .split(/[/\\]/)
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('[/\\\\]')}[/\\\\].*`,
-  );
+/** The source of a RegExp for this path, with either separator. */
+const pattern = (/** @type {string} */ file) =>
+  `^${file
+    .split(/[/\\]/)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[/\\\\]')}`;
+
+/** A RegExp matching everything below `dir`. */
+const below = (/** @type {string} */ dir) => new RegExp(`${pattern(dir)}[/\\\\].*`);
+
+/** A RegExp matching exactly this file. */
+const exactly = (/** @type {string} */ file) => new RegExp(`${pattern(file)}$`);
 
 const config = getDefaultConfig(projectRoot);
+const benchmark = process.env.EXPO_PUBLIC_CRYPTO_BENCHMARK === 'true';
 
 config.watchFolders = [cryptoCore, portalUi];
 config.resolver.nodeModulesPaths = [
@@ -58,6 +67,13 @@ config.resolver.blockList = [
   below(path.join(portalUi, 'node_modules')),
   below(path.join(portalUi, 'dist')),
   below(path.join(portalUi, 'test')),
+  ...(benchmark
+    ? []
+    : [
+        below(path.join(projectRoot, 'src', 'benchmark')),
+        below(path.join(cryptoCore, 'dist', 'bench')),
+        exactly(path.join(projectRoot, 'app', '(tabs)', 'settings', 'crypto-benchmark.tsx')),
+      ]),
 ];
 
 const defaultResolve = config.resolver.resolveRequest;
@@ -69,6 +85,11 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     throw new Error(
       '@univault/crypto-core/node is Node.js only (node:crypto). The wallet must import ' +
         '"@univault/crypto-core" (the universal entry).',
+    );
+  }
+  if (moduleName === '@univault/crypto-core/bench' && !benchmark) {
+    throw new Error(
+      '@univault/crypto-core/bench is bundled only with EXPO_PUBLIC_CRYPTO_BENCHMARK=true.',
     );
   }
   if (moduleName.startsWith('@univault/portal-ui')) {

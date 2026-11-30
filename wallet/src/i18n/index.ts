@@ -6,6 +6,7 @@
  * awaits `restoreLanguage()` while the splash screen is up, so the first frame is already in
  * the right language (no flash of English).
  */
+import type { en as benchmark } from '../benchmark/texts'; // the type only: the texts stay out of the bundle
 import { getLocales } from 'expo-localization';
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
@@ -29,7 +30,7 @@ export function deviceLanguage(): Language {
 declare module 'i18next' {
   interface CustomTypeOptions {
     defaultNS: 'translation';
-    resources: { translation: typeof en };
+    resources: { translation: typeof en; benchmark: typeof benchmark };
   }
 }
 

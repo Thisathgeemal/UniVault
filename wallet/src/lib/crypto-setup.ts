@@ -24,6 +24,9 @@ interface CryptoGlobal {
   crypto?: { getRandomValues?: RandomValues };
 }
 
+/** The functions installed here. */
+const polyfills = new WeakSet<RandomValues>();
+
 /** Installs crypto.getRandomValues from expo-crypto when the engine has none. */
 export function installGetRandomValues(target: CryptoGlobal = globalThis as CryptoGlobal): void {
   target.crypto ??= {};
@@ -33,6 +36,7 @@ export function installGetRandomValues(target: CryptoGlobal = globalThis as Cryp
       // expo-crypto fills integer typed arrays (max 65 536 bytes, like the Web Crypto API)
       return getRandomValues(array as Uint8Array);
     }) as RandomValues;
+    polyfills.add(target.crypto.getRandomValues);
   }
 }
 
@@ -62,6 +66,14 @@ assertCryptoRuntime();
 
 /** The secure source installed (or found) at start-up; anything else is not trusted. */
 const trustedGetRandomValues = (globalThis as CryptoGlobal).crypto?.getRandomValues;
+
+/** Where the random numbers come from now (Diagnostics → Crypto benchmark). */
+export function randomSource(): 'expo-crypto' | 'engine' | 'replaced' | 'missing' {
+  const { crypto } = globalThis as CryptoGlobal;
+  if (typeof crypto?.getRandomValues !== 'function') return 'missing';
+  if (crypto.getRandomValues !== trustedGetRandomValues) return 'replaced';
+  return polyfills.has(crypto.getRandomValues) ? 'expo-crypto' : 'engine';
+}
 
 /** Thrown instead of ever generating a key from weak randomness. */
 export class SecureRandomUnavailableError extends Error {
