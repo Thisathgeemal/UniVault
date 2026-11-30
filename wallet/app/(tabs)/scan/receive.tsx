@@ -16,6 +16,7 @@ import {
   EmptyState,
   ErrorState,
   ListItem,
+  OfflineNotice,
   ProcessingState,
   Screen,
   Section,
@@ -23,6 +24,7 @@ import {
 } from '../../../src/components';
 import { claimText, groupClaims } from '../../../src/credentials/claims';
 import { formatDate } from '../../../src/lib/format';
+import { useNoNetwork } from '../../../src/lib/connectivity';
 import { ROUTES } from '../../../src/navigation/routes';
 import { localised, type IssuerPlan } from '../../../src/offers/issuer-metadata';
 import { displayText } from '../../../src/offers/parse-offer';
@@ -106,6 +108,7 @@ function Review({ plan, onDecline }: { plan: IssuerPlan; onDecline: () => void }
   const authenticate = useAuthenticate();
   const claimName = useClaimName(plan);
   const [busy, setBusy] = useState(false);
+  const noNetwork = useNoNetwork();
   const name = localised(plan.issuerDisplay, i18n.language);
 
   const accept = async () => {
@@ -140,10 +143,11 @@ function Review({ plan, onDecline }: { plan: IssuerPlan; onDecline: () => void }
         <AppText testID="receive-choice">{t('receive.choice')}</AppText>
         <AppText>{t('offer.trust')}</AppText>
       </View>
+      {noNetwork ? <OfflineNotice testID="receive-offline" message={t('offline.needed')} /> : null}
       <View style={{ gap: theme.space(2) }}>
         <Button
           label={t('receive.accept')}
-          disabled={busy}
+          disabled={busy || noNetwork}
           onPress={() => void accept()}
           testID="receive-accept"
         />

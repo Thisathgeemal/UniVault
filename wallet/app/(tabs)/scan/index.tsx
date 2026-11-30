@@ -21,8 +21,10 @@ import {
   EmptyState,
   ErrorState,
   LoadingState,
+  OfflineNotice,
   Screen,
 } from '../../../src/components';
+import { useNoNetwork } from '../../../src/lib/connectivity';
 import { useAppActive } from '../../../src/lib/use-app-active';
 import { ROUTES } from '../../../src/navigation/routes';
 import { permissionStep } from '../../../src/offers/camera-permission';
@@ -37,6 +39,7 @@ export default function ScanScreen() {
   const router = useRouter();
   const focused = useIsFocused();
   const active = useAppActive();
+  const noNetwork = useNoNetwork();
   const { locked } = useLock();
   const [permission, requestPermission, getPermission] = useCameraPermissions();
   const [torch, setTorch] = useState(false);
@@ -130,6 +133,7 @@ export default function ScanScreen() {
 
   return (
     <Screen testID="scan-screen">
+      {noNetwork ? <OfflineNotice testID="scan-offline" message={t('offline.needed')} /> : null}
       <AppText>{t('scan.instruction')}</AppText>
       {usable ? (
         <Viewfinder torch={torch} onCode={onCode} onCameraError={() => setCameraFailed(true)} />

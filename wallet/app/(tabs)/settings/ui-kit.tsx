@@ -23,6 +23,7 @@ import {
   LoadingState,
   Screen,
   Section,
+  StaleMarker,
   StatusBadge,
   useToast,
 } from '../../../src/components';
@@ -219,7 +220,11 @@ export default function UiKitScreen() {
       </Section>
 
       <Section title={t('uiKit.sections.offline')}>
-        <OfflineNotice lastChecked={t('uiKit.offlineSample')} testID="kit-offline" />
+        <OfflineNotice
+          message={t('offline.lastChecked', { time: t('uiKit.offlineSample') })}
+          testID="kit-offline"
+        />
+        <StaleMarker testID="kit-stale" />
       </Section>
 
       <Section title={t('uiKit.sections.disclosure')}>

@@ -80,9 +80,10 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 - **UniVault:** a public per-credential status endpoint returning only valid, revoked, superseded or expired, with no reason or personal data; revoke and reissue with linked credentials and an append-only history. (Decisions 012, 013)
 - **In the wallet:** the holder sees the last known status with its age ("Checked 2 days ago"), and "Not checked yet" instead of a guess. Expiry is decided on the phone from the signed date, so an expired credential shows as Expired offline, even if the last check said valid. (Decisions 013, 028; 30 Nov)
+- **Offline (NFR-03):** unlocking, listing and viewing make no network request (a test fails on any attempt); a status older than 24 hours, or never checked, is marked "May be out of date" while the badge keeps the last known state; Receiving is blocked only without any connection, not on a guess about internet access. **Privacy by design:** the connectivity library (NetInfo 12.0.1) by default asked a third-party server (`clients3.google.com/generate_204`) every minute on phones that do not report internet access themselves (iPhones), and every 5 seconds after a failure, so that server would have seen when the wallet was in use. Found in the no-network audit and disabled before the first use; a test runs the real library and fails if it asks anybody. (30 Nov)
 - **Others:** the IETF Token Status List (used in the EU ecosystem) hides each credential among many in a shared bit list. Entra and older W3C systems used StatusList2021 (verify).
 - **UniVault is stronger:** the age of the status is always shown, so an old "valid" is not mistaken for a fresh one; simple, privacy-conscious response; full audit trail on the issuer side; reissue links old and new credentials.
-- **UniVault is weaker:** offline, a revocation after the last check is not visible, and the expiry shown depends on the phone's clock (the verifier, Sprint 3, must check both itself); per-credential checks let the issuer see when a credential is being checked ("phone home"); Token Status List is future work. The push half of status synchronisation (FR-BAK-01) is still being built.
+- **UniVault is weaker:** on iPhones a network without internet is not recognised as offline (the price of asking nobody); offline, a revocation after the last check is not visible, and the expiry shown depends on the phone's clock (the verifier, Sprint 3, must check both itself); per-credential checks let the issuer see when a credential is being checked ("phone home"); Token Status List is future work. The push half of status synchronisation (FR-BAK-01) is still being built.
 
 ### 2.9 Issuer-side security
 
@@ -144,7 +145,7 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
-- Automated tests across all packages (backend 681, issuer portal 426 plus 10 end-to-end, wallet 1549, crypto library 454, of which 259 are published RSA vectors, UI library 101 as of 30 Nov).
+- Automated tests across all packages (backend 681, issuer portal 426 plus 10 end-to-end, wallet 1611, crypto library 454, of which 259 are published RSA vectors, UI library 101 as of 30 Nov).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
 - 30 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 

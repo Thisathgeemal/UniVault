@@ -683,8 +683,34 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
 - **Blockers:** None.
 - **Evidence:** `wallet/test/credential-detail.test.tsx` (42), `app-lock.test.tsx`, `biometrics.test.tsx`.
 
+### Mon 30 Nov (offline listing and viewing)
+
+- **Done:** `useConnectivity()` (`@react-native-community/netinfo` 12.0.1, Expo Go), `isStale()` (24 h), the offline banner on
+  list and detail, "May be out of date" on stale cards, Check now / Continue / Accept off while offline with the reason
+  ([mobile-wallet.md](../frontend/mobile-wallet.md) §27). No-network test mode: 13 test files run with every request
+  failing. **Audit:** nothing in unlock, list, detail, photo, fonts, icons or drawings uses the network. The one finding was
+  the new library itself (NetInfo asks a Google address on iPhones): switched off. Its side effect ("no internet" on every
+  iPhone) found and handled. Wallet tests 1549 → **1602** (40 files; 99.45 / 97.23 / 99.35 / 99.94).
+- **Next:** The status task. Screenshots on a phone. Native-speaker review of 13 new Sinhala strings.
+- **Blockers:** None. Cold start offline cannot be shown in Expo Go (release build, Sprint 5).
+- **Evidence:** `wallet/test/offline.test.tsx` (52), `no-network.ts`;
+  [s2-wallet-offline-guide.md](evidence/s2-wallet-offline-guide.md).
+
+### Mon 30 Nov (follow-up: receiving on a network without internet)
+
+- **Done:** Continue and Accept are off only with no connection at all (`useNoNetwork()`, `isConnected === false`). Connected
+  without internet (an issuer on the same Wi-Fi), the attempt is allowed; if it fails, the existing "Couldn't reach the
+  organisation" message appears. The banner is unchanged. Sinhala "You're offline" = "අන්තර්ජාල සම්බන්ධතාවයක් නැත".
+  NetInfo's default requests noted in the thesis notes. Wallet tests 1602 → **1611** (40 files).
+- **Next:** The status task. Native-speaker review of 2 changed Sinhala strings.
+- **Blockers:** None.
+- **Evidence:** `wallet/test/offline.test.tsx` (61).
+
 ## Backlog
 
+- **Sprint 5 testing checklist** (release Android build, task 5.6):
+  - [ ] **Cold start offline:** install the release build, receive a credential, force-stop the app, flight mode on (Wi-Fi off),
+        start the app: PIN and fingerprint unlock, list, detail, photo, fonts and icons, with no network (mobile-wallet.md §27.4).
 - **Portrait upload in issuer-portal holder registration** – JPEG/PNG, resized in the browser to fit the 40 KB schema limit,
   validated by the shared schema.
 - **Clean up unused credential keys** left if the app is killed while a credential is being received: only keys never
@@ -746,7 +772,7 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 
 | Test / check                              | Type (unit / integration / manual)               | Result         | Evidence                                                                                      |
 | ----------------------------------------- | ------------------------------------------------ | -------------- | --------------------------------------------------------------------------------------------- |
-| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1549 passed    |
+| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1611 passed    |
 | Shared PIN check flow                     | component (all PIN entry points)                 | 16 passed      | `wallet/test/pin-check.test.tsx`                                                              |
 | Status colours only for status            | unit (source scan, wallet and portals)           | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`                         |
 | Holder keys (generation, storage, setup)  | unit / component (Node crypto as the verifier)   | 73 passed      | `wallet/test/keys.test.ts`, `keys-flow.test.tsx`                                              |
@@ -755,6 +781,8 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 | Credential list                           | unit / component (real `app/` tree)              | 66 passed      | `wallet/test/credential-sections.test.ts`, `credential-list.test.tsx`                         |
 | Credential detail and claims              | unit / component (real `app/` tree)              | 89 passed      | `wallet/test/claim-view.test.ts`, `credential-detail.test.tsx`                                |
 | Credential detail on the phone            | manual (Expo Go)                                 | to be recorded | [s2-wallet-detail-guide.md](evidence/s2-wallet-detail-guide.md)                               |
+| Offline use and no-network audit          | unit / component (every request fails)           | 61 passed      | `wallet/test/offline.test.tsx`, `no-network.ts`                                               |
+| Offline use on the phone                  | manual (Expo Go)                                 | to be recorded | [s2-wallet-offline-guide.md](evidence/s2-wallet-offline-guide.md)                             |
 | Credential list on the phone              | manual (Expo Go)                                 | to be recorded | [s2-wallet-list-guide.md](evidence/s2-wallet-list-guide.md)                                   |
 | Wallet receive flow                       | unit / component / integration                   | 156 passed     | `wallet/test/receive-flow.test.ts`, `receive.test.tsx`, `backend/test/wallet-receive.test.ts` |
 | RS256 verification                        | unit (Wycheproof, OpenSSL)                       | 289 passed     | `crypto-core/test/rs256.test.ts`, `sd-jwt-verifier-universal.test.ts`                         |

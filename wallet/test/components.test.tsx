@@ -221,7 +221,9 @@ describe('Header tones and OfflineNotice', () => {
   });
 
   it('OfflineNotice: expired colours, offline icon, "Status last checked …" announced', async () => {
-    await renderWithProviders(<OfflineNotice lastChecked="2 hours ago" testID="o" />);
+    await renderWithProviders(
+      <OfflineNotice message="Status last checked 2 hours ago" testID="o" />,
+    );
     const notice = screen.getByRole('alert', { name: 'Status last checked 2 hours ago' });
     expect(notice).toHaveStyle({ backgroundColor: lightColors.statusExpiredBg });
     expect(

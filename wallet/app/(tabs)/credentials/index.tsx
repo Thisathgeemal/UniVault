@@ -9,19 +9,22 @@ import {
   EmptyState,
   ErrorState,
   LoadingState,
+  OfflineNotice,
   Screen,
   SCREEN_CONTENT,
   UnreadableCredentialCard,
 } from '../../../src/components';
-import { lastCheckedText } from '../../../src/credentials/last-checked';
+import { lastCheckedText, offlineText } from '../../../src/credentials/last-checked';
 import { refreshStatuses } from '../../../src/credentials/refresh-statuses';
 import {
   buildCredentialSections,
   type CredentialItem,
   type NeedsAttentionItem,
 } from '../../../src/credentials/sections';
+import { isStale, mostRecentCheck } from '../../../src/credentials/stale';
 import { isPastExpiry } from '../../../src/credentials/status';
 import { useRemoveCredential } from '../../../src/credentials/use-remove-credential';
+import { useConnectivity } from '../../../src/lib/connectivity';
 import { useNow } from '../../../src/lib/use-now';
 import { ROUTES } from '../../../src/navigation/routes';
 import { EmptyWalletIllustration } from '../../../src/onboarding/illustrations';
@@ -50,6 +53,7 @@ export default function CredentialsScreen() {
   const removeCredential = useRemoveCredential();
   const theme = useTheme();
   const now = useNow();
+  const offline = useConnectivity() === 'offline';
   const { data, reload } = useVaultList();
   const [refreshing, setRefreshing] = useState(false);
 
@@ -105,6 +109,12 @@ export default function CredentialsScreen() {
     });
   }
 
+  const readable = sections.flatMap(({ items }) => items.map(({ summary }) => summary));
+  const offlineMessage =
+    data.value.length > 0
+      ? offlineText(t, mostRecentCheck(readable), now, i18n.language)
+      : t('offline.needed');
+
   const renderRow = (row: Row) => {
     if ('state' in row) {
       return (
@@ -131,6 +141,7 @@ export default function CredentialsScreen() {
         status={status}
         pastExpiry={isPastExpiry(summary.expiresAt, now)}
         lastChecked={lastCheckedText(t, summary.status?.checkedAt, now, i18n.language)}
+        stale={isStale(summary, now)}
         onPress={() => router.push(ROUTES.credential(id))}
       />
     );
@@ -157,16 +168,21 @@ export default function CredentialsScreen() {
           />
         }
         ListHeaderComponent={
-          totals.credentials > 0 ? (
-            <AppText tone="muted" testID="credentials-summary">
-              {t('credentials.summary', {
-                credentials: t('credentials.credentialCount', { count: totals.credentials }),
-                organisations: t('credentials.organisationCount', { count: totals.organisations }),
-              })}
-            </AppText>
-          ) : (
-            <></>
-          )
+          <View style={{ gap: theme.space(4) }}>
+            {offline ? (
+              <OfflineNotice testID="credentials-offline" message={offlineMessage} />
+            ) : null}
+            {totals.credentials > 0 ? (
+              <AppText tone="muted" testID="credentials-summary">
+                {t('credentials.summary', {
+                  credentials: t('credentials.credentialCount', { count: totals.credentials }),
+                  organisations: t('credentials.organisationCount', {
+                    count: totals.organisations,
+                  }),
+                })}
+              </AppText>
+            ) : null}
+          </View>
         }
         ListEmptyComponent={
           <EmptyState

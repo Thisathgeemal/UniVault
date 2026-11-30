@@ -247,6 +247,15 @@ API checks, PIN hashing time, Reset onboarding) and **UI kit** (every component,
 colour scheme; switch the phone to dark mode to see the dark theme). Neither is reachable in a
 release build.
 
+## Offline use
+
+Unlocking, the list and the details need no network (docs/frontend/mobile-wallet.md §27). **In Expo Go the app's
+JavaScript bundle (and, in development, its fonts and icons) comes from Metro on the PC, so the app cannot be
+started cold while offline in development.** Show offline use by going offline (flight mode, Wi-Fi off) **after** the app
+has loaded; lock and unlock work then too. Do not reload while offline. A cold start offline is checked with the
+release Android build (Sprint 5, task 5.6). Steps:
+[s2-wallet-offline-guide.md](../docs/dev-log/evidence/s2-wallet-offline-guide.md).
+
 ## Identifiers
 
 | Setting                | Value                |

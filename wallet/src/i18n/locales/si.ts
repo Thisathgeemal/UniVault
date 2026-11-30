@@ -117,6 +117,8 @@ export const si: Messages = {
     // needs native-speaker review
     checkSoon: 'තත්ත්ව පරීක්ෂාව ළඟදීම පැමිණේ',
     // needs native-speaker review
+    connect: 'එය නැවත පරීක්ෂා කිරීමට අන්තර්ජාලයට සම්බන්ධ වන්න.',
+    // needs native-speaker review
     always: 'පරීක්ෂා කරන්නන්ට සැමවිටම පෙන්වන',
     // needs native-speaker review
     issuer: 'නිකුත්කරු',
@@ -885,7 +887,35 @@ export const si: Messages = {
   toast: {
     dismiss: 'පණිවිඩය ඉවත් කරන්න',
   },
+  ago: {
+    // needs native-speaker review
+    justNow: 'මේ දැන්',
+    // needs native-speaker review
+    minutes_one: 'මිනිත්තු {{count}} කට පෙර',
+    // needs native-speaker review
+    minutes_other: 'මිනිත්තු {{count}} කට පෙර',
+    // needs native-speaker review
+    hours_one: 'පැය {{count}} කට පෙර',
+    // needs native-speaker review
+    hours_other: 'පැය {{count}} කට පෙර',
+    // needs native-speaker review
+    days_one: 'දින {{count}} කට පෙර',
+    // needs native-speaker review
+    days_other: 'දින {{count}} කට පෙර',
+    // needs native-speaker review
+    onDate: '{{date}} දින',
+  },
+  stale: {
+    // needs native-speaker review
+    marker: 'යල් පැන ගොස් තිබිය හැක',
+  },
   offline: {
+    // needs native-speaker review
+    you: 'අන්තර්ජාල සම්බන්ධතාවයක් නැත',
+    // needs native-speaker review
+    available: 'අන්තර්ජාල සම්බන්ධතාවයක් නැත. ඔබේ අක්තපත්‍ර තවමත් භාවිත කළ හැක.',
+    // needs native-speaker review
+    needed: 'අක්තපත්‍රයක් එක් කිරීමට අන්තර්ජාල සම්බන්ධතාවක් අවශ්‍යයි.',
     lastChecked: 'තත්ත්වය අවසන් වරට පරීක්ෂා කළේ {{time}}',
   },
   diagnostics: {

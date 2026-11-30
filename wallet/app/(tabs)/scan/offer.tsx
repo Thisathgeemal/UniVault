@@ -1,14 +1,23 @@
 /**
  * Offer summary: who offers what. The offer comes from memory (src/offers/pending-offer.ts), never from
  * the route. Leaving without Continue forgets it; opened without one (a deep link, or after a lock) it
- * says so. Continue hands it to the receive flow (src/offers/receive-flow.ts).
+ * says so. Reading a code needs no network; going on does, so Continue is off without any connection. Continue hands it to the receive flow (src/offers/receive-flow.ts).
  */
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
-import { AppText, Button, Card, EmptyState, ListItem, Screen } from '../../../src/components';
+import {
+  AppText,
+  Button,
+  Card,
+  EmptyState,
+  ListItem,
+  OfflineNotice,
+  Screen,
+} from '../../../src/components';
 import { CREDENTIAL_TYPES, type CredentialTypeKey } from '../../../src/credentials/types';
+import { useNoNetwork } from '../../../src/lib/connectivity';
 import { ROUTES } from '../../../src/navigation/routes';
 import { displayText } from '../../../src/offers/parse-offer';
 import {
@@ -28,6 +37,7 @@ export default function OfferSummaryScreen() {
   const theme = useTheme();
   const router = useRouter();
   const offer = useSyncExternalStore(subscribePendingOffer, getPendingOffer);
+  const noNetwork = useNoNetwork();
   const backToScanner = () => router.dismissTo(ROUTES.scan);
 
   useFocusEffect(useCallback(() => clearPendingOffer, [])); // left without continuing
@@ -72,8 +82,14 @@ export default function OfferSummaryScreen() {
         ))}
       </Card>
       <AppText testID="offer-trust">{t('offer.trust')}</AppText>
+      {noNetwork ? <OfflineNotice testID="offer-offline" message={t('offline.needed')} /> : null}
       <View style={{ gap: theme.space(2) }}>
-        <Button label={t('offer.continue')} onPress={proceed} testID="offer-continue" />
+        <Button
+          label={t('offer.continue')}
+          disabled={noNetwork}
+          onPress={proceed}
+          testID="offer-continue"
+        />
         <Button
           variant="secondary"
           label={t('common.cancel')}

@@ -12,6 +12,7 @@ import {
   CredentialSkeleton,
   EmptyState,
   ErrorState,
+  OfflineNotice,
   PhotoView,
   Screen,
   Section,
@@ -20,13 +21,15 @@ import {
   useToast,
 } from '../../../src/components';
 import { buildClaimView, type ClaimField } from '../../../src/credentials/claim-view';
-import { lastCheckedText } from '../../../src/credentials/last-checked';
+import { lastCheckedText, offlineText } from '../../../src/credentials/last-checked';
 import { refreshStatuses, statusChecksAvailable } from '../../../src/credentials/refresh-statuses';
 import { issuerHostOf } from '../../../src/credentials/sections';
+import { isStale } from '../../../src/credentials/stale';
 import { displayStatus, type WalletStatus } from '../../../src/credentials/status';
 import { useRemoveCredential } from '../../../src/credentials/use-remove-credential';
 import { isLanguage } from '../../../src/i18n';
 import { formatDate } from '../../../src/lib/format';
+import { useConnectivity } from '../../../src/lib/connectivity';
 import { useNow } from '../../../src/lib/use-now';
 import { ROUTES } from '../../../src/navigation/routes';
 import { copyText } from '../../../src/offers/clipboard';
@@ -124,6 +127,7 @@ function CredentialDetail({
   const theme = useTheme();
   const toast = useToast();
   const now = useNow();
+  const offline = useConnectivity() === 'offline';
   const locale = isLanguage(i18n.language) ? i18n.language : 'en';
   const [photo, setPhoto] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -137,6 +141,8 @@ function CredentialDetail({
     now,
   );
   const status = displayStatus(record, now);
+  const stale = isStale(record, now);
+  const canCheck = statusChecksAvailable() && !offline;
   const lastChecked = lastCheckedText(
     t,
     record.status?.checkedAt,
@@ -189,6 +195,12 @@ function CredentialDetail({
         importantForAccessibility={photo === null ? 'auto' : 'no-hide-descendants'}
       >
         <Screen testID="credential-detail-screen">
+          {offline ? (
+            <OfflineNotice
+              testID="credential-detail-offline"
+              message={offlineText(t, record.status?.checkedAt, now, i18n.language)}
+            />
+          ) : null}
           <View
             testID="credential-detail-header"
             style={{
@@ -214,21 +226,23 @@ function CredentialDetail({
             </AppText>
             {lastChecked ? (
               <AppText tone="muted" testID="credential-detail-checked">
-                {lastChecked}
+                {stale && offline ? `${lastChecked}. ${t('detail.connect')}` : lastChecked}
               </AppText>
             ) : null}
             <View style={styles.start}>
               <Button
                 variant="text"
                 label={t('detail.checkNow')}
-                disabled={!statusChecksAvailable()}
+                disabled={!canCheck}
                 loading={checking}
                 onPress={() => void check()}
                 testID="credential-detail-check"
               />
             </View>
-            {statusChecksAvailable() ? null : (
-              <AppText tone="muted">{t('detail.checkSoon')}</AppText>
+            {canCheck ? null : (
+              <AppText tone="muted" testID="credential-detail-why">
+                {t(offline ? 'offline.you' : 'detail.checkSoon')}
+              </AppText>
             )}
           </Section>
 

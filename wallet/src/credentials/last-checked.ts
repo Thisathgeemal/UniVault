@@ -15,8 +15,8 @@ export function lastCheckedText(
   checkedAt: string | null | undefined,
   now: number,
   language: string,
-  /** 'lastCheckedLong': "Last checked 5 minutes ago" (the detail screen). */
-  form: 'lastChecked' | 'lastCheckedLong' = 'lastChecked',
+  /** 'lastCheckedLong': "Last checked 5 minutes ago" (the detail); 'ago': "5 minutes ago" (in a sentence). */
+  form: 'lastChecked' | 'lastCheckedLong' | 'ago' = 'lastChecked',
 ): string | null {
   if (!checkedAt) return null;
   const age = now - Date.parse(checkedAt);
@@ -27,4 +27,16 @@ export function lastCheckedText(
   if (age < HOUR) return t(`${form}.minutes`, { count: Math.floor(age / MINUTE) });
   if (age < DAY) return t(`${form}.hours`, { count: Math.floor(age / HOUR) });
   return t(`${form}.days`, { count: Math.floor(age / DAY) });
+}
+
+/** The banner of the list and the detail while offline. */
+export function offlineText(
+  t: TFunction,
+  checkedAt: string | null | undefined,
+  now: number,
+  language: string,
+): string {
+  const time = lastCheckedText(t, checkedAt, now, language, 'ago');
+  const available = t('offline.available');
+  return time ? `${available} ${t('offline.lastChecked', { time })}.` : available;
 }

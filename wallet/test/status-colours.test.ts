@@ -15,6 +15,7 @@ const ALL: readonly StatusSet[] = ['valid', 'expired', 'revoked', 'pending'];
 /** File → the status sets it may use, and why. */
 const ALLOWED: Record<string, { sets: readonly StatusSet[]; why: string }> = {
   'src/components/StatusBadge.tsx': { sets: ALL, why: 'a credential status' },
+  'src/components/StaleMarker.tsx': { sets: ['expired'], why: 'a status that may be out of date' },
   'src/components/Badge.tsx': { sets: ALL, why: "StatusBadge's pill (status sets + neutral)" },
   'src/components/StateIcon.tsx': { sets: ['revoked'], why: 'the error state icon' },
   'src/components/UnreadableCredentialCard.tsx': {

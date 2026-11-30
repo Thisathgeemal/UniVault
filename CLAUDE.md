@@ -149,7 +149,7 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
                     receive-flow.ts (OpenID4VCI), verify-credential.ts (before every save)
   plugins/          with-no-android-backup.js (Expo config plugin: nothing in Android backups)
   src/credentials/  status.ts: walletStatusFromBackend() = THE backend → wallet status mapping, displayStatus() = THE
-                    state shown; sections.ts (the list), claim-view.ts (the detail),
+                    state shown; sections.ts (the list), claim-view.ts (the detail), stale.ts,
                     claim-labels.ts, last-checked.ts, refresh-statuses.ts (empty until the status task)
   src/navigation/   routes.ts = THE route table (ROUTES, ROUTE_FILES), tabs.ts, TabStack, stack-options,
                     status-bar.tsx (the ONE computed StatusBar), navigation-theme.ts
@@ -210,7 +210,7 @@ cleanly.)
   (exact), typescript 6.0.3, i18next 27.2.7, react-i18next 18.0.3,
   @expo-google-fonts/noto-sans 0.4.2 and noto-sans-sinhala 0.4.2 (imported per weight: 5 font files),
   @expo/vector-icons 15.1.1,
-  @react-native-async-storage/async-storage 2.2.0, react-native-svg 15.16.0, expo-secure-store
+  @react-native-async-storage/async-storage 2.2.0, @react-native-community/netinfo 12.0.1, react-native-svg 15.16.0, expo-secure-store
   58.0.3, expo-camera 58.0.14, expo-haptics 58.0.8, expo-clipboard 58.0.4, zod 4.6.7, expo-file-system 58.0.15, expo-screen-capture 58.0.6, expo-local-authentication 58.0.3, react-native-gesture-handler
   3.3.0, react-native-reanimated 4.7.1, react-native-worklets 0.13.0, @noble/hashes 2.4.0 (as
   crypto-core), @noble/curves 2.4.0, jest 30.5.2, jest-expo
@@ -253,7 +253,7 @@ cd crypto-core && npm test                  # crypto-core tests (454) + coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation (23 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (101 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1549 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1611 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd issuer-portal && npm run dev             # http://localhost:5173 (backend: npm run dev in backend/)
 cd issuer-portal && npm test | test:coverage | typecheck | build | preview   # 426 tests; build also checks the bundle
@@ -391,6 +391,11 @@ of `D:/...`. See Sprint 1, Issue 6.
     `displayStatus(summary, now)` (cached revoked / superseded, then the local date, then the cached value), with
     `now` from `useNow()`; the list is built only from `vault.list()` summaries by `buildCredentialSections()`
     (mobile-wallet.md §25). Dim with tokens, never opacity.
+  - **Offline (mobile-wallet.md §27):** unlock, list, detail and everything drawn there make NO network request: the files
+    in `test/no-network.ts` run with every request failing and recorded (add new ones for such screens). Connectivity
+    only through `useConnectivity()` (`src/lib/connectivity.ts`, the only user of NetInfo; its own requests stay off;
+    `unknown` = online); it is for words only. Receiving is blocked by `useNoNetwork()` alone (no connection at all). Stale = `isStale()` only (24 h, never for final states);
+    it adds `StaleMarker`, never changes a badge.
   - **Decrypted claims on screen (mobile-wallet.md §26):** through `useVaultRecord()` only (dropped on lock and on
     leaving); revealed values are state of the row; never in a Modal, route param, log or selectable text; only
     `data:image/jpeg|png` is ever given to `Image`; ID numbers masked (`ID_NUMBERS` in `claim-view.ts`: add new ones
@@ -1013,8 +1018,8 @@ statements, 95.61% branches, 100% functions, 99.21% lines), **backend
 files; 97.56% statements, 92.2% branches, 98.02% functions, 98.57% lines;
 thresholds 96 / 91 / 97 / 98) plus **10 Playwright e2e tests**, **portal-ui 101
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 1549 tests** (39 files, Jest + RNTL; 99.47% statements,
-97.16% branches, 99.43% functions, 99.94% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 1611 tests** (40 files, Jest + RNTL; 99.48% statements,
+97.32% branches, 99.35% functions, 99.94% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 23 tests** (1 file; 98.63%
 statements, 90.47% branches, 100% functions, 98.57% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1227,4 +1232,6 @@ replaces }`.
   choose / technical details from the decoded SD-JWT, status sentences, masked ID numbers, photo, Remove;
   `claimLabels` (issuer's claim names, en and si) stored by the receive flow. Removing a credential and changing
   security settings authenticate first. Not run on a phone yet.
+- **Offline listing and viewing** (30 Nov, Sprint 2, `docs/frontend/mobile-wallet.md` §27): `useConnectivity()`, offline
+  banner, "May be out of date" after 24 h, receiving off without any connection, no-network test mode and audit. Not run on a phone yet.
 - **Planned routes (return `501` until built):** verifications.

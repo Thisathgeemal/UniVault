@@ -85,6 +85,7 @@ export const en = {
     },
     checkNow: 'Check now',
     checkSoon: 'Status checks are coming soon',
+    connect: 'Connect to the internet to check it again.',
     always: 'Always shown to verifiers',
     issuer: 'Issuer',
     type: 'Credential type',
@@ -722,7 +723,23 @@ export const en = {
   toast: {
     dismiss: 'Dismiss message',
   },
+  ago: {
+    justNow: 'just now',
+    minutes_one: '{{count}} minute ago',
+    minutes_other: '{{count}} minutes ago',
+    hours_one: '{{count}} hour ago',
+    hours_other: '{{count}} hours ago',
+    days_one: '{{count}} day ago',
+    days_other: '{{count}} days ago',
+    onDate: 'on {{date}}',
+  },
+  stale: {
+    marker: 'May be out of date',
+  },
   offline: {
+    you: 'You’re offline',
+    available: 'You’re offline. Your credentials are still available.',
+    needed: 'You need an internet connection to add a credential.',
     lastChecked: 'Status last checked {{time}}',
   },
   diagnostics: {

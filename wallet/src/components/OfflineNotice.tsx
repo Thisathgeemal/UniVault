@@ -1,32 +1,29 @@
 import { componentTokens } from '@univault/portal-ui/tokens';
-import { useTranslation } from 'react-i18next';
 import { StyleSheet, View } from 'react-native';
 import { useTheme } from '../theme/use-theme';
 import { AppText } from './AppText';
 import { Icon } from './Icon';
 
 export interface OfflineNoticeProps {
-  /** When the status was last checked, already in words ("2 hours ago"). */
-  lastChecked: string;
+  /** Already translated, e.g. "You're offline. …" or "Status last checked 2 hours ago". */
+  message: string;
   testID?: string;
 }
 
 /**
  * Offline / stale-status banner (design system: stale status uses the expired colours):
- * status-expired-bg with status-expired-text and an offline icon, "Status last checked …".
- * Announced politely; for the status-check task (shown in the UI kit until then).
+ * status-expired-bg with status-expired-text and an offline icon. Announced politely. Never in the way:
+ * what works offline keeps working under it.
  */
-export function OfflineNotice({ lastChecked, testID }: OfflineNoticeProps) {
-  const { t } = useTranslation();
+export function OfflineNotice({ message, testID }: OfflineNoticeProps) {
   const theme = useTheme();
   const tokens = componentTokens.offlineNotice;
-  const text = t('offline.lastChecked', { time: lastChecked });
   return (
     <View
       testID={testID}
       accessible
       accessibilityRole="alert"
-      accessibilityLabel={text}
+      accessibilityLabel={message}
       accessibilityLiveRegion="polite"
       style={[
         styles.root,
@@ -39,7 +36,7 @@ export function OfflineNotice({ lastChecked, testID }: OfflineNoticeProps) {
       ]}
     >
       <Icon name="cloud-offline" color={theme.colors[tokens.icon]} />
-      <AppText style={[styles.text, { color: theme.colors[tokens.text] }]}>{text}</AppText>
+      <AppText style={[styles.text, { color: theme.colors[tokens.text] }]}>{message}</AppText>
     </View>
   );
 }

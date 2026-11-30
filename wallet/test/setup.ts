@@ -24,6 +24,7 @@ import { resetAuthActivity } from '../src/security/auth-activity';
 import { resetDevScreenCaptureBlock } from '../src/security/screen-capture';
 import { resetReduceMotionCache } from '../src/theme/reduce-motion';
 import { closeVault } from '../src/vault/vault';
+import { blockNetwork, isNoNetworkTest, takeNetworkAttempts } from './no-network';
 import { seedCompletedSetup } from './setup-state';
 import { deleteVaultDirectory } from './vault-helpers';
 
@@ -149,6 +150,29 @@ jest.mock('expo-camera', () => {
     useCameraPermissions: jest.fn(),
   };
 });
+// NetInfo is native: online unless a test says otherwise (mockSet, inside act())
+jest.mock('@react-native-community/netinfo', () => {
+  const online = { type: 'wifi', isConnected: true, isInternetReachable: true, details: null };
+  let state: object = online;
+  const handlers = new Set<CallableFunction>();
+  return {
+    __esModule: true,
+    default: {
+      configure: jest.fn(),
+      refresh: jest.fn(async () => state),
+      addEventListener: jest.fn((handler: CallableFunction) => {
+        handlers.add(handler);
+        handler(state);
+        return () => handlers.delete(handler);
+      }),
+    },
+    mockSet: (next: object = online) => {
+      state = { ...online, ...next };
+      for (const handler of [...handlers]) handler(state);
+    },
+  };
+});
+
 // expo-clipboard: an in-memory clipboard, emptied before every test
 jest.mock('expo-clipboard', () => {
   let text = '';
@@ -221,8 +245,12 @@ const describeArg = (arg: unknown): string =>
 
 setupI18n('en');
 
+const noNetwork = isNoNetworkTest(expect.getState().testPath);
+let unblockNetwork: () => void = () => undefined;
+
 beforeEach(async () => {
   unexpected = [];
+  if (noNetwork) unblockNetwork = blockNetwork();
   for (const level of LEVELS) {
     console[level] = (...args: unknown[]) => {
       const message = args.map(describeArg).join(' ');
@@ -239,6 +267,7 @@ beforeEach(async () => {
   clearPendingOffer();
   endReceiving();
   jest.requireMock<{ mockSet: (text: string) => void }>('expo-clipboard').mockSet('');
+  jest.requireMock<{ mockSet: () => void }>('@react-native-community/netinfo').mockSet();
   (useCameraPermissions as jest.Mock).mockReturnValue(CAMERA_UNDETERMINED);
   deleteVaultDirectory(); // the in-memory file system (jest-expo mocks expo-file-system)
   // tests of other features start unlocked; test/app-lock.test.tsx turns the lock back on
@@ -250,6 +279,13 @@ beforeEach(async () => {
 afterEach(() => {
   console.error = original.error;
   console.warn = original.warn;
+  unblockNetwork();
+  const attempts = takeNetworkAttempts();
+  if (attempts.length > 0) {
+    throw new Error(
+      `This test must not use the network (test/no-network.ts): ${attempts.join('; ')}`,
+    );
+  }
   if (unexpected.length > 0) {
     const messages = unexpected;
     unexpected = [];

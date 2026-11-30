@@ -5,6 +5,7 @@ import { formatDate } from '../lib/format';
 import { MIN_TOUCH_TARGET } from '../theme';
 import { useTheme } from '../theme/use-theme';
 import { AppText } from './AppText';
+import { StaleMarker } from './StaleMarker';
 import { StatusBadge } from './StatusBadge';
 
 export interface CredentialCardProps {
@@ -19,6 +20,8 @@ export interface CredentialCardProps {
   pastExpiry?: boolean;
   /** "Checked 5 minutes ago", already translated; none if the status was never checked. */
   lastChecked?: string | null;
+  /** "May be out of date" next to the badge, which stays as it is. */
+  stale?: boolean;
   onPress?: () => void;
   testID?: string;
 }
@@ -45,6 +48,7 @@ export function CredentialCard({
   status,
   pastExpiry = false,
   lastChecked = null,
+  stale = false,
   onPress,
   testID,
 }: CredentialCardProps) {
@@ -66,6 +70,7 @@ export function CredentialCard({
     ...(replaced ? [t('credentialCard.replacedBy')] : []),
     expiry,
     ...(lastChecked ? [lastChecked] : []),
+    ...(stale ? [t('stale.marker')] : []),
   ].join(', ');
 
   const content = (
@@ -102,6 +107,7 @@ export function CredentialCard({
         {expiry}
       </AppText>
       <StatusBadge status={status} />
+      {stale ? <StaleMarker /> : null}
       {replaced ? (
         <AppText variant="bodySm" tone="muted">
           {t('credentialCard.replacedBy')}

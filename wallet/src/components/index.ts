@@ -38,6 +38,7 @@ export {
 export { Toggle, type ToggleProps } from './Toggle';
 export { Screen, SCREEN_CONTENT, type ScreenProps } from './Screen';
 export { Section, SectionHeader, type SectionHeaderProps } from './SectionHeader';
+export { StaleMarker } from './StaleMarker';
 export { StatusBadge, type StatusBadgeProps } from './StatusBadge';
 export {
   shouldDismissSwipe,
