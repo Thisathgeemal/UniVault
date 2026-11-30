@@ -355,7 +355,7 @@ own icon and word. Anything else (including `pending`, which never reaches a wal
   | `univault.appearance`            | `system` (shown as "Automatic") \| `light` \| `dark` (missing = system) | Settings → Appearance                               | the effective theme                                                      |
   | `univault.onboardingCompleted`   | `true` (missing = not done)                                             | Privacy step, "Set up security" (with the next key) | the gate                                                                 |
   | `univault.lockDelay`             | `immediately` \| `30s` \| `1m` \| `5m` (missing = immediately)          | Settings → Security → Lock after leaving the app    | the app lock                                                             |
-  | `univault.privacyAcknowledgedAt` | JSON `{ "at": ISO instant, "version": "privacy-v2" }`                   | Privacy step, "Set up security" (one `multiSet`)    | the gate (version must be current)                                       |
+  | `univault.privacyAcknowledgedAt` | JSON `{ "at": ISO instant, "version": "privacy-v3" }`                   | Privacy step, "Set up security" (one `multiSet`)    | the gate (version must be current)                                       |
   | `univault.installationId`        | 32 hex characters, random                                               | first start, wallet reset                           | fresh-install detection: missing → wipe (wallet-authentication.md §10.4) |
 
   A wallet reset (Recovery; Diagnostics → Reset onboarding) removes `SETUP_PROGRESS_KEYS` (the two
@@ -461,7 +461,7 @@ OS-level offer links are needed (Sprint 4–5 at the latest for the Android rele
 
 ## 14. Tests
 
-`wallet/test/` (Jest + React Native Testing Library), 41 files, 1714 tests. `test/setup.ts`
+`wallet/test/` (Jest + React Native Testing Library), 43 files, 1813 tests. `test/setup.ts`
 fails any test that writes an unexpected `console.error` or `console.warn` (fix the cause;
 the allow-list for unavoidable third-party noise is empty), so the suite runs silent. It also
 installs AsyncStorage's official in-memory mock (emptied before every test, then seeded with a
@@ -509,6 +509,9 @@ implementation (use `mock…Once`).
 | `claim-view.test.ts`          |    47 | `buildClaimView()` on real SD-JWTs: Employment and KYC sections, order, formatting, masking, unknown, nested and hostile content (no address is ever loaded), the label chain, built-in labels = the schemas' names, stored labels                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `credential-detail.test.tsx`  |    42 | Real `app/` tree: sections, a sentence per status, Check now, masking (again after leaving and after a lock), copy, photo, technical details, Remove, locked → nothing, only the id in the route, skeleton and errors, dark, large text, Sinhala                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `offline.test.tsx`            |    61 | `useConnectivity()`, NetInfo's requests off (with the real NetInfo), `isStale()` boundaries, banner, marker, detail texts, receiving blocked only without any connection, unlock / list / detail / photo offline, **the no-network audit**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `status-client.test.ts`       |    69 | The signed status answers (Decision 033): every check, chunks, nonce, clocks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `status-sync.test.ts`         |    78 | `refreshStatuses()` (grouping, server time, final states, all or nothing, offline, lock), history and news in the vault, live channel (proofs by the right keys, backoff, every protocol error, close), endpoint rules, the sync                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `status-sync-ui.test.tsx`     |    23 | Real `app/` tree: every trigger, channel closed on lock / background / offline, toast, banner, no repeats, History                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `credential-list.test.tsx`    |    23 | Real `app/` tree: sections and their order, headers, card labels, replaced card, live expiry, empty state → Scan, pull-to-refresh, **only index summaries are read**, dark, large text, Sinhala and its review markers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `vault-ui.test.tsx`           |    25 | Credentials list and detail, error card and Remove, lock and unlock, missing key → Recovery, Diagnostics card (hidden in production), Android backup plugin, Add mixed samples                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `parse-offer.test.ts`         |   108 | Classification, every valid and invalid offer, addresses (production and development), sizes, by-reference fetch (success, redirects, type, 16 KB, timeout while connecting or reading, abort), no code in results, nothing opens a scanned address                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -516,7 +519,7 @@ implementation (use `mock…Once`).
 | `keys-flow.test.tsx`          |    13 | Real `app/` tree: key after the PIN and before the biometric step, keys that turn up before the PIN is saved, failure + Try again, gate closed without it, "Finish setting up" needs the PIN, Reset onboarding deletes keys (and its failure), Diagnostics card                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `api-client.test.ts`          |     9 | URL from `EXPO_PUBLIC_API_BASE_URL` (empty, placeholder, invalid, loopback); `GET <base>/health`; degraded, network error, timeout, non-JSON                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
-Coverage (30 Nov 2026, offline): 99.48 % statements, 97.32 % branches, 99.35 %
+Coverage (30 Nov 2026, status sync): 99.46 % statements, 97.47 % branches, 99.34 %
 functions, 99.94 % lines; thresholds 99 / 96 / 99 / 99.
 
 ## 15. Onboarding and the gate
@@ -569,7 +572,7 @@ as the app start.
 | Yes                  | Yes              | The tabs (onboarding and setup URLs open `/credentials`)      |
 
 - **Onboarding complete** = `onboardingCompleted` AND a privacy acknowledgement whose version is
-  the current `PRIVACY_POLICY_VERSION` (`privacy-v2` since the vault). Changing the privacy text means bumping the
+  the current `PRIVACY_POLICY_VERSION` (`privacy-v3` since the status sync). Changing the privacy text means bumping the
   version, which sends every holder through onboarding again.
 - **Security set up** = `readSecurityStatus()` is `complete` (`src/onboarding/security-setup.ts`), the
   ONE function for it: a well-formed PIN verifier AND the installation key exist in the secure store
@@ -1018,8 +1021,8 @@ The cached status and the phone's clock; the first row that matches. It works **
   also on a revoked or replaced card whose date has passed.
 - **Replaced** cards are dimmed with tokens, not opacity, so their contrast is checked (section 7).
 - **Empty wallet:** drawing, "Your wallet is empty", "Scan a QR code" → Scan tab.
-- **Pull to refresh:** `refreshStatuses()` (`src/credentials/refresh-statuses.ts`, **does nothing yet**: the status
-  task), then the vault is read again.
+- **Pull to refresh:** `refreshStatuses()` (section 28), then the vault is read again. The list also follows every status
+  change by itself (`onVaultChange()`), and shows the banner of section 28.4.
 - **Diagnostics → Vault → Add mixed samples** (development builds only; not in the release bundle): an employer and a
   bank, every state and one unreadable credential, synthetic.
 
@@ -1032,14 +1035,14 @@ verified before saving) → `buildClaimView(decoded, labels, locale, now)` (`src
 
 ### 26.1 Sections
 
-| Section                       | Content                                                                                                                                                              |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Header card                   | Type, organisation, web address, StatusBadge                                                                                                                         |
-| Status                        | One sentence per state (`displayStatus()`, section 25.2), "Last checked …", **Check now** (`refreshStatuses(id)`; disabled while `statusChecksAvailable()` is false) |
-| Always shown to verifiers     | Issuer, type, issued on, expires on (expired on), credential ID, and **every other visible claim** (KYC: verification date)                                          |
-| You choose what to share      | Every disclosure, in the portal's groups; unknown claims and the photo in "Other details"                                                                            |
-| Technical details (collapsed) | Format, vct, algorithm, issuer key, wallet key, issuer identifier, received on, schema version, status address                                                       |
-| Remove credential             | Destructive, with a confirmation and `authenticate()`: record and holder key (`vault.remove()`), back to the list, toast                                             |
+| Section                       | Content                                                                                                                                            |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Header card                   | Type, organisation, web address, StatusBadge                                                                                                       |
+| Status                        | One sentence per state (`displayStatus()`, section 25.2), "Last checked …", **Check now** (`refreshStatuses([id])`, section 28; off while offline) |
+| Always shown to verifiers     | Issuer, type, issued on, expires on (expired on), credential ID, and **every other visible claim** (KYC: verification date)                        |
+| You choose what to share      | Every disclosure, in the portal's groups; unknown claims and the photo in "Other details"                                                          |
+| Technical details (collapsed) | Format, vct, algorithm, issuer key, wallet key, issuer identifier, received on, schema version, status address                                     |
+| Remove credential             | Destructive, with a confirmation and `authenticate()`: record and holder key (`vault.remove()`), back to the list, toast                           |
 
 - **From the signed credential, not from the vault's summary:** the second and third section are what a verifier can get.
   Nothing visible is left out: what is neither in "Always shown" nor a disclosure is in the technical details, except
@@ -1086,8 +1089,8 @@ Evidence guide: [s2-wallet-detail-guide.md](../dev-log/evidence/s2-wallet-detail
 
 ## 27. Offline use (NFR-03)
 
-Unlocking, the list, the detail and the photo need no network. Only receiving a credential does (and, later, status checks
-and sharing).
+Unlocking, the list, the detail and the photo need no network. Receiving a credential does, and (later) sharing. Online, the open wallet
+also asks the issuers for statuses by itself (section 28); nothing waits for that, and offline nothing is asked.
 
 ### 27.1 Connectivity (`src/lib/connectivity.ts`, `@react-native-community/netinfo` 12.0.1, in Expo Go)
 
@@ -1118,7 +1121,8 @@ A status may be out of date when it was **never checked**, or checked **more tha
 
 - **Never stale: expired, revoked, replaced.** They are final. A revoked credential could only become valid again by being
   reinstated, which UniVault does not support (Decision 012); the holder gets a new credential.
-- A check in the future (the phone's clock was set back) is stale: its age is not known.
+- A check is dated by the issuer's clock, so up to **10 minutes in the future** is fresh ("just now"); further ahead (the phone's clock was set
+  back) is stale: its age is not known.
 - **The badge never changes** because of it. The card adds "May be out of date" (`StaleMarker`), also in its spoken label.
 
 ### 27.3 Screens
@@ -1138,8 +1142,9 @@ Online, a stale status shows the marker and "Last checked …" without the reque
 
 - **Test mode** (`test/no-network.ts`): for the unlock, list, detail, photo, vault, onboarding and navigation tests, fetch,
   XMLHttpRequest, WebSocket and EventSource fail at once, and a test in which anything tries fails. It is on for those
-  files in every run. Result: **nothing tried.** Deliberate attempts are caught (tested).
-- **Source:** only `safe-fetch.ts` (receive flow; the status client, which no screen uses yet) and `api-client.ts` (Diagnostics, development) can fetch. Pictures come
+  files in every run. Result: **nothing tried.** Deliberate attempts are caught (tested). The status sync (section 28) is off in these tests, except in
+  one that runs the list, the detail and pull-to-refresh **with the sync on and the phone offline**: nothing tried either.
+- **Source:** only `safe-fetch.ts` (receive flow, status client) and `api-client.ts` (Diagnostics, development) can fetch, and only `live-channel.ts` opens a WebSocket. Pictures come
   only from the credential (`data:`), drawings are code, no package that calls home is installed (tested).
 - **Release bundle** (30 Nov, Android and iOS export): the five text fonts and the icon font are files in the app;
   NetInfo's configuration is in it. Addresses in the bundle are texts of libraries (documentation links, NetInfo's unused
@@ -1148,3 +1153,89 @@ Online, a stale status shows the marker and "Last checked …" without the reque
 - **Development:** Expo Go loads the bundle, fonts and icons from Metro, so a cold start offline is not possible there.
 
 Evidence guide: [s2-wallet-offline-guide.md](../dev-log/evidence/s2-wallet-offline-guide.md).
+
+## 28. Status synchronisation and live notifications
+
+30 Nov 2026, Decisions 033 and 034 ([status-api.md](../api/status-api.md) §11, [status-events-api.md](../api/status-events-api.md)).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Issuer portal
+    participant I as Issuer (backend)
+    participant L as Live channel (live-channel.ts)
+    participant R as refreshStatuses()
+    participant V as Vault index
+    participant S as Screens
+    Note over L,R: unlocked, in the foreground, online: StatusSync starts
+    R->>I: POST …/status { nonce, credentialIds } (per issuer)
+    I-->>R: signed answer
+    R->>V: one save: statuses + history entries
+    V-->>S: "statuses" changed: list, detail, banner read again
+    L->>I: WebSocket …/events
+    I-->>L: challenge
+    L->>I: subscribe: one proof per credential, by its own holder key
+    I-->>L: subscribed
+    L->>R: pull this issuer (what happened before)
+    P->>I: revoke
+    I-->>L: status-changed { credentialId }
+    L->>R: pull this one credential
+    R->>I: POST …/status
+    I-->>R: signed: revoked
+    R->>V: revoked + history entry
+    V-->>S: badge, toast "Your … was revoked" [View]
+```
+
+### 28.1 Pull (`refreshStatuses(ids?)`, `src/credentials/refresh-statuses.ts`)
+
+- **Grouped by issuer:** one request series per issuer identifier, with the ids of its credentials only (50 at a time, a nonce each). Read from the index:
+  **no credential is decrypted** for it.
+- **All or nothing per issuer,** one save. A problem keeps the last statuses and their age; other issuers are stored all the same.
+- **`checkedAt` is the issuer's time** from the signed answer, never the phone's.
+- **Final states stay** (`nextStatus()`): revoked is never changed again, replaced only to revoked, whatever an answer says.
+- `unknown` (the issuer has no such credential) keeps the last status and its age. Ids that no issuer can know (samples) are not asked about.
+- Requests of one issuer run one after another. Offline: nothing is asked. A lock ends everything; nothing half-done is stored. Never throws, never logs.
+
+| When                                               | Who is told about a change |
+| -------------------------------------------------- | -------------------------- |
+| App start and unlock                               | Banner                     |
+| Back in the foreground (still unlocked)            | Banner                     |
+| A connection again                                 | Banner                     |
+| The live channel is (re)connected (that issuer)    | Banner                     |
+| `status-changed` from the issuer (that credential) | Toast                      |
+| Pull to refresh; Check now (that credential)       | Toast; a failure too       |
+
+### 28.2 Live channel (`src/status/live-channel.ts`, `sync.ts`, `StatusSync.tsx`)
+
+- **While unlocked, in the foreground and not offline:** one WebSocket per issuer that holds credentials which can still change (not for revoked or replaced ones). `inactive` (the
+  notification shade) counts as the foreground.
+- The endpoint is `univault_events_endpoint` from the issuer's metadata, on the issuer's own origin, `wss` exactly when the issuer is https. An issuer without it is left alone.
+- **The challenge is answered with one proof per credential, signed by that credential's holder key** (`signJwt()`; no key leaves `keys.ts`). Nonces and proofs are in memory for that message.
+- **A message only makes the wallet ask.** Nothing but the credential's id is used, and only if it was subscribed. Anything that is not the protocol ends the connection.
+- **Reconnect:** 1 s, doubled up to 60 s, half of it random; from the start again after a connection that lasted a minute. "Subscribed" must come within 15 s. Every (re)connect pulls.
+- **Heartbeat:** `{ type: "ping" }` every 30 s once subscribed; no `{ type: "pong" }` within 10 s → closed, reconnected, pulled.
+- **Closed at once** on lock, in the background, offline, and when the credentials of the issuer change (then opened anew).
+
+### 28.3 What is stored
+
+In the **encrypted vault index**, in the same save as the status ([credential-vault.md](../security/credential-vault.md) §3): the status, and a history entry `{ id, credential, credentialType,
+issuerName, status, at, seen }` for each status that changed (at most 200). A first "valid" is no change. Only on this phone; wiped with the vault; lost with a damaged index.
+
+### 28.4 Telling the holder
+
+- **Toast:** "Your Employment credential from … was revoked" / "… was replaced by a newer version", **from the refreshed status**, with **View**; 8 s. It is dropped on every lock (`sensitive`), so
+  nothing of a credential is above the lock screen.
+- **Banner** on the Credentials tab: "Since your last visit: 1 credential was revoked", **View** (the credential, or History for several), **Dismiss**. Neutral colours: it is no badge.
+- **Told once** (`seen`): when the toast is shown, or the banner dismissed or followed. A toast that a lock prevented becomes the banner's. An expiry is no news (the date was known), but is in History.
+- **History:** type, organisation, new status and the time the issuer answered; View credential. Samples below it in development builds only.
+- **No system notifications** (nothing while the wallet is closed or locked): Expo Go on Android has no remote push since SDK 53 (Decision 034).
+
+### 28.5 Limits
+
+- The issuer sees when the wallet is open, its address, and which of its credentials it holds. The privacy text says so (`privacy-v3`: every holder sees onboarding once more).
+- The phone's clock may be wrong by 10 minutes (subscription proofs and status answers); beyond that neither works and the last statuses stay.
+- A connection that dies silently is noticed within 40 s (below that, a change waits).
+- A change that a pull finds in the same second as the live message is the banner's, not the toast's.
+- Not run on a phone yet.
+
+Evidence guide: [s2-wallet-sync-guide.md](../dev-log/evidence/s2-wallet-sync-guide.md).

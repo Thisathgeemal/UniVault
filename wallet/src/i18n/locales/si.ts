@@ -115,8 +115,6 @@ export const si: Messages = {
     // needs native-speaker review
     checkNow: 'දැන් පරීක්ෂා කරන්න',
     // needs native-speaker review
-    checkSoon: 'තත්ත්ව පරීක්ෂාව ළඟදීම පැමිණේ',
-    // needs native-speaker review
     connect: 'එය නැවත පරීක්ෂා කිරීමට අන්තර්ජාලයට සම්බන්ධ වන්න.',
     // needs native-speaker review
     always: 'පරීක්ෂා කරන්නන්ට සැමවිටම පෙන්වන',
@@ -529,6 +527,13 @@ export const si: Messages = {
       shared: 'අක්තපත්‍රයක් බෙදා ගන්නා ලදී',
     },
     entrySubtitle: '{{party}} · {{date}}',
+    // needs native-speaker review
+    statusChange: 'තත්ත්වය වෙනස් විය: {{status}}',
+    changeSubtitle: '{{type}} · {{organisation}} · {{time}}',
+    // needs native-speaker review
+    loadFailed: 'ඔබේ ඉතිහාසය විවෘත කළ නොහැකි විය. කරුණාකර නැවත උත්සාහ කරන්න.',
+    // needs native-speaker review
+    viewCredential: 'අක්තපත්‍රය බලන්න',
     detailPlaceholder: 'බෙදා ගත් දේ සහ කා සමඟද යන්න නිවැරදිව මෙහි දිස්වේ.',
     notFoundTitle: 'ක්‍රියාකාරකම හමු නොවීය',
     notFoundMessage: 'මෙම සටහන ඔබගේ ඉතිහාසයේ නැත.',
@@ -537,6 +542,40 @@ export const si: Messages = {
       with: 'කා සමඟද',
       when: 'කවදාද',
       credential: 'අක්තපත්‍රය',
+      // needs native-speaker review
+      organisation: 'ආයතනය',
+      // needs native-speaker review
+      status: 'නව තත්ත්වය',
+      // needs native-speaker review
+      noticed: 'දැනගත් වේලාව',
+    },
+  },
+  sync: {
+    toast: {
+      // needs native-speaker review
+      revoked: '{{organisation}} වෙතින් ලැබුණු ඔබේ {{type}} අවලංගු කර ඇත',
+      // needs native-speaker review
+      replaced: '{{organisation}} වෙතින් ලැබුණු ඔබේ {{type}} නව අනුවාදයකින් ප්‍රතිස්ථාපනය කර ඇත',
+    },
+    // needs native-speaker review
+    failed: 'තත්ත්වය පරීක්ෂා කළ නොහැකි විය. අවසන් වරට දැනගත් තත්ත්වය පෙන්වයි.',
+    // needs native-speaker review
+    view: 'බලන්න',
+    // needs native-speaker review
+    viewHistory: 'ඉතිහාසය බලන්න',
+    // needs native-speaker review
+    dismiss: 'ඉවත් කරන්න',
+    banner: {
+      // needs native-speaker review
+      text: 'ඔබ අවසන් වරට භාවිත කළ පසු: {{changes}}',
+      // needs native-speaker review
+      revoked_one: 'අක්තපත්‍ර {{count}}ක් අවලංගු කර ඇත',
+      // needs native-speaker review
+      revoked_other: 'අක්තපත්‍ර {{count}}ක් අවලංගු කර ඇත',
+      // needs native-speaker review
+      replaced_one: 'අක්තපත්‍ර {{count}}ක් නව අනුවාදයකින් ප්‍රතිස්ථාපනය කර ඇත',
+      // needs native-speaker review
+      replaced_other: 'අක්තපත්‍ර {{count}}ක් නව අනුවාදයකින් ප්‍රතිස්ථාපනය කර ඇත',
     },
   },
   settings: {
@@ -742,6 +781,11 @@ export const si: Messages = {
       sharingTitle: 'බෙදා ගන්නා දේ සහ එය සිදු වන විට',
       sharing:
         'යමෙකු අක්තපත්‍රයක් පරීක්ෂා කිරීමට ඉල්ලූ විට, ඉල්ලන්නේ කවුදැයි සහ ඉල්ලන්නේ කුමක්දැයි ඔබට පෙනේ. ඔබ අනුමත කරන දේ පමණක් ඔවුන් වෙත කෙලින්ම යවනු ලැබේ.',
+      // needs native-speaker review
+      checkingTitle: 'අක්තපත්‍ර වලංගුදැයි පරීක්ෂා කිරීම',
+      // needs native-speaker review
+      checking:
+        'පසුම්බිය විවෘතව අන්තර්ජාලයට සම්බන්ධව ඇති විට, ඔබට ලබා දුන් අක්තපත්‍ර තවමත් වලංගුදැයි එය එක් එක් ආයතනයෙන් විමසයි; යම් අක්තපත්‍රයක් වෙනස් වූ විට එම ආයතනයට ඒ බව පසුම්බියට දැනුම් දිය හැක. එබැවින් ඔබේ පසුම්බිය විවෘත වන විට, එහි අන්තර්ජාල ලිපිනය සහ එම ආයතනයේ කුමන අක්තපත්‍ර ඔබ සතුදැයි එම ආයතනයට පෙනේ. ඔබේ අනෙක් අක්තපත්‍ර ගැන එයට කිසිවක් නොපෙනෙන අතර, වෙන කිසිවෙකුගෙන් විමසන්නේ නැත.',
       univaultTitle: 'UniVault වෙත ලැබෙන දේ',
       univault: 'කිසිවක් නැත. ඔබ බෙදා ගන්නා විට පසුම්බිය UniVault වෙත කිසිවක් නොයවයි.',
       removingTitle: 'ඔබ යෙදුම ඉවත් කළහොත්',

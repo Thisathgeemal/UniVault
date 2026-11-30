@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { pino, type Logger } from 'pino';
 import request from 'supertest';
 import type { Express } from 'express';
-import { createApp } from '../src/app.js';
+import { createApp, type AppDependencies } from '../src/app.js';
 import type { Database } from '../src/db/client.js';
 import { seedDatabase } from '../src/db/seed.js';
 import { freshDatabase } from './db/helpers.js';
@@ -29,7 +29,7 @@ export interface AuthedTestApp {
 export async function authedTestApp(
   overrides: Record<string, string> = {},
   logger: Logger = pino({ level: 'silent' }),
-  deps: { now?: () => Date } = {},
+  deps: Pick<AppDependencies, 'now' | 'statusEvents'> = {},
 ): Promise<AuthedTestApp> {
   const database = await freshDatabase();
   await seedDatabase(database.db, { dataDir: FIXTURES, staffPassword: PASSWORD });

@@ -12,6 +12,10 @@
  * toast and resumes (with the time that was left) on release. Reduce motion: no slide or spring,
  * it is dismissed (or put back) at once.
  *
+ * An optional action ("View") is a button in the toast; such a toast stays longer. `sensitive`: the message names
+ * an organisation or a credential type, and nothing else of a credential; it is dropped on every lock
+ * (dismissSensitive(), src/status/StatusSync.tsx).
+ *
  *   <ToastProvider> … </ToastProvider>         (app/_layout.tsx)
  *   const toast = useToast(); toast.show({ message: t('…'), tone: 'success' });
  */
@@ -54,20 +58,30 @@ export type ToastTone = 'success' | 'info' | 'danger';
 export interface ToastMessage {
   message: string;
   tone?: ToastTone;
+  action?: { label: string; onPress: () => void };
+  /** Dropped when the wallet is locked. */
+  sensitive?: boolean;
+  /** Called once, when it is its turn to be shown. */
+  onShown?: () => void;
 }
 
-interface QueuedToast extends Required<ToastMessage> {
+interface QueuedToast extends ToastMessage {
   id: number;
+  tone: ToastTone;
 }
 
 export interface ToastApi {
   show: (toast: ToastMessage) => void;
   dismiss: () => void;
+  /** Every sensitive toast, shown or waiting. */
+  dismissSensitive: () => void;
 }
 
 /** At most this many toasts wait; older ones are dropped first (a burst must not pile up). */
 export const TOAST_QUEUE_LIMIT = 3;
 export const TOAST_DURATION_MS = 4000;
+/** With an action: time to read and to reach it. */
+export const TOAST_ACTION_DURATION_MS = 8000;
 /** Released past this share of the toast's width: dismissed. */
 export const SWIPE_DISMISS_FRACTION = 0.35;
 /** A flick at least this fast (pt/s) in the drag's direction dismisses, whatever the distance. */
@@ -113,24 +127,36 @@ export function ToastProvider({
   const show = useCallback((toast: ToastMessage) => {
     const id = nextId.current++;
     setQueue((current) =>
-      [...current, { id, message: toast.message, tone: toast.tone ?? 'info' }].slice(
-        -TOAST_QUEUE_LIMIT,
-      ),
+      [...current, { ...toast, id, tone: toast.tone ?? 'info' }].slice(-TOAST_QUEUE_LIMIT),
     );
   }, []);
   const dismiss = useCallback(() => setQueue((current) => current.slice(1)), []);
-  const api = useMemo(() => ({ show, dismiss }), [show, dismiss]);
+  const dismissSensitive = useCallback(
+    () => setQueue((current) => current.filter((toast) => !toast.sensitive)),
+    [],
+  );
+  const api = useMemo(
+    () => ({ show, dismiss, dismissSensitive }),
+    [show, dismiss, dismissSensitive],
+  );
 
   const current = queue[0];
   useEffect(() => {
-    if (current) AccessibilityInfo.announceForAccessibility(current.message);
+    if (!current) return;
+    AccessibilityInfo.announceForAccessibility(current.message);
+    current.onShown?.();
   }, [current]);
 
   return (
     <ToastContext.Provider value={api}>
       {children}
       {current ? (
-        <ToastView key={current.id} toast={current} onDismiss={dismiss} durationMs={durationMs} />
+        <ToastView
+          key={current.id}
+          toast={current}
+          onDismiss={dismiss}
+          durationMs={current.action ? Math.max(durationMs, TOAST_ACTION_DURATION_MS) : durationMs}
+        />
       ) : null}
     </ToastContext.Provider>
   );
@@ -264,6 +290,21 @@ function ToastView({
           >
             {toast.message}
           </AppText>
+          {toast.action ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                close();
+                toast.action?.onPress();
+              }}
+              testID="toast-action"
+              style={styles.close}
+            >
+              <AppText variant="h3" style={{ color: fg }}>
+                {toast.action.label}
+              </AppText>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t('toast.dismiss')}

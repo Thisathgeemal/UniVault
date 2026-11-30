@@ -11,6 +11,8 @@ import { createApp } from './app.js';
 import { ConfigError, loadConfig, type AppConfig } from './config/env.js';
 import { createDatabase } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
+import { attachStatusEvents } from './events/events-server.js';
+import { createInProcessStatusEvents } from './events/status-events.js';
 import { keyStoreFromConfig } from './keys/key-store.js';
 import { checkIssuerKeysAtStartup } from './keys/startup-check.js';
 import { createLogger } from './lib/logger.js';
@@ -58,13 +60,30 @@ if (!keyCheck.ok) {
   process.exit(1);
 }
 
-const app = createApp(config, logger, { database, keyStore });
+const statusEvents = createInProcessStatusEvents();
+const app = createApp(config, logger, { database, keyStore, statusEvents });
 
 const server: Server = app.listen(config.PORT, () => {
   logger.info(
     { port: config.PORT, corsOrigins: config.CORS_ORIGINS },
     `UniVault backend listening on http://localhost:${config.PORT}/api/v1`,
   );
+});
+
+// The wallets' live status channel (Decision 034): WebSocket upgrades on the same port
+const eventsServer = attachStatusEvents(server, {
+  db: database.db,
+  events: statusEvents,
+  publicBaseUrl: config.PUBLIC_BASE_URL,
+  logger,
+  limits: {
+    connectionsPerIp: config.EVENTS_MAX_CONNECTIONS_PER_IP,
+    connections: config.EVENTS_MAX_CONNECTIONS,
+    attempts: {
+      max: config.STATUS_RATE_LIMIT_MAX,
+      windowMinutes: config.STATUS_RATE_LIMIT_WINDOW_MINUTES,
+    },
+  },
 });
 
 server.on('error', (err: NodeJS.ErrnoException) => {
@@ -78,6 +97,8 @@ server.on('error', (err: NodeJS.ErrnoException) => {
 
 function shutdown(signal: string): void {
   logger.info(`${signal} received – shutting down`);
+  // server.close() waits for open sockets, so the WebSockets are closed too
+  void eventsServer.close();
   server.close(() => {
     void database.close().finally(() => {
       logger.info('Server stopped');

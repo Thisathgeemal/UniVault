@@ -62,6 +62,7 @@ import {
   type Holder,
   type NewCredentialStatusEvent,
 } from '../db/schema.js';
+import type { StatusEventPublisher } from '../events/status-events.js';
 import type { KeyStore } from '../keys/key-store.js';
 import { AppError } from '../lib/errors.js';
 import { issuerIdentifier } from '../lib/issuer-identifier.js';
@@ -399,6 +400,8 @@ export interface CredentialsServiceOptions {
   keyStore: KeyStore;
   publicBaseUrl: string;
   now?: () => Date;
+  /** Told of every revoked and superseded credential, after the commit (Decision 034). */
+  events?: StatusEventPublisher;
 }
 
 export const credentialNotFound = () =>
@@ -1246,6 +1249,7 @@ export function createCredentialsService(
         });
         return { id: credential.id, invalidatedOfferIds };
       });
+      options.events?.publish(result.id); // committed
 
       return {
         credential: (await loadMetadata(eq(credentialRecords.id, result.id)))!,
@@ -1302,6 +1306,7 @@ export function createCredentialsService(
         });
         return { newId, oldId: old.id, invalidatedOfferIds };
       });
+      options.events?.publish(result.oldId); // committed; nobody holds the replacement yet
 
       return {
         credential: (await loadMetadata(eq(credentialRecords.id, result.newId)))!,

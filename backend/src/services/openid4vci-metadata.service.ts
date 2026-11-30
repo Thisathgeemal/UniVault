@@ -5,7 +5,7 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { issuers } from '../db/schema.js';
-import { issuerIdentifier, issuerJwksUri } from '../lib/issuer-identifier.js';
+import { issuerEventsUrl, issuerIdentifier, issuerJwksUri } from '../lib/issuer-identifier.js';
 import { PRE_AUTHORIZED_CODE_GRANT } from './credential-offers.service.js';
 import { PROOF_ALG } from './credential-proof.js';
 import type { CredentialSchemas, LocalisedText } from './credential-schemas.js';
@@ -44,6 +44,8 @@ export function createOpenId4VciMetadataService(
         // UniVault's own parameter (§12.2.4 allows additional ones, wallets ignore unknown ones):
         // where a wallet asks for the statuses of its credentials (docs/api/status-api.md)
         univault_status_endpoint: `${identifier}/status`,
+        // ... and where it is told that one changed (docs/api/status-events-api.md)
+        univault_events_endpoint: issuerEventsUrl(options.publicBaseUrl, issuer.id),
         // The issuer record has one name; a Sinhala one is added when the record gets it
         display: [{ name: issuer.name, locale: 'en' }],
         credential_configurations_supported: {

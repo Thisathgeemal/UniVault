@@ -84,7 +84,6 @@ export const en = {
       checking: 'Checking the status…',
     },
     checkNow: 'Check now',
-    checkSoon: 'Status checks are coming soon',
     connect: 'Connect to the internet to check it again.',
     always: 'Always shown to verifiers',
     issuer: 'Issuer',
@@ -355,6 +354,10 @@ export const en = {
       shared: 'Credential shared',
     },
     entrySubtitle: '{{party}} · {{date}}',
+    statusChange: 'Status changed: {{status}}',
+    changeSubtitle: '{{type}} · {{organisation}} · {{time}}',
+    loadFailed: 'Your history could not be opened. Please try again.',
+    viewCredential: 'View credential',
     detailPlaceholder: 'Exactly what was shared, and with whom, will appear here.',
     notFoundTitle: 'Activity not found',
     notFoundMessage: 'This entry is not in your history.',
@@ -363,6 +366,27 @@ export const en = {
       with: 'With',
       when: 'When',
       credential: 'Credential',
+      organisation: 'Organisation',
+      status: 'New status',
+      noticed: 'Noticed',
+    },
+  },
+  /** Status changes: the toast, and the banner on the Credentials tab (src/status). */
+  sync: {
+    toast: {
+      revoked: 'Your {{type}} from {{organisation}} was revoked',
+      replaced: 'Your {{type}} from {{organisation}} was replaced by a newer version',
+    },
+    failed: 'Couldn’t check the status. The last known status is shown.',
+    view: 'View',
+    viewHistory: 'View history',
+    dismiss: 'Dismiss',
+    banner: {
+      text: 'Since your last visit: {{changes}}',
+      revoked_one: '{{count}} credential was revoked',
+      revoked_other: '{{count}} credentials were revoked',
+      replaced_one: '{{count}} credential was replaced by a newer version',
+      replaced_other: '{{count}} credentials were replaced by a newer version',
     },
   },
   settings: {
@@ -573,6 +597,9 @@ export const en = {
       sharingTitle: 'What is shared, and when',
       sharing:
         'When someone asks to check a credential, you see who is asking and what they ask for. Only what you approve is sent, straight to them.',
+      checkingTitle: 'Checking whether credentials are valid',
+      checking:
+        'While the wallet is open and online, it asks each organisation whether the credentials it gave you are still valid, and that organisation can tell the wallet when one changes. So the organisation sees when your wallet is open, its internet address and which of its credentials you keep. It sees nothing about your other credentials, and nobody else is asked.',
       univaultTitle: 'What UniVault receives',
       univault: 'Nothing. The wallet sends nothing to UniVault when you share.',
       removingTitle: 'If you remove the app',

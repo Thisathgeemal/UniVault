@@ -359,12 +359,14 @@ describe('metadata', () => {
       'credential_issuer',
       'display',
       'nonce_endpoint',
-      'univault_status_endpoint', // UniVault's own (§12.2.4 allows additional parameters)
+      'univault_events_endpoint', // UniVault's own (§12.2.4 allows additional parameters)
+      'univault_status_endpoint',
     ]); // no authorization_servers: the issuer is its own (§12.2.4)
     expect(body.credential_issuer).toBe(issuer);
     expect(body.credential_endpoint).toBe(`${issuer}/credential`);
     expect(body.nonce_endpoint).toBe(`${issuer}/nonce`);
     expect(body.univault_status_endpoint).toBe(`${issuer}/status`);
+    expect(body.univault_events_endpoint).toBe(`${issuer.replace('http', 'ws')}/events`);
     const { issuers } = (await request(t.app).get('/api/v1/issuers')).body;
     const name = issuers.find((i: { id: string }) => i.id === issuerId).name;
     expect(body.display).toEqual([{ name, locale: 'en' }]);

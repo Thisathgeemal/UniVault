@@ -48,6 +48,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [031](#decision-031-dpop-bound-access-tokens-and-a-single-holder-key-per-redemption)                                                                                | DPoP-bound access tokens and a single holder key per redemption                                                                                   | Mon 30 Nov 2026 | S2                       | Accepted | FR-ISS-02, FR-WAL-03, NFR-01, NFR-06                          |
 | [032](#decision-032-signed-at-delivery-with-bounded-re-delivery-to-the-same-key)                                                                                    | Signed-at-delivery with bounded re-delivery to the same key                                                                                       | Mon 30 Nov 2026 | S2                       | Accepted | FR-ISS-02, FR-WAL-03, NFR-01, NFR-08                          |
 | [033](#decision-033-per-issuer-signed-batch-status-pull-via-post)                                                                                                   | Per-issuer signed batch status pull via POST                                                                                                      | Mon 30 Nov 2026 | S2                       | Accepted | FR-BAK-01, FR-WAL-03, NFR-01, NFR-08                          |
+| [034](#decision-034-status-notifications-authenticated-websocket-channel-while-the-wallet-is-open--signed-status-pull-expo-push-as-future-work)                     | Status notifications: authenticated WebSocket channel while the wallet is open + signed status pull; Expo Push as future work                     | Mon 30 Nov 2026 | S2                       | Accepted | FR-BAK-01, FR-WAL-03, NFR-01, NFR-08                          |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -2855,3 +2856,79 @@ things); **`univault-status+jwt`, served as `application/jwt`** (chosen).
 - The typ rule is tested both ways in the wallet: a status answer is refused as a credential, a credential as a status answer.
 - An RSA signature per request, bounded by the rate limit. An issuer without a usable key cannot answer (503); the wallet keeps its last status.
 - UniVault-specific: other vendors' wallets will not find the endpoint.
+
+## Decision 034: Status notifications: authenticated WebSocket channel while the wallet is open + signed status pull; Expo Push as future work
+
+- **Date:** Mon 30 Nov 2026
+- **Sprint:** S2
+- **Status:** Accepted (30 Nov 2026)
+- **Requirements:** FR-BAK-01, FR-WAL-03, NFR-01, NFR-08
+- **Related:** Decisions 012 (status events), 013, 022 (Expo Go for Sprint 2), 027 (one key per credential), 029 (issuer identifier), 033 (signed
+  pull); [status-events-api.md](../api/status-events-api.md)
+- **Evidence:** `backend/test/status-events.test.ts`, `scripts/evidence/s2-status-events.ps1`
+
+### Context
+
+A wallet that is open should learn about a revocation or a reissue when it happens, not at the next manual check (FR-BAK-01 asks for push and
+pull). The signed pull exists (Decision 033). What is missing is something that tells the wallet **when** to pull.
+
+### Options considered
+
+1. **Pull only,** on opening and by a gesture, or by polling: nothing new; late, or many requests for nothing.
+2. **Expo Push Notifications.**
+3. **A WebSocket to the issuer** while the wallet is open (chosen).
+
+| Point              | Expo Push Notifications                                                                                                                                                                                                                                                                                                                                                                                                         | WebSocket to the issuer                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| **Expo Go**        | **No.** "Push notifications (remote notifications) functionality provided by expo-notifications is unavailable in Expo Go on Android from SDK 53. A development build is required to use push notifications." ([notifications](https://docs.expo.dev/versions/latest/sdk/notifications/); the [FAQ](https://docs.expo.dev/push-notifications/faq/) says it for Expo Go in SDK 53 and later generally; both read on 30 Nov 2026) | Yes: React Native has WebSocket                                                                                        |
+| **Background**     | Yes: shown while the app is closed. "Best effort"; a receipt does not prove that the device received it ([sending notifications](https://docs.expo.dev/push-notifications/sending-notifications/))                                                                                                                                                                                                                              | No: only while the app is open. A closed wallet learns it at its next pull                                             |
+| **Setup**          | Development build, Expo project, FCM credentials (Android) and APNs credentials (iOS, paid account) (verify the details when it is built); a push token per phone stored by every issuer                                                                                                                                                                                                                                        | One endpoint on the existing server; no account, no token                                                              |
+| **Privacy**        | Every message goes through Expo and Google or Apple, who see that this phone gets messages from this app, and when; a lock screen can show "credential revoked" to others. The push token links all credentials of a phone at all issuers                                                                                                                                                                                       | Issuer and wallet only. The issuer sees when the wallet is open and its address, and which of its credentials it holds |
+| **Who may listen** | Whoever registered a token                                                                                                                                                                                                                                                                                                                                                                                                      | Only who proves the key of the credential                                                                              |
+| **Hosting**        | Outgoing HTTPS only                                                                                                                                                                                                                                                                                                                                                                                                             | The host must allow WebSockets; one server process, or a broker                                                        |
+| **Sprint fit**     | A development build is planned later (Decision 022)                                                                                                                                                                                                                                                                                                                                                                             | Fits Sprint 2; testable without a phone                                                                                |
+
+Not considered further: server-sent events (React Native has no built-in client; the subscription would need its own request), and polling.
+
+### Decision
+
+- **Option 3:** a WebSocket at `<issuer identifier>/events`, used only while the wallet is open and unlocked, **plus** the signed pull. **Expo Push is future
+  work** for the closed wallet, under the same rule as here.
+- **Push triggers pull.** A message says only `status-changed` and the credential's id: no status, reason, replacement or personal data. It is a hint and is not
+  signed. The wallet changes nothing because of it; it asks for the **signed** status (Decision 033) and believes only that. So a forged, lost or repeated
+  message can at worst cause or miss one request.
+- **The holder-key subscription rule.** For each credential the wallet signs a proof with **that credential's holder key** (ES256, `univault-subscribe+jwt`, bound to
+  the issuer, the credential and the server's nonce). The server compares the key's thumbprint with the one recorded at signing (`holder_key_thumbprint`, the
+  thumbprint of `cnf`). Anything else is "rejected", identically, so nobody learns whether a credential exists.
+- **After the commit, never before;** no queue and no history: who is not connected relies on the pull. A wallet pulls once after it has subscribed.
+- **In-process publisher behind an interface** (`StatusEvents`), so that a broker (Redis, PostgreSQL `LISTEN/NOTIFY`) can replace it when there are several servers.
+- **Library:** `ws` 8.23.1 (the maintained WebSocket server for Node.js, MIT, no dependencies), attached to the HTTP server next to Express; `express-ws` is a wrapper
+  that patches Express and is not needed.
+
+### Reason
+
+- The notification must work in Expo Go, in this sprint, and must not tell a third party that somebody's credential was revoked.
+- A hint without content needs no signature, no encryption beyond TLS, and leaks nothing if it reaches the wrong place.
+- The holder key is the one thing that the holder of a credential has and nobody else: no account, no device token, no new secret. Per credential, so nothing links them
+  beyond the connection.
+
+### Consequences
+
+- **No notification while the wallet is closed or locked.** The next pull shows the change.
+- The issuer sees that a wallet is open, its IP address, and which of its credentials are in it, as with the pull (no herd privacy).
+- A subscription proves the **key**, not the status: holders of revoked or replaced credentials may still subscribe, and get nothing.
+- Connections are state in one process: limits per address and in total, heartbeat, and a close on shutdown. With several processes an event reaches only the
+  connections of the process that made the change, until a broker is added.
+- Behind a proxy every connection seems to come from one address (no `trust proxy` yet): the limit per address must be raised there.
+- One more kind of JWT signed by a holder key, kept apart by its `typ`.
+
+### Wallet part (same day)
+
+- One channel per issuer while the wallet is unlocked, in the foreground and online; a pull on every (re)connect. Toast for what comes live, a banner for what a pull found.
+- **The history of status changes is in the encrypted vault index,** written in the same save as the status (Decisions 023 and 028): neither exists without the other, and "told once" survives a restart.
+  Price: it is lost with a damaged index, and bounded (200).
+- **Final states are the wallet's own rule too:** an issuer (or whoever has its key) cannot make a revoked credential look valid again.
+- **The privacy text says that issuers are asked and what they see** (`privacy-v3`).
+- **A subscription proof may be dated 10 minutes off** (60 s at first): the nonce of the connection proves freshness, as for status answers.
+- **A heartbeat of the application** (`ping` / `pong`, 30 s / 10 s) besides the server's WebSocket pings: an app cannot see those, so only this lets the wallet notice a connection that died
+  without a word.

@@ -17,7 +17,7 @@ npm run dev                 # http://localhost:4000/api/v1/health
 | `npm run dev`           | Start with auto-restart on file changes (tsx)                                                                                                                                                                                                                                               |
 | `npm run build`         | Compile TypeScript to `dist/`                                                                                                                                                                                                                                                               |
 | `npm start`             | Run the compiled server (`dist/server.js`)                                                                                                                                                                                                                                                  |
-| `npm test`              | Unit, HTTP, database and server-process tests (Vitest; 808 tests, 26 files). Two projects: `fast` (parallel), then `heavy` (one file at a time)                                                                                                                                             |
+| `npm test`              | Unit, HTTP, database and server-process tests (Vitest; 880 tests, 28 files). Two projects: `fast` (parallel), then `heavy` (one file at a time)                                                                                                                                             |
 | `npm run test:fast`     | Only the fast, in-process tests (parallel)                                                                                                                                                                                                                                                  |
 | `npm run test:heavy`    | Only the heavy tests: real processes and on-disk PGlite (one file at a time)                                                                                                                                                                                                                |
 | `npm run test:coverage` | Tests with a coverage report; fails below 90 / 86 / 93 / 90 % (stmts / branches / funcs / lines)                                                                                                                                                                                            |
@@ -90,12 +90,14 @@ src/
   db/seed-demo.ts        DEV ONLY: dashboard demo credentials (db:seed:demo), --reset
   db/dev-holder-update.ts  DEV ONLY: change one holder claim (db:holder:set)
   db/cli.ts              db:*, db:seed:demo, db:holder:set, keys:init and keys:bundle commands
+  events/                live status channel for wallets (WebSocket): status-events (publisher), subscription-proof,
+                         events-server (Decision 034)
   keys/key-store.ts      the ONLY owner of private keys (file or env bundle, decrypt once)
   keys/startup-check.ts  start-up key check (strict in production)
 migrations/              versioned SQL migrations (source of truth for the schema)
 seed-data/               synthetic test data (scripts/generate-synthetic-data.mjs)
-test/                    config, HTTP (supertest), database and server-process tests; wallet-receive.test.ts runs the
-                         wallet's receive flow against the real backend: skipped with a message when wallet/
+test/                    config, HTTP (supertest), database and server-process tests; wallet-receive.test.ts and
+                         wallet-sync.test.ts run the wallet's own code against the real backend: skipped with a message when wallet/
                          dependencies are not installed (npm install in wallet/)
 ```
 
@@ -134,6 +136,7 @@ OpenID4VCI (own body parsers, OAuth errors) → JSON body (size-limited) → `/a
 | POST   | `/issuers/:issuerId/credential`                                                                                                | Access token     | ✅ Implemented (key proof, signs; at most 3 deliveries to the same key, Decision 032)                           |
 | GET    | `/status/:credentialId`                                                                                                        | Public           | ✅ Implemented (any origin, rate limited, `no-store`)                                                           |
 | POST   | `/issuers/:issuerId/status`                                                                                                    | Public           | ✅ Implemented (nonce, 1–50 ids, signed `application/jwt`, rate limited, `no-store`)                            |
+| WS     | `/issuers/:issuerId/events`                                                                                                    | Holder key       | ✅ Implemented (subscribe with a proof per credential; `status-changed` + id only)                              |
 | POST   | `/verifications`                                                                                                               | Public           | 501 – Sprint 3                                                                                                  |
 | GET    | `/verifications/:verificationId/request`                                                                                       | Public           | 501 – Sprint 3                                                                                                  |
 | POST   | `/verifications/:verificationId/response`                                                                                      | Public           | 501 – Sprint 3                                                                                                  |
@@ -147,7 +150,8 @@ only creates the pending record. `POST /credential-offers` turns it into a one-t
 QR offer. Revoke and reissue invalidate a credential's open offers, and every status
 change is recorded in `credential_status_events` (Decision 012). Verifiers check a
 credential with the public `GET /status/:credentialId` (Decision 013), wallets theirs with the signed
-`POST /issuers/:issuerId/status` (Decision 033). See
+`POST /issuers/:issuerId/status` (Decision 033); an open wallet is told when to ask by the WebSocket
+`/issuers/:issuerId/events` (Decision 034, `docs/api/status-events-api.md`). See
 `docs/api/credentials-api.md`, `docs/api/credential-offers-api.md` and
 `docs/api/status-api.md`.
 
@@ -238,6 +242,15 @@ the development value from `.env.example`) and `DATABASE_URL` are required;
 | `ISSUER_KEYS_BUNDLE`         | –                                      | env mode: base64 bundle from `npm run keys:bundle` (host secret)            |
 | `ISSUER_KEYS_STRICT_STARTUP` | `false` (`true` in production, forced) | Exit at start-up if any active key fails its check                          |
 | `KEY_RETRY_BACKOFF_SECONDS`  | `30`                                   | Seconds a failed key load is remembered before signing retries (0 = always) |
+
+**Live status channel** (`docs/api/status-events-api.md`; **hosting needs WebSocket support**, and a proxy must keep idle connections for more than 30 s):
+
+| Variable                        | Default | Meaning                                                                                       |
+| ------------------------------- | ------- | --------------------------------------------------------------------------------------------- |
+| `EVENTS_MAX_CONNECTIONS_PER_IP` | `20`    | Open connections per client IP. Behind a proxy every wallet has the proxy's address: raise it |
+| `EVENTS_MAX_CONNECTIONS`        | `1000`  | Open connections in total                                                                     |
+
+It works within one server process: several need a broker behind the `StatusEvents` interface.
 
 **`.env.example`:** see `backend/.env.example` for every variable.
 

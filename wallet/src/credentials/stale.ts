@@ -1,13 +1,11 @@
 /**
  * When a credential's status may be out of date (docs/frontend/mobile-wallet.md section 27).
  */
-import { displayStatus, type BackendStatus } from './status';
+import { CLOCK_TOLERANCE_MS, displayStatus, type BackendStatus } from './status';
 
 /** A status checked longer ago than this may be out of date. Exactly this long ago is not yet. */
 export const STATUS_STALE_AFTER_HOURS = 24;
 const STALE_AFTER_MS = STATUS_STALE_AFTER_HOURS * 60 * 60_000;
-/** A check this far in the future: the clock was set back since, so its age is not known. */
-const CLOCK_SKEW_MS = 60_000;
 
 /**
  * Never checked, or checked more than 24 hours ago. Never for an expired, revoked or replaced credential:
@@ -22,7 +20,8 @@ export function isStale(
   if (shown === 'expired' || shown === 'revoked' || shown === 'replaced') return false;
   if (!credential.status) return true;
   const age = now - Date.parse(credential.status.checkedAt);
-  return age > STALE_AFTER_MS || age <= -CLOCK_SKEW_MS;
+  // further in the future: the phone's clock was set back since, so the age is not known
+  return age > STALE_AFTER_MS || age < -CLOCK_TOLERANCE_MS;
 }
 
 /** The newest check of all, for the list's offline banner; null if nothing was ever checked. */

@@ -22,7 +22,7 @@ import {
 } from '../../../src/components';
 import { buildClaimView, type ClaimField } from '../../../src/credentials/claim-view';
 import { lastCheckedText, offlineText } from '../../../src/credentials/last-checked';
-import { refreshStatuses, statusChecksAvailable } from '../../../src/credentials/refresh-statuses';
+import { refreshStatuses } from '../../../src/credentials/refresh-statuses';
 import { issuerHostOf } from '../../../src/credentials/sections';
 import { isStale } from '../../../src/credentials/stale';
 import { displayStatus, type WalletStatus } from '../../../src/credentials/status';
@@ -34,6 +34,8 @@ import { useNow } from '../../../src/lib/use-now';
 import { ROUTES } from '../../../src/navigation/routes';
 import { copyText } from '../../../src/offers/clipboard';
 import { useLock } from '../../../src/security/app-lock';
+import { announcing } from '../../../src/status/announcing';
+import { useReportRefresh } from '../../../src/status/use-announce';
 import { useTheme } from '../../../src/theme/use-theme';
 import { useVaultRecord, type DecodedCredential } from '../../../src/vault/use-vault';
 
@@ -142,7 +144,7 @@ function CredentialDetail({
   );
   const status = displayStatus(record, now);
   const stale = isStale(record, now);
-  const canCheck = statusChecksAvailable() && !offline;
+  const report = useReportRefresh();
   const lastChecked = lastCheckedText(
     t,
     record.status?.checkedAt,
@@ -164,9 +166,10 @@ function CredentialDetail({
 
   const check = async () => {
     setChecking(true);
-    await refreshStatuses(id);
+    const result = await refreshStatuses([id], { onChanges: announcing.add });
     await reload();
     setChecking(false);
+    report(result);
   };
 
   const remove = async () => {
@@ -233,17 +236,17 @@ function CredentialDetail({
               <Button
                 variant="text"
                 label={t('detail.checkNow')}
-                disabled={!canCheck}
+                disabled={offline}
                 loading={checking}
                 onPress={() => void check()}
                 testID="credential-detail-check"
               />
             </View>
-            {canCheck ? null : (
+            {offline ? (
               <AppText tone="muted" testID="credential-detail-why">
-                {t(offline ? 'offline.you' : 'detail.checkSoon')}
+                {t('offline.you')}
               </AppText>
-            )}
+            ) : null}
           </Section>
 
           <Section title={t('detail.always')} testID="credential-detail-always">

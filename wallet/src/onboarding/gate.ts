@@ -20,7 +20,7 @@ import type { PrivacyAcknowledgement } from '../lib/preferences';
 import type { SecurityStatus } from './security-setup';
 
 /** Version of the privacy text on the Privacy screens; bump it when that text changes. */
-export const PRIVACY_POLICY_VERSION = 'privacy-v2';
+export const PRIVACY_POLICY_VERSION = 'privacy-v3';
 
 export interface SetupState {
   onboardingCompleted: boolean;

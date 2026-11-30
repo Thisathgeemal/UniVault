@@ -22,6 +22,9 @@ import {
   type NeedsAttentionItem,
 } from '../../../src/credentials/sections';
 import { isStale, mostRecentCheck } from '../../../src/credentials/stale';
+import { announcing } from '../../../src/status/announcing';
+import { ChangesBanner } from '../../../src/status/ChangesBanner';
+import { useReportRefresh } from '../../../src/status/use-announce';
 import { isPastExpiry } from '../../../src/credentials/status';
 import { useRemoveCredential } from '../../../src/credentials/use-remove-credential';
 import { useConnectivity } from '../../../src/lib/connectivity';
@@ -45,7 +48,8 @@ interface ListSection {
 /**
  * Credentials tab root: the vault's index summaries (src/vault) grouped by organisation
  * (src/credentials/sections.ts). What cannot be read, or whose file is missing, comes first, each an
- * error card of its own; the others work as usual. Pull to refresh re-reads the vault.
+ * error card of its own; the others work as usual. Pull to refresh asks the issuers for the statuses and re-reads
+ * the vault.
  */
 export default function CredentialsScreen() {
   const { t, i18n } = useTranslation();
@@ -55,6 +59,7 @@ export default function CredentialsScreen() {
   const now = useNow();
   const offline = useConnectivity() === 'offline';
   const { data, reload } = useVaultList();
+  const report = useReportRefresh();
   const [refreshing, setRefreshing] = useState(false);
 
   const remove = async (id: string) => {
@@ -64,9 +69,10 @@ export default function CredentialsScreen() {
 
   const refresh = async () => {
     setRefreshing(true);
-    await refreshStatuses();
+    const result = await refreshStatuses(undefined, { onChanges: announcing.add });
     await reload();
     setRefreshing(false);
+    report(result);
   };
   const onRefresh = () => void refresh();
 
@@ -172,6 +178,7 @@ export default function CredentialsScreen() {
             {offline ? (
               <OfflineNotice testID="credentials-offline" message={offlineMessage} />
             ) : null}
+            <ChangesBanner />
             {totals.credentials > 0 ? (
               <AppText tone="muted" testID="credentials-summary">
                 {t('credentials.summary', {

@@ -2,6 +2,7 @@
  * Is the phone online? Two questions, and only this file uses NetInfo:
  *   useConnectivity()  what the screens SAY (the offline banner). A guess: a phone without internet may
  *                      still reach an issuer on the same Wi-Fi.
+ *                      Also whether the wallet asks for statuses by itself (src/status).
  *   useNoNetwork()     what is BLOCKED: receiving, and only with no connection at all. Never anything
  *                      that works offline.
  *
@@ -55,6 +56,9 @@ function subscribe(listener: () => void): () => void {
     noNetwork = false;
   };
 }
+
+/** What useConnectivity() last said, for code that is no component; unknown while nobody follows it. */
+export const connectivityNow = (): Connectivity => current;
 
 /** Follows the phone's connection while the screen is mounted; read again when the app comes back. */
 function useRefreshWhenActive(): void {

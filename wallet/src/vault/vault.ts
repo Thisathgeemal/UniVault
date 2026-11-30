@@ -12,8 +12,8 @@
  *   the in-memory cache.
  * - wipe() and inspectVault() work while locked: they decrypt nothing.
  * - The index holds each credential's summary (with its replaceable status), file hash, holder key
- *   and whether it is being deleted. A missing or damaged index is rebuilt by list() from the files
- *   (statuses then start again at "not checked").
+ *   and whether it is being deleted, and the history of status changes. A missing or damaged index is
+ *   rebuilt by list() from the files (statuses then start again at "not checked"; the history is lost).
  * - ROLLBACK: every save writes version n + 1 inside the encrypted index and then the same number to
  *   a counter in the secure store. An index older than the counter is refused (VaultRolledBack).
  * - A holder key is deleted only for a credential the holder removed. A file that is simply missing
@@ -48,6 +48,8 @@ import {
 } from './files';
 import {
   isComplete,
+  MAX_HISTORY,
+  nextStatus,
   parseIndex,
   parseRecord,
   serializeIndex,
@@ -55,6 +57,7 @@ import {
   type IndexEntry,
   type NewVaultRecord,
   type StatusCache,
+  type StatusChange,
   type StoredSummary,
   type VaultCredential,
   type VaultIndex,
@@ -212,7 +215,7 @@ async function loadIndex(key: AESEncryptionKey): Promise<VaultIndex> {
   } catch {
     // damaged: rebuilt
   }
-  if (index === null) return { indexVersion: counter, entries: [] };
+  if (index === null) return { indexVersion: counter, entries: [], history: [] };
   if (index.indexVersion < counter || index.indexVersion > counter + 1) throw new VaultRolledBack();
   if (index.indexVersion !== counter) await writeCounter(index.indexVersion);
   return index;
@@ -223,12 +226,13 @@ async function saveIndex(
   key: AESEncryptionKey,
   previous: VaultIndex,
   entries: readonly IndexEntry[],
+  history: readonly StatusChange[] = previous.history,
 ): Promise<VaultIndex> {
   const indexVersion = previous.indexVersion + 1;
-  const content = await seal(key, INDEX_ID, serializeIndex(indexVersion, entries));
+  const content = await seal(key, INDEX_ID, serializeIndex(indexVersion, entries, history));
   await writeVaultFile(INDEX_ID, content, { replace: true });
   await writeCounter(indexVersion);
-  return { indexVersion, entries: [...entries] };
+  return { indexVersion, entries: [...entries], history: [...history] };
 }
 
 const entryOf = (
@@ -251,8 +255,11 @@ const entryOf = (
  * Stores a credential, with its status if one is known, and returns its new random id. A lock before
  * the file is written stops it (VaultLockedError, nothing stored); after that it is stored and says so.
  */
-export function put(input: NewVaultRecord, status: StatusCache | null = null): Promise<string> {
-  return whileOpen(
+export async function put(
+  input: NewVaultRecord,
+  status: StatusCache | null = null,
+): Promise<string> {
+  const stored = await whileOpen(
     async (assertOpen) => {
       // serialise and parse: exactly what get() would accept, and a copy of its own
       const record = parseRecord(JSON.stringify({ ...input, v: 1 }));
@@ -271,6 +278,8 @@ export function put(input: NewVaultRecord, status: StatusCache | null = null): P
     },
     { committed: true },
   );
+  changed('credentials');
+  return stored;
 }
 
 /** A credential, or null if there is no file with this id. Throws VaultRecordUnreadable. */
@@ -361,8 +370,8 @@ async function finishDeletion(entry: IndexEntry): Promise<boolean> {
  * Deletes a credential the holder removed (readable, unreadable or missing) with its holder key. The
  * index entry is marked 'deleting' first, so that an interruption is finished by list().
  */
-export function remove(id: string): Promise<void> {
-  return whileOpen(async () => {
+export async function remove(id: string): Promise<void> {
+  await whileOpen(async () => {
     if (!isRecordId(id)) return;
     const key = await readKey();
     if (!key) {
@@ -377,10 +386,14 @@ export function remove(id: string): Promise<void> {
       return;
     }
     const others = index.entries.filter((known) => known.id !== id);
-    const marked = await saveIndex(key, index, [...others, { ...entry, state: 'deleting' }]);
+    // its history stays, but nothing about it is news any more
+    const history = index.history.map((c) => (c.credential === id ? { ...c, seen: true } : c));
+    const deleting: IndexEntry = { ...entry, state: 'deleting' };
+    const marked = await saveIndex(key, index, [...others, deleting], history);
     if (!(await finishDeletion(entry))) throw new VaultStoreError();
     await saveIndex(key, marked, others);
   });
+  changed('credentials');
 }
 
 /** The entry of a file the index does not know; null if it cannot be read. */
@@ -395,6 +408,140 @@ async function entryFromFile(key: AESEncryptionKey, id: string): Promise<IndexEn
 }
 
 export { remove as delete };
+
+// ---------------------------------------------------------------------------------------------
+// Statuses and history (src/credentials/refresh-statuses.ts)
+
+/** What a status request and a subscription need of a credential; from the index, nothing is decrypted. */
+export interface StatusTarget {
+  id: string;
+  credentialId: string;
+  issuerId: string;
+  holderKid: string;
+  status: StatusCache | null;
+}
+
+/** Every readable credential. */
+export async function statusTargets(): Promise<StatusTarget[]> {
+  const readable = new Set((await list()).flatMap((i) => (i.state === 'readable' ? [i.id] : [])));
+  if (readable.size === 0) return [];
+  return whileOpen(async () => {
+    const { entries } = await loadIndex(await requireKey());
+    return entries.flatMap(({ id, holderKid, state, summary }) =>
+      state === 'active' && readable.has(id) && isComplete(summary)
+        ? [
+            {
+              id,
+              holderKid,
+              credentialId: summary.credentialId,
+              issuerId: summary.issuerId,
+              status: summary.status,
+            },
+          ]
+        : [],
+    );
+  });
+}
+
+/** An issuer's answer about a stored credential. */
+export interface StatusAnswer extends StatusCache {
+  id: string;
+  credentialId: string;
+  issuerId: string;
+}
+
+/**
+ * Stores an issuer's answers in ONE save, with a history entry for each status that changed, and returns
+ * those. `onChanges` is called with them before the screens are told. An answer for a credential that is
+ * not (or no longer) this one is ignored.
+ */
+export async function applyStatuses(
+  answers: readonly StatusAnswer[],
+  onChanges: (changes: readonly StatusChange[]) => void = () => undefined,
+): Promise<StatusChange[]> {
+  const byId = new Map(answers.map((answer) => [answer.id, answer]));
+  const changes = await whileOpen(async (assertOpen) => {
+    const key = await requireKey();
+    const index = await loadIndex(key);
+    const found: StatusChange[] = [];
+    let saved = false;
+    const entries = index.entries.map((entry) => {
+      const answer = byId.get(entry.id);
+      const { summary } = entry;
+      if (!answer || entry.state !== 'active' || !isComplete(summary)) return entry;
+      const { credentialId, issuerId } = answer;
+      if (summary.credentialId !== credentialId || summary.issuerId !== issuerId) return entry;
+      const status = nextStatus(summary.status, answer);
+      if (status === summary.status) return entry;
+      saved = true;
+      // a first "valid" is no change: it is what the credential was received as
+      if (status.value !== (summary.status?.value ?? 'valid')) {
+        found.push({
+          id: bytesToHex(secureRandomBytes(16)),
+          credential: entry.id,
+          credentialType: summary.credentialType,
+          issuerName: summary.issuerName,
+          status: status.value,
+          at: status.checkedAt,
+          seen: false,
+        });
+      }
+      return { ...entry, summary: { ...summary, status } };
+    });
+    if (!saved) return found;
+    assertOpen();
+    await saveIndex(key, index, entries, [...index.history, ...found].slice(-MAX_HISTORY));
+    for (const { id, summary } of entries) {
+      const cached = cache.get(id);
+      if (cached) cache.set(id, { ...cached, status: summary.status });
+    }
+    return found;
+  });
+  onChanges(changes);
+  changed('statuses');
+  return changes;
+}
+
+/** The status changes, newest first. */
+export function history(): Promise<StatusChange[]> {
+  return whileOpen(async () => {
+    const key = await readKey();
+    return key ? [...(await loadIndex(key)).history].reverse() : [];
+  });
+}
+
+/** The holder was told about these changes: they are no news any more. */
+export async function markSeen(ids: readonly string[]): Promise<void> {
+  const news = await whileOpen(async () => {
+    const key = await readKey();
+    if (!key) return false;
+    const index = await loadIndex(key);
+    const unseen = index.history.some((change) => ids.includes(change.id) && !change.seen);
+    if (!unseen) return false;
+    await saveIndex(
+      key,
+      index,
+      index.entries,
+      index.history.map((c) => (ids.includes(c.id) ? { ...c, seen: true } : c)),
+    );
+    return true;
+  });
+  if (news) changed('statuses');
+}
+
+/** credentials: one was added or removed. statuses: a status, or the history, changed. */
+export type VaultChange = 'credentials' | 'statuses';
+
+const changeListeners = new Set<(change: VaultChange) => void>();
+
+export function onVaultChange(listener: (change: VaultChange) => void): () => void {
+  changeListeners.add(listener);
+  return () => void changeListeners.delete(listener);
+}
+
+function changed(change: VaultChange): void {
+  for (const listener of [...changeListeners]) listener(change);
+}
 
 /** Deletes every vault file, the vault key, the version counter and the cache. Works while locked. */
 export function wipe(): Promise<void> {

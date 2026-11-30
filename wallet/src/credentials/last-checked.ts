@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 import { formatDate } from '../lib/format';
+import { CLOCK_TOLERANCE_MS } from './status';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -7,7 +8,7 @@ const DAY = 24 * HOUR;
 
 /**
  * "Checked just now" / "Checked 5 minutes ago" / "Checked 2 days ago"; the date from 30 days on, and for
- * a time in the future (the phone's clock was changed). null if the status was never checked.
+ * a time further in the future than two clocks may differ (the phone's was changed). null if the status was never checked.
  * Translated strings, because Intl.RelativeTimeFormat is not certain to exist on Hermes.
  */
 export function lastCheckedText(
@@ -20,7 +21,7 @@ export function lastCheckedText(
 ): string | null {
   if (!checkedAt) return null;
   const age = now - Date.parse(checkedAt);
-  if (age <= -MINUTE || age >= 30 * DAY) {
+  if (age < -CLOCK_TOLERANCE_MS || age >= 30 * DAY) {
     return t(`${form}.onDate`, { date: formatDate(checkedAt, language) });
   }
   if (age < MINUTE) return t(`${form}.justNow`);

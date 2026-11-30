@@ -291,9 +291,10 @@ describe('pull to refresh', () => {
     const calls: string[] = [];
     await open();
     await list();
-    const refresh = jest
-      .spyOn(refreshing, 'refreshStatuses')
-      .mockImplementation(async () => void calls.push('statuses'));
+    const refresh = jest.spyOn(refreshing, 'refreshStatuses').mockImplementation(async () => {
+      calls.push('statuses');
+      return { asked: true, changes: [], problems: [] };
+    });
     const second = await vault.put(await newRecord({ issuer: EMPLOYER }));
     expect(screen.queryByTestId(`credential-${second}`)).toBeNull();
     await fireEvent(await list(), 'refresh');
@@ -309,9 +310,12 @@ describe('pull to refresh', () => {
     await open();
     await list();
     let finish: () => void = () => undefined;
-    jest
-      .spyOn(refreshing, 'refreshStatuses')
-      .mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    jest.spyOn(refreshing, 'refreshStatuses').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ asked: true, changes: [], problems: [] });
+        }),
+    );
     await fireEvent(await list(), 'refresh');
     expect(spinning()).toBe(true);
     await act(async () => finish());

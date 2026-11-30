@@ -23,6 +23,12 @@ import type { IconName } from '../components/Icon';
 export const BACKEND_STATUSES = ['valid', 'revoked', 'superseded', 'expired'] as const;
 export type BackendStatus = (typeof BACKEND_STATUSES)[number];
 
+/**
+ * How far the phone's clock and an issuer's may be apart. A check is dated by the ISSUER's clock, so on a phone
+ * whose clock is behind it lies a little in the future: that is still "just now".
+ */
+export const CLOCK_TOLERANCE_MS = 10 * 60_000;
+
 export const WALLET_STATUSES = [
   'valid',
   'expired',

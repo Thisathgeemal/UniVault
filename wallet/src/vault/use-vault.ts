@@ -104,11 +104,23 @@ function useUnlocked<T>(
 
   useEffect(() => onLock(drop), [onLock, drop]);
 
+  // a status changed (checked in the background, or told by the issuer): read again what is shown
+  useEffect(
+    () =>
+      vault.onVaultChange((change) => {
+        if (change === 'statuses' && visit.isShown()) void read(visit.isShown);
+      }),
+    [read, visit],
+  );
+
   const reload = useCallback(() => read(visit.isShown), [read, visit]);
   return { data, reload };
 }
 
 export const useVaultList = () => useUnlocked(vault.list);
+
+/** The History tab's entries: the status changes, newest first. */
+export const useVaultHistory = () => useUnlocked(vault.history);
 
 /** For a card that also works outside a navigator (Diagnostics). */
 export const useVaultListWhileMounted = () => useUnlocked(vault.list, useWhileMounted);

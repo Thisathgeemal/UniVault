@@ -158,7 +158,7 @@ wallet/
     offers/                parse-offer (THE reader of scanned text), pending-offer (memory only), scanner
                            parts, safe-fetch (THE fetch of offers), issuer-metadata, receive-flow (OpenID4VCI),
                            verify-credential (before every save)
-    status/                status-client: fetchStatuses(), the issuer's signed statuses (Decision 033; no UI yet)
+    status/                status-client (signed statuses, Decision 033), live-channel (WebSocket, Decision 034), sync, toast, banner
     vault/                 the encrypted credential vault (AES-256-GCM files): vault, cipher, files,
                            record, VaultLockBridge, use-vault, dev-tools (Diagnostics)
     credentials/           status.ts: backend status → wallet state (the one mapping); claims.ts: groups, values
@@ -265,11 +265,12 @@ Token and credential requests carry DPoP proofs (RFC 9449, `src/offers/dpop.ts`)
 answer with the credential is lost, the wallet asks for it once more with the same token and key (Decision 032); a backend without
 migration 0011 refuses that, and the credential must then be issued again.
 
-## Status client
+## Status synchronisation
 
-`fetchStatuses(issuerIdentifier, ids)` (`src/status/status-client.ts`) asks one issuer for the statuses of its credentials and
-accepts only its signed answer to this very request (a random nonce; Decision 033, [status-api.md](../docs/api/status-api.md) §11). No screen calls it yet: the wallet sync task will.
-After a change in crypto-core (`verifyJwt()` is new), run `npm run build` in `crypto-core/`.
+While it is unlocked, in the foreground and online, the wallet asks each issuer for the signed statuses of its credentials (Decision 033) and keeps one
+WebSocket per issuer open that says when to ask again (Decision 034). [mobile-wallet.md](../docs/frontend/mobile-wallet.md) section 28; on the phone:
+[s2-wallet-sync-guide.md](../docs/dev-log/evidence/s2-wallet-sync-guide.md). The phone's clock may be wrong by 10 minutes (receiving a credential: 60 seconds). The privacy text
+changed (`privacy-v3`): onboarding is shown once more. After a change in crypto-core run `npm run build` in `crypto-core/`.
 
 ## Identifiers
 

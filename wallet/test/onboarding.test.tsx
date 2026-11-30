@@ -139,7 +139,7 @@ describe('the gate (rule)', () => {
       }),
     ).toBe(false);
     expect(isOnboardingComplete({ ...onboarded, onboardingCompleted: false })).toBe(false);
-    expect(PRIVACY_POLICY_VERSION).toBe('privacy-v2');
+    expect(PRIVACY_POLICY_VERSION).toBe('privacy-v3');
   });
 
   it('gateRedirect: null where the holder belongs, else the area entry', () => {
@@ -277,7 +277,7 @@ describe('every step renders in English and Sinhala', () => {
     await openApp(ROUTES.onboardingPrivacyDetails);
     expect(await screen.findByTestId('privacy-details-screen')).toBeOnTheScreen();
     expect(screen.getByText(si.onboarding.privacyDetails.univault)).toBeOnTheScreen();
-    expect(screen.getByTestId('privacy-version')).toHaveTextContent(/privacy-v2/);
+    expect(screen.getByTestId('privacy-version')).toHaveTextContent(/privacy-v3/);
   });
 
   it('the three-step illustration labels issuer, holder and verifier', async () => {
@@ -452,7 +452,7 @@ describe('Privacy: "I understand" and the acknowledgement', () => {
     const stored = JSON.parse(
       (await AsyncStorage.getItem(PREFERENCE_KEYS.privacyAcknowledgedAt)) ?? 'null',
     ) as { at: string; version: string };
-    expect(stored.version).toBe('privacy-v2');
+    expect(stored.version).toBe('privacy-v3');
     expect(stored.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     expect(Date.parse(stored.at)).toBeGreaterThanOrEqual(before - 1000);
     expect(Date.parse(stored.at)).toBeLessThanOrEqual(Date.now());

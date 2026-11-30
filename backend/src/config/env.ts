@@ -80,6 +80,10 @@ const envSchema = z
     // Public credential status endpoint (GET /api/v1/status/:id): requests per IP per window
     STATUS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(60),
     STATUS_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().min(1).default(1),
+    // Live status channel (WebSocket <issuer>/events, Decision 034): open connections. Behind a proxy
+    // every wallet has the proxy's address, so the first must be raised there
+    EVENTS_MAX_CONNECTIONS_PER_IP: z.coerce.number().int().min(1).default(20),
+    EVENTS_MAX_CONNECTIONS: z.coerce.number().int().min(1).default(1000),
     // Wallet issuance (OpenID4VCI token, nonce and credential endpoints): requests per IP, per
     // endpoint and window
     ISSUANCE_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),

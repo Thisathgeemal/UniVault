@@ -78,7 +78,7 @@ erDiagram
         credential_status status "pending | valid | revoked | superseded"
         jsonb claims_snapshot
         text issuer_kid FK
-        text holder_key_thumbprint "wallet key (cnf)"
+        text holder_key_thumbprint "wallet key (cnf); status subscriptions"
         timestamptz issued_at
         timestamptz expires_at
         timestamptz revoked_at "set iff revoked"
@@ -232,6 +232,9 @@ creation, signing and the last change for credentials that already existed.
 expiry and the check time ([status-api.md](../api/status-api.md)). Lookups are not stored
 in the database. Credentials that were never signed (`issued_at IS NULL`: pending, or
 revoked while pending) get the same 404 as unknown IDs.
+
+**Live status channel (Decision 034): no migration.** A wallet's subscription is checked against `holder_key_thumbprint` (0001: the RFC 7638 thumbprint of the key in `cnf`, set when the
+credential is signed). Connections, subscriptions, nonces and proofs are in memory only; `credential_status_events` stays the history, and is not read for notifications.
 
 **Re-delivery (migration 0011, Decision 032).** When a wallet collects its credential again (the first answer was lost), a
 `valid → valid` event with reason `redelivered` and no staff member is recorded; the credential record does not change.

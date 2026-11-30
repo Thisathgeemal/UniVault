@@ -89,6 +89,8 @@ const issuerSchema = z.object({
 
 const statusSchema = z.object({ credential_issuer: text, univault_status_endpoint: text });
 
+const eventsSchema = z.object({ credential_issuer: text, univault_events_endpoint: text });
+
 const serverSchema = z.object({
   issuer: text,
   token_endpoint: text,
@@ -249,6 +251,29 @@ export async function loadStatusEndpoint(
     if (issuer.credential_issuer !== credentialIssuer) throw unsupported();
     const endpoint = issuer.univault_status_endpoint;
     const address = checkUrl(endpoint, options);
+    const own = checkUrl(credentialIssuer, options);
+    if (!address.ok || !own.ok || address.origin !== own.origin) throw unsupported();
+    return { ok: true, endpoint };
+  } catch (error) {
+    return problem(error);
+  }
+}
+
+/**
+ * Where this issuer tells an open wallet that a status changed (docs/api/status-events-api.md): a WebSocket on
+ * the issuer's own origin, wss exactly when the issuer is https.
+ */
+export async function loadEventsEndpoint(
+  credentialIssuer: string,
+  options: FetchOptions,
+): Promise<StatusEndpointResult> {
+  try {
+    const url = wellKnown('openid-credential-issuer', credentialIssuer, options);
+    const issuer = read(eventsSchema, await load(url, options));
+    if (issuer.credential_issuer !== credentialIssuer) throw unsupported();
+    const endpoint = issuer.univault_events_endpoint;
+    if (!/^wss?:\/\//i.test(endpoint)) throw unsupported();
+    const address = checkUrl(endpoint.replace(/^ws/i, 'http'), options);
     const own = checkUrl(credentialIssuer, options);
     if (!address.ok || !own.ok || address.origin !== own.origin) throw unsupported();
     return { ok: true, endpoint };

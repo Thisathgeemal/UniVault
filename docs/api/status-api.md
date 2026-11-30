@@ -286,7 +286,8 @@ API error format, `no-store`.
 
 ### 11.6 Wallet client (`wallet/src/status/status-client.ts`)
 
-`fetchStatuses(issuerIdentifier, ids)` → `{ serverTime, statuses }`, or a `StatusError` whose `problem` says why. No screen uses it yet.
+`fetchStatuses(issuerIdentifier, ids)` → `{ serverTime, statuses }`, or a `StatusError` whose `problem` says why. Only `refreshStatuses()` calls it
+([mobile-wallet.md](../frontend/mobile-wallet.md) section 28).
 
 | Check                                                                                                                | `problem`                                  |
 | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
@@ -316,6 +317,8 @@ oldest answer's `iat`.
 - **The nonce does not identify the wallet:** it is random and new for every request.
 - Every request costs the server one RSA signature; the rate limit bounds it.
 - `univault_status_endpoint` and the `typ` are UniVault's own: other vendors' wallets and issuers do not know them.
+
+**When to ask:** an open wallet is told by the live channel ([status-events-api.md](status-events-api.md), Decision 034); its messages carry no status, so this answer stays the only source.
 
 ### 11.8 Evidence
 

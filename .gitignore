@@ -118,6 +118,8 @@ desktop.ini
 # Test and coverage outputs
 # ------------------------------------------
 .nyc_output/
+# Vitest reporter output (e.g. --reporter=json)
+.vitest/
 # Test QR codes for the wallet scanner (scripts/evidence/s2-test-qr-codes.mjs; fake codes)
 docs/dev-log/evidence/test-qr/
 # Playwright (issuer-portal e2e) reports and traces

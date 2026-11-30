@@ -18,6 +18,7 @@ import { createAuthMiddleware } from './auth/middleware.js';
 import { createTokenService } from './auth/tokens.js';
 import type { AppConfig } from './config/env.js';
 import type { Database } from './db/client.js';
+import type { StatusEventPublisher } from './events/status-events.js';
 import { keyStoreFromConfig, type KeyStore } from './keys/key-store.js';
 import { AppError } from './lib/errors.js';
 import { createErrorHandler, notFoundHandler } from './middleware/error-handler.js';
@@ -53,6 +54,8 @@ export interface AppDependencies {
    * at start-up; tests may inject one. Default: built from the configuration.
    */
   keyStore?: KeyStore;
+  /** Told of status changes; server.ts passes the one its WebSocket channel listens to. */
+  statusEvents?: StatusEventPublisher;
 }
 
 /** Paths of the public status route, which has its own CORS policy. */
@@ -178,6 +181,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
           keyStore,
           publicBaseUrl: config.PUBLIC_BASE_URL,
           now,
+          ...(deps.statusEvents ? { events: deps.statusEvents } : {}),
         })
       : undefined;
   const credentialStatus = deps.database

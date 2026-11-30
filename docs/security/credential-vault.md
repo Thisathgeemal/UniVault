@@ -57,17 +57,20 @@ credentialType, issuer { id, name }, holderDisplayName, issuedAt, expiresAt, rec
   metadata at the time of receiving, for the detail screen. Cleaned (no invisible characters, 100 characters); other
   languages are dropped. They are **not signed**: display only, never used to decide anything (masking goes by the
   claim's own name). Optional: files from before 30 Nov 2026 have none and stay as they are (a file is never replaced).
-- **Index (same format, id `index`):** `{ v: 1, indexVersion, entries }`, entry = `{ id, sha256,
+- **Index (same format, id `index`):** `{ v: 1, indexVersion, entries, history? }`, entry = `{ id, sha256,
 holderKid, state, summary }`. `sha256` (of the file content) notices a changed file, so listing decrypts
   only the index and what changed. `state` is `active` or `deleting` (§4).
-- **Summary:** `{ credentialType, issuerId, issuerName, holderDisplayName, expiresAt, receivedAt, status }`: all the
-  list screen needs. `issuerId` and `receivedAt` were added on 30 Nov 2026. An index without them is not damaged:
+- **Summary:** `{ credentialType, issuerId, credentialId, issuerName, holderDisplayName, expiresAt, receivedAt, status }`: all the
+  list screen and the status requests need. `issuerId`, `receivedAt` and `credentialId` were added on 30 Nov 2026. An index without them is not damaged:
   `list()` decrypts those credentials once and completes their entries (statuses, missing entries and unfinished
   removals stay). Rejecting it would have rebuilt the index, which loses all three.
 - **Status:** `summary.status` = `{ value, checkedAt }` or `null` (never checked). **Status values live in
   the index summary, which can be replaced, and never in the immutable credential files.** `put(record,
-status)` stores a first status; the status task adds an update that rewrites the index only (backlog).
+status)` stores a first status; `applyStatuses()` (only `refreshStatuses()` calls it) rewrites the index only, in one save.
   A rebuilt index has no statuses, so a stale "valid" can never come back.
+- **History:** `history` = the status changes the wallet learned, `{ id, credential, credentialType, issuerName, status, at, seen }`, at most 200, in the same save as the
+  status. Absent in an older index. A rebuilt index has none: the history is lost with a damaged index. Removing a credential keeps its entries (marked as seen).
+- **Final states stay:** `nextStatus()` never turns revoked or replaced into something usable, whatever an answer says.
 
 ## 4. Writes
 

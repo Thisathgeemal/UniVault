@@ -46,6 +46,12 @@ export const screenCaptureBlockingEnabled = (): boolean => !__DEV__;
  */
 export const privateHttpOffersAllowed = (): boolean => __DEV__;
 
+/**
+ * The wallet asks issuers for statuses by itself while it is open (src/status/StatusSync.tsx): always. Tests of
+ * other features switch it off, so that they run without any network (test/setup.ts).
+ */
+export const statusSyncEnabled = (): boolean => true;
+
 /** Diagnostics → "Reset onboarding" (development builds only). */
 export const onboardingResetEnabled = (): boolean => __DEV__;
 

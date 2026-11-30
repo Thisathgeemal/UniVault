@@ -272,6 +272,8 @@ beforeEach(async () => {
   deleteVaultDirectory(); // the in-memory file system (jest-expo mocks expo-file-system)
   // tests of other features start unlocked; test/app-lock.test.tsx turns the lock back on
   jest.spyOn(appInfo, 'lockOnAppStart').mockReturnValue(false);
+  // ... and ask no issuer by themselves; test/status-sync.test.tsx and offline.test.tsx turn it on
+  jest.spyOn(appInfo, 'statusSyncEnabled').mockReturnValue(false);
   await AsyncStorage.clear();
   await seedCompletedSetup();
 });

@@ -23,7 +23,7 @@ const HEAVY_TESTS = [
 // Here, because Vitest shows no console output of a file whose tests are all skipped
 if (!walletInstalled) {
   console.warn(`
-test/wallet-receive.test.ts skipped: ${WALLET_NOT_INSTALLED}
+test/wallet-receive.test.ts and test/wallet-sync.test.ts skipped: ${WALLET_NOT_INSTALLED}
 `);
 }
 

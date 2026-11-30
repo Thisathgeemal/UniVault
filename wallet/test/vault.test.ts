@@ -187,6 +187,7 @@ describe('put, get, list, delete', () => {
         summary: {
           credentialType: record.credentialType,
           issuerId: record.issuer.id,
+          credentialId: record.credentialId,
           issuerName: record.issuer.name,
           holderDisplayName: record.holderDisplayName,
           expiresAt: record.expiresAt,
@@ -585,10 +586,15 @@ describe('status', () => {
     const grouped = (more: object) => text({ ...entry, summary: { ...entry.summary, ...more } });
     const receivedAt = '2026-11-29T08:00:00Z';
     expect(parseIndex(grouped({ issuerId: 'x', receivedAt })).entries).toHaveLength(1);
+    expect(
+      parseIndex(grouped({ issuerId: 'x', receivedAt, credentialId: 'c' })).entries,
+    ).toHaveLength(1);
     for (const bad of [
       { issuerId: 'x' },
       { receivedAt },
       { issuerId: '', receivedAt },
+      { credentialId: 'c' },
+      { issuerId: 'x', receivedAt, credentialId: '' },
       { issuerId: 'x', receivedAt: 'soon' },
     ]) {
       expect(() => parseIndex(grouped(bad))).toThrow(VaultRecordUnreadable);
@@ -750,6 +756,7 @@ describe('index', () => {
     for (const entry of index.entries) {
       delete entry.summary.issuerId;
       delete entry.summary.receivedAt;
+      delete entry.summary.credentialId;
     }
     const key = await importKey(new Uint8Array(rawKey()));
     writeRaw('index.json', await seal(key, 'index', JSON.stringify(index)));

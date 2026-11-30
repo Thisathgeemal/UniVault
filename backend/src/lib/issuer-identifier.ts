@@ -10,6 +10,11 @@ export function issuerIdentifier(publicBaseUrl: string, issuerId: string): strin
   return `${publicBaseUrl.replace(/\/+$/, '')}/api/v1/issuers/${issuerId}`;
 }
 
+/** An issuer's live status channel (Decision 034): wss in production, as the identifier is https there. */
+export function issuerEventsUrl(publicBaseUrl: string, issuerId: string): string {
+  return `${issuerIdentifier(publicBaseUrl, issuerId).replace(/^http/i, 'ws')}/events`;
+}
+
 /** An issuer's published key set (the existing JWKS route). */
 export function issuerJwksUri(publicBaseUrl: string, issuerId: string): string {
   return `${issuerIdentifier(publicBaseUrl, issuerId)}/keys`;

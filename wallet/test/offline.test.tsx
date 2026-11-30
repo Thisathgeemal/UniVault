@@ -5,7 +5,7 @@
  */
 import NetInfo from '@react-native-community/netinfo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { act, screen, userEvent, waitFor, within } from '@testing-library/react-native';
+import { act, fireEvent, screen, userEvent, waitFor, within } from '@testing-library/react-native';
 import { renderRouter } from 'expo-router/testing-library';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -242,8 +242,8 @@ describe('isStale', () => {
     ['exactly 24 h', at('valid', DAY), false],
     ['24 h and 1 ms', at('valid', DAY + 1), true],
     ['never checked', null, true],
-    ['the clock differs a little', at('valid', -MINUTE + 1), false],
-    ['checked in the future (clock set back)', at('valid', -MINUTE), true],
+    ['the issuer’s clock is ahead', at('valid', -10 * MINUTE), false],
+    ['checked in the future (clock set back)', at('valid', -10 * MINUTE - 1), true],
     ['revoked, long ago', at('revoked', 400 * DAY), false],
     ['replaced, long ago', at('superseded', 400 * DAY), false],
     ['expired according to the issuer, long ago', at('expired', 400 * DAY), false],
@@ -410,8 +410,7 @@ describe('detail', () => {
     expect(line()).toBeNull();
   });
 
-  it('Check now is off while offline, and says why, also once status checks exist', async () => {
-    jest.spyOn(refreshing, 'statusChecksAvailable').mockReturnValue(true);
+  it('Check now is off while offline, and says why', async () => {
     const refresh = jest.spyOn(refreshing, 'refreshStatuses');
     const id = await stored({}, checked('valid', HOUR));
     const u = user();
@@ -426,14 +425,6 @@ describe('detail', () => {
     expect(refresh).not.toHaveBeenCalled();
     await goOnline();
     expect(button).toBeEnabled();
-  });
-
-  it('today, offline: "You’re offline" instead of "coming soon"', async () => {
-    const id = await stored();
-    await openDetail(id);
-    expect(screen.getByTestId('credential-detail-why')).toHaveTextContent(en.detail.checkSoon);
-    await goOffline();
-    expect(screen.getByTestId('credential-detail-why')).toHaveTextContent('You’re offline');
   });
 });
 
@@ -649,14 +640,29 @@ describe('no-network audit', () => {
     ]);
   });
 
+  it('the status sync is on in the app and asks nobody while offline: list, detail, pull-to-refresh', async () => {
+    jest.spyOn(appInfo, 'statusSyncEnabled').mockReturnValue(true);
+    const id = await stored(
+      { credentialId: '3b9f0f6e-0000-4000-8000-000000000001' },
+      checked('valid', HOUR),
+    );
+    mockSet(OFFLINE);
+    await openList();
+    await fireEvent(screen.getByTestId('credentials-list'), 'refresh');
+    await act(async () => jest.advanceTimersByTime(60_000));
+    await user().press(screen.getByTestId(`credential-${id}`));
+    await screen.findByTestId('credential-detail-header', {}, SLOW);
+    await act(async () => jest.advanceTimersByTime(60_000));
+    expect(takeNetworkAttempts()).toEqual([]);
+  });
+
   it('only two files can fetch: the offer flow’s safeFetch and Diagnostics’ health check', () => {
     expect(using(/\bfetch\s*\(|=\s*fetch\b|\?\?\s*fetch\b/)).toEqual([
       'src/offers/safe-fetch.ts',
       'src/services/api-client.ts',
     ]);
-    expect(
-      using(/XMLHttpRequest|WebSocket|EventSource|WebView|expo\/fetch|Linking\.openURL/),
-    ).toEqual([]);
+    expect(using(/XMLHttpRequest|EventSource|WebView|expo\/fetch|Linking\.openURL/)).toEqual([]);
+    expect(using(/new WebSocket/)).toEqual(['src/status/live-channel.ts']);
   });
 
   it('and only the receive flow, the status client and the developer screen use them', () => {
@@ -667,8 +673,15 @@ describe('no-network audit', () => {
       'src/offers/receive-flow.ts',
       'src/status/status-client.ts',
     ]);
-    // no screen uses the status client yet (the status task: pull-to-refresh, never by itself)
-    expect(using(/status-client'/)).toEqual([]);
+    // one caller each: who asks for statuses, and who holds the live channel (src/status)
+    expect(using(/\bfetchStatuses\(/)).toEqual([
+      'src/credentials/refresh-statuses.ts',
+      'src/status/status-client.ts',
+    ]);
+    expect(using(/openLiveChannel\(/)).toEqual([
+      'src/status/live-channel.ts',
+      'src/status/sync.ts',
+    ]);
     expect(using(/from '[^']*api-client'/)).toEqual(['app/(tabs)/settings/diagnostics.tsx']);
     // what the list, the detail and unlocking take from the offer code is pure text handling
     for (const file of files.filter((f) =>

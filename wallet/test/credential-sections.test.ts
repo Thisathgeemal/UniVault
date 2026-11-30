@@ -3,7 +3,6 @@
  * expiry), buildCredentialSections() (grouping, sorting, totals) and lastCheckedText() (en and si).
  */
 import { lastCheckedText } from '../src/credentials/last-checked';
-import { refreshStatuses } from '../src/credentials/refresh-statuses';
 import { buildCredentialSections, issuerHostOf } from '../src/credentials/sections';
 import { displayStatus, type BackendStatus } from '../src/credentials/status';
 import { i18n } from '../src/i18n';
@@ -50,6 +49,7 @@ const readable = (
   const summary: VaultSummary = {
     credentialType: 'EmploymentCredential',
     issuerId: 'https://a.example/issuers/1',
+    credentialId: 'c-1',
     issuerName: 'Alpha',
     holderDisplayName: 'Holder',
     expiresAt: FUTURE,
@@ -185,7 +185,7 @@ describe('lastCheckedText', () => {
   it.each([
     [0, 'Checked just now'],
     [MINUTE - 1, 'Checked just now'],
-    [-MINUTE + 1, 'Checked just now'], // the clocks differ a little
+    [-10 * MINUTE, 'Checked just now'], // the issuer's clock is ahead of the phone's
     [MINUTE, 'Checked 1 minute ago'],
     [5 * MINUTE, 'Checked 5 minutes ago'],
     [HOUR - 1, 'Checked 59 minutes ago'],
@@ -195,7 +195,7 @@ describe('lastCheckedText', () => {
     [2 * DAY, 'Checked 2 days ago'],
     [30 * DAY - 1, 'Checked 29 days ago'],
     [30 * DAY, 'Checked on 31 Oct 2026'],
-    [-MINUTE, 'Checked on 30 Nov 2026'], // a time in the future is no "ago"
+    [-10 * MINUTE - 1, 'Checked on 30 Nov 2026'], // a time in the future is no "ago"
   ])('%d ms ago: %s', (ago, expected) => expect(text(ago)).toBe(expected));
 
   it('Sinhala', () => {
@@ -210,8 +210,4 @@ describe('lastCheckedText', () => {
       expect(lastCheckedText(i18n.getFixedT('en'), never, NOW, 'en')).toBeNull();
     }
   });
-});
-
-it('refreshStatuses() does nothing yet (the status task fills it in)', async () => {
-  await expect(refreshStatuses()).resolves.toBeUndefined();
 });

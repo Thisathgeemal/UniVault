@@ -58,6 +58,8 @@ backend/          Node.js + Express 5 API (TypeScript)
                             openid4vci (token, nonce, credential), openid4vci-metadata, credential-proof, dpop-proof,
                             credential-status (effectiveStatus + SQL twin + public lookups), status-response (signed batch),
                             dashboard (summary counts + recent activity), credential-schemas
+  src/events/               the wallets' live status channel (WebSocket, Decision 034): status-events (publisher
+                            interface, in-process), subscription-proof, events-server (attached in server.ts)
   src/keys/                 key-store.ts = the ONLY owner of issuer private keys (file or env
                             bundle, decrypt once, KeyStoreError); startup-check.ts
   src/lib/, src/middleware/ logger, AppError, scrypt passwords; validate(), error handler
@@ -147,11 +149,12 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
   src/offers/       parse-offer.ts (THE reader of scanned / pasted text), pending-offer.ts (memory only),
                     use-offer-reader, Viewfinder, camera-permission, safe-fetch.ts (THE fetch), issuer-metadata,
                     receive-flow.ts (OpenID4VCI), verify-credential.ts (before every save)
-  src/status/       status-client.ts: fetchStatuses() = THE signed batch status request (no UI yet)
+  src/status/       status-client.ts (THE signed batch status request), live-channel.ts (THE WebSocket), sync.ts + StatusSync (while
+                    unlocked, foreground, online), use-announce (toast), ChangesBanner, announcing
   plugins/          with-no-android-backup.js (Expo config plugin: nothing in Android backups)
   src/credentials/  status.ts: walletStatusFromBackend() = THE backend → wallet status mapping, displayStatus() = THE
                     state shown; sections.ts (the list), claim-view.ts (the detail), stale.ts,
-                    claim-labels.ts, last-checked.ts, refresh-statuses.ts (empty until the status task)
+                    claim-labels.ts, last-checked.ts, refresh-statuses.ts (THE status refresh)
   src/navigation/   routes.ts = THE route table (ROUTES, ROUTE_FILES), tabs.ts, TabStack, stack-options,
                     status-bar.tsx (the ONE computed StatusBar), navigation-theme.ts
   src/theme/        theme = the tokens (light/dark, design names), useTheme(), appearance.tsx (Appearance
@@ -194,6 +197,7 @@ cleanly.)
 - `@sd-jwt/core` 0.25.0 (pre-1.0, pinned on purpose; Decision 006)
 - `micro-rsa-dsa-dh` 0.4.0 (crypto-core: RS256 VERIFICATION only, Decision 030); `@noble/hashes` 2.4.0 (crypto-core); `@noble/curves` 2.4.0 (root dev dependency,
   used by the SD-JWT spike; wallet dependency for ES256, Decisions 007 and 027)
+- `ws` 8.23.1 (backend: the WebSocket channel; `@types/ws` 8.18.2)
 - Express 5.3, zod 4, pino 10, Drizzle ORM 0.45, PGlite 0.5, jose 6, ajv 8.20,
   Vitest 5.1.1 (backend: express 5.3.0, zod 4.6.7, pino 10.4.0, drizzle-orm 0.45.4,
   @electric-sql/pglite 0.5.17, jose 6.2.18)
@@ -256,13 +260,13 @@ cd crypto-core && npm test                  # crypto-core tests (478) + coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation (23 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (101 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1714 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1813 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd issuer-portal && npm run dev             # http://localhost:5173 (backend: npm run dev in backend/)
 cd issuer-portal && npm test | test:coverage | typecheck | build | preview   # 427 tests; build also checks the bundle
 cd issuer-portal && npm run test:e2e        # Playwright (10 tests), Chromium; own backend on :4100 + portal on :5180
                                             # (first time: npx playwright install chromium)
-cd backend && npm test                      # backend tests (808; rebuilds crypto-core and claims-validation first)
+cd backend && npm test                      # backend tests (880; rebuilds crypto-core and claims-validation first)
 cd backend && npm run test:fast             # only the fast (parallel) project; test:heavy = only the heavy one
 cd backend && npm run test:coverage         # fails below thresholds: 90 / 86 / 93 / 90 (stmts/branches/funcs/lines)
 cd backend && npm run typecheck             # tsc --noEmit (also rebuilds crypto-core first)
@@ -280,6 +284,7 @@ powershell -ExecutionPolicy Bypass -File scripts/evidence/s1-status.ps1       # 
 powershell -ExecutionPolicy Bypass -File scripts/evidence/s1-keys.ps1         # key store evidence (self-contained)
 powershell -ExecutionPolicy Bypass -File scripts/evidence/s2-openid4vci.ps1   # wallet issuance evidence (self-contained, port 4210)
 powershell -ExecutionPolicy Bypass -File scripts/evidence/s2-status-batch.ps1 # signed batch status evidence (self-contained, port 4211)
+powershell -ExecutionPolicy Bypass -File scripts/evidence/s2-status-events.ps1 # live status channel evidence (self-contained, port 4212)
 ```
 
 `s1-keys.ps1` needs no running backend: it creates its own throwaway folder,
@@ -400,6 +405,11 @@ of `D:/...`. See Sprint 1, Issue 6.
     only through `useConnectivity()` (`src/lib/connectivity.ts`, the only user of NetInfo; its own requests stay off;
     `unknown` = online); it is for words only. Receiving is blocked by `useNoNetwork()` alone (no connection at all). Stale = `isStale()` only (24 h, never for final states);
     it adds `StaleMarker`, never changes a badge.
+  - **Status sync (mobile-wallet.md §28):** statuses change only through `refreshStatuses()` → `vault.applyStatuses()` (one save per issuer, `checkedAt` = the
+    issuer's signed time, `nextStatus()` keeps revoked / replaced final, history entry in the same save). Read targets with `vault.statusTargets()` (index only).
+    Only `StatusSync` (in the tabs layout) starts it; `live-channel.ts` is the only WebSocket; a message only triggers a pull. Toast = live or asked for, banner = found
+    while away, each change told once (`seen`, `announcing`). A toast that names a credential is `sensitive: true` (dropped on lock). Screens follow
+    `onVaultChange('statuses')` through the vault hooks. Tests run with it off (`statusSyncEnabled` in test/setup.ts); turn it on with `installWorld()` (test/status-helpers.ts).
   - **Decrypted claims on screen (mobile-wallet.md §26):** through `useVaultRecord()` only (dropped on lock and on
     leaving); revealed values are state of the row; never in a Modal, route param, log or selectable text; only
     `data:image/jpeg|png` is ever given to `Image`; ID numbers masked (`ID_NUMBERS` in `claim-view.ts`: add new ones
@@ -413,7 +423,7 @@ of `D:/...`. See Sprint 1, Issue 6.
     `PREFERENCE_KEYS` (`src/lib/preferences.ts`; test-enforced: only these keys, each only with its
     allowed values): `univault.language` (`en`|`si`), `univault.appearance`
     (`system`|`light`|`dark`), `univault.onboardingCompleted` (`true`),
-    `univault.privacyAcknowledgedAt` (JSON `{ at: ISO instant, version: "privacy-v2" }`),
+    `univault.privacyAcknowledgedAt` (JSON `{ at: ISO instant, version: "privacy-v3" }`),
     `univault.lockDelay` (`immediately`|`30s`|`1m`|`5m`), `univault.installationId` (random hex). Keys,
     credentials, SD-JWTs, claims, tokens, PIN material and anything personal go in secure storage
     (`expo-secure-store`), never AsyncStorage: today `univault.pinVerifier` and
@@ -694,7 +704,16 @@ GET /status (own counter, one per request), CORS `*` POST only, `no-store`; logg
 Mounted before the API's JSON parser. Advertised as `univault_status_endpoint` in the issuer metadata. Issuer statements that are not
 credentials are signed with crypto-core `createJwt()` and checked with `verifyJwt()`, both with a required `typ`; a verifier of credentials
 must require `dc+sd-jwt` (one key signs both). Wallet: only `fetchStatuses()` (`wallet/src/status/status-client.ts`), which checks
-everything (its own nonce = freshness; clocks ± 10 min) and throws `StatusError` (all or nothing); no screen calls it yet.
+everything (its own nonce = freshness; clocks ± 10 min) and throws `StatusError` (all or nothing); only `refreshStatuses()` calls it.
+
+**Live status channel (Decision 034, `docs/api/status-events-api.md`):** WebSocket `<issuer identifier>/events` (`univault_events_endpoint`, wss in
+production): challenge → ONE subscribe message within 10 s (≤ 50 `{ credentialId, proof }`) → `{ accepted, rejected }` → `{ type: "status-changed",
+credentialId }`. **Push triggers pull:** never put a status, reason, replacement or any data in a message; the wallet believes only the signed pull
+(Decision 033). Proof: ES256, `univault-subscribe+jwt`, by the credential's holder key = `holder_key_thumbprint`; every other case is "rejected",
+identically (keep it so); `iat` ± 10 min (the nonce proves freshness). Once subscribed the wallet sends `ping` every 30 s, the server answers `pong` (10 s, else
+the wallet reconnects and pulls); a ping earlier, or more than one in 5 s, closes. `credentials.revoke()` / `reissue()` call `events.publish(id)` AFTER their transaction, never inside; a new status change
+must do the same. `StatusEvents` is in-process: a broker implements the interface. No queue. Ids at debug only; never nonces, proofs, addresses.
+Limits: `EVENTS_MAX_CONNECTIONS_PER_IP` (20; raise behind a proxy), `EVENTS_MAX_CONNECTIONS` (1000), new connections = `STATUS_RATE_LIMIT_*`.
 
 **Issuer dashboard:** `GET /api/v1/dashboard/summary` (officer/admin; issuer ONLY from
 the token; `Cache-Control: no-store`; `docs/api/dashboard-api.md`). One aggregate query
@@ -1038,6 +1057,7 @@ secrets or personal data may appear in responses or logs.
   | 031 | DPoP-bound access tokens and a single holder key per redemption               | Accepted |
   | 032 | Signed-at-delivery with bounded re-delivery to the same key                   | Accepted |
   | 033 | Per-issuer signed batch status pull via POST                                  | Accepted |
+  | 034 | Live WebSocket status channel (holder-key subscription) + signed pull         | Accepted |
 
 - **Evidence screenshots:** `docs/dev-log/evidence/s<sprint>-<YYYY-MM-DD>-<feature>-<what>.png`.
 - **Commits:** include the Jira key, e.g. `SCRUM-XX: <summary>`.
@@ -1046,13 +1066,13 @@ secrets or personal data may appear in responses or logs.
 
 Test totals (crypto-core, wallet, backend and issuer-portal 30 Nov 2026, claims-validation 29 Nov; portal-ui as on 28 Nov): **crypto-core 478 tests** (10 files; 98.73%
 statements, 96.1% branches, 100% functions, 99.29% lines), **backend
-808 tests** (26 files in two Vitest projects; 92.8% statements, 90.05% branches, 95.94% functions,
-93.2% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 427 tests** (18
+880 tests** (28 files in two Vitest projects; 93.31% statements, 90.06% branches, 96.31% functions,
+93.78% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 427 tests** (18
 files; 97.56% statements, 92.25% branches, 98.02% functions, 98.57% lines;
 thresholds 96 / 91 / 97 / 98) plus **10 Playwright e2e tests**, **portal-ui 101
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 1714 tests** (41 files, Jest + RNTL; 99.47% statements,
-97.39% branches, 99.36% functions, 99.94% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 1813 tests** (43 files, Jest + RNTL; 99.46% statements,
+97.47% branches, 99.34% functions, 99.94% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 23 tests** (1 file; 98.63%
 statements, 90.47% branches, 100% functions, 98.57% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1270,4 +1290,8 @@ replaces }`.
   banner, "May be out of date" after 24 h, receiving off without any connection, no-network test mode and audit. Not run on a phone yet.
 - **Signed batch status** (30 Nov, Sprint 2, `docs/api/status-api.md` §11, Decision 033): `POST <issuer>/status`, crypto-core
   `createJwt()` / `verifyJwt()`, wallet `fetchStatuses()` (no UI), `scripts/evidence/s2-status-batch.ps1`.
+- **Live status channel, backend** (30 Nov, Sprint 2, `docs/api/status-events-api.md`, Decision 034): WebSocket `<issuer>/events`, published by revoke and
+  reissue, `scripts/evidence/s2-status-events.ps1`.
+- **Status sync and live notifications in the wallet** (30 Nov, Sprint 2, `docs/frontend/mobile-wallet.md` §28): pull on start / foreground / reconnect / refresh /
+  Check now, one WebSocket per issuer, toast, banner, History, `privacy-v3`; `backend/test/wallet-sync.test.ts` (the real vault and channel against the real backend). Not run on a phone yet.
 - **Planned routes (return `501` until built):** verifications.

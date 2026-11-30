@@ -171,39 +171,29 @@ describe('status', () => {
     else expect(last).toBeNull();
   });
 
-  it('Check now: disabled, with the reason, until the status task', async () => {
-    expect(refreshing.statusChecksAvailable()).toBe(false);
-    const id = await stored();
-    const refresh = jest.spyOn(refreshing, 'refreshStatuses');
-    const u = user();
-    await openReady(id);
-    const button = screen.getByRole('button', { name: 'Check now' });
-    expect(button).toBeDisabled();
-    expect(screen.getByText('Status checks are coming soon')).toBeOnTheScreen();
-    await u.press(button);
-    expect(refresh).not.toHaveBeenCalled();
-  });
-
-  it('Check now, once it exists: asks for this credential and reads it again', async () => {
-    jest.spyOn(refreshing, 'statusChecksAvailable').mockReturnValue(true);
-    const refresh = jest.spyOn(refreshing, 'refreshStatuses').mockResolvedValue(undefined);
+  it('Check now: asks for this credential and reads it again', async () => {
+    const refresh = jest
+      .spyOn(refreshing, 'refreshStatuses')
+      .mockResolvedValue({ asked: true, changes: [], problems: [] });
     const id = await stored();
     const u = user();
     await openReady(id);
-    expect(screen.queryByText('Status checks are coming soon')).toBeNull();
+    expect(screen.getByTestId('credential-detail-check')).toBeEnabled();
     const get = jest.spyOn(vault, 'get');
     await u.press(screen.getByTestId('credential-detail-check'));
     await waitFor(() => expect(get).toHaveBeenCalledWith(id), SLOW);
-    expect(refresh).toHaveBeenCalledWith(id);
+    expect(refresh).toHaveBeenCalledWith([id], expect.anything());
     await waitFor(() => expect(screen.getByTestId('credential-detail-check')).toBeEnabled(), SLOW);
   });
 
   it('left while checking: nothing is shown or read for the screen that is gone', async () => {
-    jest.spyOn(refreshing, 'statusChecksAvailable').mockReturnValue(true);
     let finish: () => void = () => undefined;
-    jest
-      .spyOn(refreshing, 'refreshStatuses')
-      .mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    jest.spyOn(refreshing, 'refreshStatuses').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ asked: true, changes: [], problems: [] });
+        }),
+    );
     const id = await stored();
     const u = user();
     await openReady(id);

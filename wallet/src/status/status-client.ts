@@ -3,13 +3,13 @@
  * One issuer per call: an issuer only ever learns about its own credentials. The answer is a JWS of the
  * issuer and is believed only if every check here passes; a problem is a StatusError, never a status.
  *
- * Nothing here logs or stores; no error quotes an address, an id or an answer. The wallet sync task will
- * call it (src/credentials/refresh-statuses.ts).
+ * Nothing here logs or stores; no error quotes an address, an id or an answer. Only
+ * src/credentials/refresh-statuses.ts calls it.
  */
 import { bytesToBase64Url, verifyJwt, type IssuerPublicJwk } from '@univault/crypto-core';
 import { z } from 'zod';
 import { privateHttpOffersAllowed } from '../config/app-info';
-import { BACKEND_STATUSES } from '../credentials/status';
+import { BACKEND_STATUSES, CLOCK_TOLERANCE_MS } from '../credentials/status';
 import { secureRandomBytes } from '../lib/crypto-setup';
 import { loadIssuerKeys, loadStatusEndpoint, type FetchOptions } from '../offers/issuer-metadata';
 import { safeFetch } from '../offers/safe-fetch';
@@ -22,7 +22,7 @@ const NONCE_BYTES = 16;
  * How far the two clocks may be apart. Generous, because the nonce proves that the answer was made for this
  * request; the clock only bounds how wrong `serverTime` can be.
  */
-export const STATUS_CLOCK_TOLERANCE_SECONDS = 600;
+export const STATUS_CLOCK_TOLERANCE_SECONDS = CLOCK_TOLERANCE_MS / 1000;
 /** `typ` of the answer: an issuer signs credentials with the same key, and those are no answer. */
 export const STATUS_RESPONSE_TYP = 'univault-status+jwt';
 
@@ -88,6 +88,9 @@ export interface StatusOptions {
 }
 
 const uuid = z.uuid();
+/** An id that an issuer can be asked about (the samples of Diagnostics have others). */
+export const isCredentialId = (id: string): boolean => uuid.safeParse(id).success;
+
 const answerSchema = z.object({
   iss: z.string(),
   iat: z.number().int().positive().max(1e11),
@@ -109,7 +112,7 @@ export async function fetchStatuses(
 ): Promise<FetchedStatuses> {
   const different = new Set(ids.map((id) => id.toLowerCase()));
   if (ids.length === 0 || different.size !== ids.length) throw new StatusError('invalid-ids');
-  if (!ids.every((id) => uuid.safeParse(id).success)) throw new StatusError('invalid-ids');
+  if (!ids.every(isCredentialId)) throw new StatusError('invalid-ids');
 
   const options: FetchOptions = { allowPrivateHttp: privateHttpOffersAllowed(), signal };
   const found = await loadStatusEndpoint(issuerIdentifier, options);

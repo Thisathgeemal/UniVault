@@ -48,6 +48,8 @@ export interface VaultSummary {
   credentialType: CredentialTypeKey;
   /** The issuer identifier: credentials are grouped by it, not by the name. */
   issuerId: string;
+  /** The credential's id at the issuer, for the status requests. */
+  credentialId: string;
   issuerName: string;
   holderDisplayName: string;
   expiresAt: string;
@@ -56,13 +58,20 @@ export interface VaultSummary {
   status: StatusCache | null;
 }
 
-/** A summary as stored: an index saved before 30 Nov 2026 has neither issuerId nor receivedAt. */
-export type StoredSummary = Omit<VaultSummary, 'issuerId' | 'receivedAt'> &
-  (Pick<VaultSummary, 'issuerId' | 'receivedAt'> | { issuerId?: never; receivedAt?: never });
+/**
+ * A summary as stored by an older version of the app: without the credentialId, or (the first one)
+ * without issuerId and receivedAt too.
+ */
+export type StoredSummary = Omit<VaultSummary, 'issuerId' | 'receivedAt' | 'credentialId'> &
+  (
+    | Pick<VaultSummary, 'issuerId' | 'receivedAt' | 'credentialId'>
+    | (Pick<VaultSummary, 'issuerId' | 'receivedAt'> & { credentialId?: never })
+    | { issuerId?: never; receivedAt?: never; credentialId?: never }
+  );
 
 /** False: list() reads the credential file once and completes the entry (its status stays). */
 export const isComplete = (summary: StoredSummary): summary is VaultSummary =>
-  summary.issuerId !== undefined;
+  summary.credentialId !== undefined;
 
 export interface IndexEntry {
   id: string;
@@ -74,10 +83,33 @@ export interface IndexEntry {
   summary: StoredSummary;
 }
 
+/**
+ * A status change the wallet learned from the issuer: an entry of the History tab. Kept in the encrypted
+ * index and written together with the status, so that neither exists without the other.
+ */
+export interface StatusChange {
+  /** 16 random bytes in hex. */
+  id: string;
+  /** The credential in the vault (it may have been removed since). */
+  credential: string;
+  credentialType: CredentialTypeKey;
+  issuerName: string;
+  status: BackendStatus;
+  /** When the issuer gave the answer, by its clock. ISO 8601. */
+  at: string;
+  /** The holder was told: the toast was shown, or the banner dismissed or followed. */
+  seen: boolean;
+}
+
+/** The oldest are dropped. */
+export const MAX_HISTORY = 200;
+
 export interface VaultIndex {
   /** Grows by one with every save; compared with the counter in the secure store. */
   indexVersion: number;
   entries: IndexEntry[];
+  /** Oldest first. */
+  history: StatusChange[];
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -162,10 +194,22 @@ export function parseRecord(text: string): VaultRecord {
   };
 }
 
-/** Both or neither: a summary with one of them is damage. */
-const isGrouping = ({ issuerId, receivedAt }: Record<string, unknown>): boolean =>
-  (issuerId === undefined && receivedAt === undefined) ||
-  (isText(issuerId) && isInstant(receivedAt));
+/** Both or neither, and the credentialId only with them: anything else is damage. */
+const isGrouping = ({ issuerId, receivedAt, credentialId }: Record<string, unknown>): boolean =>
+  (issuerId === undefined && receivedAt === undefined && credentialId === undefined) ||
+  (isText(issuerId) &&
+    isInstant(receivedAt) &&
+    (credentialId === undefined || isText(credentialId)));
+
+const isChange = (value: unknown): value is StatusChange =>
+  isObject(value) &&
+  isText(value.id) &&
+  isText(value.credential) &&
+  isType(value.credentialType) &&
+  isText(value.issuerName) &&
+  (BACKEND_STATUSES as readonly unknown[]).includes(value.status) &&
+  isInstant(value.at) &&
+  typeof value.seen === 'boolean';
 
 function isEntry(value: unknown): value is IndexEntry {
   return (
@@ -205,15 +249,34 @@ export function parseIndex(text: string): VaultIndex {
     throw new VaultRecordUnreadable();
   }
   if (!value.entries.every(isEntry)) throw new VaultRecordUnreadable();
-  return { indexVersion: value.indexVersion, entries: value.entries };
+  const history = value.history ?? []; // none before 30 Nov 2026
+  if (!Array.isArray(history) || !history.every(isChange)) throw new VaultRecordUnreadable();
+  return { indexVersion: value.indexVersion, entries: value.entries, history };
 }
 
-export const serializeIndex = (indexVersion: number, entries: readonly IndexEntry[]): string =>
-  JSON.stringify({ v: 1, indexVersion, entries });
+export const serializeIndex = (
+  indexVersion: number,
+  entries: readonly IndexEntry[],
+  history: readonly StatusChange[] = [],
+): string =>
+  JSON.stringify({ v: 1, indexVersion, entries, ...(history.length > 0 ? { history } : {}) });
+
+/**
+ * The status to keep after an answer. FINAL STATES STAY: revoked is never changed again, replaced only to
+ * revoked. Whatever an answer says, a credential cannot become usable again (Decision 012).
+ */
+export function nextStatus(known: StatusCache | null, answer: StatusCache): StatusCache {
+  if (known?.value === 'revoked' && answer.value !== 'revoked') return known;
+  if (known?.value === 'superseded' && !['superseded', 'revoked'].includes(answer.value)) {
+    return known;
+  }
+  return { value: answer.value, checkedAt: answer.checkedAt };
+}
 
 export const summaryOf = (record: VaultRecord, status: StatusCache | null): VaultSummary => ({
   credentialType: record.credentialType,
   issuerId: record.issuer.id,
+  credentialId: record.credentialId,
   issuerName: record.issuer.name,
   holderDisplayName: record.holderDisplayName,
   expiresAt: record.expiresAt,
