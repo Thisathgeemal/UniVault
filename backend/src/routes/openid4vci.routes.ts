@@ -1,10 +1,20 @@
-import express, { Router, type ErrorRequestHandler, type RequestHandler } from 'express';
+import express, {
+  Router,
+  type ErrorRequestHandler,
+  type Request,
+  type RequestHandler,
+} from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { KeyStoreError } from '../keys/key-store.js';
 import { AppError } from '../lib/errors.js';
 import { OAuthError } from '../lib/oauth-error.js';
 import { validate } from '../middleware/validate.js';
-import { invalidToken, type OpenId4VciService } from '../services/openid4vci.service.js';
+import {
+  bearerRefused,
+  dpopChallenge,
+  invalidToken,
+  type OpenId4VciService,
+} from '../services/openid4vci.service.js';
 import type { OpenId4VciMetadataService } from '../services/openid4vci-metadata.service.js';
 import { JWKS_CACHE_SECONDS } from './issuers.routes.js';
 import { issuerIdParams } from './schemas.js';
@@ -24,9 +34,9 @@ export const isWalletEndpoint = (path: string) => WALLET_ENDPOINT.test(path);
  *   GET  /.well-known/openid-credential-issuer/api/v1/issuers/:issuerId     issuer metadata
  *   GET  /.well-known/oauth-authorization-server/api/v1/issuers/:issuerId   token endpoint
  *   GET  /.well-known/jwt-vc-issuer/api/v1/issuers/:issuerId                SD-JWT VC keys
- *   POST /api/v1/issuers/:issuerId/token        pre-authorised code → access token
- *   POST /api/v1/issuers/:issuerId/nonce        c_nonce
- *   POST /api/v1/issuers/:issuerId/credential   access token + key proof → credential
+ *   POST /api/v1/issuers/:issuerId/token        pre-authorised code + DPoP proof → access token
+ *   POST /api/v1/issuers/:issuerId/nonce        c_nonce (and a DPoP nonce)
+ *   POST /api/v1/issuers/:issuerId/credential   DPoP access token + DPoP proof + key proof → credential
  */
 export function openId4VciRouter(deps: {
   metadata?: OpenId4VciMetadataService;
@@ -83,7 +93,7 @@ export function openId4VciRouter(deps: {
     express.urlencoded({ extended: false, limit: TOKEN_BODY_LIMIT }),
     async (req, res) => {
       const issuerId = String(req.params.issuerId);
-      const result = await issuance().redeemCode(issuerId, req.body, (rejected) =>
+      const result = await issuance().redeemCode(issuerId, req.get('DPoP'), req.body, (rejected) =>
         req.log?.warn({ ...rejected, issuerId }, 'Pre-authorised code refused'),
       );
       req.log?.info(
@@ -96,7 +106,8 @@ export function openId4VciRouter(deps: {
   router.use(`${ISSUERS}/:issuerId/token`, oauthErrors('invalid_request'));
 
   router.post(`${ISSUERS}/:issuerId/nonce`, noStore, limiter(), async (req, res) => {
-    res.json(await issuance().createNonce(String(req.params.issuerId)));
+    const { response, dpopNonce } = await issuance().createNonce(String(req.params.issuerId));
+    res.set('DPoP-Nonce', dpopNonce).json(response);
   });
   router.use(`${ISSUERS}/:issuerId/nonce`, oauthErrors('invalid_request'));
 
@@ -105,12 +116,12 @@ export function openId4VciRouter(deps: {
     noStore,
     limiter(),
     // Before the body is read: nothing is parsed for a caller without a token
-    (req, _res, next) => next(bearerToken(req.headers.authorization) ? undefined : noToken()),
+    (req, _res, next) => next(authorizationProblem(req)),
     express.json({ limit: CREDENTIAL_BODY_LIMIT }),
     async (req, res) => {
       const issuerId = String(req.params.issuerId);
-      const token = bearerToken(req.headers.authorization) ?? '';
-      const result = await issuance().issueCredential(issuerId, token, req.body);
+      const token = accessToken('DPoP', req.headers.authorization) ?? '';
+      const result = await issuance().issueCredential(issuerId, token, req.get('DPoP'), req.body);
       req.log?.info(
         { offerId: result.offerId, credentialId: result.credentialId, issuerId },
         'Credential issued to a wallet',
@@ -123,14 +134,29 @@ export function openId4VciRouter(deps: {
   return router;
 }
 
-function bearerToken(header: string | undefined): string | undefined {
-  return /^Bearer +([A-Za-z0-9._~+/-]+=*) *$/i.exec(header ?? '')?.[1];
+/** The token68 of an Authorization header with this scheme (RFC 9449 §7.1, RFC 6750 §2.1). */
+function accessToken(scheme: 'DPoP' | 'Bearer', header: string | undefined): string | undefined {
+  return new RegExp(`^${scheme} +([A-Za-z0-9._~+/-]+=*) *$`, 'i').exec(header ?? '')?.[1];
 }
 
-/** RFC 6750 §3.1: a request without a token gets a challenge without an error code. */
-function noToken(): OAuthError {
+/** What is wrong with the Authorization header of a credential request; undefined: nothing. */
+function authorizationProblem(req: Request): OAuthError | undefined {
+  // Node keeps the first of several Authorization headers: never choose one of them silently
+  if ((req.headersDistinct.authorization ?? []).length > 1) {
+    const description = 'Multiple methods used to include the access token';
+    return new OAuthError(
+      400,
+      'invalid_request',
+      description,
+      dpopChallenge('invalid_request', description),
+    );
+  }
+  const header = req.headers.authorization;
+  if (accessToken('DPoP', header)) return undefined;
+  if (accessToken('Bearer', header)) return bearerRefused();
+  // RFC 6750 §3.1, RFC 9449 §7.2: no token, so the challenge has no error code
   const { status, error, message } = invalidToken();
-  return new OAuthError(status, error, message, 'Bearer');
+  return new OAuthError(status, error, message, dpopChallenge());
 }
 
 /** Answers every error in OAuth format; `badBody` is the code for a body that cannot be parsed. */
@@ -151,6 +177,7 @@ function oauthErrors(badBody: string): ErrorRequestHandler {
     } else {
       req.log?.warn({ error: answer.error, status: answer.status }, answer.message);
     }
+    if (answer.dpopNonce) res.set('DPoP-Nonce', answer.dpopNonce);
     if (answer.challenge) res.set('WWW-Authenticate', answer.challenge);
     res.status(answer.status).json({ error: answer.error, error_description: answer.message });
   };

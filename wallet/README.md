@@ -256,6 +256,12 @@ has loaded; lock and unlock work then too. Do not reload while offline. A cold s
 release Android build (Sprint 5, task 5.6). Steps:
 [s2-wallet-offline-guide.md](../docs/dev-log/evidence/s2-wallet-offline-guide.md).
 
+## Receiving and DPoP
+
+Token and credential requests carry DPoP proofs (RFC 9449, `src/offers/dpop.ts`) of the key made for the credential
+(Decision 031, [token-binding.md](../docs/security/token-binding.md)). A backend from before 30 Nov 2026 is refused as
+`unsupported` (it does not offer DPoP): update both together. The phone's clock must be right to 60 seconds.
+
 ## Identifiers
 
 | Setting                | Value                |

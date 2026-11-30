@@ -150,6 +150,25 @@ export const issuanceAccessTokens = pgTable('issuance_access_tokens', {
   tokenHash: text('token_hash').notNull().unique(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   usedAt: timestamp('used_at', { withTimezone: true }),
+  /** RFC 7638 thumbprint of the DPoP key (migration 0010); null = made before it, never accepted. */
+  dpopJkt: text('dpop_jkt'),
+  ...timestamps,
+});
+
+/** Server-provided DPoP nonces (migration 0010): hash only, usable until they expire. */
+export const issuanceDpopNonces = pgTable('issuance_dpop_nonces', {
+  nonceHash: text('nonce_hash').primaryKey(),
+  issuerId: text('issuer_id')
+    .notNull()
+    .references(() => issuers.id),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  ...timestamps,
+});
+
+/** DPoP proofs already used (migration 0010): hash of key thumbprint and jti. */
+export const issuanceDpopProofs = pgTable('issuance_dpop_proofs', {
+  proofHash: text('proof_hash').primaryKey(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   ...timestamps,
 });
 

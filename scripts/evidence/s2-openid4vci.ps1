@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Sprint 2 evidence: OpenID4VCI 1.0 wallet endpoints of the backend (Decision 029).
+  Sprint 2 evidence: OpenID4VCI 1.0 wallet endpoints of the backend, with DPoP (Decisions 029, 031).
 
 .DESCRIPTION
   Self-contained: creates its OWN throwaway folder with a fresh embedded database, fresh issuer
@@ -9,15 +9,20 @@
   touches backend/.data, backend/keys or backend/.env. Labelled sections:
 
     METADATA
-    TOKEN OK
-    TOKEN REUSED (rejected)
+    TOKEN WITH DPOP OK
+    TOKEN WITHOUT DPOP (rejected)
+    EXPIRED CODE (rejected)
+    REUSED CODE (rejected)
     NONCE
-    CREDENTIAL OK
+    STOLEN TOKEN - DIFFERENT KEY (rejected)
+    KEY MISMATCH CREDENTIAL PROOF (rejected)
     BAD PROOF (rejected)
+    CREDENTIAL OK
     OFFER STATUS REDEEMED
     LEAK CHECK
 
-  Codes, tokens, nonces and proofs are never printed; the SD-JWT is cut to its first 20 characters.
+  Codes, nonces and proofs are never printed; access tokens are cut to 6 characters, the SD-JWT to 20.
+  Offers live 15 seconds here (EXPIRED CODE waits for one).
   The leak check searches the server log (level debug) for every one of them.
 
   Works in Windows PowerShell 5.1 and PowerShell 7. Needs Node.js and `npm install` done in
@@ -101,6 +106,7 @@ function Set-BackendEnv([hashtable]$Overrides) {
     JWT_SECRET                  = (New-RandomSecret 40)
     SEED_STAFF_PASSWORD         = $StaffPassword
     DEV_SIMULATE_REDEMPTION     = 'false'
+    CREDENTIAL_OFFER_TTL_SECONDS = '15'
     PUBLIC_BASE_URL             = $Origin
     UNIVAULT_EVIDENCE_ORIGIN    = $Origin
     UNIVAULT_EVIDENCE_SEED      = (Join-Path $BackendDir 'seed-data\employees.json')
@@ -192,7 +198,7 @@ $found = @($secrets | Where-Object { $serverText.Contains($_) }).Count
 $issuanceLines = @($serverText -split "`n" | Where-Object { $_ -match 'Pre-authorised code|Credential issued to a wallet' })
 Write-Field 'secrets searched for' $secrets.Count
 Write-Field 'issuance log lines' $issuanceLines.Count
-Write-Check ($secrets.Count -ge 8 -and $found -eq 0) 'no code, token, nonce, proof or SD-JWT in the log'
+Write-Check ($secrets.Count -ge 20 -and $found -eq 0) 'no code, token, nonce, proof or SD-JWT in the log'
 Write-Check ($serverText -match 'Credential issued to a wallet') 'issuance is logged with ids only'
 Write-Check (-not $serverText.Contains($Passphrase) -and -not $serverText.Contains($StaffPassword)) 'no passphrase or password in the log'
 } finally {

@@ -9,8 +9,10 @@ import type { AppConfig } from '../config/env.js';
 
 export const REDACT_PATHS = [
   'req.headers.authorization',
+  'req.headers.dpop',
   'req.headers.cookie',
   'res.headers["set-cookie"]',
+  'res.headers["dpop-nonce"]',
   '*.password',
   // Key material and key secrets (Decision 014): never logged, wherever they appear
   'passphrase',
@@ -34,7 +36,7 @@ export const REDACT_PATHS = [
   '*.config',
   '*.secret',
   '*.token',
-  // Wallet issuance (Decision 029): codes, access tokens, nonces, key proofs and the SD-JWT.
+  // Wallet issuance (Decisions 029, 031): codes, access tokens, nonces, key and DPoP proofs, the SD-JWT.
   // Nothing logs them; these paths are the second line of defence
   ...[
     'pre_authorized_code',
@@ -50,6 +52,8 @@ export const REDACT_PATHS = [
     'sd_jwt',
     'credentials',
     'authorization',
+    'dpop',
+    'dpopNonce',
   ].flatMap((name) => [name, `*.${name}`]),
   '["pre-authorized_code"]',
   '*["pre-authorized_code"]',

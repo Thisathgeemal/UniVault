@@ -1,11 +1,14 @@
 /**
- * OpenID4VCI 1.0 wallet endpoints: metadata, token, nonce, credential (docs/api/openid4vci-api.md).
+ * OpenID4VCI 1.0 wallet endpoints: metadata, token, nonce, credential (docs/api/openid4vci-api.md), with
+ * DPoP (RFC 9449, Decision 031). `tokenRequest` and `credentialRequest` send a correct DPoP proof unless a
+ * test says otherwise; `keyOf(token)` is the key a token is bound to.
  *
  * The clock is the real time plus `offset`, so staff tokens (real time) stay valid while a test
  * moves the issuance clock. Every code, token, nonce, proof and SD-JWT seen by a test is collected,
  * and the last tests search the logs and the database for them.
  */
 import {
+  createHash,
   generateKeyPairSync,
   randomUUID,
   sign,
@@ -31,6 +34,8 @@ import {
   credentialStatusEvents,
   holders,
   issuanceAccessTokens,
+  issuanceDpopNonces,
+  issuanceDpopProofs,
   issuanceNonces,
 } from '../src/db/schema.js';
 import { KeyStoreError, type KeyStore } from '../src/keys/key-store.js';
@@ -111,32 +116,6 @@ const freshOffer = async () => newOffer(await newCredential());
 
 const path = (url: string) => url.slice(BASE_URL.length);
 
-function tokenRequest(form: Record<string, string>, issuer = EMPLOYER) {
-  return request(t.app)
-    .post(`${path(issuer)}/token`)
-    .type('form')
-    .send(form);
-}
-const codeForm = (code: string) => ({
-  grant_type: PRE_AUTHORIZED_CODE_GRANT,
-  'pre-authorized_code': code,
-});
-async function redeem(code: string, issuer = EMPLOYER): Promise<string> {
-  const res = await tokenRequest(codeForm(code), issuer);
-  expect(res.status, res.text).toBe(200);
-  return remember(res.body.access_token as string);
-}
-async function freshToken() {
-  const offer = await freshOffer();
-  return { ...offer, token: await redeem(offer.code) };
-}
-
-async function nonce(issuer = EMPLOYER): Promise<string> {
-  const res = await request(t.app).post(`${path(issuer)}/nonce`);
-  expect(res.status).toBe(200);
-  return remember(res.body.c_nonce as string);
-}
-
 interface HolderKey {
   publicJwk: JsonWebKey;
   privateJwk: JsonWebKey;
@@ -172,18 +151,109 @@ function proof(
   );
 }
 
-function credentialRequest(token: string | null, body: unknown, issuer = EMPLOYER, app = t.app) {
+// --- DPoP -------------------------------------------------------------------------------------
+/** A fresh server-provided DPoP nonce (undefined: no such issuer). */
+async function dpopNonce(issuer = EMPLOYER): Promise<string | undefined> {
+  const res = await request(t.app).post(`${path(issuer)}/nonce`);
+  const value = res.headers['dpop-nonce'] as string | undefined;
+  if (res.status === 200) remember(res.body.c_nonce as string);
+  return value === undefined ? undefined : remember(value);
+}
+interface DpopChange {
+  header?: object;
+  payload?: object;
+  signWith?: KeyObject;
+}
+const athOf = (token: string) => createHash('sha256').update(token).digest('base64url');
+/** A DPoP proof for a POST to `url`; `token` adds ath. */
+function dpopProof(
+  key: HolderKey,
+  url: string,
+  nonceValue: string | undefined,
+  change: DpopChange = {},
+  token?: string,
+): string {
+  return jws(
+    { typ: 'dpop+jwt', alg: 'ES256', jwk: key.publicJwk, ...change.header },
+    {
+      jti: randomUUID(),
+      htm: 'POST',
+      htu: url,
+      iat: nowSeconds(),
+      nonce: nonceValue,
+      ...(token === undefined ? {} : { ath: athOf(token) }),
+      ...change.payload,
+    },
+    change.signWith ?? key.privateKey,
+  );
+}
+
+/** The key each access token of a test is bound to. */
+const tokenKeys = new Map<string, HolderKey>();
+const keyOf = (token: string): HolderKey => tokenKeys.get(token) ?? holderKey();
+
+/** `dpop`: null = no header, a string = this header, else how the correct proof is changed. */
+async function tokenRequest(
+  form: Record<string, string>,
+  issuer = EMPLOYER,
+  key = holderKey(),
+  dpop: DpopChange | string | null = {},
+) {
+  const req = request(t.app)
+    .post(`${path(issuer)}/token`)
+    .type('form');
+  if (typeof dpop === 'string') req.set('DPoP', dpop);
+  else if (dpop !== null) {
+    req.set('DPoP', dpopProof(key, `${issuer}/token`, await dpopNonce(issuer), dpop));
+  }
+  const res = await req.send(form);
+  if (res.status === 200) tokenKeys.set(remember(res.body.access_token as string), key);
+  return res;
+}
+const codeForm = (code: string) => ({
+  grant_type: PRE_AUTHORIZED_CODE_GRANT,
+  'pre-authorized_code': code,
+});
+async function redeem(code: string, issuer = EMPLOYER, key = holderKey()): Promise<string> {
+  const res = await tokenRequest(codeForm(code), issuer, key);
+  expect(res.status, res.text).toBe(200);
+  return remember(res.body.access_token as string);
+}
+async function freshToken(key = holderKey()) {
+  const offer = await freshOffer();
+  return { ...offer, key, token: await redeem(offer.code, EMPLOYER, key) };
+}
+
+async function nonce(issuer = EMPLOYER): Promise<string> {
+  const res = await request(t.app).post(`${path(issuer)}/nonce`);
+  expect(res.status).toBe(200);
+  return remember(res.body.c_nonce as string);
+}
+
+/** `dpop` as in tokenRequest(); `key` signs the DPoP proof (default: the token's own key). */
+async function credentialRequest(
+  token: string | null,
+  body: unknown,
+  issuer = EMPLOYER,
+  app = t.app,
+  { key, dpop = {} }: { key?: HolderKey; dpop?: DpopChange | string | null } = {},
+) {
   const req = request(app).post(`${path(issuer)}/credential`);
-  if (token !== null) req.set('Authorization', `Bearer ${token}`);
+  if (token !== null) req.set('Authorization', `DPoP ${token}`);
+  if (typeof dpop === 'string') req.set('DPoP', dpop);
+  else if (dpop !== null && token !== null) {
+    const url = `${issuer}/credential`;
+    req.set('DPoP', dpopProof(key ?? keyOf(token), url, await dpopNonce(issuer), dpop, token));
+  }
   return req.send(body as object);
 }
 const requestBody = (jwt: string, configuration = 'EmploymentCredential') => ({
   credential_configuration_id: configuration,
   proofs: { jwt: [jwt] },
 });
-/** The normal request with a fresh nonce and key. */
+/** The normal request: a fresh nonce, the key of the token. */
 async function collect(token: string) {
-  const key = holderKey();
+  const key = keyOf(token);
   const res = await credentialRequest(token, requestBody(proof(key, await nonce())));
   if (res.status === 200) remember(res.body.credentials[0].credential as string);
   return { key, res };
@@ -318,6 +388,7 @@ describe('metadata', () => {
         scopes_supported: [type],
         grant_types_supported: [PRE_AUTHORIZED_CODE_GRANT],
         'pre-authorized_grant_anonymous_access_supported': true,
+        dpop_signing_alg_values_supported: ['ES256'],
       });
     }
   });
@@ -381,7 +452,7 @@ describe('token endpoint', () => {
     expect(res.headers['content-type']).toMatch(/^application\/json/);
     expect(res.body).toEqual({
       access_token: expect.stringMatching(SECRET),
-      token_type: 'Bearer',
+      token_type: 'DPoP',
       expires_in: 300,
       scope: 'EmploymentCredential',
     });
@@ -397,6 +468,19 @@ describe('token endpoint', () => {
     const offer = await offerRow(offerId);
     expect(offer.codeRedeemedAt).not.toBeNull();
     expect(offer.redeemedAt).toBeNull(); // the credential has not been collected yet
+  });
+
+  it('looks the code up by its SHA-256 hash, and by nothing else', async () => {
+    const { code, offerId } = await freshOffer();
+    expect((await offerRow(offerId)).preAuthorizedCodeHash).toBe(athOf(code));
+    const other = remember('E'.repeat(43));
+    await t.database.db
+      .update(credentialOffers)
+      .set({ preAuthorizedCodeHash: athOf(other) })
+      .where(eq(credentialOffers.id, offerId));
+    expectOAuthError(await tokenRequest(codeForm(code)), 400, 'invalid_grant');
+    expectOAuthError(await tokenRequest(codeForm(athOf(other))), 400, 'invalid_grant');
+    await redeem(other);
   });
 
   it('refuses a reused code (counted, logged with ids only)', async () => {
@@ -475,7 +559,7 @@ describe('token endpoint', () => {
     expectOAuthError(
       await tokenRequest(codeForm(code), `${BASE_URL}/api/v1/issuers/nobody`),
       400,
-      'invalid_grant',
+      'invalid_request', // no such issuer, so no DPoP nonce either
     );
     expect((await offerRow(offerId)).failedAttempts).toBe(0);
     await redeem(code);
@@ -571,6 +655,8 @@ describe('nonce endpoint', () => {
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.body).toEqual({ c_nonce: expect.stringMatching(SECRET) });
+    // OpenID4VCI §7.2, RFC 9449 §8.2: the DPoP nonce comes along
+    expect(remember(res.headers['dpop-nonce'] as string)).toMatch(SECRET);
     const first = remember(res.body.c_nonce as string);
     expect(await nonce()).not.toBe(first);
     const rows = await t.database.db.select().from(issuanceNonces);
@@ -592,9 +678,9 @@ describe('nonce endpoint', () => {
   });
 
   it('is single use', async () => {
-    const { token } = await freshToken();
-    const other = await freshToken();
     const key = holderKey();
+    const { token } = await freshToken(key);
+    const other = await freshToken(key);
     const cNonce = await nonce();
     const first = await credentialRequest(token, requestBody(proof(key, cNonce)));
     expect(first.status).toBe(200);
@@ -612,14 +698,14 @@ describe('nonce endpoint', () => {
     offset = 290_000;
     const { token } = await freshToken();
     offset = 300_000;
-    const res = await credentialRequest(token, requestBody(proof(holderKey(), cNonce)));
+    const res = await credentialRequest(token, requestBody(proof(keyOf(token), cNonce)));
     expectOAuthError(res, 400, 'invalid_nonce');
   });
 
   it("another issuer's, an unknown and a malformed nonce are refused", async () => {
     const { token } = await freshToken();
     for (const bad of [await nonce(BANK), 'B'.repeat(43), 'short']) {
-      const res = await credentialRequest(token, requestBody(proof(holderKey(), bad)));
+      const res = await credentialRequest(token, requestBody(proof(keyOf(token), bad)));
       expectOAuthError(res, 400, 'invalid_nonce');
       expect(res.body.c_nonce).toBeUndefined(); // §8.3.1.2: fetched from the nonce endpoint
     }
@@ -700,8 +786,8 @@ describe('credential endpoint: success', () => {
     const created = await staffPost('/credentials', tokens.bankAdmin, { holderId: customer!.id });
     const offer = await newOffer(created.body.id, tokens.bankAdmin);
     expect(offer.issuer).toBe(BANK);
-    const token = await redeem(offer.code, BANK);
     const key = holderKey();
+    const token = await redeem(offer.code, BANK, key);
     const jwt = proof(key, await nonce(BANK), { payload: { aud: BANK } });
     // The employer's endpoint does not know this token
     expectOAuthError(
@@ -726,8 +812,7 @@ describe('credential endpoint: success', () => {
   });
 
   it('ignores unknown request parameters and extra members of the jwk', async () => {
-    const { token } = await freshToken();
-    const key = holderKey();
+    const { token, key } = await freshToken();
     const jwt = proof(key, await nonce(), {
       header: { jwk: { ...key.publicJwk, alg: 'ES256', use: 'sig', kid: 'ignored' } },
     });
@@ -743,13 +828,13 @@ describe('credential endpoint: success', () => {
 
 // ---------------------------------------------------------------------------------------------
 describe('credential endpoint: access token', () => {
-  it('no token: 401 with a plain Bearer challenge', async () => {
-    for (const header of [undefined, 'Basic abc', 'Bearer ', 'Bearer a b']) {
+  it('no token: 401 with a DPoP challenge without an error (RFC 9449 §7.2)', async () => {
+    for (const header of [undefined, 'Basic abc', 'Bearer ', 'Bearer a b', 'DPoP ', 'DPoP a b']) {
       const req = request(t.app).post(`${path(EMPLOYER)}/credential`);
       if (header !== undefined) req.set('Authorization', header);
       const res = await req.send({});
       expectOAuthError(res, 401, 'invalid_token');
-      expect(res.headers['www-authenticate']).toBe('Bearer');
+      expect(res.headers['www-authenticate']).toBe('DPoP algs="ES256"');
     }
   });
 
@@ -757,7 +842,9 @@ describe('credential endpoint: access token', () => {
     for (const token of ['C'.repeat(43), 'abc', tokens.employerAdmin]) {
       const res = await credentialRequest(token, requestBody('x.y.z'));
       expectOAuthError(res, 401, 'invalid_token');
-      expect(res.headers['www-authenticate']).toBe('Bearer error="invalid_token"');
+      expect(res.headers['www-authenticate']).toMatch(
+        /^DPoP error="invalid_token", error_description="[^"]+", algs="ES256"$/,
+      );
     }
   });
 
@@ -781,7 +868,7 @@ describe('credential endpoint: access token', () => {
   it('of concurrent requests with one token exactly one gets the credential', async () => {
     const { token, credentialId } = await freshToken();
     const bodies = await Promise.all(
-      Array.from({ length: 5 }, async () => requestBody(proof(holderKey(), await nonce()))),
+      Array.from({ length: 5 }, async () => requestBody(proof(keyOf(token), await nonce()))),
     );
     const results = await Promise.all(bodies.map((body) => credentialRequest(token, body)));
     const ok = results.filter((r) => r.status === 200);
@@ -872,8 +959,9 @@ describe('credential endpoint: access token', () => {
       },
       now,
     });
-    const body = requestBody(proof(holderKey(), await nonce()));
-    await expect(service.issueCredential('employer-a', token, body)).rejects.toMatchObject({
+    const body = requestBody(proof(keyOf(token), await nonce()));
+    const dpop = dpopProof(keyOf(token), `${EMPLOYER}/credential`, await dpopNonce(), {}, token);
+    await expect(service.issueCredential('employer-a', token, dpop, body)).rejects.toMatchObject({
       error: 'invalid_token',
     });
     expect((await credentialRow(credentialId)).status).toBe('pending');
@@ -972,15 +1060,19 @@ describe('credential endpoint: request', () => {
     ],
     ['an array', () => [], 'invalid_credential_request'],
   ])('%s', async (_name, body, error) => {
-    const jwt = proof(holderKey(), await nonce());
+    const jwt = proof(keyOf(token), await nonce());
     expectOAuthError(await credentialRequest(token, body(jwt)), 400, error);
   });
 
   it('a body that is not JSON, not valid JSON, or too large', async () => {
-    const post = (type: string, text: string) =>
+    const post = async (type: string, text: string) =>
       request(t.app)
         .post(`${path(EMPLOYER)}/credential`)
-        .set('Authorization', `Bearer ${token}`)
+        .set(
+          'DPoP',
+          dpopProof(keyOf(token), `${EMPLOYER}/credential`, await dpopNonce(), {}, token),
+        )
+        .set('Authorization', `DPoP ${token}`)
         .set('Content-Type', type)
         .send(text);
     expectOAuthError(await post('text/plain', '{}'), 400, 'invalid_credential_request');
@@ -1043,13 +1135,13 @@ describe('credential endpoint: key proof', () => {
     ['no nonce', () => ({ payload: { nonce: undefined } })],
     ['iss although access was anonymous', () => ({ payload: { iss: 'wallet' } })],
   ])('%s → invalid_proof', async (_name, change) => {
-    const key = holderKey();
+    const key = keyOf(token);
     const jwt = proof(key, await nonce(), change(key));
     expectOAuthError(await credentialRequest(token, requestBody(jwt)), 400, 'invalid_proof');
   });
 
   it('a malformed, oversized, tampered or non-object proof', async () => {
-    const key = holderKey();
+    const key = keyOf(token);
     const good = proof(key, await nonce());
     const [header, payload, signature] = good.split('.') as [string, string, string];
     const typ = { typ: 'openid4vci-proof+jwt', alg: 'ES256', jwk: key.publicJwk };
@@ -1069,11 +1161,427 @@ describe('credential endpoint: key proof', () => {
   it('iat within 60 s either way is accepted', async () => {
     for (const shift of [-58, 58]) {
       const fresh = await freshToken();
-      const jwt = proof(holderKey(), await nonce(), { payload: { iat: nowSeconds() + shift } });
+      const jwt = proof(fresh.key, await nonce(), { payload: { iat: nowSeconds() + shift } });
       const res = await credentialRequest(fresh.token, requestBody(jwt));
       expect(res.status).toBe(200);
       remember(res.body.credentials[0].credential);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+describe('DPoP (RFC 9449): the proof', () => {
+  const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const p384 = generateKeyPairSync('ec', { namedCurve: 'P-384' });
+
+  it.each<[string, (key: HolderKey, url: string) => DpopChange]>([
+    ['wrong typ', () => ({ header: { typ: 'JWT' } })],
+    ['the typ of a key proof', () => ({ header: { typ: 'openid4vci-proof+jwt' } })],
+    ['no typ', () => ({ header: { typ: undefined } })],
+    ['alg none', () => ({ header: { alg: 'none' } })],
+    ['alg HS256', () => ({ header: { alg: 'HS256' } })],
+    [
+      'alg RS256 with an RSA key',
+      () => ({ header: { alg: 'RS256', jwk: rsa.publicKey.export({ format: 'jwk' }) } }),
+    ],
+    ['no jwk', () => ({ header: { jwk: undefined } })],
+    ['jwk null', () => ({ header: { jwk: null } })],
+    ['a P-384 jwk', () => ({ header: { jwk: p384.publicKey.export({ format: 'jwk' }) } })],
+    ['a private jwk (d)', (key) => ({ header: { jwk: key.privateJwk } })],
+    ['another private member', (key) => ({ header: { jwk: { ...key.publicJwk, k: 'AAAA' } } })],
+    [
+      'a point off the curve',
+      (key) => ({ header: { jwk: { ...key.publicJwk, y: 'A'.repeat(43) } } }),
+    ],
+    ['crit', () => ({ header: { crit: ['b64'], b64: false } })],
+    ['signed by another key', () => ({ signWith: holderKey().privateKey })],
+    ['htm GET', () => ({ payload: { htm: 'GET' } })],
+    ['htm in lower case', () => ({ payload: { htm: 'post' } })],
+    ['no htm', () => ({ payload: { htm: undefined } })],
+    ['htu of another endpoint', () => ({ payload: { htu: `${EMPLOYER}/nonce` } })],
+    ["another issuer's htu", (_key, url) => ({ payload: { htu: url.replace(EMPLOYER, BANK) } })],
+    ['htu of another host', (_key, url) => ({ payload: { htu: url.replace('192.', '193.') } })],
+    ['htu with a query', (_key, url) => ({ payload: { htu: `${url}?a=b` } })],
+    ['htu with a fragment', (_key, url) => ({ payload: { htu: `${url}#a` } })],
+    ['htu with a user', (_key, url) => ({ payload: { htu: url.replace('//', '//a@') } })],
+    ['htu with a trailing slash', (_key, url) => ({ payload: { htu: `${url}/` } })],
+    ['htu that is no URL', () => ({ payload: { htu: 'token' } })],
+    ['no htu', () => ({ payload: { htu: undefined } })],
+    ['iat 61 s ago', () => ({ payload: { iat: nowSeconds() - 62 } })],
+    ['iat 61 s ahead', () => ({ payload: { iat: nowSeconds() + 62 } })],
+    ['iat as a string', () => ({ payload: { iat: String(nowSeconds()) } })],
+    ['no iat', () => ({ payload: { iat: undefined } })],
+    ['no jti', () => ({ payload: { jti: undefined } })],
+    ['an empty jti', () => ({ payload: { jti: '' } })],
+    ['a huge jti', () => ({ payload: { jti: 'x'.repeat(257) } })],
+  ])('%s → invalid_dpop_proof at both endpoints; nothing is used up', async (_name, change) => {
+    const { code, offerId } = await freshOffer();
+    const key = holderKey();
+    const atToken = await tokenRequest(
+      codeForm(code),
+      EMPLOYER,
+      key,
+      change(key, `${EMPLOYER}/token`),
+    );
+    expectOAuthError(atToken, 400, 'invalid_dpop_proof'); // §5: RFC 6749 §5.2
+    expect((await offerRow(offerId)).codeRedeemedAt).toBeNull();
+
+    const token = await redeem(code, EMPLOYER, key);
+    const body = requestBody(proof(key, await nonce()));
+    const atCredential = await credentialRequest(token, body, EMPLOYER, t.app, {
+      dpop: change(key, `${EMPLOYER}/credential`),
+    });
+    expectOAuthError(atCredential, 401, 'invalid_dpop_proof');
+    expect(atCredential.headers['www-authenticate']).toMatch(
+      /^DPoP error="invalid_dpop_proof", error_description="[^"]+", algs="ES256"$/,
+    );
+    // neither the token nor the c_nonce was used
+    const res = await credentialRequest(token, body);
+    expect(res.status, res.text).toBe(200);
+    remember(res.body.credentials[0].credential);
+  });
+
+  it('missing, malformed, oversized, repeated or not JSON', async () => {
+    const { code, offerId } = await freshOffer();
+    const key = holderKey();
+    const good = async () => dpopProof(key, `${EMPLOYER}/token`, await dpopNonce());
+    const one = await good();
+    const header = { typ: 'dpop+jwt', alg: 'ES256', jwk: key.publicJwk };
+    for (const bad of [
+      null,
+      '',
+      'x',
+      'a.b.c',
+      one.slice(0, one.lastIndexOf('.')),
+      `${one}, ${await good()}`, // two DPoP headers, as Node joins them (§4.3, 1)
+      `${await good()}${'A'.repeat(5000)}`,
+      jws(header, 'not json', key.privateKey),
+      jws(header, 'null', key.privateKey),
+    ]) {
+      expectOAuthError(
+        await tokenRequest(codeForm(code), EMPLOYER, key, bad),
+        400,
+        'invalid_dpop_proof',
+      );
+    }
+    const twice = await request(t.app)
+      .post(`${path(EMPLOYER)}/token`)
+      .type('form')
+      .set('DPoP', [one, await good()] as never)
+      .send(codeForm(code));
+    expectOAuthError(twice, 400, 'invalid_dpop_proof');
+    expect((await offerRow(offerId)).codeRedeemedAt).toBeNull();
+    expect((await offerRow(offerId)).failedAttempts).toBe(0);
+    await redeem(code);
+  });
+
+  it('the htu is normalised (§4.3): case of scheme and host, default port, dot segments', async () => {
+    for (const htu of [
+      `${EMPLOYER}/token`.replace('http://', 'HTTP://'),
+      `${EMPLOYER}/x/../token`,
+    ]) {
+      const { code } = await freshOffer();
+      const res = await tokenRequest(codeForm(code), EMPLOYER, holderKey(), { payload: { htu } });
+      expect(res.status, res.text).toBe(200);
+    }
+  });
+
+  it('iat within 60 s either way and extra members are accepted', async () => {
+    for (const shift of [-58, 58]) {
+      const { code } = await freshOffer();
+      const key = holderKey();
+      const res = await tokenRequest(codeForm(code), EMPLOYER, key, {
+        header: { kid: 'ignored', jwk: { ...key.publicJwk, use: 'sig', alg: 'ES256' } },
+        payload: { iat: nowSeconds() + shift, other: 1 },
+      });
+      expect(res.status, res.text).toBe(200);
+    }
+  });
+
+  it('a replayed proof is refused, at the same and at another endpoint’s request', async () => {
+    const { code } = await freshOffer();
+    const key = holderKey();
+    const used = dpopProof(key, `${EMPLOYER}/token`, await dpopNonce());
+    expect((await tokenRequest(codeForm(code), EMPLOYER, key, used)).status).toBe(200);
+    const second = await freshOffer();
+    const replay = await tokenRequest(codeForm(second.code), EMPLOYER, key, used);
+    expectOAuthError(replay, 400, 'invalid_dpop_proof');
+    expect(replay.body.error_description).toBe('The DPoP proof was already used');
+    expect((await offerRow(second.offerId)).codeRedeemedAt).toBeNull();
+
+    // the same jti of the same key in a newly signed proof is a replay, too
+    const jti = randomUUID();
+    const token = await redeem(second.code, EMPLOYER, key);
+    const body = async () => requestBody(proof(key, await nonce()));
+    const options = { dpop: { payload: { jti } } };
+    const first = await credentialRequest(token, {}, EMPLOYER, t.app, options);
+    expectOAuthError(first, 400, 'invalid_credential_request'); // the proof was accepted
+    const again = await credentialRequest(token, await body(), EMPLOYER, t.app, options);
+    expectOAuthError(again, 401, 'invalid_dpop_proof');
+    // another key may use that jti
+    const other = await freshToken();
+    const res = await credentialRequest(
+      other.token,
+      requestBody(proof(other.key, await nonce())),
+      EMPLOYER,
+      t.app,
+      options,
+    );
+    expect(res.status, res.text).toBe(200);
+    remember(res.body.credentials[0].credential);
+  });
+
+  it('of concurrent requests with one proof exactly one is accepted', async () => {
+    const key = holderKey();
+    const used = dpopProof(key, `${EMPLOYER}/token`, await dpopNonce());
+    const offers = [await freshOffer(), await freshOffer(), await freshOffer(), await freshOffer()];
+    const results = await Promise.all(
+      offers.map(({ code }) => tokenRequest(codeForm(code), EMPLOYER, key, used)),
+    );
+    expect(results.filter((res) => res.status === 200)).toHaveLength(1);
+    for (const res of results.filter((x) => x.status !== 200)) {
+      expectOAuthError(res, 400, 'invalid_dpop_proof');
+    }
+  });
+
+  it('used proofs are stored as hashes, as long as they would be accepted, then removed', async () => {
+    await freshToken();
+    const before = await t.database.db.select().from(issuanceDpopProofs);
+    expect(before.length).toBeGreaterThan(0);
+    for (const row of before) expect(row.proofHash).toMatch(SECRET);
+    offset = 10 * 60_000;
+    await freshToken();
+    const after = await t.database.db.select().from(issuanceDpopProofs);
+    const kept = new Set(after.map((row) => row.proofHash));
+    expect(before.some((row) => kept.has(row.proofHash))).toBe(false);
+    expect(after.every((row) => row.expiresAt > now())).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+describe('DPoP (RFC 9449): server-provided nonce', () => {
+  it('token endpoint: 400 use_dpop_nonce with DPoP-Nonce; the retry works; the code is unused', async () => {
+    const { code, offerId } = await freshOffer();
+    const key = holderKey();
+    const first = await tokenRequest(codeForm(code), EMPLOYER, key, {
+      payload: { nonce: undefined },
+    });
+    expectOAuthError(first, 400, 'use_dpop_nonce');
+    const given = remember(first.headers['dpop-nonce'] as string);
+    expect(given).toMatch(SECRET);
+    expect(first.headers['www-authenticate']).toBeUndefined();
+    expect((await offerRow(offerId)).codeRedeemedAt).toBeNull();
+    const retry = await tokenRequest(
+      codeForm(code),
+      EMPLOYER,
+      key,
+      dpopProof(key, `${EMPLOYER}/token`, given),
+    );
+    expect(retry.status, retry.text).toBe(200);
+  });
+
+  it('credential endpoint: 401 with a challenge; the same nonce may be used again (§8.2)', async () => {
+    const { token, key } = await freshToken();
+    const body = requestBody(proof(key, await nonce()));
+    const first = await credentialRequest(token, body, EMPLOYER, t.app, {
+      dpop: { payload: { nonce: undefined } },
+    });
+    expectOAuthError(first, 401, 'use_dpop_nonce');
+    expect(first.headers['www-authenticate']).toMatch(/^DPoP error="use_dpop_nonce", /);
+    const given = remember(first.headers['dpop-nonce'] as string);
+    const send = (jsonBody: unknown) =>
+      credentialRequest(token, jsonBody, EMPLOYER, t.app, {
+        dpop: dpopProof(key, `${EMPLOYER}/credential`, given, {}, token),
+      });
+    expectOAuthError(await send({}), 400, 'invalid_credential_request');
+    const res = await send(body); // the c_nonce was not used by the refused requests
+    expect(res.status, res.text).toBe(200);
+    remember(res.body.credentials[0].credential);
+  });
+
+  it('an unknown, malformed, expired or another issuer’s nonce: a new one is given', async () => {
+    const expired = await dpopNonce();
+    offset = 300_000;
+    for (const bad of ['D'.repeat(43), 'short', expired, await dpopNonce(BANK)]) {
+      const { code } = await freshOffer();
+      const res = await tokenRequest(codeForm(code), EMPLOYER, holderKey(), {
+        payload: { nonce: bad },
+      });
+      expectOAuthError(res, 400, 'use_dpop_nonce');
+      expect(remember(res.headers['dpop-nonce'] as string)).not.toBe(bad);
+    }
+  });
+
+  it('is only given for a proof that is otherwise correct, and stored as a hash', async () => {
+    const { code } = await freshOffer();
+    const bad = await tokenRequest(codeForm(code), EMPLOYER, holderKey(), {
+      payload: { htm: 'GET', nonce: undefined },
+    });
+    expect(bad.headers['dpop-nonce']).toBeUndefined();
+    const given = (await dpopNonce())!;
+    const rows = await t.database.db.select().from(issuanceDpopNonces);
+    expect(rows.map((row) => row.nonceHash)).toContain(athOf(given));
+    expect(rows.map((row) => row.nonceHash)).not.toContain(given);
+    for (const row of rows) {
+      expect(row.expiresAt.getTime() - row.createdAt.getTime()).toBe(300_000);
+    }
+    offset = 300_000;
+    await dpopNonce();
+    const later = await t.database.db.select().from(issuanceDpopNonces);
+    expect(later.every((row) => row.expiresAt > now())).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+describe('DPoP (RFC 9449): one key per redemption', () => {
+  it('the token is bound to the thumbprint of the proof’s key; cnf is that key', async () => {
+    const { token, key, offerId, credentialId } = await freshToken();
+    const jkt = computeEcJwkThumbprint(key.publicJwk as never);
+    const [row] = await t.database.db
+      .select()
+      .from(issuanceAccessTokens)
+      .where(eq(issuanceAccessTokens.offerId, offerId));
+    expect(row!.dpopJkt).toBe(jkt);
+    const { res } = await collect(token);
+    expect(res.status).toBe(200);
+    const payload = JSON.parse(
+      Buffer.from(res.body.credentials[0].credential.split('.')[1], 'base64url').toString(),
+    );
+    expect(computeEcJwkThumbprint(payload.cnf.jwk)).toBe(jkt);
+    expect((await credentialRow(credentialId)).holderKeyThumbprint).toBe(jkt);
+  });
+
+  it('a stolen token with another key’s proof is refused, and stays usable for its owner', async () => {
+    const { token, credentialId } = await freshToken();
+    const thief = holderKey();
+    const proofsBefore = (await t.database.db.select().from(issuanceDpopProofs)).length;
+    const res = await credentialRequest(
+      token,
+      requestBody(proof(thief, await nonce())),
+      EMPLOYER,
+      t.app,
+      { key: thief },
+    );
+    expectOAuthError(res, 401, 'invalid_token');
+    expect(res.body.error_description).toBe('The access token is bound to another key');
+    expect(res.headers['dpop-nonce']).toBeUndefined();
+    expect((await credentialRow(credentialId)).status).toBe('pending');
+    // nothing was written for the thief
+    expect(await t.database.db.select().from(issuanceDpopProofs)).toHaveLength(proofsBefore);
+    expect((await collect(token)).res.status).toBe(200);
+  });
+
+  it('a stolen token and a captured proof: the proof is single use and not for another request', async () => {
+    const { token, key } = await freshToken();
+    const captured = dpopProof(key, `${EMPLOYER}/credential`, await dpopNonce(), {}, token);
+    expectOAuthError(
+      await credentialRequest(token, {}, EMPLOYER, t.app, { dpop: captured }),
+      400,
+      'invalid_credential_request',
+    );
+    const thief = requestBody(proof(holderKey(), await nonce()));
+    expectOAuthError(
+      await credentialRequest(token, thief, EMPLOYER, t.app, { dpop: captured }),
+      401,
+      'invalid_dpop_proof',
+    );
+  });
+
+  it('an intercepted, unused proof does not help either: the key proof must use its key', async () => {
+    const { token, key, credentialId } = await freshToken();
+    const intercepted = dpopProof(key, `${EMPLOYER}/credential`, await dpopNonce(), {}, token);
+    const res = await credentialRequest(
+      token,
+      requestBody(proof(holderKey(), await nonce())),
+      EMPLOYER,
+      t.app,
+      { dpop: intercepted },
+    );
+    expectOAuthError(res, 400, 'invalid_proof');
+    expect(res.body.error_description).toBe('The key proof must use the key of the DPoP proof');
+    expect((await credentialRow(credentialId)).status).toBe('pending');
+  });
+
+  it('key proof of another key: refused; the c_nonce and the token stay usable', async () => {
+    const { token, key, credentialId } = await freshToken();
+    const cNonce = await nonce();
+    const other = await credentialRequest(token, requestBody(proof(holderKey(), cNonce)));
+    expectOAuthError(other, 400, 'invalid_proof');
+    expect((await credentialRow(credentialId)).status).toBe('pending');
+    const res = await credentialRequest(token, requestBody(proof(key, cNonce)));
+    expect(res.status, res.text).toBe(200);
+    remember(res.body.credentials[0].credential);
+  });
+
+  it.each(['Bearer', 'bearer'])(
+    'the %s scheme is refused for a DPoP-bound token (§7.2), with or without a proof',
+    async (scheme) => {
+      const { token, key } = await freshToken();
+      for (const withProof of [true, false]) {
+        const req = request(t.app)
+          .post(`${path(EMPLOYER)}/credential`)
+          .set('Authorization', `${scheme} ${token}`);
+        if (withProof) {
+          req.set('DPoP', dpopProof(key, `${EMPLOYER}/credential`, await dpopNonce(), {}, token));
+        }
+        const res = await req.send(requestBody(proof(key, await nonce())));
+        expectOAuthError(res, 401, 'invalid_token');
+        expect(res.headers['www-authenticate']).toMatch(/^DPoP error="invalid_token", /);
+      }
+      expect((await collect(token)).res.status).toBe(200);
+    },
+  );
+
+  it('two Authorization headers: 400, neither is chosen', async () => {
+    const { token } = await freshToken();
+    const res = await request(t.app)
+      .post(`${path(EMPLOYER)}/credential`)
+      .set('Authorization', [`DPoP ${token}`, `Bearer ${token}`] as never)
+      .send({});
+    expectOAuthError(res, 400, 'invalid_request');
+    expect(res.headers['www-authenticate']).toMatch(/^DPoP error="invalid_request", /);
+  });
+
+  it('the credential endpoint needs a proof with the ath of this token', async () => {
+    const { token, key } = await freshToken();
+    const other = await freshToken(key);
+    const body = requestBody(proof(key, await nonce()));
+    for (const dpop of [
+      null,
+      { payload: { ath: undefined } },
+      { payload: { ath: athOf(other.token) } }, // §7: a proof for another token of the same key
+      { payload: { ath: token } },
+      { payload: { ath: '' } },
+    ]) {
+      const res = await credentialRequest(token, body, EMPLOYER, t.app, { dpop });
+      expectOAuthError(res, 401, 'invalid_dpop_proof');
+    }
+    expect((await credentialRequest(token, body)).status).toBe(200);
+  });
+
+  it('a token made before migration 0010 (no key) is never accepted', async () => {
+    const { token, offerId } = await freshToken();
+    await t.database.db
+      .update(issuanceAccessTokens)
+      .set({ dpopJkt: null })
+      .where(eq(issuanceAccessTokens.offerId, offerId));
+    expectOAuthError((await collect(token)).res, 401, 'invalid_token');
+  });
+
+  it('concurrent redemptions of one code by two keys: one token, of the winner’s key', async () => {
+    const { code, offerId } = await freshOffer();
+    const contenders = [holderKey(), holderKey()];
+    const results = await Promise.all(
+      contenders.map((key) => tokenRequest(codeForm(code), EMPLOYER, key)),
+    );
+    const winner = results.findIndex((res) => res.status === 200);
+    expect(results.filter((res) => res.status === 200)).toHaveLength(1);
+    expectOAuthError(results[1 - winner]!, 400, 'invalid_grant');
+    const [row] = await t.database.db
+      .select()
+      .from(issuanceAccessTokens)
+      .where(eq(issuanceAccessTokens.offerId, offerId));
+    expect(row!.dpopJkt).toBe(computeEcJwkThumbprint(contenders[winner]!.publicJwk as never));
   });
 });
 
@@ -1088,7 +1596,7 @@ describe('failures of the server', () => {
       {},
       { keyStore: brokenStore(new KeyStoreError('KEY_NOT_FOUND', 'employer-a', 'kid-1')) },
     );
-    const body = requestBody(proof(holderKey(), await nonce()));
+    const body = requestBody(proof(keyOf(token), await nonce()));
     expectOAuthError(
       await credentialRequest(token, body, EMPLOYER, app),
       503,
@@ -1104,7 +1612,7 @@ describe('failures of the server', () => {
   it('an unexpected error: 500 without details, and its message is not logged', async () => {
     const { token } = await freshToken();
     const { app, lines } = secondApp({}, { keyStore: brokenStore(new Error('SECRET-DETAIL')) });
-    const body = requestBody(proof(holderKey(), await nonce()));
+    const body = requestBody(proof(keyOf(token), await nonce()));
     const res = await credentialRequest(token, body, EMPLOYER, app);
     expectOAuthError(res, 500, 'server_error');
     expect(res.text).not.toContain('SECRET-DETAIL');
@@ -1131,10 +1639,12 @@ describe('nothing secret is logged or stored', () => {
       'sdJwt',
       'credentials',
       'authorization',
+      'dpop',
+      'dpopNonce',
     ]) {
       captured.logger.info({ [name]: value, body: { [name]: value } }, name);
     }
-    expect(captured.lines()).toHaveLength(11);
+    expect(captured.lines()).toHaveLength(13);
     expect(JSON.stringify(captured.lines())).not.toContain(value);
   });
 
@@ -1153,6 +1663,8 @@ describe('nothing secret is logged or stored', () => {
       'credential_offers',
       'issuance_access_tokens',
       'issuance_nonces',
+      'issuance_dpop_nonces',
+      'issuance_dpop_proofs',
       'credential_records',
       'credential_status_events',
     ];

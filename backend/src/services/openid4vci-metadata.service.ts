@@ -9,6 +9,7 @@ import { issuerIdentifier, issuerJwksUri } from '../lib/issuer-identifier.js';
 import { PRE_AUTHORIZED_CODE_GRANT } from './credential-offers.service.js';
 import { PROOF_ALG } from './credential-proof.js';
 import type { CredentialSchemas, LocalisedText } from './credential-schemas.js';
+import { DPOP_ALG } from './dpop-proof.js';
 import { ISSUER_RECORD_TYPES } from './holders.service.js';
 import { issuerNotFound } from './issuer-keys.service.js';
 
@@ -78,6 +79,7 @@ export function createOpenId4VciMetadataService(
         scopes_supported: [ISSUER_RECORD_TYPES[issuer.issuerType].credentialType],
         grant_types_supported: [PRE_AUTHORIZED_CODE_GRANT],
         'pre-authorized_grant_anonymous_access_supported': true,
+        dpop_signing_alg_values_supported: [DPOP_ALG], // RFC 9449 §5.1
       };
     },
 

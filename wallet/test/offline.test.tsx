@@ -661,6 +661,7 @@ describe('no-network audit', () => {
 
   it('and only the receive flow and the developer screen use them', () => {
     expect(using(/from '[^']*safe-fetch'/)).toEqual([
+      'src/offers/dpop.ts',
       'src/offers/issuer-metadata.ts',
       'src/offers/parse-offer.ts',
       'src/offers/receive-flow.ts',

@@ -4,7 +4,7 @@
  * step, and no secret in the state, logs or storage. The screen: test/receive.test.tsx.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createPublicKey, verify } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import * as appInfo from '../src/config/app-info';
 import { loadIssuerKeys, loadIssuerPlan, localised } from '../src/offers/issuer-metadata';
 import type { CredentialOffer } from '../src/offers/parse-offer';
@@ -78,7 +78,7 @@ async function settled(): Promise<ReceiveState> {
   throw new Error('the flow did not stop');
 }
 /** Lets everything that was started finish (after a lock the flow still cleans up). */
-const quiet = () => new Promise((resolve) => setTimeout(resolve, 150));
+const quiet = () => new Promise((resolve) => setTimeout(resolve, 600));
 
 async function review(offer: CredentialOffer = issuer.offer) {
   startReceiving(offer);
@@ -174,7 +174,7 @@ describe('happy path', () => {
     // the credential request and its proof
     expect(request('credential').headers).toMatchObject({
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${issuer.accessToken}`,
+      Authorization: `DPoP ${issuer.accessToken}`,
     });
     const body = JSON.parse(request('credential').body) as Record<string, unknown>;
     expect(body).toEqual({
@@ -321,6 +321,16 @@ describe('metadata', () => {
       'no anonymous access',
       'server',
       () => ({ json: { ...SERVER, 'pre-authorized_grant_anonymous_access_supported': false } }),
+    ],
+    [
+      'no DPoP',
+      'server',
+      () => ({ json: { ...SERVER, dpop_signing_alg_values_supported: undefined } }),
+    ],
+    [
+      'DPoP with other algorithms only',
+      'server',
+      () => ({ json: { ...SERVER, dpop_signing_alg_values_supported: ['EdDSA'] } }),
     ],
     [
       'no pre-authorised grant',
@@ -498,12 +508,15 @@ describe('token request', () => {
   it.each<[string, FakeAnswer]>([
     ['another error', { status: 400, json: { error: 'invalid_request' } }],
     ['an error that is not an object', { status: 400, json: null }],
-    ['no token', { json: { token_type: 'Bearer' } }],
+    ['no token', { json: { token_type: 'DPoP' } }],
     [
       'a token that is not a header value',
-      { json: { access_token: 'a\r\nb', token_type: 'Bearer' } },
+      { json: { access_token: 'a\r\nb', token_type: 'DPoP' } },
     ],
-    ['another token type', { json: { access_token: 'abc', token_type: 'DPoP' } }],
+    // RFC 9449 section 5: not bound to the key, so not used
+    ['a bearer token', { json: { access_token: 'abc', token_type: 'Bearer' } }],
+    ['no token type', { json: { access_token: 'abc' } }],
+    ['a refused DPoP proof', { status: 400, json: { error: 'invalid_dpop_proof' } }],
     ['not JSON', { text: 'x' }],
   ])('%s → failed', async (_name, answer) => {
     issuer.on('token', () => answer);
@@ -543,6 +556,204 @@ describe('token request', () => {
     jest.spyOn(keys, 'createKey').mockRejectedValueOnce(new keys.HolderKeyError('STORE_FAILED'));
     await expectProblem('failed');
     expect(issuer.count('token')).toBe(0);
+  });
+});
+
+describe('DPoP (RFC 9449)', () => {
+  const parts = (proof: string) => {
+    const [header, payload] = proof.split('.') as [string, string];
+    return { header: decodePart(header), payload: decodePart(payload) };
+  };
+  const proofsAt = (endpoint: Endpoint) =>
+    issuer.dpopProofs.filter((sent) => sent.endpoint === endpoint).map(({ proof }) => parts(proof));
+
+  it('token and credential requests carry a proof of the credential’s own key; the nonce request none', async () => {
+    const before = Date.now() / 1000;
+    expect((await receive()).step).toBe('success');
+    expect(issuer.dpopProofs.map(({ endpoint }) => endpoint)).toEqual(['token', 'credential']);
+    const [key] = await credentialKeys();
+    const { kty, crv, x, y } = key!.publicJwk;
+    for (const [endpoint, url] of [
+      ['token', `${ISSUER}/token`],
+      ['credential', `${ISSUER}/credential`],
+    ] as const) {
+      const [{ header, payload }] = proofsAt(endpoint) as [ReturnType<typeof parts>];
+      expect(header).toEqual({ typ: 'dpop+jwt', alg: 'ES256', jwk: { kty, crv, x, y } });
+      expect(payload).toEqual({
+        jti: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/),
+        htm: 'POST',
+        htu: url,
+        iat: expect.any(Number),
+        ...(endpoint === 'credential'
+          ? { ath: createHash('sha256').update(issuer.accessToken).digest('base64url') }
+          : {}),
+      });
+      expect(Math.abs(Number(payload.iat) - before)).toBeLessThan(5);
+    }
+    // the key proof uses the same key, and so does the credential
+    expect(parts(issuer.proofs[0]!).header.jwk).toEqual({ kty, crv, x, y });
+    const jtis = issuer.dpopProofs.map(({ proof }) => parts(proof).payload.jti);
+    expect(new Set(jtis).size).toBe(jtis.length);
+    expect(issuer.calls.find((c) => c.endpoint === 'nonce')!.request.headers.DPoP).toBeUndefined();
+    expectNoSecrets();
+  });
+
+  it('use_dpop_nonce at the token endpoint: once more with the nonce, a new jti, the same key and code', async () => {
+    issuer.requireDpopNonce = true;
+    expect((await receive()).step).toBe('success');
+    expect(issuer.calls.map((c) => c.endpoint)).toEqual([
+      'issuer',
+      'server',
+      'vc',
+      'jwks',
+      'token',
+      'token',
+      'nonce', // its DPoP nonce (OpenID4VCI §7.2) saves the credential request a round trip
+      'credential',
+    ]);
+    const [first, second] = proofsAt('token') as [
+      ReturnType<typeof parts>,
+      ReturnType<typeof parts>,
+    ];
+    expect(first.payload.nonce).toBeUndefined();
+    expect(second.payload.nonce).toBe(issuer.dpopNonces[0]);
+    expect(second.payload.jti).not.toBe(first.payload.jti);
+    expect(second.header).toEqual(first.header);
+    const bodies = issuer.calls.filter((c) => c.endpoint === 'token').map((c) => c.request.body);
+    expect(bodies[0]).toBe(bodies[1]);
+    expect(proofsAt('credential')[0]!.payload.nonce).toBe(issuer.dpopNonces[1]);
+    expect(await credentialKeys()).toHaveLength(1);
+    expectNoSecrets();
+  });
+
+  it.each(['body', 'challenge'])(
+    'use_dpop_nonce at the credential endpoint (in the %s): once more, the c_nonce is not asked for again',
+    async (where) => {
+      let asked = 0;
+      let nonce = '';
+      issuer.on('credential', (request) => {
+        asked += 1;
+        if (asked > 1) return issuer.normal.credential(request);
+        const headers = issuer.giveDpopNonce('credential');
+        nonce = headers['dpop-nonce']!;
+        return where === 'body'
+          ? { status: 401, json: { error: 'use_dpop_nonce' }, headers }
+          : {
+              status: 401,
+              text: 'null',
+              headers: {
+                ...headers,
+                'www-authenticate': 'DPoP error="use_dpop_nonce", algs="ES256"',
+              },
+            };
+      });
+      expect((await receive()).step).toBe('success');
+      const [first, second] = proofsAt('credential');
+      expect(first!.payload.nonce).toBeUndefined();
+      expect(second!.payload.nonce).toBe(nonce);
+      expect(second!.payload.ath).toBe(first!.payload.ath);
+      expect(issuer.nonces).toHaveLength(1);
+    },
+  );
+
+  it.each<['token' | 'credential', ReceiveProblem]>([
+    ['token', 'failed'],
+    ['credential', 'failed'],
+  ])('%s: use_dpop_nonce again and again → %s after one retry', async (endpoint, reason) => {
+    issuer.on(endpoint, () => ({
+      status: endpoint === 'token' ? 400 : 401,
+      json: { error: 'use_dpop_nonce' },
+      headers: issuer.giveDpopNonce(endpoint),
+    }));
+    await expectProblem(reason);
+    expect(issuer.count(endpoint)).toBe(2);
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['without a nonce', {}],
+    ['with a malformed nonce', { 'dpop-nonce': 'two nonces' }],
+    ['with a huge nonce', { 'dpop-nonce': 'x'.repeat(513) }],
+    ['with an empty nonce', { 'dpop-nonce': '' }],
+  ])('use_dpop_nonce %s: no retry', async (_name, headers) => {
+    issuer.on('token', () => ({ status: 400, json: { error: 'use_dpop_nonce' }, headers }));
+    await expectProblem('failed');
+    expect(issuer.count('token')).toBe(1);
+  });
+
+  it('the same nonce again is no reason to repeat', async () => {
+    issuer.on('token', () => ({
+      status: 400,
+      json: { error: 'use_dpop_nonce' },
+      headers: { 'dpop-nonce': 'same' },
+    }));
+    await expectProblem('failed');
+    expect(issuer.count('token')).toBe(2); // none → "same" (repeated) → "same"
+  });
+
+  it('a use_dpop_nonce that is not an error status, or an unreadable answer, is not followed', async () => {
+    issuer.on('token', () => ({
+      json: { error: 'use_dpop_nonce' },
+      headers: { 'dpop-nonce': 'n' },
+    }));
+    await expectProblem('failed');
+    expect(issuer.count('token')).toBe(1);
+    issuer.on('token', () => ({ status: 400, text: '{', headers: { 'dpop-nonce': 'n' } }));
+    await expectProblem('failed');
+    expect(issuer.count('token')).toBe(2);
+  });
+
+  it('a nonce that comes with a success is used for the next request of that server', async () => {
+    issuer.on('nonce', async (request) => ({
+      ...(await issuer.normal.nonce(request)),
+      headers: { 'dpop-nonce': 'from-the-nonce-endpoint' },
+    }));
+    expect((await receive()).step).toBe('success');
+    expect(proofsAt('token')[0]!.payload.nonce).toBeUndefined(); // section 9: another server's
+    expect(proofsAt('credential')[0]!.payload.nonce).toBe('from-the-nonce-endpoint');
+  });
+
+  it('the retry after invalid_nonce has a new DPoP proof, too', async () => {
+    let refused = 0;
+    issuer.on('credential', (r) => {
+      refused += 1;
+      return refused === 1
+        ? { status: 400, json: { error: 'invalid_nonce' } }
+        : issuer.normal.credential(r);
+    });
+    expect((await receive()).step).toBe('success');
+    const [first, second] = proofsAt('credential');
+    expect(second!.payload.jti).not.toBe(first!.payload.jti);
+  });
+
+  it('the query of an endpoint is not part of htu', async () => {
+    issuer.on('server', () => ({ json: { ...SERVER, token_endpoint: `${ISSUER}/token?x=1` } }));
+    await review();
+    acceptOffer();
+    await settled(); // the fake issuer does not know that address; the proof is what counts
+    expect(issuer.fetch.mock.calls.at(-1)![0]).toBe(`${ISSUER}/token?x=1`);
+    const { headers } = issuer.fetch.mock.calls.at(-1)![1] as { headers: Record<string, string> };
+    expect(parts(headers.DPoP!).payload.htu).toBe(`${ISSUER}/token`);
+  });
+
+  it('a lock during the nonce retry: the key is deleted, nothing is saved', async () => {
+    issuer.requireDpopNonce = true;
+    let calls = 0;
+    issuer.on('token', async (request) => {
+      calls += 1;
+      const answer = await issuer.normal.token(request);
+      if (calls === 1) {
+        vault.closeVault();
+        abortReceiving();
+      }
+      return answer;
+    });
+    await review();
+    acceptOffer();
+    expect(await settled()).toMatchObject({ reason: 'interrupted' });
+    await quiet();
+    expect(calls).toBe(1); // the retry was not sent
+    vault.openVault();
+    await expectNothingKept();
   });
 });
 
@@ -765,7 +976,10 @@ describe('lock and leaving', () => {
       return id;
     });
     acceptOffer();
-    await quiet();
+    // locked in the instant of saving: no message, and nothing to wait for on the screen
+    for (let i = 0; i < 500 && getReceiveState().step !== 'none'; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     expect(getReceiveState()).toEqual({ step: 'none' });
     vault.openVault();
     expect(await vault.list()).toHaveLength(1);

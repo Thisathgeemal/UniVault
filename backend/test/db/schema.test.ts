@@ -37,6 +37,7 @@ describe('migrations', () => {
       '0007_dev_simulated_expiry_event.sql',
       '0008_offer_invalidation_reason.sql',
       '0009_openid4vci_tokens.sql',
+      '0010_dpop.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -48,6 +49,8 @@ describe('migrations', () => {
       'credential_status_events',
       'holders',
       'issuance_access_tokens',
+      'issuance_dpop_nonces',
+      'issuance_dpop_proofs',
       'issuance_nonces',
       'issuer_keys',
       'issuer_staff',
@@ -70,6 +73,7 @@ describe('migrations', () => {
         '0007_dev_simulated_expiry_event.sql',
         '0008_offer_invalidation_reason.sql',
         '0009_openid4vci_tokens.sql',
+        '0010_dpop.sql',
       ],
     });
   });
@@ -497,6 +501,8 @@ describe('Drizzle definitions match the SQL migration', () => {
     schema.credentialStatusEvents,
     schema.issuanceAccessTokens,
     schema.issuanceNonces,
+    schema.issuanceDpopNonces,
+    schema.issuanceDpopProofs,
   ];
 
   it.each(tables.map((t) => [getTableConfig(t).name, t] as const))(

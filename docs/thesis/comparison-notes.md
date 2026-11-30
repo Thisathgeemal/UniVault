@@ -38,8 +38,9 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 - **UniVault:** OpenID4VCI 1.0 (Final), pre-authorised code flow, offer shown as a QR code with a 5-minute lifetime. The wallet reads offers by value and by reference with one strict parser (size, time and address limits, no redirects), never opens a scanned link, and keeps the one-time code in memory only, cleared on every lock. The backend side is complete: metadata per organisation, single-use code, access token (300 s) and nonce, a key proof checked before signing; only hashes are stored. Every field name was checked against the 1.0 Final text. The wallet reviews the issuer's metadata with the holder, asks for authentication, proves a fresh key and **verifies the credential completely before saving it**; every failure deletes the new key. (Decisions 011, 021, 029, 030)
 - **Others:** the EU framework references OpenID4VCI 1.0 Final and OpenID4VP 1.0 Final; the OpenID Foundation reports many jurisdictions selecting these specifications. Entra Verified ID historically used its own issuance protocol, with OpenID4VCI planned (verify the current status).
-- **UniVault is stronger:** final, widely adopted standard; no proprietary protocol; scanned content treated as untrusted, with the issuer address shown before anything is accepted.
-- **UniVault is weaker:** no transaction code (`tx_code`) as a second factor for the offer, because there is no SMS or email channel yet; OpenID4VCI and the EU profile support one. Only the pre-authorised code grant; offers that need a sign-in are refused with a plain message. Access tokens are plain bearer tokens (no DPoP), no deferred or batch issuance, no signed metadata; if the response with the credential is lost, staff must reissue, because the server keeps no copy (the wallet says so in plain words). The wallet accepts one credential per offer, two credential types and endpoints on the issuer's own origin only. Not tested for interoperability with another vendor's wallet or a conformance suite yet. The wallet cannot tell a legitimate issuer from a stranger's server (see 2.5).
+- **Token theft:** access tokens are DPoP-bound (RFC 9449) to the key made for the credential, with server nonces and replay detection, and the same key must sign the key proof, so a stolen token cannot put another key into a credential. The same-key rule is UniVault's own, stricter than RFC 9449 and OpenID4VCI. HAIP 1.0 Final section 4 requires DPoP support (confirmed in its text, 30 Nov 2026); UniVault meets that point, not the whole profile. (Decision 031)
+- **UniVault is stronger:** final, widely adopted standard; sender-constrained tokens with one key from redemption to credential; no proprietary protocol; scanned content treated as untrusted, with the issuer address shown before anything is accepted.
+- **UniVault is weaker:** no transaction code (`tx_code`) as a second factor for the offer, because there is no SMS or email channel yet; OpenID4VCI and the EU profile support one. Only the pre-authorised code grant; offers that need a sign-in are refused with a plain message. No deferred or batch issuance, no signed metadata; if the response with the credential is lost, staff must reissue, because the server keeps no copy (the wallet says so in plain words). The wallet accepts one credential per offer, two credential types and endpoints on the issuer's own origin only. Not tested for interoperability with another vendor's wallet or a conformance suite yet. The wallet cannot tell a legitimate issuer from a stranger's server (see 2.5).
 
 ### 2.3 Credential bound to the holder's wallet
 
@@ -145,9 +146,9 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
-- Automated tests across all packages (backend 681, issuer portal 426 plus 10 end-to-end, wallet 1611, crypto library 454, of which 259 are published RSA vectors, UI library 101 as of 30 Nov).
+- Automated tests across all packages (backend 740, issuer portal 426 plus 10 end-to-end, wallet 1631, crypto library 454, of which 259 are published RSA vectors, UI library 101 as of 30 Nov).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
-- 30 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
+- 31 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 
 ---
 
@@ -171,4 +172,6 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - [Biometric Update – Sri Lanka targets year-end digital ID pilot (Sep 2026)](https://www.biometricupdate.com/202609/sri-lanka-targets-year-end-digital-id-pilot-as-funding-talks-with-india-continue)
 - [IETF datatracker – Token Status List](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list/)
 - [OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)
+- [OpenID4VC High Assurance Interoperability Profile 1.0 (Final, 24 Dec 2025)](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html) (section 4, DPoP)
+- [RFC 9449, OAuth 2.0 Demonstrating Proof of Possession](https://www.rfc-editor.org/rfc/rfc9449)
 - UniVault MPR (survey figures in 2.1 and 2.7)

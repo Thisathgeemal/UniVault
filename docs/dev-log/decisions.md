@@ -45,6 +45,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [028](#decision-028-credential-vault-aes-256-gcm-files-with-a-secure-store-key-opened-only-while-unlocked)                                                          | Credential vault: AES-256-GCM files with a secure-store key, opened only while unlocked                                                           | Sun 29 Nov 2026 | S2                       | Accepted | FR-WAL-03, NFR-08                                             |
 | [029](#decision-029-one-issuer-identifier-per-organisation-with-its-own-openid4vci-endpoints)                                                                       | One issuer identifier per organisation, with its own OpenID4VCI endpoints                                                                         | Sun 29 Nov 2026 | S2                       | Accepted | FR-ISS-01, FR-ISS-02, NFR-01, NFR-06, NFR-08                  |
 | [030](#decision-030-rs256-on-the-phone-in-pure-javascript-one-shared-verifier)                                                                                      | RS256 on the phone in pure JavaScript; one shared verifier                                                                                        | Sun 29 Nov 2026 | S2                       | Accepted | FR-WAL-06, FR-VER-02, NFR-01                                  |
+| [031](#decision-031-dpop-bound-access-tokens-and-a-single-holder-key-per-redemption)                                                                                | DPoP-bound access tokens and a single holder key per redemption                                                                                   | Mon 30 Nov 2026 | S2                       | Accepted | FR-ISS-02, FR-WAL-03, NFR-01, NFR-06                          |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -2687,3 +2688,56 @@ elsewhere.
 - A second RSA implementation to keep up to date, without an audit.
 - `@noble/ciphers` is installed but not bundled (`rsa.js` does not import it).
 - With a development build, option 2 can replace the arithmetic behind `verifyRs256()` without changing a check.
+
+## Decision 031: DPoP-bound access tokens and a single holder key per redemption
+
+- **Date:** Mon 30 Nov 2026
+- **Sprint:** S2
+- **Status:** Accepted (30 Nov 2026)
+- **Requirements:** FR-ISS-02, FR-WAL-03, NFR-01, NFR-06
+- **Related:** Decisions 007 (ES256), 010 (signing at redemption), 021 (`tx_code` deferred), 027 (one key per credential),
+  029 (issuer identifier); [token-binding.md](../security/token-binding.md), [openid4vci-api.md](../api/openid4vci-api.md)
+- **Evidence:** `backend/test/openid4vci.test.ts`, `wallet/test/receive-flow.test.ts`, `backend/test/wallet-receive.test.ts`,
+  `scripts/evidence/s2-openid4vci.ps1`
+
+### Context
+
+The access token was a bearer token: whoever had it could collect the credential bound to a key of their own. OpenID4VCI 1.0
+recommends sender-constrained tokens (section 13, DPoP for native apps); HAIP 1.0 Final section 4 requires support for DPoP.
+
+### Options considered
+
+1. **Bearer tokens, short-lived and single use** (until now): simple; a leaked token is usable.
+2. **Mutual TLS:** OpenID4VCI itself says it may not be practical for native wallets.
+3. **DPoP with a key of its own:** the standard reading; a second key to create, store and delete, and a token thief is
+   stopped, but the credential could still be bound to a third key.
+4. **DPoP with the credential's key, and the same key required in the key proof** (chosen).
+
+For the nonce: none; stateless (a signed timestamp); **stored as a hash** (chosen).
+
+### Decision
+
+- **Option 4.** `/token` requires a DPoP proof; the token is bound to its key (`jkt`), `token_type` is `DPoP`; the credential
+  endpoint accepts only `Authorization: DPoP` with a proof of that key (`ath`), **and the key proof must be of that key**.
+  The wallet uses the key it made for the credential, and refuses issuers without DPoP ES256.
+- **Server-provided DPoP nonces are required on every proof** (RFC 9449 sections 8 and 9): 256 random bits per issuer, stored
+  as a hash, 300 seconds, reusable until then; every `jti` is tracked.
+- **The nonce endpoint needs no DPoP** (OpenID4VCI 7.1: not a protected resource) and supplies a DPoP nonce (7.2).
+
+### Reason
+
+- **One key from the code to `cnf`:** whoever redeems the code determines the only key the credential can be bound to.
+- **No new identifier:** the key is per credential already (Decision 027).
+- **Nonces:** without them proofs can be made in advance and exported (RFC 9449 section 11.2); with them the server also limits a
+  proof's life without trusting the client's clock. Required always, so there is no downgrade (11.3).
+- **Stored, not stateless:** the same pattern as codes, tokens and `c_nonce`; no new server secret to manage or rotate; correct with
+  several server processes. Two small writes per accepted request.
+
+### Consequences
+
+- **Stricter than both specifications:** a standard wallet that uses two keys is refused by UniVault (`invalid_proof`), and an issuer
+  without DPoP is refused by the UniVault wallet. Documented; interoperability tests may make it configurable.
+- One extra round trip per redemption (`use_dpop_nonce`).
+- Migration 0010: `issuance_access_tokens.dpop_jkt`, `issuance_dpop_nonces`, `issuance_dpop_proofs`. Tokens from before it (300 s) are refused.
+- A stolen **code** is still redeemable by a thief who is first (Decision 021).
+- One key signs three kinds of JWT, kept apart by `typ`.

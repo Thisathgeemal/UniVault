@@ -1,9 +1,16 @@
 /**
  * A fake issuer behind a mocked fetch: metadata, token, nonce and credential endpoints that behave like
- * the backend (docs/api/openid4vci-api.md), with a real RSA key. A test changes one answer with `on()`.
+ * the backend (docs/api/openid4vci-api.md), DPoP checks included, with a real RSA key. A test changes one answer with `on()`.
  * backend/test/wallet-receive.test.ts runs the same wallet code against the real backend.
  */
-import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import {
+  createHash,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  sign,
+  verify,
+} from 'node:crypto';
 import type { CredentialOffer } from '../src/offers/parse-offer';
 import { PRE_AUTHORIZED_GRANT } from '../src/offers/parse-offer';
 
@@ -78,6 +85,7 @@ export interface FakeAnswer {
   json?: unknown;
   text?: string;
   type?: string;
+  headers?: Record<string, string>;
 }
 type Handler = (request: FakeRequest) => FakeAnswer | Promise<FakeAnswer>;
 
@@ -128,6 +136,7 @@ export const SERVER = {
   token_endpoint: `${ISSUER}/token`,
   grant_types_supported: [PRE_AUTHORIZED_GRANT],
   'pre-authorized_grant_anonymous_access_supported': true,
+  dpop_signing_alg_values_supported: ['ES256'],
 };
 export const VC_ISSUER = { issuer: ISSUER, jwks_uri: `${ISSUER}/keys` };
 
@@ -137,6 +146,14 @@ export class FakeIssuer {
   readonly nonces: string[] = [];
   readonly proofs: string[] = [];
   readonly sdJwts: string[] = [];
+  readonly dpopProofs: { endpoint: Endpoint; proof: string }[] = [];
+  /** DPoP nonces the issuer gave out; with `requireDpopNonce` a proof needs the newest of its server. */
+  readonly dpopNonces: string[] = [];
+  requireDpopNonce = false;
+  private readonly expectedNonce = new Map<Endpoint, string>();
+  private readonly jtis = new Set<string>();
+  /** Thumbprint-like identity of the key the token is bound to. */
+  boundKey: string | null = null;
   readonly calls: { endpoint: Endpoint; request: FakeRequest }[] = [];
   private codeUsed = false;
   private readonly overrides = new Map<Endpoint, Handler>();
@@ -160,7 +177,68 @@ export class FakeIssuer {
 
   /** Every value that must stay in memory. */
   secrets(): string[] {
-    return [this.code, this.accessToken, ...this.nonces, ...this.proofs, ...this.sdJwts];
+    return [
+      this.code,
+      this.accessToken,
+      ...this.nonces,
+      ...this.proofs,
+      ...this.sdJwts,
+      ...this.dpopNonces,
+      ...this.dpopProofs.map(({ proof }) => proof),
+    ];
+  }
+
+  /** A new DPoP nonce for the header of an answer. */
+  giveDpopNonce(endpoint: 'token' | 'credential'): Record<string, string> {
+    const nonce = randomBytes(16).toString('base64url');
+    this.dpopNonces.push(nonce);
+    this.expectedNonce.set(endpoint, nonce);
+    return { 'dpop-nonce': nonce };
+  }
+
+  /** The proof's problem as the backend would answer it, or null. */
+  private checkDpop(
+    endpoint: 'token' | 'credential',
+    { url, headers }: FakeRequest,
+  ): FakeAnswer | null {
+    const status = endpoint === 'token' ? 400 : 401;
+    const refused = { status, json: { error: 'invalid_dpop_proof' } };
+    const [h, p, s] = (headers.DPoP ?? '').split('.');
+    if (!h || !p || !s) return refused;
+    const { typ, alg, jwk } = decodePart(h) as {
+      typ: string;
+      alg: string;
+      jwk: Record<string, string>;
+    };
+    const { jti, htm, htu, iat, ath, nonce } = decodePart(p) as Record<string, never>;
+    const key = createPublicKey({ key: jwk, format: 'jwk' });
+    const signed = verify(
+      'sha256',
+      Buffer.from(`${h}.${p}`),
+      { key, dsaEncoding: 'ieee-p1363' },
+      Buffer.from(s, 'base64url'),
+    );
+    const token = createHash('sha256').update(this.accessToken).digest('base64url');
+    const good =
+      signed &&
+      typ === 'dpop+jwt' &&
+      alg === 'ES256' &&
+      Object.keys(jwk).sort().join() === 'crv,kty,x,y' &&
+      htm === 'POST' &&
+      htu === url &&
+      Math.abs(Number(iat) - Date.now() / 1000) < 60 &&
+      String(jti).length >= 16 &&
+      !this.jtis.has(String(jti)) &&
+      (endpoint === 'token' ? ath === undefined : ath === token);
+    if (!good) return refused;
+    if (this.requireDpopNonce && (!nonce || nonce !== this.expectedNonce.get(endpoint))) {
+      return { status, json: { error: 'use_dpop_nonce' }, headers: this.giveDpopNonce(endpoint) };
+    }
+    this.jtis.add(String(jti));
+    const identity = JSON.stringify(jwk);
+    if (endpoint === 'token') this.boundKey = identity;
+    else if (identity !== this.boundKey) return { status, json: { error: 'invalid_token' } };
+    return null;
   }
 
   /** The normal answers. */
@@ -169,20 +247,32 @@ export class FakeIssuer {
     server: () => ({ json: SERVER }),
     vc: () => ({ json: VC_ISSUER }),
     jwks: () => ({ json: { keys: [issuerJwk] }, type: 'application/jwk-set+json' }),
-    token: ({ body }) => {
+    token: (request) => {
+      const problem = this.checkDpop('token', request);
+      if (problem) return problem;
+      const { body } = request;
       const form = new URLSearchParams(body);
       const known =
         form.get('grant_type') === PRE_AUTHORIZED_GRANT &&
         form.get('pre-authorized_code') === this.code;
       if (!known || this.codeUsed) return { status: 400, json: { error: 'invalid_grant' } };
       this.codeUsed = true;
-      return { json: { access_token: this.accessToken, token_type: 'Bearer', expires_in: 300 } };
+      return { json: { access_token: this.accessToken, token_type: 'DPoP', expires_in: 300 } };
     },
     nonce: () => {
       this.nonces.push(randomBytes(32).toString('base64url'));
-      return { json: { c_nonce: this.nonces.at(-1) } };
+      return {
+        json: { c_nonce: this.nonces.at(-1) },
+        ...(this.requireDpopNonce ? { headers: this.giveDpopNonce('credential') } : {}),
+      };
     },
-    credential: (request) => this.credential(request),
+    credential: (request) => {
+      const problem =
+        request.headers.Authorization === `DPoP ${this.accessToken}`
+          ? this.checkDpop('credential', request)
+          : { status: 401, json: { error: 'invalid_token' } };
+      return problem ?? this.credential(request);
+    },
   };
 
   /** Issues a credential for the key of the proof, changed as asked. */
@@ -205,6 +295,7 @@ export class FakeIssuer {
       body: String(init.body ?? ''),
     };
     this.calls.push({ endpoint, request });
+    if (request.headers.DPoP) this.dpopProofs.push({ endpoint, proof: request.headers.DPoP });
     if (endpoint === 'credential') {
       const { proofs } = JSON.parse(request.body) as { proofs: { jwt: string[] } };
       this.proofs.push(...proofs.jwt);
@@ -218,7 +309,9 @@ export class FakeIssuer {
       redirected: false,
       headers: {
         get: (name: string) =>
-          name === 'content-type' ? (answer.type ?? 'application/json; charset=utf-8') : null,
+          name === 'content-type'
+            ? (answer.type ?? 'application/json; charset=utf-8')
+            : (answer.headers?.[name] ?? null),
       },
       body: {
         getReader: () => ({

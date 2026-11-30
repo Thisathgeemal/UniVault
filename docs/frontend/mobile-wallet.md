@@ -461,7 +461,7 @@ OS-level offer links are needed (Sprint 4–5 at the latest for the Android rele
 
 ## 14. Tests
 
-`wallet/test/` (Jest + React Native Testing Library), 40 files, 1611 tests. `test/setup.ts`
+`wallet/test/` (Jest + React Native Testing Library), 40 files, 1631 tests. `test/setup.ts`
 fails any test that writes an unexpected `console.error` or `console.warn` (fix the cause;
 the allow-list for unavoidable third-party noise is empty), so the suite runs silent. It also
 installs AsyncStorage's official in-memory mock (emptied before every test, then seeded with a
@@ -915,12 +915,14 @@ sequenceDiagram
     W->>H: authenticate() (biometrics or PIN)
     W->>B: GET jwt-vc-issuer, key set
     W->>W: createKey('credential')
-    W->>B: POST token (code)
-    B-->>W: access token
+    W->>B: POST token (code, DPoP proof of the new key)
+    B-->>W: use_dpop_nonce, DPoP-Nonce
+    W->>B: POST token (code, new DPoP proof with the nonce)
+    B-->>W: access token (token_type DPoP)
     W->>B: POST nonce
-    B-->>W: c_nonce
-    W->>W: key proof (ES256), signed by the new key
-    W->>B: POST credential (access token, proof)
+    B-->>W: c_nonce, DPoP-Nonce
+    W->>W: key proof (ES256), signed by the same key
+    W->>B: POST credential (DPoP access token, DPoP proof with ath, key proof)
     B-->>W: SD-JWT
     W->>W: verify everything, only then vault.put()
     W-->>H: Credential added
@@ -948,6 +950,10 @@ Leaving the screen (Decline, Back, another tab) ends the flow, except while addi
 | `unsupported` | The metadata does not match the offer, or needs something the wallet does not support | No                                                  |
 | `interrupted` | Locked while adding                                                                   | No: a new QR code                                   |
 
+- **One key** signs the DPoP proofs (RFC 9449, `src/offers/dpop.ts`) and the key proof, and is the one in the credential (Decision
+  031). `use_dpop_nonce` is repeated once per request with the server's nonce and a new proof; it does not use up the code or
+  the `c_nonce`. A token that is not of type `DPoP` is discarded; an issuer whose metadata does not offer DPoP with ES256 is
+  `unsupported` before the code is used. Proofs, nonces and the token are in memory for one attempt.
 - **The new key is deleted on every failure**; it stays only with a stored credential.
 - **Point of no return:** once the vault has written the file, the credential is stored with its key, even if the lock
   comes in that instant (then no "nothing was saved" message is shown).

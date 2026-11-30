@@ -1,15 +1,15 @@
 /**
  * Wallet issuance: OpenID4VCI 1.0, pre-authorised code flow (Decisions 010, 011, 029).
  *
- *   redeemCode()       code  → access token   (§6, single use)
- *   createNonce()      –     → c_nonce        (§7, single use)
- *   issueCredential()  token + key proof → signed SD-JWT (§8)
+ *   redeemCode()       code + DPoP proof → access token bound to its key (§6, single use)
+ *   createNonce()      –                 → c_nonce and a DPoP nonce      (§7)
+ *   issueCredential()  token + DPoP proof + key proof, all of ONE key → signed SD-JWT (§8)
  *
- * Only SHA-256 hashes of codes, tokens and nonces are stored. Codes, tokens, nonces, proofs and the
- * SD-JWT are never logged. Signing is signCredential() and nothing else.
+ * DPoP: RFC 9449, Decision 031. Only SHA-256 hashes of codes, tokens, nonces and used proofs are stored.
+ * Codes, tokens, nonces, proofs and the SD-JWT are never logged. Signing is signCredential() and nothing else.
  */
 import { randomBytes } from 'node:crypto';
-import { sha256Hasher } from '@univault/crypto-core';
+import { computeEcJwkThumbprint } from '@univault/crypto-core';
 import { and, eq, exists, gt, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../db/client.js';
@@ -17,6 +17,8 @@ import {
   credentialOffers,
   credentialRecords,
   issuanceAccessTokens,
+  issuanceDpopNonces,
+  issuanceDpopProofs,
   issuanceNonces,
   issuers,
 } from '../db/schema.js';
@@ -30,14 +32,22 @@ import {
 } from './credential-offers.service.js';
 import { verifyJwtProof } from './credential-proof.js';
 import type { CredentialsService } from './credentials.service.js';
+import {
+  DPOP_ALG,
+  DpopProofError,
+  hashBase64Url,
+  verifyDpopProof,
+  type CheckedDpopProof,
+} from './dpop-proof.js';
 
 export const ACCESS_TOKEN_TTL_SECONDS = 300;
 export const NONCE_TTL_SECONDS = 300;
+export const DPOP_NONCE_TTL_SECONDS = 300;
 const SECRET_BYTES = 32; // 256 bits
 const SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 const newSecret = () => randomBytes(SECRET_BYTES).toString('base64url');
-const hashSecret = (value: string) => Buffer.from(sha256Hasher(value)).toString('base64url');
+const hashSecret = hashBase64Url;
 const later = (at: Date, seconds: number) => new Date(at.getTime() + seconds * 1000);
 
 /** A form parameter: RFC 6749 §3.2 treats an empty one as omitted and forbids repeating one. */
@@ -60,13 +70,21 @@ const credentialRequestSchema = z.object({
   proofs: z.record(z.string(), z.array(z.unknown()).min(1)).optional(),
 });
 
+/** RFC 9449 §7.1: the challenge of the credential endpoint. */
+export const dpopChallenge = (error?: string, description?: string) =>
+  'DPoP ' +
+  [
+    ...(error ? [`error="${error}"`] : []),
+    ...(description ? [`error_description="${description}"`] : []),
+    `algs="${DPOP_ALG}"`,
+  ].join(', ');
+const refusedToken = (description: string) =>
+  new OAuthError(401, 'invalid_token', description, dpopChallenge('invalid_token', description));
 export const invalidToken = () =>
-  new OAuthError(
-    401,
-    'invalid_token',
-    'The access token is missing, unknown, expired or already used',
-    'Bearer error="invalid_token"',
-  );
+  refusedToken('The access token is missing, unknown, expired or already used');
+/** RFC 9449 §7.2: a DPoP-bound token must not be accepted as a bearer token. */
+export const bearerRefused = () =>
+  refusedToken('The access token is DPoP-bound: use the DPoP scheme with a DPoP proof');
 const requestDenied = () =>
   oauthBadRequest('credential_request_denied', 'This credential can no longer be issued');
 const invalidRequest = (description: string) => oauthBadRequest('invalid_request', description);
@@ -82,7 +100,7 @@ export interface IssuanceIds {
 export interface TokenResult extends IssuanceIds {
   response: {
     access_token: string;
-    token_type: 'Bearer';
+    token_type: 'DPoP';
     expires_in: number;
     /** The offered credential configuration (RFC 6749 §5.1; the metadata's `scope`). */
     scope: string;
@@ -96,12 +114,20 @@ export interface CredentialResult extends IssuanceIds {
 export interface OpenId4VciService {
   redeemCode(
     issuerId: string,
+    /** The DPoP header. */
+    dpop: string | undefined,
     body: unknown,
     /** Told why a KNOWN code was refused (ids and status only). */
     onRejected: (ids: IssuanceIds & { reason: string }) => void,
   ): Promise<TokenResult>;
-  createNonce(issuerId: string): Promise<{ c_nonce: string }>;
-  issueCredential(issuerId: string, accessToken: string, body: unknown): Promise<CredentialResult>;
+  createNonce(issuerId: string): Promise<{ response: { c_nonce: string }; dpopNonce: string }>;
+  issueCredential(
+    issuerId: string,
+    accessToken: string,
+    /** The DPoP header. */
+    dpop: string | undefined,
+    body: unknown,
+  ): Promise<CredentialResult>;
 }
 
 export function createOpenId4VciService(
@@ -127,6 +153,102 @@ export function createOpenId4VciService(
     return deleted[0] !== undefined && deleted[0].expiresAt > at;
   };
 
+  /** A new DPoP nonce of this issuer (null: there is no such issuer). Also drops expired ones. */
+  const createDpopNonce = async (issuerId: string, at: Date): Promise<string | null> => {
+    const [issuer] = await db
+      .select({ id: issuers.id })
+      .from(issuers)
+      .where(eq(issuers.id, issuerId));
+    if (!issuer) return null;
+    const nonce = newSecret();
+    await db.delete(issuanceDpopNonces).where(lte(issuanceDpopNonces.expiresAt, at));
+    await db.insert(issuanceDpopNonces).values({
+      nonceHash: hashSecret(nonce),
+      issuerId,
+      expiresAt: later(at, DPOP_NONCE_TTL_SECONDS),
+      createdAt: at,
+    });
+    return nonce;
+  };
+
+  const knowsDpopNonce = async (issuerId: string, nonce: string | undefined, at: Date) => {
+    if (nonce === undefined || !SECRET_PATTERN.test(nonce)) return false;
+    const [row] = await db
+      .select({ hash: issuanceDpopNonces.nonceHash })
+      .from(issuanceDpopNonces)
+      .where(
+        and(
+          eq(issuanceDpopNonces.nonceHash, hashSecret(nonce)),
+          eq(issuanceDpopNonces.issuerId, issuerId),
+          gt(issuanceDpopNonces.expiresAt, at),
+        ),
+      );
+    return row !== undefined;
+  };
+
+  /** Marks a proof as used; false if it was used before (RFC 9449 §11.1). One atomic statement. */
+  const consumeDpopProof = async (proof: CheckedDpopProof, at: Date): Promise<boolean> => {
+    await db.delete(issuanceDpopProofs).where(lte(issuanceDpopProofs.expiresAt, at));
+    const inserted = await db
+      .insert(issuanceDpopProofs)
+      .values({
+        proofHash: proof.proofHash,
+        expiresAt: later(proof.acceptedUntil, 1), // accepted at its last instant, too
+        createdAt: at,
+      })
+      .onConflictDoNothing()
+      .returning({ hash: issuanceDpopProofs.proofHash });
+    return inserted.length === 1;
+  };
+
+  /**
+   * Accepts the DPoP proof of one request, once: checks, the token's key, the server's nonce, replay. The
+   * last two write, so they come after everything that an anonymous caller can fail. Errors as the
+   * endpoint needs them: 400 at the token endpoint (RFC 9449 §5, §8), 401 with a challenge at the
+   * credential endpoint (§7.1, §9).
+   */
+  const acceptDpop = async (
+    issuerId: string,
+    header: string | undefined,
+    at: Date,
+    request:
+      | { endpoint: 'token' }
+      | { endpoint: 'credential'; accessToken: string; boundTo: string | null },
+  ): Promise<CheckedDpopProof> => {
+    const protectedResource = request.endpoint === 'credential';
+    const refused = (error: string, description: string, nonce?: string) =>
+      new OAuthError(
+        protectedResource ? 401 : 400,
+        error,
+        description,
+        protectedResource ? dpopChallenge(error, description) : undefined,
+        nonce,
+      );
+    let proof: CheckedDpopProof;
+    try {
+      proof = await verifyDpopProof(header, {
+        uri: `${issuerIdentifier(options.publicBaseUrl, issuerId)}/${request.endpoint}`,
+        now: at,
+        ...(protectedResource ? { accessToken: request.accessToken } : {}),
+      });
+    } catch (err) {
+      if (!(err instanceof DpopProofError)) throw err;
+      throw refused('invalid_dpop_proof', err.message);
+    }
+    if (protectedResource && proof.jkt !== request.boundTo) {
+      throw refusedToken('The access token is bound to another key');
+    }
+    if (!(await knowsDpopNonce(issuerId, proof.nonce, at))) {
+      const nonce = await createDpopNonce(issuerId, at);
+      if (nonce === null) throw refused('invalid_request', 'Unknown credential issuer');
+      throw refused('use_dpop_nonce', 'The DPoP proof must have the nonce of DPoP-Nonce', nonce);
+    }
+    if (!(await consumeDpopProof(proof, at))) {
+      throw refused('invalid_dpop_proof', 'The DPoP proof was already used');
+    }
+    return proof;
+  };
+
   /** The offer and credential of a usable access token; 401 invalid_token otherwise. */
   const findToken = async (issuerId: string, accessToken: string, at: Date) => {
     if (!SECRET_PATTERN.test(accessToken)) throw invalidToken();
@@ -136,6 +258,7 @@ export function createOpenId4VciService(
         offerId: credentialOffers.id,
         credentialId: credentialRecords.id,
         credentialType: credentialRecords.credentialType,
+        dpopJkt: issuanceAccessTokens.dpopJkt,
       })
       .from(issuanceAccessTokens)
       .innerJoin(credentialOffers, eq(credentialOffers.id, issuanceAccessTokens.offerId))
@@ -197,7 +320,7 @@ export function createOpenId4VciService(
   };
 
   return {
-    async redeemCode(issuerId, body, onRejected) {
+    async redeemCode(issuerId, dpop, body, onRejected) {
       const parsed = tokenRequestSchema.safeParse(body ?? {});
       if (!parsed.success) throw invalidRequest('A parameter is repeated or malformed');
       const request = parsed.data;
@@ -224,6 +347,9 @@ export function createOpenId4VciService(
       if (!SECRET_PATTERN.test(code)) throw invalidGrant();
 
       const at = now();
+      // Before the code is looked at: a request without a valid proof leaves it usable
+      const { jkt } = await acceptDpop(issuerId, dpop, at, { endpoint: 'token' });
+
       const accessToken = newSecret();
       const redeemed = await db.transaction(async (tx) => {
         // ONE conditional UPDATE: of several requests with the same code exactly one gets the row
@@ -258,6 +384,7 @@ export function createOpenId4VciService(
           offerId: offer.offerId,
           tokenHash: hashSecret(accessToken),
           expiresAt: later(at, ACCESS_TOKEN_TTL_SECONDS),
+          dpopJkt: jkt,
           createdAt: at,
         });
         const [credential] = await tx
@@ -288,7 +415,7 @@ export function createOpenId4VciService(
         ...ids,
         response: {
           access_token: accessToken,
-          token_type: 'Bearer',
+          token_type: 'DPoP',
           expires_in: ACCESS_TOKEN_TTL_SECONDS,
           scope,
         },
@@ -296,12 +423,10 @@ export function createOpenId4VciService(
     },
 
     async createNonce(issuerId) {
-      const [issuer] = await db
-        .select({ id: issuers.id })
-        .from(issuers)
-        .where(eq(issuers.id, issuerId));
-      if (!issuer) throw new OAuthError(404, 'invalid_request', 'Unknown credential issuer');
       const at = now();
+      // §7.2: the DPoP nonce comes along, which saves the wallet a round trip
+      const dpopNonce = await createDpopNonce(issuerId, at);
+      if (!dpopNonce) throw new OAuthError(404, 'invalid_request', 'Unknown credential issuer');
       const nonce = newSecret();
       // The endpoint is public: drop expired nonces, so the table cannot grow without limit
       await db.delete(issuanceNonces).where(lte(issuanceNonces.expiresAt, at));
@@ -311,17 +436,27 @@ export function createOpenId4VciService(
         expiresAt: later(at, NONCE_TTL_SECONDS),
         createdAt: at,
       });
-      return { c_nonce: nonce };
+      return { response: { c_nonce: nonce }, dpopNonce };
     },
 
-    async issueCredential(issuerId, accessToken, body) {
+    async issueCredential(issuerId, accessToken, dpop, body) {
       const at = now();
       const token = await findToken(issuerId, accessToken, at);
+      const { jkt } = await acceptDpop(issuerId, dpop, at, {
+        endpoint: 'credential',
+        accessToken,
+        boundTo: token.dpopJkt,
+      });
       const proof = readCredentialRequest(body, token.credentialType);
       const { holderKey, nonce } = await verifyJwtProof(proof, {
         audience: issuerIdentifier(options.publicBaseUrl, issuerId),
         now: at,
       });
+      // UniVault rule, stricter than RFC 9449 and OpenID4VCI (Decision 031): the credential is bound to
+      // the key that redeemed the offer, and to no other
+      if (computeEcJwkThumbprint(holderKey) !== jkt) {
+        throw oauthBadRequest('invalid_proof', 'The key proof must use the key of the DPoP proof');
+      }
       // Used up before signing, whatever happens next (§8.3.1.2: the wallet fetches a new one)
       if (!(await consumeNonce(issuerId, nonce, at))) {
         throw oauthBadRequest('invalid_nonce', 'The c_nonce is unknown, expired or already used');

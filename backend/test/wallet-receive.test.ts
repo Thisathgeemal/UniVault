@@ -17,7 +17,7 @@ import { verifySdJwt, type IssuerPublicJwk } from '@univault/crypto-core/node';
 import { eq } from 'drizzle-orm';
 import type { Express } from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { credentialRecords, holders } from '../src/db/schema.js';
+import { credentialRecords, holders, issuanceAccessTokens } from '../src/db/schema.js';
 import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
 import { WALLET_NOT_INSTALLED, walletInstalled } from './wallet-installed.js';
 
@@ -204,6 +204,12 @@ describe.skipIf(!walletInstalled)(title, () => {
         .from(credentialRecords)
         .where(eq(credentialRecords.id, credentialId));
       expect(row).toMatchObject({ status: 'valid', holderKeyThumbprint: key!.kid });
+      // one key for everything: the token was DPoP-bound to it (Decision 031)
+      const [token] = await t.database.db
+        .select()
+        .from(issuanceAccessTokens)
+        .where(eq(issuanceAccessTokens.offerId, offerId));
+      expect(token!.dpopJkt).toBe(key!.kid);
       const seen = await api('GET', `/credential-offers/${offerId}`, tokens[issuerId]!);
       expect(seen.body.status).toBe('redeemed');
     },

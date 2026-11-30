@@ -65,7 +65,15 @@ export interface SafeRequest {
 }
 
 export type SafeResponse =
-  | { ok: true; status: number; text: string }
+  | {
+      ok: true;
+      status: number;
+      text: string;
+      /** The DPoP-Nonce header, if it is a well-formed nonce (RFC 9449 section 8.1). */
+      dpopNonce: string | null;
+      /** The WWW-Authenticate header. */
+      challenge: string | null;
+    }
   | { ok: false; reason: UrlProblem | 'fetch-failed' | 'too-large' };
 
 /** The text of a response, at most `limit` bytes; null when it is larger. */
@@ -87,6 +95,10 @@ async function readLimited(response: Response, limit: number): Promise<string | 
     length += value.length;
   }
 }
+
+/** RFC 9449 section 8.1: NQCHAR (so also one header only: a joined one has a comma and a space). */
+const wellFormedNonce = (value: string | null): string | null =>
+  value !== null && value.length <= 512 && /^[\x21\x23-\x5b\x5d-\x7e]+$/.test(value) ? value : null;
 
 /** A JSON response (as text) with its status. Anything else is 'fetch-failed'. Never throws. */
 export async function safeFetch(url: string, request: SafeRequest): Promise<SafeResponse> {
@@ -124,7 +136,13 @@ export async function safeFetch(url: string, request: SafeRequest): Promise<Safe
     const text = await readLimited(response, request.maxBytes ?? MAX_RESPONSE_BYTES);
     return text === null
       ? { ok: false, reason: 'too-large' }
-      : { ok: true, status: response.status, text };
+      : {
+          ok: true,
+          status: response.status,
+          text,
+          dpopNonce: wellFormedNonce(response.headers.get('dpop-nonce')),
+          challenge: response.headers.get('www-authenticate'),
+        };
   };
   try {
     return await Promise.race([load(), stopped]);

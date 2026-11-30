@@ -6,10 +6,12 @@
  *   endReceiving()         Decline, or the screen was left
  *   abortReceiving()       the wallet was locked
  *
- * - The offer's code, the access token, the nonce and the proof are in memory only, in one session,
+ * - The offer's code, the access token, the nonces and the proofs are in memory only, in one session,
  *   and are dropped when it ends (success, error, decline, lock). The state for the screen holds none of
  *   them. Nothing is logged; errors are a reason code.
  * - Nothing is stored unless verifyReceivedCredential() accepted it.
+ * - ONE KEY (Decision 031): the key made for the credential signs the DPoP proofs (RFC 9449, src/offers/dpop.ts)
+ *   of the token and credential requests and the key proof, and is the key in the credential.
  * - The key made for the credential is deleted on every failure. It is kept only with a saved credential.
  * - The caller asks the holder first: authenticate() before acceptOffer().
  */
@@ -33,6 +35,7 @@ import {
   type FetchOptions,
   type IssuerPlan,
 } from './issuer-metadata';
+import { createDpopSession, type DpopSession } from './dpop';
 import { PRE_AUTHORIZED_GRANT, type CredentialOffer } from './parse-offer';
 import { safeFetch, type SafeResponse } from './safe-fetch';
 import { verifyReceivedCredential, type VerifiedCredential } from './verify-credential';
@@ -214,11 +217,12 @@ async function receive(current: Session, plan: IssuerPlan): Promise<ReceivedCred
     const holderKey = await getPublicJwk(kid);
     assertRunning();
 
-    const accessToken = await requestToken(current, plan, options);
+    const dpop = createDpopSession(kid, holderKey);
+    const accessToken = await requestToken(current, plan, options, dpop);
     current.offer = null; // used
     assertRunning();
 
-    const sdJwt = await requestCredential(plan, options, accessToken, kid, holderKey);
+    const sdJwt = await requestCredential(plan, options, accessToken, kid, holderKey, dpop);
     assertRunning();
 
     const verified = await verifyReceivedCredential(sdJwt, {
@@ -253,23 +257,24 @@ function members(json: string): Record<string, unknown> {
 }
 const textOf = (value: unknown): string | null =>
   typeof value === 'string' && value.length > 0 && value.length <= 4096 ? value : null;
-/** An access token is sent as a header: only the characters RFC 6750 allows. */
-const isBearer = (value: string | null): value is string =>
+/** An access token is sent as a header: only the characters RFC 9449 section 7.1 allows. */
+const isToken68 = (value: string | null): value is string =>
   value !== null && /^[A-Za-z0-9._~+/-]+=*$/.test(value);
 
-/** The pre-authorised code for an access token (§6). */
+/** The pre-authorised code, with a DPoP proof, for an access token bound to its key (§6). */
 async function requestToken(
   current: Session,
   plan: IssuerPlan,
   options: FetchOptions,
+  dpop: DpopSession,
 ): Promise<string> {
   const form = [
     ['grant_type', PRE_AUTHORIZED_GRANT],
     ['pre-authorized_code', current.offer!.preAuthorizedCode],
   ];
-  const response = await safeFetch(plan.tokenEndpoint, {
+  // a use_dpop_nonce answer is repeated inside: the code is not used by it (RFC 9449 section 8)
+  const response = await dpop.post('token', plan.tokenEndpoint, {
     ...options,
-    method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: form.map((pair) => pair.map((part) => encodeURIComponent(part!)).join('=')).join('&'),
   });
@@ -280,45 +285,57 @@ async function requestToken(
   if (!ok(response)) throw new Stop(answer.error === 'invalid_grant' ? 'used' : 'failed');
   const token = textOf(answer.access_token);
   const type = String(answer.token_type).toLowerCase();
-  if (!isBearer(token) || type !== 'bearer') throw new Stop('failed');
+  // RFC 9449 section 5: another token type is not sender-constrained, so it is discarded
+  if (!isToken68(token) || type !== 'dpop') throw new Stop('failed');
   return token;
 }
 
 /** A fresh c_nonce (§7). The code is used by now, so a lost connection cannot be repaired. */
-async function requestNonce(plan: IssuerPlan, options: FetchOptions): Promise<string> {
+async function requestNonce(
+  plan: IssuerPlan,
+  options: FetchOptions,
+  dpop: DpopSession,
+): Promise<string> {
+  // §7.1: not a protected resource, so without token and proof; §7.2: a DPoP nonce may come along
   const response = await safeFetch(plan.nonceEndpoint, { ...options, method: 'POST' });
+  dpop.learn('credential', response);
   if (!response.ok) throw new Stop('lost');
   const nonce = ok(response) ? textOf(members(response.text).c_nonce) : null;
   if (nonce === null) throw new Stop('failed');
   return nonce;
 }
 
-/** Nonce, key proof and credential request (§8); once more if the proof or nonce was refused. */
+/** Nonce, key proof and credential request (§8) with the same key; once more if the proof or nonce was refused. */
 async function requestCredential(
   plan: IssuerPlan,
   options: FetchOptions,
   accessToken: string,
   kid: string,
   { kty, crv, x, y }: HolderPublicJwk,
+  dpop: DpopSession,
 ): Promise<string> {
   for (let attempt = 1; ; attempt += 1) {
-    const nonce = await requestNonce(plan, options);
+    const nonce = await requestNonce(plan, options, dpop);
     // Appendix F.1: the key as `jwk` (so no kid), and no iss (anonymous access)
     const proof = await signJwt(
       kid,
       { typ: 'openid4vci-proof+jwt', jwk: { kty, crv, x, y } },
       { aud: plan.credentialIssuer, iat: Math.floor(Date.now() / 1000), nonce },
     );
-    const response = await safeFetch(plan.credentialEndpoint, {
-      ...options,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-      body: JSON.stringify({
-        credential_configuration_id: plan.configurationId,
-        proofs: { jwt: [proof] },
-      }),
-      maxBytes: MAX_CREDENTIAL_BYTES,
-    });
+    const response = await dpop.post(
+      'credential',
+      plan.credentialEndpoint,
+      {
+        ...options,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          credential_configuration_id: plan.configurationId,
+          proofs: { jwt: [proof] },
+        }),
+        maxBytes: MAX_CREDENTIAL_BYTES,
+      },
+      accessToken,
+    );
     if (!response.ok) throw new Stop('lost');
     const answer = members(response.text);
     if (ok(response)) return readCredential(answer);

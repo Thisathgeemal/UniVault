@@ -1,6 +1,6 @@
 # UniVault Database Design (v1)
 
-**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0009` (section 8)
+**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0010` (section 8)
 **Requirements supported:** FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08
 
 ## 1. Technology decision
@@ -27,6 +27,7 @@ erDiagram
     CREDENTIAL_RECORDS ||--o{ CREDENTIAL_OFFERS : "offered via"
     CREDENTIAL_OFFERS ||--o| ISSUANCE_ACCESS_TOKENS : "code buys"
     ISSUERS ||--o{ ISSUANCE_NONCES : "hands out"
+    ISSUERS ||--o{ ISSUANCE_DPOP_NONCES : "hands out"
     CREDENTIAL_RECORDS ||--|{ CREDENTIAL_STATUS_EVENTS : "history"
     ISSUERS ||--o{ CREDENTIAL_STATUS_EVENTS : "scopes"
     ISSUER_STAFF |o--o{ HOLDERS : "created"
@@ -107,6 +108,16 @@ erDiagram
         text token_hash UK "SHA-256, never the token"
         timestamptz expires_at "300 s"
         timestamptz used_at "credential issued"
+        text dpop_jkt "0010, key thumbprint"
+    }
+    ISSUANCE_DPOP_NONCES {
+        text nonce_hash PK "0010, SHA-256"
+        text issuer_id FK
+        timestamptz expires_at "300 s"
+    }
+    ISSUANCE_DPOP_PROOFS {
+        text proof_hash PK "0010, SHA-256 of thumbprint and jti"
+        timestamptz expires_at "at most 2 minutes"
     }
     ISSUANCE_NONCES {
         text nonce_hash PK "0009, SHA-256"
@@ -139,6 +150,8 @@ erDiagram
 | `credential_status_events` | Append-only status history of every credential (migration 0005, Decision 012) | A trigger refuses UPDATE and DELETE; composite FK `(credential_id, issuer_id)` → `credential_records (id, issuer_id)`, so an event's issuer is always its credential's issuer; `from_status` is NULL exactly for creation (`→ pending`) and differs from `to_status`; `note` ≤ 500 characters; `staff_id` is `ON DELETE RESTRICT` (a staff member with history cannot be deleted); index on `(credential_id, created_at)` |
 | `issuance_access_tokens`   | OpenID4VCI access tokens (migration 0009)                                     | SHA-256 hash only, unique; `offer_id` UNIQUE (one token per offer), `ON DELETE CASCADE`; cannot be created already expired; `used_at` set when the credential is issued                                                                                                                                                                                                                                                   |
 | `issuance_nonces`          | Unused `c_nonce` values (migration 0009)                                      | SHA-256 hash only (primary key); belongs to one issuer; deleted when used, expired ones deleted by the next nonce request; index on `expires_at`                                                                                                                                                                                                                                                                          |
+| `issuance_dpop_nonces`     | Server-provided DPoP nonces (migration 0010, Decision 031)                    | SHA-256 hash only; belongs to one issuer; usable until it expires, then deleted by the next one                                                                                                                                                                                                                                                                                                                           |
+| `issuance_dpop_proofs`     | DPoP proofs already used (migration 0010)                                     | SHA-256 of key thumbprint and `jti` (primary key: one atomic INSERT detects a replay); deleted when the proof would be too old                                                                                                                                                                                                                                                                                            |
 | `schema_migrations`        | Applied migrations and checksums                                              | Created by the migration runner                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ## 4. Credential lifecycle and status
@@ -232,8 +245,8 @@ only, and the reason CHECK lists it (still `NOT VALID`).
 - **No private keys in the database.** Only public JWKs.
 - **No pre-authorised codes in the database.** Only their SHA-256 hash, so a
   database leak cannot be used to claim credentials.
-- **No access tokens, nonces, key proofs or signed credentials in the database:** hashes of the
-  first two, nothing of the others (migration 0009, Decision 029).
+- **No access tokens, nonces, proofs or signed credentials in the database:** hashes of tokens, nonces and
+  used DPoP proofs, nothing of the others (migrations 0009 and 0010, Decisions 029 and 031).
 - **Holder keys are stored as a thumbprint (fingerprint) only.**
 - **Staff passwords are hashed with scrypt** (salted, memory-hard).
 - **Deletes are restricted.** An issuer with holders, or a holder with
@@ -285,6 +298,7 @@ never be edited; changes go in a new file.
 | `0007_dev_simulated_expiry_event.sql`   | Re-adds `credential_status_events_reason_value` with `dev_simulated_expiry` (`NOT VALID`); replaces `credential_status_events_changes_status` so a `valid → valid` event is allowed only with that reason (validated). For the temporary dev route `simulate-expiry`; kept when the route is removed                                                                                                                                                                                               |
 | `0008_offer_invalidation_reason.sql`    | `credential_offers.invalidation_reason` (text): `replaced` (newer offer), `cancelled` (`POST /credential-offers/:id/cancel`), `credential_revoked`, `credential_superseded`; CHECKs: one of these values, and set exactly when `invalidated_at` is. Older invalidated rows backfilled (newer offer created at that instant → `replaced`, else from the credential's status, else `replaced`). Decision 021                                                                                         |
 | `0009_openid4vci_tokens.sql`            | `credential_offers.code_redeemed_at` (timestamptz, NULL = code not used; backfilled from `redeemed_at`); tables `issuance_access_tokens` and `issuance_nonces` (hashes only). Decision 029                                                                                                                                                                                                                                                                                                         |
+| `0010_dpop.sql`                         | `issuance_access_tokens.dpop_jkt` (thumbprint of the DPoP key; NULL = made before, never accepted); tables `issuance_dpop_nonces` and `issuance_dpop_proofs` (hashes only; Decision 031)                                                                                                                                                                                                                                                                                                           |
 
 `backend/src/db/schema.ts` (Drizzle) must match; `backend/test/db/schema.test.ts`
 checks the two agree.

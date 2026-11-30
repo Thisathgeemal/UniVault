@@ -10,11 +10,12 @@ UniVault only ever sees public keys and signatures.
 
 ## 1. What the keys are for
 
-| Use                                     | What is signed                                                                                                       | Who checks it             | Built in         |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------- | ---------------- |
-| **OpenID4VCI proof** (receiving)        | A `openid4vci-proof+jwt` with the issuer's nonce and audience; its header carries the public `jwk`                   | The backend at redemption | Next wallet task |
-| **`cnf` binding** (inside a credential) | Nothing: the issuer puts the public key (`kty`, `crv`, `x`, `y`) in `cnf.jwk`, so the credential belongs to that key | –                         | Backend (S1)     |
-| **Key-binding JWT** (presenting)        | A `kb+jwt` with the verifier's nonce and audience and the hash of what is shown: proves possession and stops replay  | The verifier              | Sprint 3         |
+| Use                                     | What is signed                                                                                                       | Who checks it                               | Built in         |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ---------------- |
+| **OpenID4VCI proof** (receiving)        | A `openid4vci-proof+jwt` with the issuer's nonce and audience; its header carries the public `jwk`                   | The backend at redemption                   | Next wallet task |
+| **DPoP proof** (receiving)              | A `dpop+jwt` for one request (method, URL, token, server nonce): binds the access token to the key (Decision 031)    | The backend, token and credential endpoints | S2 (30 Nov)      |
+| **`cnf` binding** (inside a credential) | Nothing: the issuer puts the public key (`kty`, `crv`, `x`, `y`) in `cnf.jwk`, so the credential belongs to that key | –                                           | Backend (S1)     |
+| **Key-binding JWT** (presenting)        | A `kb+jwt` with the verifier's nonce and audience and the hash of what is shown: proves possession and stops replay  | The verifier                                | Sprint 3         |
 
 All of them use **ES256** (ECDSA, P-256, SHA-256; Decision 007). Issuers keep RS256.
 
@@ -168,7 +169,8 @@ Fail. Private material is never shown.
 
 ## 10. The key proof when receiving (OpenID4VCI Appendix F.1)
 
-`receive-flow.ts` makes one credential key per accepted offer and signs one proof with it (`signJwt`):
+`receive-flow.ts` makes one credential key per accepted offer, **before the token request**, and signs everything of that
+redemption with it: the DPoP proofs (`src/offers/dpop.ts`, [token-binding.md](token-binding.md)) and one key proof (`signJwt`):
 
 ```
 header   { "typ": "openid4vci-proof+jwt", "alg": "ES256", "jwk": { kty, crv, x, y } }

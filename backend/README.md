@@ -73,9 +73,10 @@ src/
   services/credentials.service.ts  pending credentials, expiry rules, signCredential (SD-JWT),
                                    revoke, reissue (supersede) + reissue preview (prepareReissue), status history
   services/credential-offers.service.ts  pre-authorised offers (hash only), status + reason, cancel, findOfferByCode
-  services/openid4vci.service.ts   code -> access token, nonce, key proof -> signed credential (hashes only)
+  services/openid4vci.service.ts   code -> DPoP-bound access token, nonces, key proof -> signed credential (hashes only)
   services/openid4vci-metadata.service.ts  issuer, authorization server and jwt-vc-issuer metadata
   services/credential-proof.ts     the OpenID4VCI key proof (jwt, ES256)
+  services/dpop-proof.ts           the DPoP proof (RFC 9449, ES256; Decision 031)
   services/credential-schemas.ts   loads docs/schemas and validates claims (rules and messages
                                    from @univault/claims-validation, shared with the portal)
   services/credential-status.ts    effectiveStatus() + its SQL twin effectiveStatusCondition(), public lookup

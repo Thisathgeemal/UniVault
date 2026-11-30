@@ -37,6 +37,8 @@ const TABLES = [
   ['credential_offers', schema.credentialOffers],
   ['issuance_access_tokens', schema.issuanceAccessTokens],
   ['issuance_nonces', schema.issuanceNonces],
+  ['issuance_dpop_nonces', schema.issuanceDpopNonces],
+  ['issuance_dpop_proofs', schema.issuanceDpopProofs],
 ] as const;
 
 async function migrate(database: Database): Promise<void> {

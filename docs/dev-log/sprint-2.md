@@ -706,8 +706,23 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
 - **Blockers:** None.
 - **Evidence:** `wallet/test/offline.test.tsx` (61).
 
+### Mon 30 Nov (DPoP-bound access tokens, one holder key per redemption)
+
+- **Done:** Re-verified the token endpoint (acceptance table in [openid4vci-api.md](../api/openid4vci-api.md) §11; gap filled: a direct
+  test that the code is looked up by its hash, and `dpop` headers in `REDACT_PATHS`). DPoP (RFC 9449, Decision 031): proofs at the
+  token and credential endpoints, `jkt` with the token, `token_type: DPoP`, Bearer refused, hashed `jti` replay detection, required
+  server nonces, metadata, migration 0010; the key proof must use the DPoP key (UniVault rule). Wallet: proofs with the credential's
+  own key, `use_dpop_nonce` retries, DPoP required. New [token-binding.md](../security/token-binding.md). HAIP 1.0 Final's DPoP requirement
+  confirmed in its text. Backend tests 681 → **740** (25 files; 92.48 / 89.7 / 95.7 / 92.88), wallet 1611 → **1631** (40 files; 99.46 /
+  97.31 / 99.35 / 99.94).
+- **Next:** Receive once on the phone with the updated backend (both must be updated together).
+- **Blockers:** None. Running both coverage suites at the same time timed out again (Issue 18); each passes alone.
+- **Evidence:** `backend/test/openid4vci.test.ts` (157), `wallet/test/receive-flow.test.ts`,
+  `scripts/evidence/s2-openid4vci.ps1` (all sections as expected).
+
 ## Backlog
 
+- **Interoperability of the same-key rule** (Decision 031): try another vendor's wallet and issuer; make the rule configurable if needed.
 - **Sprint 5 testing checklist** (release Android build, task 5.6):
   - [ ] **Cold start offline:** install the release build, receive a credential, force-stop the app, flight mode on (Wi-Fi off),
         start the app: PIN and fingerprint unlock, list, detail, photo, fonts and icons, with no network (mobile-wallet.md §27.4).
@@ -722,7 +737,7 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
 - **RS256 time on a phone** (Decision 030): record Diagnostics → Signature check (RS256).
 
 - **Sinhala organisation names** in the issuer metadata (`display`): the issuer record has one name.
-- **DPoP, `tx_code`, batch issuance, signed metadata, conformance test** for OpenID4VCI (openid4vci-api.md §8, §9).
+- **`tx_code`, batch issuance, signed metadata, conformance test** for OpenID4VCI (openid4vci-api.md §8, §9).
 
 - **Issuer trust list:** today a valid offer from an unknown server cannot be told apart from a genuine one;
   the holder sees only the host and a trust note (offer-scanning.md §7). Show on the offer summary whether the
@@ -772,7 +787,7 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 
 | Test / check                              | Type (unit / integration / manual)               | Result         | Evidence                                                                                      |
 | ----------------------------------------- | ------------------------------------------------ | -------------- | --------------------------------------------------------------------------------------------- |
-| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1611 passed    |
+| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1631 passed    |
 | Shared PIN check flow                     | component (all PIN entry points)                 | 16 passed      | `wallet/test/pin-check.test.tsx`                                                              |
 | Status colours only for status            | unit (source scan, wallet and portals)           | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`                         |
 | Holder keys (generation, storage, setup)  | unit / component (Node crypto as the verifier)   | 73 passed      | `wallet/test/keys.test.ts`, `keys-flow.test.tsx`                                              |
@@ -787,7 +802,7 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 | Wallet receive flow                       | unit / component / integration                   | 156 passed     | `wallet/test/receive-flow.test.ts`, `receive.test.tsx`, `backend/test/wallet-receive.test.ts` |
 | RS256 verification                        | unit (Wycheproof, OpenSSL)                       | 289 passed     | `crypto-core/test/rs256.test.ts`, `sd-jwt-verifier-universal.test.ts`                         |
 | Receiving on the phone                    | manual (Expo Go)                                 | to be recorded | [s2-wallet-receive-guide.md](evidence/s2-wallet-receive-guide.md)                             |
-| OpenID4VCI wallet endpoints               | integration (supertest, PGlite, crypto-core)     | 102 passed     | `backend/test/openid4vci.test.ts`, `scripts/evidence/s2-openid4vci.ps1`                       |
+| OpenID4VCI wallet endpoints               | integration (supertest, PGlite, crypto-core)     | 157 passed     | `backend/test/openid4vci.test.ts`, `scripts/evidence/s2-openid4vci.ps1`                       |
 | Offer scanning                            | unit / component (real `app/` tree)              | 161 passed     | `wallet/test/parse-offer.test.ts`, `scan.test.tsx`                                            |
 | Holder keys on the phone                  | manual (Diagnostics self-test, Expo Go)          | to be recorded | [s2-wallet-keys-guide.md](evidence/s2-wallet-keys-guide.md)                                   |
 | App lock and re-authentication            | component (mocked AppState, fake clock)          | 33 passed      | `wallet/test/app-lock.test.tsx`                                                               |

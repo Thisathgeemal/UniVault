@@ -93,6 +93,8 @@ const serverSchema = z.object({
   grant_types_supported: z.array(z.string()).optional(),
   // §12.3: the default is false, and this wallet has no client_id
   'pre-authorized_grant_anonymous_access_supported': z.literal(true),
+  // RFC 9449 section 5.1: this wallet takes sender-constrained tokens only
+  dpop_signing_alg_values_supported: z.array(z.string()),
 });
 
 const jwtVcIssuerSchema = z.object({
@@ -195,6 +197,7 @@ export async function loadIssuerPlan(
     const serverUrl = wellKnown('oauth-authorization-server', ownEndpoint(servers[0]!), options);
     const server = read(serverSchema, await load(serverUrl, options));
     if (server.issuer !== servers[0]) throw unsupported(); // RFC 8414 §3.3
+    if (!server.dpop_signing_alg_values_supported.includes('ES256')) throw unsupported();
     if (
       server.grant_types_supported &&
       !server.grant_types_supported.includes(PRE_AUTHORIZED_GRANT)

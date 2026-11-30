@@ -10,6 +10,8 @@ export class OAuthError extends Error {
     description: string,
     /** Value of a WWW-Authenticate header (RFC 6750 §3). */
     public readonly challenge?: string,
+    /** Value of a DPoP-Nonce header (RFC 9449 §8); never logged. */
+    public readonly dpopNonce?: string,
   ) {
     super(description);
     this.name = 'OAuthError';
