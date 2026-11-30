@@ -461,7 +461,7 @@ OS-level offer links are needed (Sprint 4–5 at the latest for the Android rele
 
 ## 14. Tests
 
-`wallet/test/` (Jest + React Native Testing Library), 43 files, 1813 tests. `test/setup.ts`
+`wallet/test/` (Jest + React Native Testing Library), 43 files, 1814 tests. `test/setup.ts`
 fails any test that writes an unexpected `console.error` or `console.warn` (fix the cause;
 the allow-list for unavoidable third-party noise is empty), so the suite runs silent. It also
 installs AsyncStorage's official in-memory mock (emptied before every test, then seeded with a
@@ -519,7 +519,7 @@ implementation (use `mock…Once`).
 | `keys-flow.test.tsx`          |    13 | Real `app/` tree: key after the PIN and before the biometric step, keys that turn up before the PIN is saved, failure + Try again, gate closed without it, "Finish setting up" needs the PIN, Reset onboarding deletes keys (and its failure), Diagnostics card                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `api-client.test.ts`          |     9 | URL from `EXPO_PUBLIC_API_BASE_URL` (empty, placeholder, invalid, loopback); `GET <base>/health`; degraded, network error, timeout, non-JSON                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
-Coverage (30 Nov 2026, status sync): 99.46 % statements, 97.47 % branches, 99.34 %
+Coverage (30 Nov 2026): 99.45 % statements, 97.45 % branches, 99.33 %
 functions, 99.94 % lines; thresholds 99 / 96 / 99 / 99.
 
 ## 15. Onboarding and the gate

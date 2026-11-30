@@ -7,6 +7,8 @@ export * from './common/jwk-thumbprint.js';
 export * from './common/base64url.js';
 export * from './common/rs256.js';
 export * from './common/jwt.js';
+export * from './common/holder-key.js';
+export * from './common/key-binding.js';
 export {
   verifySdJwt,
   type CheckName,

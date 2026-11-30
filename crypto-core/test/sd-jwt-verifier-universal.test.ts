@@ -7,11 +7,11 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as universal from '../src/index.js';
 import {
-  createSdJwt,
   generateIssuerKeys,
   verifySdJwt as verifyOnNode,
   type IssuerKeyPair,
 } from '../src/node/index.js';
+import { createBoundSdJwt as createSdJwt, HOLDER } from './holder.js';
 
 const NOW = 1_795_000_000;
 let issuer: IssuerKeyPair;
@@ -100,8 +100,9 @@ describe('universal verifySdJwt = Node.js verifySdJwt', () => {
 
   it('a token without exp, and one with another disclosure hash', async () => {
     const header = { alg: 'RS256', typ: 'dc+sd-jwt', kid: issuer.kid };
-    expect((await both(`${signed(header, { iss: 'x' })}~`)).valid).toBe(true);
-    const sd = { _sd: ['a'], _sd_alg: 'sha-512' };
+    const cnf = { jwk: HOLDER.jwk };
+    expect((await both(`${signed(header, { iss: 'x', cnf })}~`)).valid).toBe(true);
+    const sd = { cnf, _sd: ['a'], _sd_alg: 'sha-512' };
     const [, first] = token.split('~');
     expect((await both(`${signed(header, sd)}~${first}~`)).errors).toEqual([
       'UNSUPPORTED_HASH_ALGORITHM',
@@ -115,7 +116,17 @@ describe('universal verifySdJwt = Node.js verifySdJwt', () => {
 });
 
 it('the universal verifier and what it imports use nothing from Node.js', () => {
-  for (const file of ['rs256', 'sd-jwt-verifier', 'constants', 'base64url', 'hash']) {
+  for (const file of [
+    'rs256',
+    'sd-jwt-verifier',
+    'constants',
+    'base64url',
+    'hash',
+    'holder-key',
+    'key-binding',
+    'jwk-thumbprint',
+    'disclosures',
+  ]) {
     const source = readFileSync(new URL(`../src/common/${file}.ts`, import.meta.url), 'utf8');
     expect(source).not.toMatch(/from 'node:|\bBuffer\./);
   }

@@ -1,8 +1,10 @@
-# Token binding: DPoP and one key per redemption
+# Token and credential binding: DPoP, one key per redemption, cnf and the key-binding JWT
 
-**Sprint:** 2 · **Requirements:** FR-ISS-02, FR-WAL-03, NFR-01, NFR-06 · **Decisions:** 031, 032 (with 007, 027, 029)
-**Code:** `backend/src/services/dpop-proof.ts`, `openid4vci.service.ts`; `wallet/src/offers/dpop.ts`, `receive-flow.ts`
-**Tests:** `backend/test/openid4vci.test.ts`, `backend/test/wallet-receive.test.ts`, `wallet/test/receive-flow.test.ts`
+**Sprint:** 2 · **Requirements:** FR-ISS-02, FR-WAL-03, NFR-01, NFR-06 · **Decisions:** 031, 032 (with 007, 010, 027, 029)
+**Code:** `backend/src/services/dpop-proof.ts`, `openid4vci.service.ts`; `wallet/src/offers/dpop.ts`, `receive-flow.ts`;
+`crypto-core/src/common/holder-key.ts`, `key-binding.ts`
+**Tests:** `backend/test/openid4vci.test.ts`, `backend/test/wallet-receive.test.ts`, `wallet/test/receive-flow.test.ts`,
+`crypto-core/test/holder-binding.test.ts`, `key-binding.test.ts`
 **Protocol details:** [openid4vci-api.md](../api/openid4vci-api.md) sections 5 to 8
 
 [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) ("DPoP"), read on 30 Nov 2026; "§" is a section of it.
@@ -81,3 +83,46 @@ Nothing of it is logged (`REDACT_PATHS` is the second line; the evidence script 
 - **`PUBLIC_BASE_URL` must be the address wallets use:** `htu` is compared with it, not with the request's `Host` header
   (which the client controls).
 - **Not audited,** and not tested against another vendor's DPoP implementation.
+
+## 7. From issuance to presentation: `cnf` and the key-binding JWT
+
+DPoP protects the way to the credential. `cnf` and the key-binding JWT (KB-JWT) protect the credential afterwards: a **copied
+credential is useless without the private key**. Both are in crypto-core since 30 Nov (RFC 9901; RFC 7800 section 3; SD-JWT VC
+draft 27 sections 2.2.2.3 and 2.4). The verifier that uses them is Sprint 3.
+
+```mermaid
+sequenceDiagram
+    participant W as Wallet (holder key)
+    participant I as Issuer
+    participant V as Verifier
+    Note over W,I: Issuance binds the key (Sprint 2)
+    W->>I: key proof (openid4vci-proof+jwt) with the public jwk
+    I->>I: validateHolderPublicJwk(), then createSdJwt(…, { holderJwk })
+    I-->>W: SD-JWT, signed RS256, with cnf.jwk = kty, crv, x, y
+    W->>W: verifySdJwt(expectedHolderJwk = the key it made), then store
+    Note over W,V: Presentation proves possession (Sprint 3)
+    V->>W: nonce and audience
+    W->>W: createPresentation() with the chosen claims, createKeyBindingJwt() signed ES256
+    W-->>V: issuer JWT ~ disclosures ~ KB-JWT (iat, aud, nonce, sd_hash)
+    V->>V: verifySdJwt() with typ dc+sd-jwt: issuer signature, disclosures, cnf
+    V->>V: verifyKeyBinding(): KB-JWT with the key in cnf
+```
+
+| Attack on a presentation                                                 | What stops it                                                                            |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| Copied credential, no KB-JWT                                             | `KEY_BINDING_MISSING`                                                                    |
+| KB-JWT signed with the thief's key (also with their `jwk` in the header) | `INVALID_SIGNATURE`: the key comes from `cnf` only                                       |
+| `cnf` replaced in the credential                                         | `verifySdJwt()`: the issuer's signature. `verifyKeyBinding()` alone would accept it      |
+| `cnf` put into a disclosure                                              | `cnf` is read from the signed payload only, and the issuer can never make it disclosable |
+| KB-JWT replayed, or relayed to another verifier                          | `WRONG_NONCE` (single use is the verifier's duty), `WRONG_AUDIENCE`, `STALE`             |
+| Disclosures added or removed after signing, KB-JWT of another credential | `SD_HASH_MISMATCH`                                                                       |
+| A DPoP proof, key proof or status answer used as a KB-JWT or credential  | `typ`: `kb+jwt` and `dc+sd-jwt` are required                                             |
+| Not binding on purpose, by leaving `cnf` out                             | `createSdJwt()` needs the holder key; `verifySdJwt()` requires `cnf` for `dc+sd-jwt`     |
+
+**The verifier must do both, on the same text:** `verifySdJwt()` (issuer signature, `typ` `dc+sd-jwt`, disclosures, time, `cnf`)
+**and** `verifyKeyBinding()` (RFC 9901 section 7.3). Whether a KB-JWT is needed is the verifier's policy, never decided by
+whether one was sent (section 7.3 step 1).
+
+**Limits:** a live relay (a fake verifier that passes a real verifier's nonce on at once) is not stopped by `aud` alone if the
+wallet cannot tell who asks; how the wallet learns the audience is Sprint 3 work. Two showings of one credential can be linked
+(holder-keys.md section 2).

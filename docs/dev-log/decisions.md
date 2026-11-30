@@ -494,7 +494,7 @@ A custom module will not be developed. It remains a documented fallback.
   the same pinned version in Sprint 2.
 - The library does not validate `cnf` (holder key) or `status`. UniVault's verifier must verify
   the key-binding JWT against `cnf.jwk` and check revocation through `status.status_uri`
-  (FR-VER-02); this is planned for `verifyPresentation()` in Sprint 3.
+  (FR-VER-02): `verifySdJwt()` and `verifyKeyBinding()` in crypto-core (30 Nov 2026), called by the verifier in Sprint 3.
 - The wallet must polyfill `crypto.getRandomValues` using expo-crypto, because Hermes does not
   provide it.
 - The wallet will not verify the issuer's RS256 signature when receiving a credential. This is
@@ -570,7 +570,7 @@ Issuer credential signatures **remain RS256**, as specified in the mid-point rep
 
 The verifier accepts only RS256 for issuer signatures and only ES256 for key-binding JWTs.
 `crypto-core`'s `verifySdJwt()` already rejects any issuer algorithm other than RS256 (including
-`none` and HS256). The ES256-only key-binding check will be part of `verifyPresentation()` in
+`none` and HS256). The ES256-only key-binding check is `verifyKeyBinding()` (30 Nov 2026), used by the verifier in
 Sprint 3; the spike configured `@sd-jwt/core` the same way (`allowedIssuerAlgorithms: ['RS256']`,
 `allowedKeyBindingAlgorithms: ['ES256']`).
 
@@ -836,6 +836,10 @@ Use option 3:
   updates only `WHERE status = 'pending'`, and revoke/reissue invalidate the open offers.
 - `kyc_verification_date` is taken from the date the pending record was created, not from the
   signing date.
+- **Binding is a rule of crypto-core (30 Nov 2026):** `createSdJwt()` makes `cnf` itself from a required `holderJwk` (`null` =
+  unbound on purpose; left out, it throws) and refuses a `cnf` among the claims; `verifySdJwt()` requires `cnf` for
+  `dc+sd-jwt`, and can compare it with an expected key. `cnf` and the other claims of SD-JWT VC draft 27 section 2.2.2.3 can
+  never be disclosable. Earlier only `signCredential()` made sure of this.
 
 ## Decision 011: OpenID4VCI pre-authorised code offer format
 
@@ -2506,6 +2510,12 @@ a privacy choice. Sprint 2 runs in Expo Go, which has no native signing API.
   batch issuance is future work.
 - crypto-core gained `bytesToBase64Url` / `base64UrlToBytes`, so the wallet needs no encoding of its
   own and no direct dependency on `@sd-jwt/core`.
+- **One holder-key check and the key-binding JWT in crypto-core (30 Nov 2026):** `validateHolderPublicJwk()` replaced the checks
+  in the backend (signing, key proof, DPoP, status subscription) and the wallet (received `cnf`); `verifyEs256()` replaced the
+  wallet's own. It is slightly stricter: non-canonical Base64URL coordinates and `key_ops` other than `["verify"]` are refused.
+  `createPresentation()`, `createKeyBindingJwt()` (the signer is a callback, so no private key leaves `keys.ts`) and
+  `verifyKeyBinding()` follow RFC 9901. `verifyKeyBinding()` checks the KB-JWT only: a verifier must call `verifySdJwt()` on the
+  same text too. `@noble/curves` 2.4.0 (already in the wallet) is a crypto-core dependency now.
 
 ## Decision 028: Credential vault: AES-256-GCM files with a secure-store key, opened only while unlocked
 

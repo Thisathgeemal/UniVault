@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  createSdJwt,
   decodeDisclosures,
   decodeSdJwt,
   generateIssuerKeys,
@@ -25,6 +24,7 @@ import {
   type IssuerKeyPair,
   type IssuerPublicJwk,
 } from '../src/node/index.js';
+import { createBoundSdJwt as createSdJwt, HOLDER } from './holder.js';
 
 const NOW = 1_795_000_000;
 const OPTS = { currentDate: NOW + 3600 };
@@ -49,7 +49,7 @@ const kycClaims: CredentialClaims = {
   jti: '0b8e6a52-3f0e-4d4a-9a2e-6a7c1d2e3f40',
   iat: NOW,
   exp: NOW + 2 * 365 * 24 * 3600,
-  cnf: { jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } },
+  cnf: { jwk: HOLDER.jwk },
   status: { status_uri: 'https://api.univault.local/status/0b8e6a52' },
   kyc_verification_date: '2026-11-01',
   full_name: 'ලහිරු සිල්වා',

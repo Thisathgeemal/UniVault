@@ -40,6 +40,7 @@ async function signWith(kid: string) {
     },
     ['employee_id', 'full_name'],
     { kid, privateKey },
+    { holderJwk: null }, // a plain SD-JWT: these tests are about the issuer's key
   );
 }
 
@@ -165,7 +166,10 @@ describe('GET /issuers/:issuerId/keys – public key retrieval', () => {
       .where(eq(issuerKeys.issuerId, 'employer-a'));
     const credential = await signWith(active!.kid);
     const set = JSON.parse((await jwks('employer-a')).text) as { keys: IssuerPublicJwk[] };
-    const result = await verifySdJwt(credential, pickKey(set, credential), { checkTime: false });
+    const result = await verifySdJwt(credential, pickKey(set, credential), {
+      checkTime: false,
+      requireHolderBinding: false,
+    });
     expect(result.valid).toBe(true);
     expect(result.claims?.full_name).toBe('Lahiru Silva');
   });
@@ -224,11 +228,23 @@ describe('key rotation', () => {
   it('a credential signed before rotation still verifies; a new one verifies with the new key', async () => {
     const set = JSON.parse((await jwks('employer-a')).text) as { keys: IssuerPublicJwk[] };
     expect(
-      (await verifySdJwt(oldCredential, pickKey(set, oldCredential), { checkTime: false })).valid,
+      (
+        await verifySdJwt(oldCredential, pickKey(set, oldCredential), {
+          checkTime: false,
+          requireHolderBinding: false,
+        })
+      ).valid,
     ).toBe(true);
     const fresh = await signWith(newKid);
     expect(pickKey(set, fresh).kid).toBe(newKid);
-    expect((await verifySdJwt(fresh, pickKey(set, fresh), { checkTime: false })).valid).toBe(true);
+    expect(
+      (
+        await verifySdJwt(fresh, pickKey(set, fresh), {
+          checkTime: false,
+          requireHolderBinding: false,
+        })
+      ).valid,
+    ).toBe(true);
   });
 
   it('never exposes another issuer’s keys', async () => {

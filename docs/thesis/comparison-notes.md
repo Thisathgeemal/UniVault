@@ -47,8 +47,9 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 - **UniVault:** the credential is signed only when the wallet redeems the offer, so the holder's public key is embedded in `cnf` and every credential is bound to a wallet key. (Decision 010)
 - **Others:** holder binding through a key-binding JWT is the normal SD-JWT VC and EUDI approach.
+- **In the library:** the signing function needs the holder's key and writes `cnf` itself; leaving the key out is an error. One check of holder keys for issuer, wallet and verifier. Presentations are proved with a key-binding JWT (RFC 9901: audience, nonce, time, hash of exactly what is shown), cross-checked with `@sd-jwt/core` in both directions and with the RFC's own example. Reason: a copied credential must be useless, and the rule must not depend on each caller. (Decisions 010, 027; 30 Nov)
 - **UniVault is stronger:** binding is guaranteed by design: no credential exists without a wallet key, and pending credentials are never signed.
-- **UniVault is weaker:** nothing beyond the standard here.
+- **UniVault is weaker:** nothing beyond the standard here. The verifier that checks key-binding JWTs is Sprint 3; a live relay of the verifier's request is not covered by the key-binding JWT alone; the code has not been audited.
 
 ### 2.4 Holder keys: software keys in the secure store, one per credential
 
@@ -150,7 +151,7 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
-- Automated tests across all packages (backend 880, issuer portal 427 plus 10 end-to-end, wallet 1813, crypto library 478, of which 259 are published RSA vectors, UI library 101 as of 30 Nov).
+- Automated tests across all packages (backend 880, issuer portal 427 plus 10 end-to-end, wallet 1814, crypto library 639, of which 259 are published RSA vectors, UI library 101 as of 30 Nov).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
 - 34 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 

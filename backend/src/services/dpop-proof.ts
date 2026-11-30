@@ -5,11 +5,15 @@
  *
  * Numbers in comments are the items of section 4.3.
  */
-import { computeEcJwkThumbprint, sha256Hasher } from '@univault/crypto-core';
+import {
+  computeEcJwkThumbprint,
+  HolderJwkError,
+  sha256Hasher,
+  validateHolderPublicJwk,
+  type HolderPublicJwk,
+} from '@univault/crypto-core';
 import { compactVerify, decodeProtectedHeader, importJWK } from 'jose';
 import { z } from 'zod';
-import { AppError } from '../lib/errors.js';
-import { parseHolderPublicJwk, type HolderPublicJwk } from './credentials.service.js';
 
 export const DPOP_TYP = 'dpop+jwt';
 export const DPOP_ALG = 'ES256';
@@ -19,8 +23,6 @@ const MAX_PROOF_LENGTH = 4 * 1024;
 /** Section 11.1: unnecessarily large values are refused (only a hash is stored anyway). */
 const MAX_JTI_LENGTH = 256;
 
-/** Any of these in the jwk means a private or symmetric key (7). */
-const PRIVATE_MEMBERS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k'];
 /** Extensions that would change how the JWS is read. */
 const FORBIDDEN_HEADERS = ['crit', 'b64'];
 const COMPACT_JWS = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
@@ -90,14 +92,13 @@ export async function verifyDpopProof(
     throw refuse('The DPoP proof must not use extensions');
   }
   const { jwk } = header;
-  if (typeof jwk === 'object' && jwk && PRIVATE_MEMBERS.some((name) => Object.hasOwn(jwk, name))) {
-    throw refuse('The DPoP proof jwk must not contain a private key'); // 7
-  }
   let key: HolderPublicJwk;
   try {
-    key = parseHolderPublicJwk(jwk); // a P-256 point on the curve
+    key = validateHolderPublicJwk(jwk); // a public P-256 point on the curve
   } catch (err) {
-    if (!(err instanceof AppError)) throw err;
+    if (err instanceof HolderJwkError && err.code === 'PRIVATE_MEMBER') {
+      throw refuse('The DPoP proof jwk must not contain a private key'); // 7
+    }
     throw refuse('The DPoP proof jwk must be a public EC P-256 key');
   }
 

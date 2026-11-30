@@ -1,7 +1,6 @@
 import { createSign, generateKeyPairSync } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  createSdJwt,
   generateIssuerKeys,
   issuerPublicKeyFromJwk,
   verifySdJwt,
@@ -10,6 +9,7 @@ import {
   type IssuerKeyPair,
   type SdJwtVerificationResult,
 } from '../src/node/index.js';
+import { createBoundSdJwt as createSdJwt, HOLDER } from './holder.js';
 
 const NOW = 1_795_000_000;
 const claims: CredentialClaims = {
@@ -66,8 +66,11 @@ describe('valid credentials pass', () => {
       ['disclosures', 'pass'],
       ['expiry', 'pass'],
       ['not_before', 'pass'],
+      ['holder_binding', 'pass'],
+      ['holder_match', 'skipped'],
     ]);
-    expect(r.claims).toEqual(claims);
+    expect(r.holderJwk).toEqual(HOLDER.jwk);
+    expect(r.claims).toEqual({ ...claims, cnf: { jwk: HOLDER.jwk } });
     expect(r.disclosedClaimNames.sort()).toEqual([...disclosable].sort());
     expect(r.undisclosedCount).toBe(0);
   });

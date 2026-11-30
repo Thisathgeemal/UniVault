@@ -14,7 +14,6 @@ import { createSdJwt, decodeSdJwt, generateIssuerKeys } from '@univault/crypto-c
 
 const issuer = await generateIssuerKeys(); // throwaway, in memory only
 const { publicKey: holderPublic } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-const { kty, crv, x, y } = holderPublic.export({ format: 'jwk' });
 
 const disclosable = {
   employee_id: 'DIAG-0001',
@@ -32,11 +31,11 @@ const sdJwt = await createSdJwt(
     schema_version: '1.0',
     iat: 1798761600, // 1 Jan 2027 00:00 UTC (fixed, so the file is reproducible apart from salts)
     exp: 4102444800, // 1 Jan 2100: the check decodes only, it never checks expiry
-    cnf: { jwk: { kty, crv, x, y } },
     ...disclosable,
   },
   Object.keys(disclosable),
   { kid: issuer.kid, privateKey: issuer.privateKeyPem },
+  { holderJwk: holderPublic.export({ format: 'jwk' }) },
 );
 
 // Self-check before writing

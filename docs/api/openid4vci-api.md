@@ -296,18 +296,18 @@ credential now or an error. `notification_id` and response encryption are not su
 
 ### 7.2 The credential
 
-| Part           | Value                                                                                                                                            |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Header         | `alg` `RS256`, `typ` `dc+sd-jwt`, `kid` = the issuer's active key in its JWKS                                                                    |
-| `iss`          | The credential issuer identifier (section 2)                                                                                                     |
-| `vct`          | That of the credential configuration                                                                                                             |
-| `jti`          | The credential id (status lookups)                                                                                                               |
-| `iat`, `exp`   | `issued_at` (first delivery) and `expires_at` of the record, in seconds                                                                          |
-| `cnf`          | `{ "jwk": { "kty", "crv", "x", "y" } }`: the wallet's **public** key (SD-JWT VC draft 27 section 2.2.2.2; RFC 7800 section 3.2), no other member |
-| Subject claims | Selectively disclosable (Decision 003)                                                                                                           |
+| Part           | Value                                                                                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Header         | `alg` `RS256`, `typ` `dc+sd-jwt`, `kid` = the issuer's active key in its JWKS                                                                                            |
+| `iss`          | The credential issuer identifier (section 2)                                                                                                                             |
+| `vct`          | That of the credential configuration                                                                                                                                     |
+| `jti`          | The credential id (status lookups)                                                                                                                                       |
+| `iat`, `exp`   | `issued_at` (first delivery) and `expires_at` of the record, in seconds                                                                                                  |
+| `cnf`          | `{ "jwk": { "kty", "crv", "x", "y" } }`: the wallet's **public** key (SD-JWT VC draft 27 section 2.2.2.3; RFC 9901 section 4.1.2; RFC 7800 section 3.2), no other member |
+| Subject claims | Selectively disclosable (Decision 003)                                                                                                                                   |
 
-`cnf` is built from the four public members of the key-proof key. A `jwk` with a private member is refused earlier, so none can
-reach it. By the same-key rule the RFC 7638 thumbprint of `cnf.jwk` is the token's `jkt` and the record's `holder_key_thumbprint`.
+`cnf` is built by crypto-core's `createSdJwt()` from the key-proof key, checked with `validateHolderPublicJwk()` (the one check of
+a holder key): four public members, a `jwk` with a private member is refused. By the same-key rule the RFC 7638 thumbprint of `cnf.jwk` is the token's `jkt` and the record's `holder_key_thumbprint`.
 
 ### 7.3 Safe re-delivery (Decision 032)
 

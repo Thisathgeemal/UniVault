@@ -1,9 +1,14 @@
 // Demo: create an Employment SD-JWT and print what is inside it.
 // Run from crypto-core/:  npm run demo:issue   (builds first, then runs this file)
 import console from 'node:console';
+import { generateKeyPairSync } from 'node:crypto';
 import { createSdJwt, decodeSdJwt, generateIssuerKeys } from '../dist/node/index.js';
 
 const issuer = await generateIssuerKeys();
+// the wallet's public key; its private half would never leave the phone
+const holderJwk = generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({
+  format: 'jwk',
+});
 const now = Math.floor(Date.now() / 1000);
 
 const sdJwt = await createSdJwt(
@@ -21,6 +26,7 @@ const sdJwt = await createSdJwt(
   },
   ['employee_id', 'full_name', 'designation', 'department'],
   { kid: issuer.kid, privateKey: issuer.privateKeyPem },
+  { holderJwk },
 );
 
 const decoded = await decodeSdJwt(sdJwt);

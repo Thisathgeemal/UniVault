@@ -3,11 +3,10 @@
  * wallet proves that it holds the private key the credential will be bound to. The proof itself is
  * never logged or stored. The nonce is returned, not checked here: consuming it needs the database.
  */
+import { validateHolderPublicJwk, type HolderPublicJwk } from '@univault/crypto-core';
 import { compactVerify, decodeProtectedHeader, importJWK } from 'jose';
 import { z } from 'zod';
-import { AppError } from '../lib/errors.js';
 import { oauthBadRequest } from '../lib/oauth-error.js';
-import { parseHolderPublicJwk, type HolderPublicJwk } from './credentials.service.js';
 
 export const PROOF_TYP = 'openid4vci-proof+jwt';
 export const PROOF_ALG = 'ES256';
@@ -51,9 +50,8 @@ export async function verifyJwtProof(
 
   let holderKey: HolderPublicJwk;
   try {
-    holderKey = parseHolderPublicJwk(header.jwk); // P-256, on the curve, no private member
-  } catch (err) {
-    if (!(err instanceof AppError)) throw err;
+    holderKey = validateHolderPublicJwk(header.jwk); // P-256, on the curve, no private member
+  } catch {
     throw invalidProof('The proof jwk must be a public EC P-256 key');
   }
 

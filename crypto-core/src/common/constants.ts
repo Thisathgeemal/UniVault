@@ -9,8 +9,8 @@ export const SALT_BYTES = 16;
 
 /**
  * Envelope claims that must always stay visible and can never be selectively
- * disclosable (docs/schemas/credential-schemas.md §3). The first six are also
- * required to be plain claims by the SD-JWT VC specification.
+ * disclosable (docs/schemas/credential-schemas.md §3). The first eight may never be in a
+ * disclosure by draft-ietf-oauth-sd-jwt-vc-27 §2.2.2.3; `sub` and `iat` may, but not here.
  */
 export const NON_DISCLOSABLE_CLAIMS: readonly string[] = [
   'iss',
@@ -18,7 +18,10 @@ export const NON_DISCLOSABLE_CLAIMS: readonly string[] = [
   'exp',
   'cnf',
   'vct',
+  'vct#integrity',
+  'aka_vcts',
   'status',
+  'aud',
   'iat',
   'jti',
   'sub',
@@ -26,6 +29,12 @@ export const NON_DISCLOSABLE_CLAIMS: readonly string[] = [
   'schema_version',
   'kyc_verification_date',
 ];
+
+/** Holder (wallet) signature algorithm: key proofs and key-binding JWTs (Decision 007). */
+export const HOLDER_KEY_ALG = 'ES256' as const;
+
+/** JOSE `typ` of a key-binding JWT (RFC 9901 §4.3). */
+export const KB_JWT_TYP = 'kb+jwt' as const;
 
 /** Issuer signature algorithm. */
 export const ISSUER_KEY_ALG = 'RS256' as const;

@@ -34,7 +34,7 @@ This supports the security and privacy success criterion of the evaluation
 
 **Out of scope (tested in later sprints):**
 
-- Holder key binding and nonce/audience checks (`verifyPresentation`, Sprint 3)
+- Holder key binding and nonce/audience checks (`verifyKeyBinding`, built and tested on 30 Nov 2026, Sprint 2)
 - Revocation status checks (FR-BAK-01)
 - Request policy validation (FR-VER-03)
 

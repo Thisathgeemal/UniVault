@@ -3,19 +3,19 @@
 Shared cryptography for UniVault. It wraps `@sd-jwt/core` (Decision 006) and
 holds the key-management helpers used by the backend.
 
-| Entry point                  | Runs on                         | Contents                                                                                                                                                                                                                                                                                                                                  |
-| ---------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@univault/crypto-core`      | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, `bytesToBase64Url`, `base64UrlToBytes`, `verifySdJwt`, `verifyRs256` (pure JavaScript RSA, Decision 030), constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
-| `@univault/crypto-core/node` | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `verifySdJwt` (the same checks, OpenSSL)                                                                                         |
+| Entry point                  | Runs on                         | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@univault/crypto-core`      | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, `bytesToBase64Url`, `base64UrlToBytes`, `verifySdJwt`, `verifyJwt`, `verifyRs256` (pure JavaScript RSA, Decision 030); holder binding: `validateHolderPublicJwk`, `verifyEs256`, `createPresentation`, `createKeyBindingJwt`, `verifyKeyBinding`, `sdHash`; constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `KB_JWT_TYP`, `HOLDER_KEY_ALG`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
+| `@univault/crypto-core/node` | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `createJwt`, `verifySdJwt` (the same checks, OpenSSL)                                                                                                                                                                                                                                                              |
 
-Holder presentation and key-binding verification (`verifyPresentation`) are
-planned for Sprint 3.
+The verifier service and the wallet's presentation screens, which call the holder-binding functions, are
+Sprint 3.
 
 ## Scripts
 
 ```
 npm install
-npm test          # vitest (478 tests, 259 of them Wycheproof RSA vectors)
+npm test          # vitest (639 tests, 259 of them Wycheproof RSA vectors)
 npm run test:coverage # tests + coverage table (fails below the thresholds)
 npm run test:report # tests + coverage, listing every test name
 npm run test:watch # vitest in watch mode
@@ -24,6 +24,7 @@ npm run build     # compile to dist/
 npm run demo:issue # build, create a sample credential and print its contents
 npm run demo:verify # build, verify a genuine and three tampered credentials
 npm run demo:disclosures # build, decode disclosures and show tampering being rejected
+npm run demo:binding # build, bind a credential, present two claims with a KB-JWT, show attacks being refused
 ```
 
 ## Issuer keys (`./node`)
@@ -64,9 +65,10 @@ import { createSdJwt, decodeSdJwt, loadIssuerPrivateKey } from '@univault/crypto
 
 const privateKey = await loadIssuerPrivateKey(keysDir, kid, passphrase);
 const sdJwt = await createSdJwt(
-  { iss, issuer_name, vct, schema_version, jti, iat, exp, cnf, status, ...subjectClaims },
+  { iss, issuer_name, vct, schema_version, jti, iat, exp, status, ...subjectClaims },
   schema['x-univault'].selectivelyDisclosable, // fields to hide behind _sd digests
   { kid, privateKey },
+  { holderJwk }, // the wallet's public key: becomes cnf (null = not bound, on purpose)
 );
 const { header, payload, disclosures, claims } = await decodeSdJwt(sdJwt); // inspect
 ```
@@ -82,10 +84,12 @@ The JWT is then signed with **RS256**, with header `{ alg: "RS256", typ: "dc+sd-
 
 - **Output:** `<JWT>~<disclosure 1>~…~<disclosure n>~`
 - **Rules enforced:** `iss` is required; every disclosable field must exist in the
-  claims; there must be no duplicates; envelope claims (`iss`, `exp`, `nbf`, `cnf`,
-  `vct`, `status`, `iat`, `jti`, `sub`, `issuer_name`, `schema_version`,
-  `kyc_verification_date`) can never be disclosable; the key must be an RSA
-  private key.
+  claims; there must be no duplicates; envelope claims (`iss`, `nbf`, `exp`, `cnf`,
+  `vct`, `vct#integrity`, `aka_vcts`, `status`: SD-JWT VC draft 27 section 2.2.2.3; and `aud`, `iat`, `jti`, `sub`,
+  `issuer_name`, `schema_version`, `kyc_verification_date`: UniVault) can never be disclosable; the key must be an
+  RSA private key.
+- **`holderJwk` is required:** leaving it out throws, so no credential is unbound by accident. `createSdJwt` makes
+  `cnf` from it (`{ jwk: { kty, crv, x, y } }`, nothing else); a `cnf` among the claims throws.
 - **Object values** (e.g. `permanent_address`) are disclosed as one unit.
 - **`decodeSdJwt`** does not verify the signature. It only decodes for display,
   debugging and tests. Verification belongs to the verifier.
@@ -103,21 +107,91 @@ else log(result.errors); // e.g. ['INVALID_SIGNATURE']
 The function never throws for a bad token. It returns `valid`, plus one entry
 per check, so the verifier portal can show a checklist:
 
-| Check         | Fails with                                                                         | Catches                                       |
-| ------------- | ---------------------------------------------------------------------------------- | --------------------------------------------- |
-| `format`      | `MALFORMED_TOKEN`                                                                  | broken or truncated tokens                    |
-| `algorithm`   | `UNSUPPORTED_ALGORITHM`                                                            | `alg: none` / HS256 substitution              |
-| `key_id`      | `KEY_ID_MISMATCH`                                                                  | header `kid` not matching the issuer key      |
-| `signature`   | `INVALID_SIGNATURE`                                                                | modified payload, wrong key, forged signature |
-| `disclosures` | `DISCLOSURE_NOT_IN_SD`, `DUPLICATE_…`, `MALFORMED_…`, `UNSUPPORTED_HASH_ALGORITHM` | forged or edited disclosures                  |
-| `expiry`      | `EXPIRED`                                                                          | `exp` passed (60 s clock skew allowed)        |
-| `not_before`  | `NOT_YET_VALID`                                                                    | used before `nbf`                             |
+| Check            | Fails with                                                                         | Catches                                                     |
+| ---------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `format`         | `MALFORMED_TOKEN`                                                                  | broken or truncated tokens                                  |
+| `algorithm`      | `UNSUPPORTED_ALGORITHM`                                                            | `alg: none` / HS256 substitution                            |
+| `key_id`         | `KEY_ID_MISMATCH`                                                                  | header `kid` not matching the issuer key                    |
+| `signature`      | `INVALID_SIGNATURE`                                                                | modified payload, wrong key, forged signature               |
+| `disclosures`    | `DISCLOSURE_NOT_IN_SD`, `DUPLICATE_…`, `MALFORMED_…`, `UNSUPPORTED_HASH_ALGORITHM` | forged or edited disclosures                                |
+| `expiry`         | `EXPIRED`                                                                          | `exp` passed (60 s clock skew allowed)                      |
+| `not_before`     | `NOT_YET_VALID`                                                                    | used before `nbf`                                           |
+| `holder_binding` | `HOLDER_BINDING_MISSING`, `INVALID_HOLDER_KEY`                                     | no `cnf`; a `cnf` that is not one public P-256 key by value |
+| `holder_match`   | `HOLDER_MISMATCH`                                                                  | bound to another key than the expected one                  |
 
 - **`claims`** (visible + disclosed claims) is returned only when `valid` is
   true.
-- **Presentations:** a token with a key-binding JWT attached is accepted, and
-  `hasKeyBinding` is set. Key binding, nonce, audience, revocation status and
-  request policy are checked by `verifyPresentation()` (Sprint 3).
+- **Holder binding:** `requireHolderBinding` (default `true` for `typ` `dc+sd-jwt`), `expectedHolderJwk` or
+  `expectedHolderThumbprint` (the wallet passes the key it made; without one, `holder_match` is skipped). `cnf` is read
+  from the signed payload only. A valid result has `holderJwk`. Whether `cnf` is required never depends on whether a
+  KB-JWT was sent (RFC 9901 section 7.3).
+- **Presentations:** a token with a key-binding JWT attached is accepted, and `hasKeyBinding` is set, but the KB-JWT is
+  **not** checked here: call `verifyKeyBinding()` too (next section). Revocation status and request policy are the
+  verifier's work (Sprint 3).
+
+## Holder binding and key-binding JWTs
+
+Runs on Node.js **and** the phone. RFC 9901 (SD-JWT) sections 4.1.2, 4.3 and 7; RFC 7800 section 3; SD-JWT VC draft 27
+section 2.2.2.3. How it fits together: [token-binding.md](../docs/security/token-binding.md) section 7.
+
+```ts
+import {
+  createKeyBindingJwt,
+  createPresentation,
+  validateHolderPublicJwk,
+  verifyKeyBinding,
+  verifySdJwt,
+} from '@univault/crypto-core';
+
+// Wallet: choose the claims, then prove possession of the key in cnf
+const presentation = createPresentation(sdJwt, ['designation', 'department']); // <JWT>~<D1>~<D2>~
+const kbJwt = await createKeyBindingJwt({
+  presentation,
+  aud,
+  nonce,
+  sign: (data) => sign(kid, data),
+});
+const token = presentation + kbJwt;
+
+// Verifier: BOTH checks, always
+const credential = await verifySdJwt(token, issuerJwk);
+const binding = verifyKeyBinding(token, { expectedAud, expectedNonce, now, maxAgeSeconds: 300 });
+const accepted = credential.valid && credential.header?.typ === 'dc+sd-jwt' && binding.valid;
+```
+
+> **`verifyKeyBinding()` does not check the issuer's signature.** Anyone can write a credential with their own key in
+> `cnf` and sign a correct KB-JWT for it. Only `verifySdJwt()` on the same text makes `cnf` trustworthy; a test and the
+> demo show the attack.
+
+- **`validateHolderPublicJwk(jwk)`** is the one check of a holder key, used by the issuer, the wallet and the verifier.
+  It returns exactly `kty`, `crv`, `x`, `y` and drops other public members, or throws `HolderJwkError`: `NOT_A_JWK`,
+  `PRIVATE_MEMBER` (`d`, `k`, `p`, `q`, `dp`, `dq`, `qi`, `oth`, whatever their value), `WRONG_KEY_TYPE`, `WRONG_CURVE`,
+  `INVALID_COORDINATE` (not exactly 32 bytes of canonical Base64URL), `NOT_ON_CURVE`, `UNEXPECTED_KEY_OPS` (only
+  `["verify"]`). Messages are fixed and never repeat a value.
+- **`createPresentation(sdJwt, claimNames)`** keeps the issuer JWT and the named disclosures, in the credential's order.
+  A name the credential cannot disclose, a name given twice, or a damaged credential throws `PresentationError`: nothing
+  is left out silently.
+- **`createKeyBindingJwt()`** builds header `{ typ: "kb+jwt", alg: "ES256" }` and payload `{ iat, aud, nonce, sd_hash }`.
+  No private key enters the library: `sign` is a callback that returns the raw 64 bytes. `sd_hash` is SHA-256 over the
+  presentation up to and including its last `~`, so the KB-JWT fits these disclosures of this credential only.
+- **`verifyKeyBinding()`** never throws for a bad token and returns the first failure. The key comes from `cnf` only (a
+  `jwk` in the header is ignored).
+
+| Error                                 | Catches                                                                                            |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `MALFORMED_TOKEN`, `MALFORMED_CLAIMS` | unreadable parts; `iat`, `aud`, `nonce`, `sd_hash` missing or of another type (an `aud` array too) |
+| `KEY_BINDING_MISSING`                 | a credential without a KB-JWT (a copied one)                                                       |
+| `INVALID_HOLDER_KEY`                  | no usable key in `cnf`                                                                             |
+| `UNSUPPORTED_ALGORITHM`, `WRONG_TYPE` | `alg` other than ES256; `typ` other than `kb+jwt`; `crit`                                          |
+| `INVALID_SIGNATURE`                   | another key, or a changed KB-JWT                                                                   |
+| `SD_HASH_MISMATCH`                    | disclosures added, removed, reordered; a KB-JWT of another credential                              |
+| `WRONG_AUDIENCE`, `WRONG_NONCE`       | a KB-JWT relayed to another verifier, or replayed                                                  |
+| `STALE`, `FROM_FUTURE`                | older than `maxAgeSeconds` or past `exp`; `iat` or `nbf` ahead by more than 60 s                   |
+
+The verifier must remember each nonce and accept it once: the library keeps no state.
+
+**Cross-checked** against `@sd-jwt/core` in both directions (its KB-JWTs pass `verifyKeyBinding()`, ours pass its verifier)
+and against the SD-JWT+KB example of RFC 9901 section 5.2.
 
 ## Decoding and checking disclosures (`decodeDisclosures`)
 
@@ -177,8 +251,8 @@ const thumbprint = computeEcJwkThumbprint({ kty: 'EC', crv: 'P-256', x, y });
   a credential's `cnf.jwk` as `holder_key_thumbprint`. The wallet can compute
   the same value to identify its key.
 - **Other members** (`kid`, `alg`, `use`, even `d`) are ignored. The function
-  does not check that the key is public: callers that accept keys from outside,
-  like the backend's `signCredential`, must reject `d` themselves.
+  does not check that the key is public: a key from outside goes through
+  `validateHolderPublicJwk()` first.
 - **Errors:** throws for a non-EC key, a missing `crv`, `x` or `y`, or
   coordinates that are not Base64URL.
 - **RSA keys:** use `computeRsaJwkThumbprint` from `./node`. Issuer `kid`s are

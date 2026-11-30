@@ -98,7 +98,7 @@ describe('verifyJwt()', () => {
   });
 
   it('a credential of the same issuer is not accepted as another statement', async () => {
-    const sdJwt = await createSdJwt({ iss: 'x' }, [], key);
+    const sdJwt = await createSdJwt({ iss: 'x' }, [], key, { holderJwk: null });
     expect(verifyJwt(sdJwt.replace(/~.*$/, ''), keys, TYP)).toEqual({
       valid: false,
       error: 'WRONG_TYPE',

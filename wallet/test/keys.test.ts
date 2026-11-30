@@ -7,13 +7,20 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { p256 } from '@noble/curves/nist.js';
-import { computeEcJwkThumbprint } from '@univault/crypto-core';
+import {
+  bytesToBase64Url,
+  computeEcJwkThumbprint,
+  createKeyBindingJwt,
+  verifyEs256,
+  verifyKeyBinding,
+  type HolderPublicJwk,
+} from '@univault/crypto-core';
 import * as SecureStore from 'expo-secure-store';
 import { createPublicKey, generateKeyPairSync, sign as nodeSign, verify } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SecureRandomUnavailableError, secureRandomBytes } from '../src/lib/crypto-setup';
-import { runKeySelfTest, verifyEs256 } from '../src/security/key-self-test';
+import { runKeySelfTest } from '../src/security/key-self-test';
 import * as keys from '../src/security/keys';
 import { SECURE_STORE_OPTIONS } from '../src/security/pin';
 import { freshInstall, secureStore } from './setup-state';
@@ -166,7 +173,7 @@ describe('signing', () => {
 
   it('verifyEs256 accepts signatures from Node and never throws', () => {
     const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    const jwk = publicKey.export({ format: 'jwk' }) as { x: string; y: string };
+    const jwk = publicKey.export({ format: 'jwk' }) as HolderPublicJwk;
     for (let i = 0; i < 8; i++) {
       // Node gives high-S about half of the time
       const data = utf8(`message ${i}`);
@@ -175,7 +182,7 @@ describe('signing', () => {
       );
       expect(verifyEs256(jwk, data, signature)).toBe(true);
     }
-    expect(verifyEs256({ x: '!', y: '!' }, utf8('m'), new Uint8Array(64))).toBe(false);
+    expect(verifyEs256({ ...jwk, x: '!', y: '!' }, utf8('m'), new Uint8Array(64))).toBe(false);
     expect(verifyEs256(jwk, utf8('m'), new Uint8Array(3))).toBe(false);
   });
 
@@ -724,5 +731,44 @@ describe('self-test (Diagnostics)', () => {
     expect(await runKeySelfTest(clock())).toMatchObject({ failure: 'CLEANUP_FAILED' });
     jest.spyOn(keys, 'sign').mockRejectedValueOnce(new HolderKeyError('SIGN_FAILED'));
     expect(await runKeySelfTest(clock())).toMatchObject({ failure: 'SIGN_FAILED' }); // first cause
+  });
+});
+
+describe('key-binding JWT (RFC 9901, for presentations)', () => {
+  it('crypto-core gets a signer, never a key: what sign() makes verifies against the credential’s cnf', async () => {
+    const { kid } = await keys.createKey('credential');
+    const { kty, crv, x, y } = await keys.getPublicJwk(kid);
+    const part = (value: object) =>
+      bytesToBase64Url(new TextEncoder().encode(JSON.stringify(value)));
+    const presentation = `${part({ alg: 'RS256' })}.${part({ cnf: { jwk: { kty, crv, x, y } } })}.AAAA~`;
+    const kbJwt = await createKeyBindingJwt({
+      presentation,
+      aud: 'https://verifier.example',
+      nonce: 'n-1',
+      iat: 1_796_000_000,
+      sign: (data) => keys.sign(kid, data),
+    });
+    const policy = {
+      expectedAud: 'https://verifier.example',
+      expectedNonce: 'n-1',
+      now: 1_796_000_010,
+      maxAgeSeconds: 60,
+    };
+    expect(verifyKeyBinding(presentation + kbJwt, policy)).toMatchObject({
+      valid: true,
+      holderJwk: { x, y },
+    });
+    const other = await keys.createKey('credential');
+    const wrong = await createKeyBindingJwt({
+      presentation,
+      aud: 'https://verifier.example',
+      nonce: 'n-1',
+      iat: 1_796_000_000,
+      sign: (data) => keys.sign(other.kid, data),
+    });
+    expect(verifyKeyBinding(presentation + wrong, policy)).toEqual({
+      valid: false,
+      error: 'INVALID_SIGNATURE',
+    });
   });
 });

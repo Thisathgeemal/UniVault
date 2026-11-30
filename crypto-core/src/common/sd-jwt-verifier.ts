@@ -10,18 +10,34 @@
  * Only the RSA arithmetic differs: OpenSSL on Node.js (src/node/sd-jwt-verifier.ts), verifyRs256()
  * everywhere else. test/sd-jwt-verifier-universal.test.ts checks that both give the same result.
  *
- * Holder key binding, nonce/audience, revocation status and request policy are
- * checked later by verifyPresentation() (Sprint 3), which builds on this.
+ * The holder key (cnf) is checked here: that a credential is bound to a key, and to the expected one. That the
+ * presenter HAS that key is verifyKeyBinding() (key-binding.ts). Revocation status and request policy are the
+ * verifier's (Sprint 3).
  */
 import { base64urlDecode, Disclosure, getClaims } from '@sd-jwt/core';
 import { base64UrlToBytes } from './base64url.js';
-import { ISSUER_KEY_ALG, SD_HASH_ALG, type IssuerPublicJwk } from './constants.js';
+import { ISSUER_KEY_ALG, SD_HASH_ALG, SD_JWT_VC_TYP, type IssuerPublicJwk } from './constants.js';
 import { validateDisclosures, type DisclosureErrorCode } from './disclosures.js';
 import { sha256Hasher } from './hash.js';
+import {
+  holderKeyOf,
+  sameHolderJwk,
+  validateHolderPublicJwk,
+  type HolderPublicJwk,
+} from './holder-key.js';
+import { computeEcJwkThumbprint } from './jwk-thumbprint.js';
 import { verifyRs256 } from './rs256.js';
 
 export type CheckName =
-  'format' | 'algorithm' | 'key_id' | 'signature' | 'disclosures' | 'expiry' | 'not_before';
+  | 'format'
+  | 'algorithm'
+  | 'key_id'
+  | 'signature'
+  | 'disclosures'
+  | 'expiry'
+  | 'not_before'
+  | 'holder_binding'
+  | 'holder_match';
 
 export type CheckStatus = 'pass' | 'fail' | 'skipped';
 
@@ -32,7 +48,10 @@ export type VerificationErrorCode =
   | 'INVALID_SIGNATURE'
   | DisclosureErrorCode
   | 'EXPIRED'
-  | 'NOT_YET_VALID';
+  | 'NOT_YET_VALID'
+  | 'HOLDER_BINDING_MISSING'
+  | 'INVALID_HOLDER_KEY'
+  | 'HOLDER_MISMATCH';
 
 export interface VerificationCheck {
   name: CheckName;
@@ -51,11 +70,13 @@ export interface SdJwtVerificationResult {
   header?: Record<string, unknown>;
   /** Signed payload (visible claims + `_sd`). Untrusted unless `valid`. */
   payload?: Record<string, unknown>;
+  /** The minimal public key of cnf, if it has a usable one. Untrusted unless `valid`. */
+  holderJwk?: HolderPublicJwk;
   /** Visible + disclosed claims. Present only when `valid`. */
   claims?: Record<string, unknown>;
   disclosedClaimNames: string[];
   undisclosedCount: number;
-  /** True if a key-binding JWT is attached (verified by verifyPresentation, not here). */
+  /** True if a key-binding JWT is attached (verified by verifyKeyBinding(), not here). */
   hasKeyBinding: boolean;
 }
 
@@ -66,6 +87,15 @@ export interface VerifySdJwtOptions {
   clockSkewSeconds?: number;
   /** Set false to skip exp / nbf checks (e.g. inspecting an old credential). Default true. */
   checkTime?: boolean;
+  /**
+   * The credential must be bound to a holder key (cnf). Default: true for typ dc+sd-jwt. This is the verifier's
+   * policy; it never depends on whether a key-binding JWT was sent (RFC 9901 §7.3 step 1).
+   */
+  requireHolderBinding?: boolean;
+  /** The holder key it must be bound to (the wallet: the key it made). Throws if it is not a valid key. */
+  expectedHolderJwk?: object;
+  /** The same as an RFC 7638 thumbprint. */
+  expectedHolderThumbprint?: string;
 }
 
 const B64URL = /^[A-Za-z0-9_-]+$/;
@@ -132,6 +162,9 @@ export async function verifySdJwtWith(
     detail: string,
     code?: VerificationErrorCode,
   ) => checks.push(code ? { name, status, detail, code } : { name, status, detail });
+
+  const expectedJwk =
+    options.expectedHolderJwk && validateHolderPublicJwk(options.expectedHolderJwk);
 
   // 1. Format: split into issuer JWT, disclosures and optional KB-JWT; decode header/payload
   const parts = typeof token === 'string' ? token.split('~') : [];
@@ -237,6 +270,32 @@ export async function verifySdJwtWith(
     else add('not_before', 'pass', 'Already valid');
   }
 
+  // 8–9. Holder key: read from the signed payload only, so a disclosure can never supply it
+  const holder = holderKeyOf(payload);
+  const required = options.requireHolderBinding ?? header.typ === SD_JWT_VC_TYP;
+  if (holder.state === 'valid') {
+    add('holder_binding', 'pass', 'Bound to a holder key (cnf)');
+  } else if (holder.state === 'invalid') {
+    const detail = `The holder key in cnf is not usable: ${holder.reason}`;
+    add('holder_binding', 'fail', detail, 'INVALID_HOLDER_KEY');
+  } else if (required) {
+    add('holder_binding', 'fail', 'Not bound to a holder key (no cnf)', 'HOLDER_BINDING_MISSING');
+  } else {
+    add('holder_binding', 'skipped', 'Not bound to a holder key, and not required');
+  }
+  const { expectedHolderThumbprint: thumbprint } = options;
+  if (!expectedJwk && thumbprint === undefined) {
+    add('holder_match', 'skipped', 'No expected holder key given');
+  } else if (
+    holder.state === 'valid' &&
+    (!expectedJwk || sameHolderJwk(holder.jwk, expectedJwk)) &&
+    (thumbprint === undefined || computeEcJwkThumbprint(holder.jwk) === thumbprint)
+  ) {
+    add('holder_match', 'pass', 'Bound to the expected holder key');
+  } else {
+    add('holder_match', 'fail', 'Not bound to the expected holder key', 'HOLDER_MISMATCH');
+  }
+
   const valid = checks.every((c) => c.status !== 'fail');
   const result: SdJwtVerificationResult = {
     valid,
@@ -247,6 +306,7 @@ export async function verifySdJwtWith(
     disclosedClaimNames: disclosureResult.disclosures.map((d) => d.name),
     undisclosedCount: disclosureResult.undisclosedDigests.length,
     hasKeyBinding,
+    ...(holder.state === 'valid' ? { holderJwk: holder.jwk } : {}),
   };
   if (valid) {
     const disclosures = disclosureResult.disclosures.map(({ encoded }) =>

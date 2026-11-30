@@ -31,8 +31,13 @@
  * effectiveStatus() in credential-status.ts (shared with the public status endpoint), never
  * stored. Expiry instants are whole seconds, so the SD-JWT `exp` equals expires_at exactly.
  */
-import { createPublicKey } from 'node:crypto';
-import { computeEcJwkThumbprint, createSdJwt } from '@univault/crypto-core/node';
+import {
+  computeEcJwkThumbprint,
+  createSdJwt,
+  HolderJwkError,
+  validateHolderPublicJwk,
+  type HolderPublicJwk,
+} from '@univault/crypto-core/node';
 import {
   and,
   asc,
@@ -48,7 +53,6 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import { z } from 'zod';
 import type { StaffProfile } from '../auth/auth-service.js';
 import type { Db } from '../db/client.js';
 import {
@@ -313,13 +317,8 @@ export interface ReissuePreview {
   warnings: string[];
 }
 
-/** An EC P-256 public JWK, as placed in `cnf.jwk`. */
-export interface HolderPublicJwk {
-  kty: 'EC';
-  crv: 'P-256';
-  x: string;
-  y: string;
-}
+/** An EC P-256 public JWK, as placed in `cnf.jwk` (crypto-core). */
+export type { HolderPublicJwk };
 
 export interface SignedCredential {
   /** Compact SD-JWT `<JWT>~<disclosure>~…~`. Hand to the wallet; never store or log. */
@@ -513,14 +512,13 @@ interface EnvelopeInput {
   iat: Date;
   exp: Date;
   createdAt: Date;
-  /** The wallet key; null before the wallet accepts (preview). */
-  holderKey: HolderPublicJwk | null;
 }
 
 /**
  * The envelope claims the signer adds: always visible to verifiers, never disclosures
  * (credential-schemas.md §3). The ONE list: signCredential() signs it, the preview shows it,
- * and GET /credential-schemas names its keys.
+ * and GET /credential-schemas names its keys. cnf is in the list, but createSdJwt() makes it, from the
+ * wallet's key.
  */
 function envelopeClaims(input: EnvelopeInput) {
   return {
@@ -531,7 +529,7 @@ function envelopeClaims(input: EnvelopeInput) {
     jti: input.jti,
     iat: Math.floor(input.iat.getTime() / 1000),
     exp: Math.floor(input.exp.getTime() / 1000),
-    cnf: input.holderKey ? { jwk: input.holderKey } : null,
+    cnf: null,
     status: input.jti ? { status_uri: `${input.baseUrl}/api/v1/status/${input.jti}` } : null,
     ...(input.credentialType === 'KYCCredential'
       ? { kyc_verification_date: isoDate(input.createdAt) }
@@ -554,7 +552,6 @@ export function envelopeClaimNames(type: CredentialTypeName): string[] {
       iat: epoch,
       exp: epoch,
       createdAt: epoch,
-      holderKey: null,
     }),
   );
 }
@@ -563,47 +560,19 @@ export function envelopeClaimNames(type: CredentialTypeName): string[] {
 // Holder public key (cnf.jwk)
 // ---------------------------------------------------------------------------
 
-const B64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/; // a P-256 coordinate is 32 bytes
-
-const holderPublicJwkSchema = z
-  .object({
-    kty: z.literal('EC', 'must be "EC"'),
-    crv: z.literal('P-256', 'must be "P-256"'),
-    x: z.string().regex(B64URL_32_BYTES, 'must be a 32-byte Base64URL coordinate'),
-    y: z.string().regex(B64URL_32_BYTES, 'must be a 32-byte Base64URL coordinate'),
-  })
-  .loose()
-  .refine((jwk) => !('d' in jwk), {
-    path: ['d'],
-    message: 'must not be present: send the PUBLIC key only',
-  });
-
 /**
- * Checks the wallet key is an EC P-256 public JWK on the curve, and returns only
- * the members needed for `cnf.jwk` (kty, crv, x, y): extra members are dropped.
+ * The wallet key as crypto-core checks it (the one check of a holder key), as an API error. Returns only the
+ * members of `cnf.jwk` (kty, crv, x, y).
  */
 export function parseHolderPublicJwk(input: unknown): HolderPublicJwk {
-  const parsed = holderPublicJwkSchema.safeParse(input);
-  if (!parsed.success) {
-    throw new AppError(
-      400,
-      'INVALID_HOLDER_KEY',
-      'The holder key must be an EC P-256 public JWK',
-      parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
-    );
-  }
-  const jwk: HolderPublicJwk = {
-    kty: 'EC',
-    crv: 'P-256',
-    x: parsed.data.x,
-    y: parsed.data.y,
-  };
   try {
-    createPublicKey({ key: { ...jwk }, format: 'jwk' }); // rejects points that are not on the curve
-  } catch {
-    throw new AppError(400, 'INVALID_HOLDER_KEY', 'The holder key is not a valid P-256 point');
+    return validateHolderPublicJwk(input);
+  } catch (err) {
+    if (!(err instanceof HolderJwkError)) throw err;
+    throw new AppError(400, 'INVALID_HOLDER_KEY', err.message, [
+      { path: '', message: err.message },
+    ]);
   }
-  return jwk;
 }
 
 // ---------------------------------------------------------------------------
@@ -694,7 +663,7 @@ export function createCredentialsService(
     const disclosable = schemas
       .metadata(record.credentialType)
       .selectivelyDisclosable.filter((name) => Object.hasOwn(subject, name));
-    const envelope = envelopeClaims({
+    const { cnf: _cnf, ...envelope } = envelopeClaims({
       baseUrl,
       issuerId: record.issuerId,
       issuerName: record.issuerName,
@@ -705,10 +674,14 @@ export function createCredentialsService(
       iat: issuedAt,
       exp: record.expiresAt,
       createdAt: record.createdAt,
-      holderKey,
     });
     // Envelope last, so a subject claim can never overwrite an envelope claim
-    const sdJwt = await createSdJwt({ ...subject, ...envelope }, disclosable, { kid, privateKey });
+    const sdJwt = await createSdJwt(
+      { ...subject, ...envelope },
+      disclosable,
+      { kid, privateKey },
+      { holderJwk: holderKey },
+    );
     return { sdJwt, kid };
   };
 
@@ -1041,7 +1014,6 @@ export function createCredentialsService(
         iat: issuedOn,
         exp: prepared.expiresAt,
         createdAt: issuedOn,
-        holderKey: null,
       });
       return {
         credentialType: type,

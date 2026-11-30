@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  createSdJwt,
   decodeDisclosure,
   decodeDisclosures,
   disclosureDigest,
@@ -11,6 +10,7 @@ import {
   type CredentialClaims,
   type IssuerKeyPair,
 } from '../src/node/index.js';
+import { createBoundSdJwt as createSdJwt } from './holder.js';
 
 const enc = (v: unknown) => Buffer.from(JSON.stringify(v), 'utf8').toString('base64url');
 const nodeDigest = (s: string) => createHash('sha256').update(s, 'ascii').digest('base64url');

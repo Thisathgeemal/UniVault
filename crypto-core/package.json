@@ -28,6 +28,7 @@
     "demo:issue": "npm run build && node examples/issue-demo.mjs",
     "demo:verify": "npm run build && node examples/verify-demo.mjs",
     "demo:disclosures": "npm run build && node examples/disclosures-demo.mjs",
+    "demo:binding": "npm run build && node examples/binding-demo.mjs",
     "test:coverage": "vitest run --coverage",
     "test:report": "vitest run --coverage --reporter=verbose"
   },
@@ -38,6 +39,7 @@
     "vitest": "5.1.1"
   },
   "dependencies": {
+    "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
     "@sd-jwt/core": "0.25.0",
     "micro-rsa-dsa-dh": "0.4.0"

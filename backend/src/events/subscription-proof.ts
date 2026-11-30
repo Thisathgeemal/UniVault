@@ -3,10 +3,9 @@
  * holds the key a credential is bound to. Never logged or stored. Why a proof is refused is not told to
  * anybody: the answer for an invalid proof, another key and an unknown credential is the same.
  */
-import { computeEcJwkThumbprint } from '@univault/crypto-core';
+import { computeEcJwkThumbprint, validateHolderPublicJwk } from '@univault/crypto-core';
 import { compactVerify, decodeProtectedHeader, importJWK } from 'jose';
 import { z } from 'zod';
-import { parseHolderPublicJwk } from '../services/credentials.service.js';
 
 /** Its own typ: a key proof, DPoP proof or key-binding JWT of the same key is no subscription. */
 export const SUBSCRIBE_TYP = 'univault-subscribe+jwt';
@@ -49,7 +48,7 @@ export async function verifySubscription(
     const header = decodeProtectedHeader(proof) as Record<string, unknown>;
     if (header.typ !== SUBSCRIBE_TYP || header.alg !== ALG) return null;
     if (FORBIDDEN_HEADERS.some((name) => Object.hasOwn(header, name))) return null;
-    const key = parseHolderPublicJwk(header.jwk); // P-256, on the curve, no private member
+    const key = validateHolderPublicJwk(header.jwk); // P-256, on the curve, no private member
     const verified = await compactVerify(proof, await importJWK({ ...key }, ALG), {
       algorithms: [ALG],
     });

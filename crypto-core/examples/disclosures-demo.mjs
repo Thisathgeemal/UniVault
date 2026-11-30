@@ -2,9 +2,14 @@
 // Run from crypto-core/:  npm run demo:disclosures   (builds first, then runs this file)
 import { Buffer } from 'node:buffer';
 import console from 'node:console';
+import { generateKeyPairSync } from 'node:crypto';
 import { createSdJwt, decodeDisclosures, generateIssuerKeys } from '../dist/node/index.js';
 
 const issuer = await generateIssuerKeys();
+// the wallet's public key; its private half would never leave the phone
+const holderJwk = generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({
+  format: 'jwk',
+});
 const token = await createSdJwt(
   {
     iss: 'https://api.univault.local/issuers/bank-a',
@@ -16,6 +21,7 @@ const token = await createSdJwt(
   },
   ['full_name', 'date_of_birth', 'age_over_18'],
   { kid: issuer.kid, privateKey: issuer.privateKeyPem },
+  { holderJwk },
 );
 
 const [jwt, ...rest] = token.split('~');

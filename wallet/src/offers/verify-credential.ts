@@ -5,7 +5,7 @@
  * - the issuer's RS256 signature, with the key of that kid from the issuer's own published key set;
  * - `typ` dc+sd-jwt, no critical extensions, no key-binding JWT attached;
  * - `iss` is the credential issuer of the offer, `vct` the offered configuration's;
- * - `cnf.jwk` is exactly the key made for this credential;
+ * - `cnf.jwk` is the key made for this credential, and a valid public key (crypto-core);
  * - every disclosure is one the issuer signed (crypto-core);
  * - not expired, not from the future, with an id and dates.
  */
@@ -37,8 +37,6 @@ export interface VerifiedCredential {
   disclosed: { name: string; value: unknown }[];
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 const isTime = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 && value < 1e11;
@@ -72,18 +70,16 @@ async function check(
   const kid = headerKid(token);
   const key = expected.keys.find((candidate) => candidate.kid === kid);
   if (!key) return null;
-  // kid, algorithm, signature, disclosures, exp and nbf
+  // kid, algorithm, signature, disclosures, exp, nbf, and cnf = our key
   const { valid, header, payload, claims, disclosedClaimNames } = await verifySdJwt(token, key, {
     currentDate: expected.now,
     clockSkewSeconds: CLOCK_SKEW_SECONDS,
+    requireHolderBinding: true,
+    expectedHolderJwk: expected.holderKey,
   });
   if (!valid || !header || !payload || !claims) return null;
   if (header.typ !== 'dc+sd-jwt' || Object.hasOwn(header, 'crit')) return null;
   if (payload.iss !== expected.issuer || payload.vct !== expected.vct) return null;
-
-  const cnf = isObject(payload.cnf) && isObject(payload.cnf.jwk) ? payload.cnf.jwk : {};
-  const { kty, crv, x, y } = expected.holderKey;
-  if (cnf.kty !== kty || cnf.crv !== crv || cnf.x !== x || cnf.y !== y) return null;
 
   const { jti, iat, exp } = payload;
   if (!isText(jti) || !isTime(iat) || !isTime(exp)) return null;

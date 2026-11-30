@@ -1,23 +1,49 @@
 # Holder keys
 
 **Sprint:** 2 · **Requirements:** FR-WAL-03 (holder control), FR-WAL-06, NFR-01 (signatures), NFR-08
-(PDPA) · **Decisions:** 027, 007 (ES256), 023 (storage tiers) · **Code:**
+(PDPA) · **Decisions:** 027, 010, 007 (ES256), 023 (storage tiers) · **Code:**
 [`wallet/src/security/keys.ts`](../../wallet/src/security/keys.ts) · **Tests:**
-`wallet/test/keys.test.ts`, `keys-flow.test.tsx`, `crypto-core/test/base64url.test.ts`
+`wallet/test/keys.test.ts`, `keys-flow.test.tsx`, `crypto-core/test/base64url.test.ts`,
+`holder-binding.test.ts`, `key-binding.test.ts`
 
 The wallet makes its own key pairs on the phone. The private keys stay there; everything else in
 UniVault only ever sees public keys and signatures.
 
 ## 1. What the keys are for
 
-| Use                                     | What is signed                                                                                                       | Who checks it                               | Built in         |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ---------------- |
-| **OpenID4VCI proof** (receiving)        | A `openid4vci-proof+jwt` with the issuer's nonce and audience; its header carries the public `jwk`                   | The backend at redemption                   | Next wallet task |
-| **DPoP proof** (receiving)              | A `dpop+jwt` for one request (method, URL, token, server nonce): binds the access token to the key (Decision 031)    | The backend, token and credential endpoints | S2 (30 Nov)      |
-| **`cnf` binding** (inside a credential) | Nothing: the issuer puts the public key (`kty`, `crv`, `x`, `y`) in `cnf.jwk`, so the credential belongs to that key | –                                           | Backend (S1)     |
-| **Key-binding JWT** (presenting)        | A `kb+jwt` with the verifier's nonce and audience and the hash of what is shown: proves possession and stops replay  | The verifier                                | Sprint 3         |
+| Use                                     | What is signed                                                                                                       | Who checks it                                            | Built in                                   |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------ |
+| **OpenID4VCI proof** (receiving)        | A `openid4vci-proof+jwt` with the issuer's nonce and audience; its header carries the public `jwk`                   | The backend at redemption                                | Next wallet task                           |
+| **DPoP proof** (receiving)              | A `dpop+jwt` for one request (method, URL, token, server nonce): binds the access token to the key (Decision 031)    | The backend, token and credential endpoints              | S2 (30 Nov)                                |
+| **`cnf` binding** (inside a credential) | Nothing: the issuer puts the public key (`kty`, `crv`, `x`, `y`) in `cnf.jwk`, so the credential belongs to that key | The wallet before it stores the credential; the verifier | Backend (S1), crypto-core (30 Nov)         |
+| **Key-binding JWT** (presenting)        | A `kb+jwt` with the verifier's nonce and audience and the hash of what is shown: proves possession and stops replay  | The verifier (`verifyKeyBinding()`)                      | crypto-core (30 Nov); presenting: Sprint 3 |
 
 All of them use **ES256** (ECDSA, P-256, SHA-256; Decision 007). Issuers keep RS256.
+
+**One check for every holder key:** crypto-core's `validateHolderPublicJwk()`, used for the key proof, the DPoP proof, the
+status subscription, the signing of `cnf`, the wallet's check of what it received, and the verifier. A private member, another key type or curve, a
+coordinate that is not exactly 32 bytes of canonical Base64URL, a point off the curve, or `key_ops` other than `["verify"]` is
+refused. Only `kty`, `crv`, `x`, `y` go on (RFC 7800 section 3.2, RFC 7518 section 6.2.1).
+
+**How the uses fit together:**
+
+```mermaid
+sequenceDiagram
+    participant W as Wallet (holder key)
+    participant I as Issuer
+    participant V as Verifier
+    Note over W,I: Issuance binds the key (Sprint 2)
+    W->>I: key proof (openid4vci-proof+jwt) with the public jwk
+    I->>I: validateHolderPublicJwk(), then createSdJwt(…, { holderJwk })
+    I-->>W: SD-JWT, signed RS256, with cnf.jwk = kty, crv, x, y
+    W->>W: verifySdJwt(expectedHolderJwk = the key it made), then store
+    Note over W,V: Presentation proves possession (Sprint 3)
+    V->>W: nonce and audience
+    W->>W: createPresentation() with the chosen claims, createKeyBindingJwt() signed ES256
+    W-->>V: issuer JWT ~ disclosures ~ KB-JWT (iat, aud, nonce, sd_hash)
+    V->>V: verifySdJwt() with typ dc+sd-jwt: issuer signature, disclosures, cnf
+    V->>V: verifyKeyBinding(): KB-JWT with the key in cnf
+```
 
 ## 2. Key types and why there are several
 
@@ -179,6 +205,21 @@ payload  { "aud": "<credential issuer>", "iat": <now>, "nonce": "<c_nonce>" }
 
 - `jwk` has the four public members only: no kid (the specification forbids both), no `iss` (anonymous access).
 - A proof is used for one issuer (`aud`) and one nonce, and lives in memory for one request.
-- The received credential must name exactly this key in `cnf.jwk`, or it is refused and the key deleted.
+- The received credential must name exactly this key in `cnf.jwk` (`verifySdJwt()` with `expectedHolderJwk`), or it is
+  refused and the key deleted.
 - The key is kept only when the credential has been stored. If deleting it fails, its index entry is already
   `pending` (removed at the next start) or the key stays unused.
+
+## 11. The key-binding JWT when presenting (RFC 9901 section 4.3)
+
+crypto-core builds it (`createKeyBindingJwt()`); the wallet's `sign(kid, data)` is the signer, so the private key stays in
+`keys.ts`. `wallet/test/keys.test.ts` does this with a real wallet key. The screens that use it are Sprint 3.
+
+```
+header   { "typ": "kb+jwt", "alg": "ES256" }
+payload  { "iat": <now>, "aud": "<verifier>", "nonce": "<the verifier's>", "sd_hash": "<SHA-256 of <JWT>~<disclosures>~>" }
+```
+
+- It is signed by the key in that credential's `cnf`, for one verifier, one nonce and one choice of disclosures.
+- Sharing is a sensitive action: `authenticate()` comes before it (Decision 026).
+- What the verifier checks: [token-binding.md](token-binding.md) section 7.

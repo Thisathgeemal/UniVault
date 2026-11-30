@@ -42,9 +42,10 @@ supervisor review every Sunday.
 ```
 crypto-core/      shared crypto library (TypeScript) – @univault/crypto-core
   src/common/       universal (Node + React Native): decodeDisclosures, validateDisclosures, decodeSdJwt, verifySdJwt, verifyRs256, verifyJwt, sha256Hasher, computeEcJwkThumbprint,
-                    bytesToBase64Url, base64UrlToBytes
+                    bytesToBase64Url, base64UrlToBytes; holder binding: validateHolderPublicJwk, verifyEs256, createPresentation,
+                    createKeyBindingJwt, verifyKeyBinding
   src/node/         Node only: generateIssuerKeys, save/loadIssuer*, toJwks, computeRsaJwkThumbprint, createSdJwt, createJwt, verifySdJwt
-  examples/         demo scripts (npm run demo:issue | demo:verify | demo:disclosures)
+  examples/         demo scripts (npm run demo:issue | demo:verify | demo:disclosures | demo:binding)
 claims-validation/ @univault/claims-validation (Decision 018): the ONE Ajv configuration, error
                   mapping (path + code + message) and reference rule for holder claims; index.ts is
                   browser-safe, node.ts reads docs/schemas and generates standalone validator code,
@@ -196,7 +197,7 @@ cleanly.)
 
 - `@sd-jwt/core` 0.25.0 (pre-1.0, pinned on purpose; Decision 006)
 - `micro-rsa-dsa-dh` 0.4.0 (crypto-core: RS256 VERIFICATION only, Decision 030); `@noble/hashes` 2.4.0 (crypto-core); `@noble/curves` 2.4.0 (root dev dependency,
-  used by the SD-JWT spike; wallet dependency for ES256, Decisions 007 and 027)
+  used by the SD-JWT spike; wallet and crypto-core dependency for ES256, Decisions 007 and 027)
 - `ws` 8.23.1 (backend: the WebSocket channel; `@types/ws` 8.18.2)
 - Express 5.3, zod 4, pino 10, Drizzle ORM 0.45, PGlite 0.5, jose 6, ajv 8.20,
   Vitest 5.1.1 (backend: express 5.3.0, zod 4.6.7, pino 10.4.0, drizzle-orm 0.45.4,
@@ -256,11 +257,11 @@ migrations by hand.
 ## Commands
 
 ```
-cd crypto-core && npm test                  # crypto-core tests (478) + coverage: npm run test:coverage
+cd crypto-core && npm test                  # crypto-core tests (639) + coverage: npm run test:coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation (23 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (101 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1813 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1814 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd issuer-portal && npm run dev             # http://localhost:5173 (backend: npm run dev in backend/)
 cd issuer-portal && npm test | test:coverage | typecheck | build | preview   # 427 tests; build also checks the bundle
@@ -599,6 +600,11 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
   `src/db/schema.ts` to match; `test/db/schema.test.ts` checks the two agree.
 - **Reuse `@univault/crypto-core`** for all crypto. Don't re-implement signing,
   hashing or disclosures in the backend.
+- **Holder keys and key binding (Decisions 010, 027; `docs/security/token-binding.md` §7):** a holder's public key from outside goes
+  only through `validateHolderPublicJwk()`. `createSdJwt(claims, disclosable, key, { holderJwk })` makes `cnf` (never pass
+  `cnf` as a claim; `null` = unbound on purpose, tests only). Present with `createPresentation()` + `createKeyBindingJwt()`
+  (signer = a callback). **A verifier calls `verifySdJwt()` AND `verifyKeyBinding()` on the same text and requires `typ`
+  `dc+sd-jwt`:** `verifyKeyBinding()` does not check the issuer's signature. Nonces are single use: the caller's duty.
 - **Transactions (PGlite):** inside `db.transaction(async (tx) => …)`, every
   query must use `tx`, never `db`. PGlite has one connection, so a `db` query
   inside a transaction waits forever (Sprint 1, Issue 5).
@@ -1064,15 +1070,15 @@ secrets or personal data may appear in responses or logs.
 
 ## Done so far (Sprint 1, and Sprint 2 from 27 Nov)
 
-Test totals (crypto-core, wallet, backend and issuer-portal 30 Nov 2026, claims-validation 29 Nov; portal-ui as on 28 Nov): **crypto-core 478 tests** (10 files; 98.73%
-statements, 96.1% branches, 100% functions, 99.29% lines), **backend
-880 tests** (28 files in two Vitest projects; 93.31% statements, 90.06% branches, 96.31% functions,
-93.78% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 427 tests** (18
+Test totals (crypto-core, wallet, backend and issuer-portal 30 Nov 2026, claims-validation 29 Nov; portal-ui as on 28 Nov): **crypto-core 639 tests** (12 files; 99.2%
+statements, 97.72% branches, 100% functions, 99.54% lines), **backend
+880 tests** (28 files in two Vitest projects; 93.32% statements, 90.08% branches, 96.28% functions,
+93.74% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 427 tests** (18
 files; 97.56% statements, 92.25% branches, 98.02% functions, 98.57% lines;
 thresholds 96 / 91 / 97 / 98) plus **10 Playwright e2e tests**, **portal-ui 101
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 1813 tests** (43 files, Jest + RNTL; 99.46% statements,
-97.47% branches, 99.34% functions, 99.94% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 1814 tests** (43 files, Jest + RNTL; 99.45% statements,
+97.45% branches, 99.33% functions, 99.94% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 23 tests** (1 file; 98.63%
 statements, 90.47% branches, 100% functions, 98.57% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1294,4 +1300,6 @@ replaces }`.
   reissue, `scripts/evidence/s2-status-events.ps1`.
 - **Status sync and live notifications in the wallet** (30 Nov, Sprint 2, `docs/frontend/mobile-wallet.md` §28): pull on start / foreground / reconnect / refresh /
   Check now, one WebSocket per issuer, toast, banner, History, `privacy-v3`; `backend/test/wallet-sync.test.ts` (the real vault and channel against the real backend). Not run on a phone yet.
+- **Holder binding and key-binding JWTs in crypto-core** (30 Nov, Sprint 2, `docs/security/token-binding.md` §7): `validateHolderPublicJwk()` everywhere, `cnf` made by
+  `createSdJwt()`, `verifySdJwt()` holder checks, presentations and KB-JWTs (RFC 9901), `demo:binding`. The verifier and the presentation screens are Sprint 3.
 - **Planned routes (return `501` until built):** verifications.

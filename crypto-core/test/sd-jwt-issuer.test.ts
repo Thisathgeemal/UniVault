@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { SdJwtInstance } from '@sd-jwt/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  createSdJwt,
   decodeSdJwt,
   generateIssuerKeys,
   issuerPublicKeyFromJwk,
@@ -16,6 +15,7 @@ import {
   type IssuerKeyPair,
   type IssuerSigningKey,
 } from '../src/node/index.js';
+import { createBoundSdJwt as createSdJwt, HOLDER } from './holder.js';
 
 // Employment credential shaped like docs/schemas (envelope + subject claims)
 const now = 1_795_000_000;
@@ -27,7 +27,7 @@ const claims: CredentialClaims = {
   jti: '6f1c2b1e-1b7a-4a43-9a51-0d0f0d1c0e11',
   iat: now,
   exp: now + 365 * 24 * 3600,
-  cnf: { jwk: { kty: 'EC', crv: 'P-256', x: 'test-x', y: 'test-y' } },
+  cnf: { jwk: HOLDER.jwk },
   status: { status_uri: 'https://api.univault.local/status/6f1c2b1e' },
   employee_id: 'STC-00001',
   full_name: 'Lahiru Silva',

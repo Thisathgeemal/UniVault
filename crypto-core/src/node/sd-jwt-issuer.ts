@@ -20,6 +20,7 @@ import {
   SD_JWT_VC_TYP,
 } from '../common/constants.js';
 import { ISSUER_KEY_ALG } from '../common/constants.js';
+import { validateHolderPublicJwk } from '../common/holder-key.js';
 import { toPrivateKeyObject } from './private-key.js';
 
 /** The issuer key used for signing: its key ID and decrypted private key. */
@@ -31,6 +32,11 @@ export interface IssuerSigningKey {
 }
 
 export interface CreateSdJwtOptions {
+  /**
+   * The wallet's public key (EC P-256): checked, and signed into the credential as `cnf: { jwk }` with its four
+   * public members. `null` makes a credential that anybody can present: only for tests and other types.
+   */
+  holderJwk: object | null;
   /** JOSE `typ` header. Default `dc+sd-jwt`. */
   typ?: string;
 }
@@ -45,15 +51,18 @@ function validateInput(claims: CredentialClaims, disclosableFields: readonly str
   if (typeof claims.iss !== 'string' || claims.iss.length === 0) {
     throw new Error('claims.iss (issuer identifier) is required');
   }
+  if (Object.hasOwn(claims, 'cnf')) {
+    throw new Error('cnf is made from holderJwk, not given as a claim');
+  }
   const seen = new Set<string>();
   for (const field of disclosableFields) {
     if (seen.has(field)) throw new Error(`Duplicate disclosable field: ${field}`);
     seen.add(field);
-    if (!Object.hasOwn(claims, field)) {
-      throw new Error(`Disclosable field "${field}" is not present in claims`);
-    }
     if (NON_DISCLOSABLE_CLAIMS.includes(field)) {
       throw new Error(`"${field}" is an envelope claim and cannot be selectively disclosable`);
+    }
+    if (!Object.hasOwn(claims, field)) {
+      throw new Error(`Disclosable field "${field}" is not present in claims`);
     }
   }
 }
@@ -74,15 +83,20 @@ function nodeSha256(data: string | ArrayBuffer, alg: string): Uint8Array {
  * @param disclosableFields top-level claim names to make selectively disclosable
  *                          (e.g. a schema's `x-univault.selectivelyDisclosable`)
  * @param issuerKey         the issuer's kid and private key
+ * @param options           the holder key the credential is bound to (cnf)
  * @returns compact SD-JWT: `<JWT>~<disclosure>~…~`
  */
 export async function createSdJwt(
   claims: CredentialClaims,
   disclosableFields: readonly string[],
   issuerKey: IssuerSigningKey,
-  options: CreateSdJwtOptions = {},
+  options: CreateSdJwtOptions,
 ): Promise<string> {
   validateInput(claims, disclosableFields);
+  // undefined is a mistake, not "unbound": a credential is never unbound by accident
+  const holderJwk = options?.holderJwk;
+  if (holderJwk === undefined) throw new Error('holderJwk is required (null: not bound to a key)');
+  const cnf = holderJwk === null ? {} : { cnf: { jwk: validateHolderPublicJwk(holderJwk) } };
   const privateKey = toPrivateKeyObject(issuerKey.privateKey);
 
   const sdJwt = new SdJwtInstance({
@@ -97,7 +111,7 @@ export async function createSdJwt(
 
   // Only the listed fields go into the disclosure frame; everything else stays visible
   const disclosureFrame = { _sd: [...disclosableFields] } as never;
-  return sdJwt.issue({ ...claims }, disclosureFrame, {
+  return sdJwt.issue({ ...claims, ...cnf }, disclosureFrame, {
     header: { typ: options.typ ?? SD_JWT_VC_TYP, kid: issuerKey.kid },
   });
 }

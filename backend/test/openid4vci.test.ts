@@ -1682,7 +1682,7 @@ describe('delivery: the response and the credential', () => {
     expect(payload.jti).toBe(credentialId);
     expect(payload.iat).toBe(Math.floor(record.issuedAt!.getTime() / 1000));
     expect(payload.exp).toBe(record.expiresAt.getTime() / 1000);
-    // SD-JWT VC §2.2.2.2 and RFC 7800 §3.2: cnf.jwk, the public members only
+    // SD-JWT VC draft 27 §2.2.2.3 and RFC 7800 §3.2: cnf.jwk, the public members only
     expect(Object.keys(payload.cnf)).toEqual(['jwk']);
     const { kty, crv, x, y } = key.publicJwk;
     expect(payload.cnf.jwk).toEqual({ kty, crv, x, y });
