@@ -69,6 +69,9 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       include: ['test/**/*.test.{ts,tsx}'],
       setupFiles: ['test/setup.ts'],
+      // Sprint 2, Issue 18: with the default (one worker per CPU thread but one, 15 on the development
+      // laptop) jsdom files starve each other and tests exceed their 5 s; with 4 the run is also faster
+      maxWorkers: 4,
       // MSW intercepts fetch; requests must never reach a real backend
       env: { VITE_API_BASE_URL: DEFAULT_API_BASE_URL },
       coverage: {

@@ -13,7 +13,11 @@
  *                          key and marks the record 'valid'. The compact SD-JWT
  *                          is returned to the caller only: never stored, never logged.
  *
- * A credential is never signed without a holder public key, and never twice.
+ *   3. redeliver()       – the same wallet key collects the same credential again while its access
+ *                          token is valid (Decision 032): signed again with the same claims, dates
+ *                          and id, only the disclosure salts are new. Records an event.
+ *
+ * A credential is never signed without a holder public key, and never for a second key.
  *
  * Afterwards (Decision 012):
  *   revoke()   – an admin withdraws a pending or valid credential; its open offers are
@@ -107,6 +111,9 @@ export type ReissueReason = (typeof REISSUE_REASONS)[number];
  * in Sprint 2 with the dev routes; migration 0007 allows it in the database).
  */
 export const DEV_EVENT_REASONS = ['dev_simulated_expiry'] as const;
+
+/** Reason of the status event of a re-delivery: valid → valid, no staff (migration 0011). */
+export const REDELIVERED_REASON = 'redelivered';
 
 export interface StaffRef {
   id: string;
@@ -365,6 +372,21 @@ export interface CredentialsService {
       ) => Promise<void>;
     },
   ): Promise<SignedCredential>;
+  /**
+   * Signs a credential again that was already signed for this key: same claims, iat, exp, jti and cnf,
+   * new salts. Only while it is valid. Records a 'redelivered' event; `inTransaction` as above (it counts
+   * the delivery). Nothing of the record changes. Only the wallet credential endpoint calls it.
+   */
+  redeliver(
+    credentialId: string,
+    holderPublicJwk: unknown,
+    options: {
+      inTransaction: (
+        tx: Pick<Db, 'select' | 'insert' | 'update'>,
+        delivery: { deliveredAt: Date },
+      ) => Promise<void>;
+    },
+  ): Promise<{ sdJwt: string }>;
   /**
    * DEVELOPMENT ONLY (TEMPORARY, remove in Sprint 2): moves a valid credential's expiry one
    * minute into the past and records a 'dev_simulated_expiry' event. Only the dev router calls it.
@@ -625,6 +647,67 @@ export function createCredentialsService(
 
   const recordEvent = (executor: Executor, event: NewCredentialStatusEvent) =>
     executor.insert(credentialStatusEvents).values(event);
+
+  const loadForSigning = async (credentialId: string) => {
+    const [record] = await db
+      .select({
+        id: credentialRecords.id,
+        issuerId: credentialRecords.issuerId,
+        credentialType: credentialRecords.credentialType,
+        vct: credentialRecords.vct,
+        schemaVersion: credentialRecords.schemaVersion,
+        status: credentialRecords.status,
+        claimsSnapshot: credentialRecords.claimsSnapshot,
+        issuedAt: credentialRecords.issuedAt,
+        expiresAt: credentialRecords.expiresAt,
+        createdAt: credentialRecords.createdAt,
+        holderKeyThumbprint: credentialRecords.holderKeyThumbprint,
+        issuerName: issuers.name,
+      })
+      .from(credentialRecords)
+      .innerJoin(issuers, eq(issuers.id, credentialRecords.issuerId))
+      .where(eq(credentialRecords.id, credentialId));
+    if (!record) throw credentialNotFound();
+    return record;
+  };
+
+  /**
+   * THE ONE PLACE that signs (for signCredential() and redeliver()): the SD-JWT of a record for a wallet
+   * key, as of `issuedAt` (iat, and the date age_over_18 is calculated for), with the issuer's ACTIVE key.
+   * Every call draws new disclosure salts. The caller decides whether the result may leave the server.
+   */
+  const sign = async (
+    record: Awaited<ReturnType<typeof loadForSigning>>,
+    holderKey: HolderPublicJwk,
+    issuedAt: Date,
+  ) => {
+    if (!(await activeKey(record.issuerId))) throw issuerKeyMissing();
+    // The key store decrypts each key once and checks it (Decision 014). Any key problem is a
+    // KeyStoreError, answered as 503 ISSUER_KEY_UNAVAILABLE by the error handler
+    const { kid, privateKey } = await options.keyStore.getSigningKey(record.issuerId);
+
+    // Subject claims: the snapshot, with age_over_18 recalculated on the issuance date
+    const subject = withDerivedClaims(record.credentialType, record.claimsSnapshot, issuedAt);
+    const disclosable = schemas
+      .metadata(record.credentialType)
+      .selectivelyDisclosable.filter((name) => Object.hasOwn(subject, name));
+    const envelope = envelopeClaims({
+      baseUrl,
+      issuerId: record.issuerId,
+      issuerName: record.issuerName,
+      credentialType: record.credentialType,
+      vct: record.vct,
+      schemaVersion: record.schemaVersion,
+      jti: record.id,
+      iat: issuedAt,
+      exp: record.expiresAt,
+      createdAt: record.createdAt,
+      holderKey,
+    });
+    // Envelope last, so a subject claim can never overwrite an envelope claim
+    const sdJwt = await createSdJwt({ ...subject, ...envelope }, disclosable, { kid, privateKey });
+    return { sdJwt, kid };
+  };
 
   /**
    * The holder row (issuer-scoped). With `lock` (the default) it is locked FOR UPDATE, so
@@ -1306,23 +1389,7 @@ export function createCredentialsService(
       const holderKey = parseHolderPublicJwk(holderPublicJwk); // never sign without a valid holder key
       const signedAt = now();
 
-      const [record] = await db
-        .select({
-          id: credentialRecords.id,
-          issuerId: credentialRecords.issuerId,
-          credentialType: credentialRecords.credentialType,
-          vct: credentialRecords.vct,
-          schemaVersion: credentialRecords.schemaVersion,
-          status: credentialRecords.status,
-          claimsSnapshot: credentialRecords.claimsSnapshot,
-          expiresAt: credentialRecords.expiresAt,
-          createdAt: credentialRecords.createdAt,
-          issuerName: issuers.name,
-        })
-        .from(credentialRecords)
-        .innerJoin(issuers, eq(issuers.id, credentialRecords.issuerId))
-        .where(eq(credentialRecords.id, credentialId));
-      if (!record) throw credentialNotFound();
+      const record = await loadForSigning(credentialId);
       if (record.status !== 'pending') {
         throw new AppError(
           409,
@@ -1337,36 +1404,7 @@ export function createCredentialsService(
           'This credential expired before it was signed',
         );
       }
-
-      if (!(await activeKey(record.issuerId))) throw issuerKeyMissing();
-      // The key store decrypts each key once and checks it (Decision 014). Any key problem is a
-      // KeyStoreError, answered as 503 ISSUER_KEY_UNAVAILABLE by the error handler
-      const key = await options.keyStore.getSigningKey(record.issuerId);
-      const privateKey = key.privateKey;
-
-      // Subject claims: the snapshot, with age_over_18 recalculated on the issuance date
-      const subject = withDerivedClaims(record.credentialType, record.claimsSnapshot, signedAt);
-      const disclosable = schemas
-        .metadata(record.credentialType)
-        .selectivelyDisclosable.filter((name) => Object.hasOwn(subject, name));
-      const envelope = envelopeClaims({
-        baseUrl,
-        issuerId: record.issuerId,
-        issuerName: record.issuerName,
-        credentialType: record.credentialType,
-        vct: record.vct,
-        schemaVersion: record.schemaVersion,
-        jti: record.id,
-        iat: signedAt,
-        exp: record.expiresAt,
-        createdAt: record.createdAt,
-        holderKey,
-      });
-      // Envelope last, so a subject claim can never overwrite an envelope claim
-      const sdJwt = await createSdJwt({ ...subject, ...envelope }, disclosable, {
-        kid: key.kid,
-        privateKey,
-      });
+      const { sdJwt, kid } = await sign(record, holderKey, signedAt);
 
       // "status = 'pending'" makes signing single-use even if two redemptions race, and means
       // a credential revoked or superseded meanwhile can never become valid
@@ -1377,7 +1415,7 @@ export function createCredentialsService(
           .set({
             status: 'valid',
             issuedAt: signedAt,
-            issuerKid: key.kid,
+            issuerKid: kid,
             holderKeyThumbprint,
             statusUpdatedAt: signedAt,
           })
@@ -1412,6 +1450,46 @@ export function createCredentialsService(
       }
 
       return { sdJwt, credential: (await loadMetadata(eq(credentialRecords.id, record.id)))! };
+    },
+
+    async redeliver(credentialId, holderPublicJwk, { inTransaction }) {
+      const holderKey = parseHolderPublicJwk(holderPublicJwk);
+      const deliveredAt = now();
+      const refused = () =>
+        new AppError(
+          409,
+          'CREDENTIAL_NOT_REDELIVERABLE',
+          'This credential cannot be delivered again',
+        );
+      const record = await loadForSigning(credentialId);
+      if (record.status !== 'valid' || record.expiresAt <= deliveredAt || !record.issuedAt) {
+        throw refused();
+      }
+      // Second line of defence: the access token is bound to this key already
+      if (computeEcJwkThumbprint(holderKey) !== record.holderKeyThumbprint) throw refused();
+      const { sdJwt } = await sign(record, holderKey, record.issuedAt);
+
+      await db.transaction(async (tx) => {
+        // Locked, so that a revocation or reissue comes either before this or after it
+        const [current] = await tx
+          .select({ status: credentialRecords.status, expiresAt: credentialRecords.expiresAt })
+          .from(credentialRecords)
+          .where(eq(credentialRecords.id, record.id))
+          .for('update');
+        if (current?.status !== 'valid' || current.expiresAt <= deliveredAt) throw refused();
+        await inTransaction(tx, { deliveredAt });
+        // Wallet-driven event without a status change (migration 0011)
+        await recordEvent(tx, {
+          credentialId: record.id,
+          issuerId: record.issuerId,
+          fromStatus: 'valid',
+          toStatus: 'valid',
+          reason: REDELIVERED_REASON,
+          staffId: null,
+          createdAt: deliveredAt,
+        });
+      });
+      return { sdJwt };
     },
 
     async simulateExpiry(staff, credentialId) {

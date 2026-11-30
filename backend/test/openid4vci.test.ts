@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   computeEcJwkThumbprint,
+  decodeSdJwt,
   verifySdJwt,
   type IssuerPublicJwk,
 } from '@univault/crypto-core/node';
@@ -41,7 +42,7 @@ import {
 import { KeyStoreError, type KeyStore } from '../src/keys/key-store.js';
 import { loadCredentialSchemas } from '../src/services/credential-schemas.js';
 import { PRE_AUTHORIZED_CODE_GRANT } from '../src/services/credential-offers.service.js';
-import { createOpenId4VciService } from '../src/services/openid4vci.service.js';
+import { createOpenId4VciService, MAX_DELIVERIES } from '../src/services/openid4vci.service.js';
 import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
 import { captureLogger, testApp, testConfig } from './helpers.js';
 
@@ -263,6 +264,45 @@ const offerRow = async (offerId: string) =>
   (await t.database.db.select().from(credentialOffers).where(eq(credentialOffers.id, offerId)))[0]!;
 const credentialRow = async (id: string) =>
   (await t.database.db.select().from(credentialRecords).where(eq(credentialRecords.id, id)))[0]!;
+
+const tokenRow = async (offerId: string) =>
+  (
+    await t.database.db
+      .select()
+      .from(issuanceAccessTokens)
+      .where(eq(issuanceAccessTokens.offerId, offerId))
+  )[0]!;
+/** The status history, oldest first (several events may have the same time). */
+const eventsOf = async (credentialId: string) => {
+  const rows = await t.database.db
+    .select()
+    .from(credentialStatusEvents)
+    .where(eq(credentialStatusEvents.credentialId, credentialId))
+    .orderBy(credentialStatusEvents.createdAt);
+  const rank = (e: (typeof rows)[number]) =>
+    e.fromStatus === null ? 0 : e.fromStatus === 'pending' ? 1 : e.reason === 'redelivered' ? 2 : 3;
+  return rows.sort((a, b) => rank(a) - rank(b));
+};
+/** What the tests read of an SD-JWT's header and payload. */
+interface Part {
+  [name: string]: unknown;
+  kid: string;
+  cnf: { jwk: { kty: 'EC'; crv: 'P-256'; x: string; y: string } };
+}
+const partOf = (sdJwt: string, index: number): Part =>
+  JSON.parse(Buffer.from(sdJwt.split('~')[0]!.split('.')[index]!, 'base64url').toString());
+const payloadOf = (sdJwt: string) => partOf(sdJwt, 1);
+/** Checks an SD-JWT with the JWKS its issuer publishes (crypto-core). */
+async function verifiedByJwks(sdJwt: string, issuer = EMPLOYER) {
+  const { kid } = partOf(sdJwt, 0);
+  const meta = await request(t.app).get(`/.well-known/jwt-vc-issuer${path(issuer)}`);
+  const jwks = (await request(t.app).get(path(meta.body.jwks_uri))).body.keys as IssuerPublicJwk[];
+  return verifySdJwt(
+    sdJwt,
+    jwks.find((jwk) => jwk.kid === kid)!,
+    { currentDate: nowSeconds() },
+  );
+}
 
 function expectOAuthError(res: request.Response, status: number, error: string) {
   expect({ status: res.status, error: res.body.error }).toEqual({ status, error });
@@ -848,9 +888,11 @@ describe('credential endpoint: access token', () => {
     }
   });
 
-  it('a used token', async () => {
+  it('a used-up token (three deliveries)', async () => {
     const { token } = await freshToken();
-    expect((await collect(token)).res.status).toBe(200);
+    for (let i = 0; i < MAX_DELIVERIES; i += 1) {
+      expect((await collect(token)).res.status).toBe(200);
+    }
     expectOAuthError((await collect(token)).res, 401, 'invalid_token');
   });
 
@@ -865,29 +907,28 @@ describe('credential endpoint: access token', () => {
     expect((await credentialRow(credentialId)).status).toBe('pending');
   });
 
-  it('of concurrent requests with one token exactly one gets the credential', async () => {
-    const { token, credentialId } = await freshToken();
+  it('concurrent requests with one token: signed once, delivered three times, the rest refused', async () => {
+    const { token, credentialId, offerId } = await freshToken();
     const bodies = await Promise.all(
-      Array.from({ length: 5 }, async () => requestBody(proof(keyOf(token), await nonce()))),
+      Array.from({ length: 6 }, async () => requestBody(proof(keyOf(token), await nonce()))),
     );
     const results = await Promise.all(bodies.map((body) => credentialRequest(token, body)));
     const ok = results.filter((r) => r.status === 200);
-    expect(ok).toHaveLength(1);
-    remember(ok[0]!.body.credentials[0].credential);
-    for (const r of results.filter((x) => x !== ok[0])) {
-      expect(['invalid_token', 'credential_request_denied']).toContain(r.body.error);
-      expect(r.text).not.toContain('~');
+    expect(ok).toHaveLength(MAX_DELIVERIES);
+    const payloads = ok.map((r) => payloadOf(remember(r.body.credentials[0].credential)));
+    expect(new Set(payloads.map(({ jti, iat, exp }) => `${jti} ${iat} ${exp}`)).size).toBe(1);
+    for (const res of results.filter((x) => x.status !== 200)) {
+      expectOAuthError(res, 401, 'invalid_token');
+      expect(res.text).not.toContain('~');
     }
-    const events = await t.database.db
-      .select()
-      .from(credentialStatusEvents)
-      .where(
-        and(
-          eq(credentialStatusEvents.credentialId, credentialId),
-          eq(credentialStatusEvents.toStatus, 'valid'),
-        ),
-      );
-    expect(events).toHaveLength(1);
+    expect((await tokenRow(offerId)).deliveries).toBe(MAX_DELIVERIES);
+    const events = await eventsOf(credentialId);
+    expect(events.map((e) => [e.fromStatus, e.toStatus, e.reason])).toEqual([
+      [null, 'pending', null],
+      ['pending', 'valid', null],
+      ['valid', 'valid', 'redelivered'],
+      ['valid', 'valid', 'redelivered'],
+    ]);
   });
 
   it.each<[string, (offer: { offerId: string; credentialId: string }) => Promise<unknown>]>([
@@ -1582,6 +1623,375 @@ describe('DPoP (RFC 9449): one key per redemption', () => {
       .from(issuanceAccessTokens)
       .where(eq(issuanceAccessTokens.offerId, offerId));
     expect(row!.dpopJkt).toBe(computeEcJwkThumbprint(contenders[winner]!.publicJwk as never));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+describe('delivery: the response and the credential', () => {
+  it.each([
+    ['employer-a', EMPLOYER, 'EmploymentCredential'],
+    ['bank-a', BANK, 'KYCCredential'],
+  ] as const)('%s: format, header, claims and cnf', async (issuerId, issuer, type) => {
+    const key = holderKey();
+    let credentialId: string;
+    let code: string;
+    if (issuerId === 'employer-a') {
+      ({ credentialId, code } = await freshOffer());
+    } else {
+      await t.database.db
+        .update(credentialRecords)
+        .set({ status: 'revoked', revokedAt: now(), revocationReason: 'other' })
+        .where(
+          and(eq(credentialRecords.issuerId, 'bank-a'), eq(credentialRecords.status, 'valid')),
+        );
+      const [customer] = await t.database.db
+        .select()
+        .from(holders)
+        .where(eq(holders.issuerId, 'bank-a'));
+      const made = await staffPost('/credentials', tokens.bankAdmin, { holderId: customer!.id });
+      expect(made.status, made.text).toBe(201);
+      ({ credentialId, code } = await newOffer(made.body.id, tokens.bankAdmin));
+    }
+    const token = await redeem(code, issuer, key);
+    const jwt = proof(key, await nonce(issuer), { payload: { aud: issuer } });
+    const res = await credentialRequest(token, requestBody(jwt, type), issuer);
+
+    // OpenID4VCI 1.0 §8.3: 200, application/json, the credentials array and nothing else
+    expect(res.status, res.text).toBe(200);
+    expect(res.headers['content-type']).toMatch(/^application\/json(;|$)/);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(Object.keys(res.body)).toEqual(['credentials']);
+    expect(res.body.credentials).toHaveLength(1);
+    expect(Object.keys(res.body.credentials[0])).toEqual(['credential']);
+    const sdJwt = remember(res.body.credentials[0].credential as string);
+    expect(sdJwt.endsWith('~')).toBe(true); // Appendix A.3.4: an SD-JWT without key binding
+
+    const header = partOf(sdJwt, 0);
+    const record = await credentialRow(credentialId);
+    expect(header).toEqual({ alg: 'RS256', typ: 'dc+sd-jwt', kid: record.issuerKid });
+    expect((await verifiedByJwks(sdJwt, issuer)).valid).toBe(true);
+
+    const payload = payloadOf(sdJwt);
+    const meta = await request(t.app).get(`/.well-known/openid-credential-issuer${path(issuer)}`);
+    expect(payload.iss).toBe(meta.body.credential_issuer);
+    expect(payload.vct).toBe(meta.body.credential_configurations_supported[type].vct);
+    expect(payload.jti).toBe(credentialId);
+    expect(payload.iat).toBe(Math.floor(record.issuedAt!.getTime() / 1000));
+    expect(payload.exp).toBe(record.expiresAt.getTime() / 1000);
+    // SD-JWT VC §2.2.2.2 and RFC 7800 §3.2: cnf.jwk, the public members only
+    expect(Object.keys(payload.cnf)).toEqual(['jwk']);
+    const { kty, crv, x, y } = key.publicJwk;
+    expect(payload.cnf.jwk).toEqual({ kty, crv, x, y });
+    // one key: DPoP jkt = key proof = cnf = what the issuer recorded
+    const jkt = computeEcJwkThumbprint(key.publicJwk as never);
+    expect(computeEcJwkThumbprint(payload.cnf.jwk)).toBe(jkt);
+    expect(record.holderKeyThumbprint).toBe(jkt);
+    // every subject claim is a disclosure, none is visible
+    const visible = Object.keys(payload).filter((name) => !name.startsWith('_sd'));
+    for (const name of loadCredentialSchemas().metadata(type).selectivelyDisclosable) {
+      expect(visible).not.toContain(name);
+    }
+  });
+
+  it('private members in the proof’s jwk never reach cnf: the request is refused', async () => {
+    const { token, key, credentialId } = await freshToken();
+    const jwt = proof(key, await nonce(), { header: { jwk: key.privateJwk } });
+    expectOAuthError(await credentialRequest(token, requestBody(jwt)), 400, 'invalid_proof');
+    expect((await credentialRow(credentialId)).status).toBe('pending');
+  });
+
+  it('deferred issuance does not exist (§8.3, §9): no endpoint, no metadata, no transaction_id', async () => {
+    const meta = await request(t.app).get(`/.well-known/openid-credential-issuer${path(EMPLOYER)}`);
+    for (const name of [
+      'deferred_credential_endpoint',
+      'notification_endpoint',
+      'credential_response_encryption',
+      'batch_credential_issuance',
+    ]) {
+      expect(meta.body).not.toHaveProperty(name);
+    }
+    for (const name of ['deferred_credential', 'deferred', 'notification']) {
+      expect(
+        (
+          await request(t.app)
+            .post(`${path(EMPLOYER)}/${name}`)
+            .send({})
+        ).status,
+      ).toBe(404);
+    }
+    // a transaction_id in the request is ignored like any unknown parameter: no proofs, no credential
+    const { token } = await freshToken();
+    const res = await credentialRequest(token, { transaction_id: 'x' });
+    expectOAuthError(res, 400, 'invalid_credential_request');
+    const sources = ['services/openid4vci.service.ts', 'routes/openid4vci.routes.ts'].map((file) =>
+      readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
+    );
+    for (const source of sources) expect(source).not.toMatch(/transaction_id|status\(202\)/);
+  });
+
+  // (superseded: only a delivered credential can be reissued, see "refused after a revocation, and after a reissue")
+  it('a credential revoked before the first delivery is not delivered', async () => {
+    const revoked = await freshToken();
+    await staffPost(`/credentials/${revoked.credentialId}/revoke`, tokens.employerAdmin, {
+      reason: 'issued_in_error',
+    });
+    expectOAuthError((await collect(revoked.token)).res, 401, 'invalid_token');
+    expect((await credentialRow(revoked.credentialId)).issuedAt).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+describe('re-delivery (Decision 032)', () => {
+  const sdJwtOf = (res: request.Response) => {
+    expect(res.status, res.text).toBe(200);
+    return remember(res.body.credentials[0].credential as string);
+  };
+  const delivered = async () => {
+    const fresh = await freshToken();
+    return { ...fresh, first: sdJwtOf((await collect(fresh.token)).res) };
+  };
+
+  it('the same credential again: same id, dates, claims and cnf, new salts; both verify', async () => {
+    const { token, key, credentialId, offerId, first } = await delivered();
+    offset = 100_000; // a little later: iat must not move
+    const second = sdJwtOf((await collect(token)).res);
+    const third = sdJwtOf((await collect(token)).res);
+
+    const jkt = computeEcJwkThumbprint(key.publicJwk as never);
+    const salts = new Set<string>();
+    const digests = new Set<string>();
+    const decoded = await Promise.all([first, second, third].map((sdJwt) => decodeSdJwt(sdJwt)));
+    for (const [n, copy] of [first, second, third].entries()) {
+      const { _sd: sd, ...payload } = payloadOf(copy);
+      const { _sd: _first, ...original } = payloadOf(first);
+      expect(payload).toEqual(original); // iss, vct, jti, iat, exp, cnf, status …
+      expect(payload.jti).toBe(credentialId);
+      expect(computeEcJwkThumbprint(payload.cnf.jwk)).toBe(jkt);
+      expect(decoded[n]!.claims).toEqual(decoded[0]!.claims);
+      const { valid, errors } = await verifiedByJwks(copy);
+      expect(errors).toEqual([]);
+      expect(valid).toBe(true);
+      for (const { salt } of decoded[n]!.disclosures) salts.add(salt);
+      for (const digest of sd as string[]) digests.add(digest);
+    }
+    const perCopy = decoded[0]!.disclosures.length;
+    expect(perCopy).toBeGreaterThan(5);
+    expect(salts.size).toBe(3 * perCopy);
+    expect(digests.size).toBeGreaterThanOrEqual(3 * perCopy);
+    expect(new Set([first, second, third]).size).toBe(3);
+
+    // one credential for everyone else
+    const status = await request(t.app).get(`/api/v1/status/${credentialId}`);
+    expect(status.body.status).toBe('valid');
+    const list = await staffGet(`/credentials?q=${credentialId}`, tokens.employerOfficer);
+    expect(list.body.credentials.map((c: { id: string }) => c.id)).toEqual([credentialId]);
+    expect((await tokenRow(offerId)).deliveries).toBe(3);
+  });
+
+  it('is recorded as an event without a status change; the record and the counts stay', async () => {
+    const { token, credentialId, offerId } = await delivered();
+    const record = await credentialRow(credentialId);
+    const offer = await offerRow(offerId);
+    const used = (await tokenRow(offerId)).usedAt;
+    const counts = (await staffGet('/dashboard/summary', tokens.employerOfficer)).body.counts;
+    await collect(token);
+    expect(await credentialRow(credentialId)).toEqual(record);
+    expect(await offerRow(offerId)).toEqual(offer);
+    expect((await tokenRow(offerId)).usedAt).toEqual(used);
+    expect((await staffGet('/dashboard/summary', tokens.employerOfficer)).body.counts).toEqual(
+      counts,
+    );
+    const events = await staffGet(`/credentials/${credentialId}/events`, tokens.employerOfficer);
+    expect(events.body.events.at(-1)).toMatchObject({
+      fromStatus: 'valid',
+      toStatus: 'valid',
+      reason: 'redelivered',
+      staff: null,
+    });
+    const line = logs().find(
+      (l) => l.msg === 'Credential delivered to a wallet again' && l.credentialId === credentialId,
+    );
+    expect(line).toMatchObject({ offerId, delivery: 2, issuerId: 'employer-a' });
+  });
+
+  it('the 4th request is refused', async () => {
+    const { token, credentialId } = await delivered();
+    expect((await collect(token)).res.status).toBe(200);
+    expect((await collect(token)).res.status).toBe(200);
+    expectOAuthError((await collect(token)).res, 401, 'invalid_token');
+    expect((await eventsOf(credentialId)).filter((e) => e.reason === 'redelivered')).toHaveLength(
+      2,
+    );
+  });
+
+  it('refused once the access token has expired (exactly at its expiry)', async () => {
+    const { token, offerId, credentialId } = await delivered();
+    offset = (await tokenRow(offerId)).expiresAt.getTime() - Date.now();
+    expectOAuthError((await collect(token)).res, 401, 'invalid_token');
+    expect(await eventsOf(credentialId)).toHaveLength(2);
+  });
+
+  it('refused after a revocation, and after a reissue (superseded)', async () => {
+    const revoked = await delivered();
+    await staffPost(`/credentials/${revoked.credentialId}/revoke`, tokens.employerAdmin, {
+      reason: 'issued_in_error',
+    });
+    const superseded = await delivered();
+    const reissue = await staffPost(
+      `/credentials/${superseded.credentialId}/reissue`,
+      tokens.employerOfficer,
+      { reason: 'details_changed' },
+    );
+    expect(reissue.status, reissue.text).toBe(201);
+    for (const { token, offerId } of [revoked, superseded]) {
+      expectOAuthError((await collect(token)).res, 400, 'credential_request_denied');
+      expect((await tokenRow(offerId)).deliveries).toBe(1);
+    }
+  });
+
+  it('refused once the credential itself has expired', async () => {
+    const { token, credentialId } = await delivered();
+    await t.database.db
+      .update(credentialRecords)
+      .set({ issuedAt: new Date(Date.now() - 5000), expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(credentialRecords.id, credentialId));
+    expectOAuthError((await collect(token)).res, 400, 'credential_request_denied');
+  });
+
+  it('another key always fails: DPoP, key proof, and the record’s own key', async () => {
+    const { token, key, credentialId, offerId } = await delivered();
+    const thief = holderKey();
+    const stolen = requestBody(proof(thief, await nonce()));
+    expectOAuthError(
+      await credentialRequest(token, stolen, EMPLOYER, t.app, { key: thief }),
+      401,
+      'invalid_token',
+    );
+    expectOAuthError(
+      await credentialRequest(token, requestBody(proof(thief, await nonce()))),
+      400,
+      'invalid_proof',
+    );
+    // second line of defence: the record names another key than the token
+    await t.database.db
+      .update(credentialRecords)
+      .set({ holderKeyThumbprint: computeEcJwkThumbprint(thief.publicJwk as never) })
+      .where(eq(credentialRecords.id, credentialId));
+    expectOAuthError((await collect(token)).res, 400, 'credential_request_denied');
+    await t.database.db
+      .update(credentialRecords)
+      .set({ holderKeyThumbprint: computeEcJwkThumbprint(key.publicJwk as never) })
+      .where(eq(credentialRecords.id, credentialId));
+    expect((await tokenRow(offerId)).deliveries).toBe(1);
+    expect((await collect(token)).res.status).toBe(200);
+  });
+
+  it('every proof must be fresh: an old c_nonce, an old DPoP proof', async () => {
+    const { token, key } = await freshToken();
+    const body = requestBody(proof(key, await nonce()));
+    const dpop = dpopProof(key, `${EMPLOYER}/credential`, await dpopNonce(), {}, token);
+    sdJwtOf(await credentialRequest(token, body, EMPLOYER, t.app, { dpop }));
+    expectOAuthError(
+      await credentialRequest(token, body, EMPLOYER, t.app, { dpop }),
+      401,
+      'invalid_dpop_proof',
+    );
+    expectOAuthError(await credentialRequest(token, body), 400, 'invalid_nonce');
+    expectOAuthError(
+      await credentialRequest(
+        token,
+        requestBody(proof(key, await nonce(), { payload: { iat: nowSeconds() - 120 } })),
+      ),
+      400,
+      'invalid_proof',
+    );
+  });
+
+  it('the claims are those of the first signing, also if the holder record changed', async () => {
+    const { token, credentialId, first } = await delivered();
+    const { holderId } = await credentialRow(credentialId);
+    await t.database.db
+      .update(holders)
+      .set({ claims: { ...EMPLOYEE_CLAIMS, designation: 'Changed meanwhile' } })
+      .where(eq(holders.id, holderId));
+    const again = sdJwtOf((await collect(token)).res);
+    expect((await decodeSdJwt(again)).claims).toEqual((await decodeSdJwt(first)).claims);
+  });
+
+  it('after a key rotation: signed with the new active key, and it verifies', async () => {
+    const { token, credentialId, first } = await delivered();
+    expect((await staffPost('/issuers/employer-a/keys', tokens.employerAdmin)).status).toBe(201);
+    const again = sdJwtOf((await collect(token)).res);
+    expect(partOf(again, 0).kid).not.toBe(partOf(first, 0).kid);
+    for (const copy of [first, again]) expect((await verifiedByJwks(copy)).valid).toBe(true);
+    expect((await credentialRow(credentialId)).issuerKid).toBe(partOf(first, 0).kid);
+  });
+
+  it('an unavailable issuer key: 503, and the delivery is not counted', async () => {
+    const { token, key, offerId, credentialId } = await delivered();
+    const { app } = secondApp(
+      {},
+      {
+        keyStore: {
+          getSigningKey: () =>
+            Promise.reject(new KeyStoreError('KEY_NOT_FOUND', 'employer-a', 'kid-1')),
+        } as unknown as KeyStore,
+      },
+    );
+    const body = requestBody(proof(key, await nonce()));
+    expectOAuthError(
+      await credentialRequest(token, body, EMPLOYER, app),
+      503,
+      'temporarily_unavailable',
+    );
+    expect((await tokenRow(offerId)).deliveries).toBe(1);
+    expect(await eventsOf(credentialId)).toHaveLength(2);
+  });
+
+  it('a revocation that comes while signing wins: nothing is delivered or counted', async () => {
+    const { token, key, offerId, credentialId } = await delivered();
+    const { createCredentialsService } = await import('../src/services/credentials.service.js');
+    const { createKeyStore } = await import('../src/keys/key-store.js');
+    const store = createKeyStore({
+      db: t.database.db,
+      source: 'file',
+      keysDir,
+      passphrase: CONFIG.ISSUER_KEY_PASSPHRASE,
+    });
+    const real = createCredentialsService(t.database.db, loadCredentialSchemas(), {
+      keyStore: {
+        ...store,
+        getSigningKey: async (issuerId: string) => {
+          await t.database.db
+            .update(credentialRecords)
+            .set({ status: 'revoked', revokedAt: now(), revocationReason: 'other' })
+            .where(eq(credentialRecords.id, credentialId));
+          return store.getSigningKey(issuerId);
+        },
+      },
+      publicBaseUrl: BASE_URL,
+      now,
+    });
+    const count = { calls: 0 };
+    await expect(
+      real.redeliver(credentialId, key.publicJwk, {
+        inTransaction: async () => void (count.calls += 1),
+      }),
+    ).rejects.toMatchObject({ code: 'CREDENTIAL_NOT_REDELIVERABLE' });
+    expect(count.calls).toBe(0);
+    expect((await tokenRow(offerId)).deliveries).toBe(1);
+    expectOAuthError((await collect(token)).res, 400, 'credential_request_denied');
+  });
+
+  it('an unknown credential cannot be delivered again', async () => {
+    const { createCredentialsService } = await import('../src/services/credentials.service.js');
+    const service = createCredentialsService(t.database.db, loadCredentialSchemas(), {
+      keyStore: {} as KeyStore,
+      publicBaseUrl: BASE_URL,
+    });
+    await expect(
+      service.redeliver(randomUUID(), holderKey().publicJwk, { inTransaction: async () => {} }),
+    ).rejects.toMatchObject({ code: 'CREDENTIAL_NOT_FOUND' });
   });
 });
 

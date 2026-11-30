@@ -3,9 +3,9 @@
 **Sprint:** 2 · **Requirements:** FR-ISS-01, FR-ISS-02, NFR-01, NFR-06, NFR-08
 **Code:** `backend/src/routes/openid4vci.routes.ts`, `services/openid4vci.service.ts` (token, nonce, credential),
 `services/openid4vci-metadata.service.ts`, `services/credential-proof.ts`, `services/dpop-proof.ts`, `lib/issuer-identifier.ts`,
-`lib/oauth-error.ts` · **Migrations:** `0009_openid4vci_tokens.sql`, `0010_dpop.sql`
-**Tests:** `backend/test/openid4vci.test.ts` (157) · **Evidence:** `scripts/evidence/s2-openid4vci.ps1`
-**Decisions:** 010, 011, 014, 021, 029, 031 · **Threats:** [token-binding.md](../security/token-binding.md) · **Offers:** [credential-offers-api.md](credential-offers-api.md)
+`lib/oauth-error.ts` · **Migrations:** `0009_openid4vci_tokens.sql`, `0010_dpop.sql`, `0011_credential_redelivery.sql`
+**Tests:** `backend/test/openid4vci.test.ts` (175) · **Evidence:** `scripts/evidence/s2-openid4vci.ps1`
+**Decisions:** 010, 011, 014, 021, 029, 031, 032 · **Threats:** [token-binding.md](../security/token-binding.md) · **Offers:** [credential-offers-api.md](credential-offers-api.md)
 
 Specification: [OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)
 (Final, 16 September 2025), read on 29 Nov 2026; "§" below is a section of it. Every field name was checked against
@@ -70,6 +70,11 @@ sequenceDiagram
     B->>DB: one transaction: pending → valid, event, token used, offer redeemed
     B-->>W: credentials: [ { credential: SD-JWT with cnf = K } ]
     Note over B: the SD-JWT is not stored or logged
+    opt the answer is lost (at most 3 deliveries per token, 300 s)
+        W->>B: POST …/nonce, POST …/credential again: same token and key, fresh proofs
+        B->>DB: one transaction: deliveries + 1, event "redelivered" (no status change)
+        B-->>W: the same credential, signed again (same jti, iat, exp, claims, cnf, new salts)
+    end
 ```
 
 ## 4. Metadata (public, `Cache-Control: public, max-age=300`)
@@ -266,36 +271,80 @@ payload  { "aud": "<issuer identifier>", "iat": <seconds>, "nonce": "<c_nonce>" 
 **Same key (UniVault rule, stricter than RFC 9449 and OpenID4VCI 1.0):** the key of the key proof must have the thumbprint
 of the DPoP key, or `invalid_proof`. So the credential can only be bound to the key that redeemed the offer (Decision 031).
 
-Then `signCredential()` (the only signing path) signs with the issuer's active key and, **in one transaction**:
+Then, for the first delivery, `signCredential()` signs with the issuer's active key and, **in one transaction**:
 `pending → valid` (`WHERE status = 'pending'`), the status event (no staff member), the access token used, the
 offer redeemed with the wallet key's thumbprint. If any of it is no longer possible (a cancel or a revoke came
 first), all of it is rolled back and the SD-JWT is discarded.
 
-Response `200`, `no-store` (§8.3; Appendix A.3.4: the SD-JWT as a string):
+### 7.1 Response
+
+`200`, `Content-Type: application/json`, `Cache-Control: no-store` (§8.3; Appendix A.3.4: the SD-JWT as a string):
 
 ```json
 { "credentials": [{ "credential": "<SD-JWT>" }] }
 ```
 
-| Status | Error                              | When                                                                                                                                                                                                                                                                                   |
-| ------ | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 401    | `invalid_token`                    | no token; unknown, expired or used token; another issuer's; its offer was cancelled, replaced or revoked; **bound to another key; sent as `Bearer`** (RFC 9449 §7.2). `WWW-Authenticate: DPoP …, algs="ES256"` (§8.3.1.1, RFC 9449 §7.1; without an error code when no token was sent) |
-| 401    | `invalid_dpop_proof`               | no proof, or a failed check of section 5.1; the same challenge                                                                                                                                                                                                                         |
-| 401    | `use_dpop_nonce`                   | the proof needs the nonce of the `DPoP-Nonce` header (RFC 9449 §9)                                                                                                                                                                                                                     |
-| 400    | `invalid_request`                  | two `Authorization` headers                                                                                                                                                                                                                                                            |
-| 400    | `invalid_credential_request`       | malformed body, no configuration id, both ids, two proofs or proof types, an empty proof list (413: too big)                                                                                                                                                                           |
-| 400    | `unknown_credential_configuration` | not the offered configuration                                                                                                                                                                                                                                                          |
-| 400    | `unknown_credential_identifier`    | `credential_identifier` (none are ever returned)                                                                                                                                                                                                                                       |
-| 400    | `invalid_encryption_parameters`    | `credential_response_encryption` (not supported)                                                                                                                                                                                                                                       |
-| 400    | `invalid_proof`                    | no `proofs`, another proof type, any failed check above, a missing nonce included, or another key than the DPoP proof's                                                                                                                                                                |
-| 400    | `invalid_nonce`                    | the nonce is unknown, used, expired or another issuer's                                                                                                                                                                                                                                |
-| 400    | `credential_request_denied`        | the credential is no longer pending, or expired: final                                                                                                                                                                                                                                 |
-| 503    | `temporarily_unavailable`          | the issuer key is not available; the token stays usable                                                                                                                                                                                                                                |
-| 500    | `server_error`                     | unexpected                                                                                                                                                                                                                                                                             |
+Exactly one entry, with the member `credential` only. **Deferred issuance is not supported** (§8.3: `202` with a
+`transaction_id`; §9): no `transaction_id`, no `interval`, no deferred endpoint, none in the metadata. A request either gets its
+credential now or an error. `notification_id` and response encryption are not supported either.
+
+### 7.2 The credential
+
+| Part           | Value                                                                                                                                            |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Header         | `alg` `RS256`, `typ` `dc+sd-jwt`, `kid` = the issuer's active key in its JWKS                                                                    |
+| `iss`          | The credential issuer identifier (section 2)                                                                                                     |
+| `vct`          | That of the credential configuration                                                                                                             |
+| `jti`          | The credential id (status lookups)                                                                                                               |
+| `iat`, `exp`   | `issued_at` (first delivery) and `expires_at` of the record, in seconds                                                                          |
+| `cnf`          | `{ "jwk": { "kty", "crv", "x", "y" } }`: the wallet's **public** key (SD-JWT VC draft 27 section 2.2.2.2; RFC 7800 section 3.2), no other member |
+| Subject claims | Selectively disclosable (Decision 003)                                                                                                           |
+
+`cnf` is built from the four public members of the key-proof key. A `jwk` with a private member is refused earlier, so none can
+reach it. By the same-key rule the RFC 7638 thumbprint of `cnf.jwk` is the token's `jkt` and the record's `holder_key_thumbprint`.
+
+### 7.3 Safe re-delivery (Decision 032)
+
+A wallet whose answer was lost sends the request again: **same access token, same key, everything else fresh** (`c_nonce`,
+DPoP proof, key proof). All checks of this section are made again. Then the same credential is **signed again** from the
+stored record (never from a stored SD-JWT): same `jti`, `iat`, `exp`, claims (the snapshot of issuance) and `cnf`; new salts, so
+the disclosures, digests and signature differ. Both copies verify.
+
+| Rule                  | Detail                                                                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| How often             | **3 deliveries per token**, the first included (`issuance_access_tokens.deliveries`); the 4th request is `401 invalid_token`                      |
+| How long              | Until the token expires (300 s from the token request)                                                                                            |
+| To whom               | The token's key only: DPoP proof, key proof and the record's `holder_key_thumbprint` must agree                                                   |
+| Credential status     | Must still be `valid` and unexpired when the delivery is committed (row locked): revoked, superseded or expired → `400 credential_request_denied` |
+| Counting              | One conditional UPDATE in the transaction that records the event; a refused or failed request (503, rollback) is not counted                      |
+| History               | A status event `valid → valid`, reason `redelivered`, no staff member; status, `issued_at`, `redeemed_at` and the dashboard counts do not change  |
+| Concurrent requests   | One of them signs first; the others become re-deliveries, at most 3 together                                                                      |
+| Key rotated meanwhile | Signed with the **active** key: the copies have different `kid`s, both in the JWKS. `issuer_kid` of the record stays the first                    |
+
+**Why it adds little risk:** a re-delivery gives the holder of the bound key what it was entitled to seconds before. Someone with the
+token alone gets nothing. A second copy is not a second credential: all copies have one `jti`, one status and one revocation.
+
+### 7.4 Errors
+
+| Status | Error                              | When                                                                                                                                                                                                                                                                                                              |
+| ------ | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 401    | `invalid_token`                    | no token; unknown or expired token; a token used up by 3 deliveries; another issuer's; its offer was cancelled, replaced or revoked; **bound to another key; sent as `Bearer`** (RFC 9449 §7.2). `WWW-Authenticate: DPoP …, algs="ES256"` (§8.3.1.1, RFC 9449 §7.1; without an error code when no token was sent) |
+| 401    | `invalid_dpop_proof`               | no proof, or a failed check of section 5.1; the same challenge                                                                                                                                                                                                                                                    |
+| 401    | `use_dpop_nonce`                   | the proof needs the nonce of the `DPoP-Nonce` header (RFC 9449 §9)                                                                                                                                                                                                                                                |
+| 400    | `invalid_request`                  | two `Authorization` headers                                                                                                                                                                                                                                                                                       |
+| 400    | `invalid_credential_request`       | malformed body, no configuration id, both ids, two proofs or proof types, an empty proof list (413: too big)                                                                                                                                                                                                      |
+| 400    | `unknown_credential_configuration` | not the offered configuration                                                                                                                                                                                                                                                                                     |
+| 400    | `unknown_credential_identifier`    | `credential_identifier` (none are ever returned)                                                                                                                                                                                                                                                                  |
+| 400    | `invalid_encryption_parameters`    | `credential_response_encryption` (not supported)                                                                                                                                                                                                                                                                  |
+| 400    | `invalid_proof`                    | no `proofs`, another proof type, any failed check above, a missing nonce included, or another key than the DPoP proof's                                                                                                                                                                                           |
+| 400    | `invalid_nonce`                    | the nonce is unknown, used, expired or another issuer's                                                                                                                                                                                                                                                           |
+| 400    | `credential_request_denied`        | the credential is expired, or was revoked or reissued after its delivery: final                                                                                                                                                                                                                                   |
+| 503    | `temporarily_unavailable`          | the issuer key is not available; the token stays usable                                                                                                                                                                                                                                                           |
+| 500    | `server_error`                     | unexpected                                                                                                                                                                                                                                                                                                        |
 
 - All errors are `{ "error", "error_description" }` with fixed ASCII descriptions, `no-store`. An error never
   carries a nonce: in 1.0 Final the wallet gets a new one from the nonce endpoint (§8.3.1.2).
-- A refused request does not use up the access token; after `invalid_nonce` or a server error the wallet asks for a
+- A refused request does not use up a delivery of the access token; after `invalid_nonce` or a server error the wallet asks for a
   new nonce and tries again until the token expires.
 - `ISSUANCE_RATE_LIMIT_MAX` (30) per `ISSUANCE_RATE_LIMIT_WINDOW_MINUTES` (1), per IP address and endpoint:
   `429 temporarily_unavailable`. The limits of metadata routes are the JWKS's (none, cacheable).
@@ -326,18 +375,22 @@ section 4 also requires the authorization code flow, for example.
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Hashes only              | Codes, access tokens, nonces and used DPoP proofs (key thumbprint and `jti`) are stored as SHA-256; key proofs and the SD-JWT not at all                                                    |
 | Nothing secret in logs   | Offer, credential and issuer ids only; wallet endpoints are logged without a query string; a 5xx logs the error's name and stack frames, not its message; `REDACT_PATHS` as the second line |
-| Single use               | Code, nonce and access token, each by one atomic statement                                                                                                                                  |
+| Single use               | Code and `c_nonce`, each by one atomic statement; the access token signs once and delivers at most 3 times (7.3)                                                                            |
 | Token theft              | DPoP-bound tokens and the same-key rule: [token-binding.md](../security/token-binding.md)                                                                                                   |
 | Issuer isolation         | Code, token and nonce work only at their own issuer's endpoints                                                                                                                             |
 | Ending an offer          | Cancel, replace, revoke and reissue also end its access token. A new offer ends an expired one whose code was used                                                                          |
-| Only pending credentials | Checked when the code is redeemed and again by `signCredential()` (`WHERE status = 'pending'`)                                                                                              |
+| Only pending credentials | First delivery: checked when the code is redeemed and again by `signCredential()` (`WHERE status = 'pending'`)                                                                              |
 | Own parsers              | Mounted before the API's JSON parser: form body 8 KB, JSON body 16 KB                                                                                                                       |
 | CORS                     | Not needed (native wallet): the browser allow-list is unchanged                                                                                                                             |
 
 **Limitations**
 
-- **A lost response loses the credential:** the SD-JWT is not stored, so if the wallet does not receive it, the
-  credential is `valid` but nobody has it. Staff reissue it.
+- **A lost response loses the credential only after the token expires** (300 s) or its 3 deliveries are used: until then the
+  issuer delivers it again (7.3). After that the credential is `valid` but nobody has it; staff reissue it. The UniVault wallet asks
+  again **once**, by itself: the token and the key live in memory for one attempt, so if that also fails, or the app is locked or
+  closed, it has nothing to ask with and the credential must be reissued although the issuer would still deliver it.
+- **A delivery is not an acknowledgement:** the issuer cannot see whether an answer arrived (no notification endpoint, §11).
+- **Responses are not encrypted** beyond TLS (`credential_response_encryption`, §10): future work.
 - A wallet that used the code and then stopped cannot start again with the same QR code; staff create a new offer.
 - A stolen QR code can be redeemed by the thief first (no `tx_code`, Decision 021). The holder's wallet then gets
   `invalid_grant`, and staff see the offer as collected: revoke the credential.
@@ -352,25 +405,53 @@ powershell -ExecutionPolicy Bypass -File scripts/evidence/s2-openid4vci.ps1
 ```
 
 Self-contained (own database, keys, passphrase, port 4210). Sections: METADATA, TOKEN WITH DPOP OK, TOKEN WITHOUT DPOP,
-EXPIRED CODE, REUSED CODE, NONCE, STOLEN TOKEN - DIFFERENT KEY, KEY MISMATCH CREDENTIAL PROOF, BAD PROOF, CREDENTIAL OK (`cnf`
-thumbprint = DPoP `jkt`), OFFER STATUS REDEEMED, LEAK CHECK. Codes, nonces and proofs are never printed; tokens are cut.
+EXPIRED CODE, REUSED CODE, NONCE, NO TOKEN, STOLEN TOKEN - DIFFERENT KEY / WRONG KEY, BEARER INSTEAD OF DPOP, KEY MISMATCH
+CREDENTIAL PROOF / PROOF KEY MISMATCH, BAD PROOF, CREDENTIAL OK (header, payload, `cnf` thumbprint = DPoP `jkt`, signature),
+REDELIVERY SAME KEY, REDELIVERY LIMIT, REVOKED THEN REQUEST, OFFER STATUS REDEEMED, LEAK CHECK. Codes, tokens, nonces and proofs
+are never printed; the SD-JWT is cut to 20 characters.
 
 ## 11. Acceptance points and their tests
 
 In `backend/test/openid4vci.test.ts` unless another file is named.
 
-| Point                  | Test                                                                                                                                                                                                |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Code looked up by hash | "looks the code up by its SHA-256 hash, and by nothing else"                                                                                                                                        |
-| Offer active           | "refuses a cancelled, a replaced and a revoked offer, and a reissued credential"                                                                                                                    |
-| Unexpired              | "refuses an expired code (exactly at its expiry)"                                                                                                                                                   |
-| Credential pending     | "refuses a credential that is not pending even if its offer still looks active"; "… past its own expiry"                                                                                            |
-| Atomic single use      | "of concurrent requests with one code exactly one succeeds" (8 requests); "concurrent redemptions of one code by two keys"; "of concurrent requests with one token exactly one gets the credential" |
-| OAuth error format     | `expectOAuthError()` in every refusal (members, characters of RFC 6749 §5.2, `no-store`)                                                                                                            |
-| Rate limit             | "is limited per IP address and endpoint"                                                                                                                                                            |
-| Nothing secret logged  | "the logs of every test above hold none of them"; `REDACT_PATHS` test; LEAK CHECK of the evidence script                                                                                            |
-| Nothing secret stored  | "the database holds none of them" (seven tables)                                                                                                                                                    |
-| DPoP                   | the three "DPoP (RFC 9449)" groups; `wallet/test/receive-flow.test.ts` "DPoP (RFC 9449)"; `backend/test/wallet-receive.test.ts` (the wallet's code against the real backend)                        |
+| Point                  | Test                                                                                                                                                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Code looked up by hash | "looks the code up by its SHA-256 hash, and by nothing else"                                                                                                                                                           |
+| Offer active           | "refuses a cancelled, a replaced and a revoked offer, and a reissued credential"                                                                                                                                       |
+| Unexpired              | "refuses an expired code (exactly at its expiry)"                                                                                                                                                                      |
+| Credential pending     | "refuses a credential that is not pending even if its offer still looks active"; "… past its own expiry"                                                                                                               |
+| Atomic single use      | "of concurrent requests with one code exactly one succeeds" (8 requests); "concurrent redemptions of one code by two keys"; "concurrent requests with one token: signed once, delivered three times, the rest refused" |
+| OAuth error format     | `expectOAuthError()` in every refusal (members, characters of RFC 6749 §5.2, `no-store`)                                                                                                                               |
+| Rate limit             | "is limited per IP address and endpoint"                                                                                                                                                                               |
+| Nothing secret logged  | "the logs of every test above hold none of them"; `REDACT_PATHS` test; LEAK CHECK of the evidence script                                                                                                               |
+| Nothing secret stored  | "the database holds none of them" (seven tables)                                                                                                                                                                       |
+| DPoP                   | the three "DPoP (RFC 9449)" groups; `wallet/test/receive-flow.test.ts` "DPoP (RFC 9449)"; `backend/test/wallet-receive.test.ts` (the wallet's code against the real backend)                                           |
+
+**Delivery** (groups "delivery: the response and the credential" and "re-delivery (Decision 032)" unless another is named):
+
+| Point                                          | Test                                                                                                                                                                                                             |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Authorised delivery; response format           | "employer-a / bank-a: format, header, claims and cnf"                                                                                                                                                            |
+| No deferred issuance                           | "deferred issuance does not exist (§8.3, §9): no endpoint, no metadata, no transaction_id"                                                                                                                       |
+| `cnf` present, correct, public members only    | "… format, header, claims and cnf"; "private members in the proof’s jwk never reach cnf: the request is refused"                                                                                                 |
+| `cnf` = DPoP key (`jkt`) = key-proof key       | "… format, header, claims and cnf"; "the token is bound to the thumbprint of the proof’s key; cnf is that key"                                                                                                   |
+| Signature verifies with the JWKS (crypto-core) | "… format, header, claims and cnf"                                                                                                                                                                               |
+| `iss`, `vct`, `exp`                            | "… format, header, claims and cnf" (against the metadata and the record)                                                                                                                                         |
+| No token                                       | "no token: 401 with a DPoP challenge without an error (RFC 9449 §7.2)"                                                                                                                                           |
+| Expired token                                  | "an expired token (exactly at its expiry)"; "refused once the access token has expired (exactly at its expiry)"                                                                                                  |
+| Bearer instead of DPoP                         | "the Bearer / bearer scheme is refused for a DPoP-bound token (§7.2), with or without a proof"                                                                                                                   |
+| Wrong or missing `ath`                         | "the credential endpoint needs a proof with the ath of this token"                                                                                                                                               |
+| Different DPoP key                             | "a stolen token with another key’s proof is refused, and stays usable for its owner"; "another key always fails: DPoP, key proof, and the record’s own key"                                                      |
+| Bad, missing or stale proof                    | groups "DPoP (RFC 9449): the proof" and "credential endpoint: key proof"; "every proof must be fresh: an old c_nonce, an old DPoP proof"                                                                         |
+| Reused nonce                                   | "every proof must be fresh: an old c_nonce, an old DPoP proof"; "nonce endpoint" → "is single use"                                                                                                               |
+| Proof key ≠ DPoP key                           | "key proof of another key: refused; the c_nonce and the token stay usable"                                                                                                                                       |
+| Wrong configuration id                         | "credential endpoint: request" → "an unknown configuration" and the rows next to it                                                                                                                              |
+| Revoked credential                             | "a credential revoked before the first delivery is not delivered"; "refused after a revocation, and after a reissue (superseded)"; "a revocation that comes while signing wins: nothing is delivered or counted" |
+| Superseded credential                          | "refused after a revocation, and after a reissue (superseded)"                                                                                                                                                   |
+| Re-delivery: same credential                   | "the same credential again: same id, dates, claims and cnf, new salts; both verify"; "the claims are those of the first signing, also if the holder record changed"                                              |
+| Re-delivery: limit, time, event                | "the 4th request is refused"; "refused once the credential itself has expired"; "is recorded as an event without a status change; the record and the counts stay"                                                |
+| Wallet asks again once                         | `wallet/test/receive-flow.test.ts` "a lost credential response (Decision 032)"; `backend/test/wallet-receive.test.ts` "the credential response is lost: …"                                                       |
+| Schema                                         | `backend/test/db/schema.test.ts` "migration 0011 (re-delivery)"                                                                                                                                                  |
 
 The concurrency tests run on PGlite (one connection), so requests interleave but statements do not overlap. Exactly-once rests on
 single conditional statements (`UPDATE … WHERE code_redeemed_at IS NULL`, `INSERT … ON CONFLICT DO NOTHING`), which PostgreSQL also

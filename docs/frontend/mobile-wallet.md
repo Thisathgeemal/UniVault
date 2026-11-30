@@ -461,7 +461,7 @@ OS-level offer links are needed (Sprint 4–5 at the latest for the Android rele
 
 ## 14. Tests
 
-`wallet/test/` (Jest + React Native Testing Library), 40 files, 1631 tests. `test/setup.ts`
+`wallet/test/` (Jest + React Native Testing Library), 40 files, 1642 tests. `test/setup.ts`
 fails any test that writes an unexpected `console.error` or `console.warn` (fix the cause;
 the allow-list for unavoidable third-party noise is empty), so the suite runs silent. It also
 installs AsyncStorage's official in-memory mock (emptied before every test, then seeded with a
@@ -939,21 +939,25 @@ sequenceDiagram
 
 Leaving the screen (Decline, Back, another tab) ends the flow, except while adding. A lock ends it at every step.
 
-| Problem       | When                                                                                  | Try again                                           |
-| ------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `used`        | `invalid_grant`: the code is expired, used, cancelled                                 | No: a new QR code                                   |
-| `network`     | Metadata or keys not reachable; token request without an answer, 429 or 5xx           | Yes: metadata again, or from the key and token step |
-| `lost`        | Connection lost after the code was used                                               | No: the organisation may need to issue it again     |
-| `failed`      | The issuer refused (a refused proof or nonce: once more with a fresh nonce, first)    | No: check the phone's clock, then a new QR code     |
-| `unverified`  | Any check of the received credential failed                                           | No                                                  |
-| `not-saved`   | Verified, but the vault could not store it                                            | No: issue again                                     |
-| `unsupported` | The metadata does not match the offer, or needs something the wallet does not support | No                                                  |
-| `interrupted` | Locked while adding                                                                   | No: a new QR code                                   |
+| Problem       | When                                                                                     | Try again                                           |
+| ------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `used`        | `invalid_grant`: the code is expired, used, cancelled                                    | No: a new QR code                                   |
+| `network`     | Metadata or keys not reachable; token request without an answer, 429 or 5xx              | Yes: metadata again, or from the key and token step |
+| `lost`        | Connection lost after the code was used (a lost credential answer: after one repetition) | No: the organisation may need to issue it again     |
+| `failed`      | The issuer refused (a refused proof or nonce: once more with a fresh nonce, first)       | No: check the phone's clock, then a new QR code     |
+| `unverified`  | Any check of the received credential failed                                              | No                                                  |
+| `not-saved`   | Verified, but the vault could not store it                                               | No: issue again                                     |
+| `unsupported` | The metadata does not match the offer, or needs something the wallet does not support    | No                                                  |
+| `interrupted` | Locked while adding                                                                      | No: a new QR code                                   |
 
 - **One key** signs the DPoP proofs (RFC 9449, `src/offers/dpop.ts`) and the key proof, and is the one in the credential (Decision
   031). `use_dpop_nonce` is repeated once per request with the server's nonce and a new proof; it does not use up the code or
   the `c_nonce`. A token that is not of type `DPoP` is discarded; an issuer whose metadata does not offer DPoP with ES256 is
   `unsupported` before the code is used. Proofs, nonces and the token are in memory for one attempt.
+- **A lost credential response is repeated once** (Decision 032): after one second, with a fresh `c_nonce`, fresh proofs, the same
+  token and key, unless the token has expired. The issuer then delivers the same credential again; the copy that arrives is verified
+  and stored like any other. An answer that is not JSON (a proxy's error page) counts as lost. Counted apart from a refused nonce or
+  proof. A lock ends the wait at once. If the repetition fails too, the attempt ends as `lost`: the token and key are not kept.
 - **The new key is deleted on every failure**; it stays only with a stored credential.
 - **Point of no return:** once the vault has written the file, the credential is stored with its key, even if the lock
   comes in that instant (then no "nothing was saved" message is shown).

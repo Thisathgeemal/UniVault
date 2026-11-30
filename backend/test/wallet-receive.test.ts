@@ -7,7 +7,7 @@
  * OPTIONAL: the backend suite does not depend on wallet/. Without the wallet's dependencies every test here
  * is skipped, with a message.
  */
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -234,6 +234,41 @@ describe.skipIf(!walletInstalled)(title, () => {
     flow.acceptOffer();
     expect(await until('success', 'error')).toMatchObject({ reason: 'used' });
     expect(await keys.listKeys()).toEqual([]);
+  });
+
+  it('the credential response is lost: the wallet asks again and stores the one credential', async () => {
+    const { offer, offerId, credentialId } = await scannedOffer('employer-a');
+    let lost = 0;
+    // the backend does everything; only its answer to the first credential request never arrives
+    app = ((req: IncomingMessage, res: ServerResponse) => {
+      if (req.url!.endsWith('/credential') && lost === 0) {
+        lost += 1;
+        res.end = (() => res.destroy()) as never;
+      }
+      return t.app(req as never, res as never) as unknown;
+    }) as unknown as Express;
+    try {
+      expect(await receive(offer)).toMatchObject({ step: 'success' });
+    } finally {
+      app = t.app;
+    }
+    expect(lost).toBe(1);
+    expect(mocks.saved).toHaveLength(1);
+    const [key, ...others] = await keys.listKeys();
+    expect(others).toEqual([]);
+    expect(mocks.saved[0]!.record).toMatchObject({ credentialId, holderKid: key!.kid });
+    const events = await api('GET', `/credentials/${credentialId}/events`, tokens['employer-a']!);
+    const history = events.body.events as unknown as { toStatus: string; reason: string | null }[];
+    expect(history.map(({ toStatus, reason }) => [toStatus, reason])).toEqual([
+      ['pending', null],
+      ['valid', null],
+      ['valid', 'redelivered'],
+    ]);
+    const [token] = await t.database.db
+      .select()
+      .from(issuanceAccessTokens)
+      .where(eq(issuanceAccessTokens.offerId, offerId));
+    expect(token).toMatchObject({ deliveries: 2, dpopJkt: key!.kid });
   });
 
   it('the backend cannot be reached', async () => {

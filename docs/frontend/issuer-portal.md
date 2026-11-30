@@ -347,6 +347,7 @@ spinning icon). The cache is cleared on sign-out.
 | `→ revoked`, `other`                      | Revoked – other reason               | අවලංගු කරන ලදී – වෙනත් හේතුවක්                  |
 | `→ revoked`, missing or unknown code      | Revoked – no reason given            | අවලංගු කරන ලදී – හේතුවක් දක්වා නැත              |
 | `valid → valid`, `dev_simulated_expiry`   | Expiry simulated (development)       | කල් ඉකුත්වීම අනුකරණය කරන ලදී (සංවර්ධන)            |
+| `valid → valid`, `redelivered`            | Delivered to the same wallet again   | එම පසුම්බියටම නැවත ලබා දුන්නා                   |
 | anything else                             | Status changed                       | තත්ත්වය වෙනස් විය                              |
 
 The reason code is never shown raw, and the API never sends the revocation note. Credential

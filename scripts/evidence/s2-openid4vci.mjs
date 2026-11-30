@@ -1,7 +1,7 @@
 /**
  * The wallet's side of the OpenID4VCI evidence (started by s2-openid4vci.ps1, not on its own).
  * Plays issuer staff, a wallet and a thief, each with a generated test key, against the throwaway backend.
- * Codes, nonces and proofs are never printed; access tokens are cut to 6 characters, the SD-JWT to 20.
+ * Codes, tokens, nonces and proofs are never printed; the SD-JWT is cut to 20 characters.
  * The PowerShell script's leak check gets them through a file in the throwaway folder.
  */
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
@@ -50,7 +50,6 @@ const showError = (res) => {
   const challenge = res.headers.get('www-authenticate');
   if (challenge) field('WWW-Authenticate', challenge.split(', error_description')[0] + ' ...');
 };
-const cut = (value) => `${value.slice(0, 6)}... (${value.length} characters)`;
 
 // --- Issuer staff: a holder, a pending credential and an offer --------------------------------
 const login = await http('POST', '/auth/login', {
@@ -163,7 +162,7 @@ says('the same request with the nonce and a new proof');
 const token = await tokenRequest(main.code, dpopProof(wallet, as.token_endpoint, asNonce));
 const accessToken = keep(token.body.access_token);
 field('HTTP status / Cache-Control', statusLine(token));
-field('access_token', cut(accessToken));
+field('access_token', hidden(accessToken));
 field('token_type', token.body.token_type);
 field('expires_in', token.body.expires_in);
 field('scope', token.body.scope);
@@ -219,8 +218,19 @@ const credentialRequest = (dpopKey, proofKey, aud = credentialIssuer) =>
     },
   });
 
-section('STOLEN TOKEN - DIFFERENT KEY (rejected)');
-says(`POST ${meta.credential_endpoint}   (the token ${cut(accessToken)} with the thief's key)`);
+section('NO TOKEN (rejected)');
+says(`POST ${meta.credential_endpoint}   (no Authorization header)`);
+const noToken = await http('POST', meta.credential_endpoint, {
+  json: {
+    credential_configuration_id: configId,
+    proofs: { jwt: [keyProof(wallet, credentialIssuer, cNonce)] },
+  },
+});
+showError(noToken);
+check(noToken.status === 401 && noToken.body.error === 'invalid_token', 'refused');
+
+section('STOLEN TOKEN - DIFFERENT KEY / WRONG KEY (rejected)');
+says(`POST ${meta.credential_endpoint}   (the stolen token with the thief's key)`);
 const stolen = await credentialRequest(thief, thief);
 showError(stolen);
 field('thief key thumbprint', computeEcJwkThumbprint(thief.jwk));
@@ -228,7 +238,9 @@ check(
   stolen.status === 401 && stolen.body.error === 'invalid_token',
   'the token is bound to the wallet key',
 );
-says('the same token as a bearer token');
+
+section('BEARER INSTEAD OF DPOP (rejected)');
+says(`POST ${meta.credential_endpoint}   (Authorization: Bearer, the stolen token)`);
 const bearer = await http('POST', meta.credential_endpoint, {
   token: accessToken,
   json: {
@@ -239,7 +251,7 @@ const bearer = await http('POST', meta.credential_endpoint, {
 showError(bearer);
 check(bearer.status === 401 && bearer.body.error === 'invalid_token', 'Bearer is refused');
 
-section('KEY MISMATCH CREDENTIAL PROOF (rejected)');
+section('KEY MISMATCH CREDENTIAL PROOF / PROOF KEY MISMATCH (rejected)');
 says(`POST ${meta.credential_endpoint}   (DPoP proof by the wallet key, key proof by another key)`);
 const mismatch = await credentialRequest(wallet, thief);
 showError(mismatch);
@@ -264,10 +276,16 @@ const decode = (segment) => JSON.parse(Buffer.from(segment, 'base64url').toStrin
 const header = decode(sdJwt.split('.')[0]);
 const payload = decode(sdJwt.split('.')[1]);
 field('HTTP status / Cache-Control', statusLine(good));
+field('Content-Type', good.headers.get('content-type'));
 field('response', `{ credentials: [ { credential } ] }, ${good.body.credentials.length} entry`);
 field('credential (first 20 characters)', `${sdJwt.slice(0, 20)}...`);
 field('header alg / typ', `${header.alg} / ${header.typ}`);
 field('header kid', header.kid);
+field('payload iss', payload.iss);
+field('payload vct', payload.vct);
+field('payload jti', payload.jti);
+field('payload iat / exp', `${payload.iat} / ${payload.exp}`);
+field('cnf members', `${Object.keys(payload.cnf)} { ${Object.keys(payload.cnf.jwk).join(', ')} }`);
 field('DPoP key thumbprint (jkt)', walletThumbprint);
 field('cnf.jwk thumbprint', computeEcJwkThumbprint(payload.cnf.jwk));
 const jwks = (await http('GET', vcIssuer.jwks_uri)).body.keys;
@@ -282,12 +300,105 @@ check(
   'cnf thumbprint = DPoP jkt: one key from the token request to the credential',
 );
 check(payload.iss === credentialIssuer, 'iss is the credential issuer identifier');
-says('a correct request again, with the used access token');
-const again = await credentialRequest(wallet, wallet);
-showError(again);
 check(
-  again.status === 401 && again.body.error === 'invalid_token',
-  'the access token is single use',
+  Object.keys(payload.cnf.jwk).sort().join() === 'crv,kty,x,y',
+  'cnf has the public members only',
+);
+
+// --- Re-delivery (Decision 032) -----------------------------------------------------------------
+/** A further request with the same token and key, as after a lost answer: everything else is fresh. */
+async function again() {
+  const fresh = await http('POST', meta.nonce_endpoint);
+  return http('POST', meta.credential_endpoint, {
+    token: accessToken,
+    scheme: 'DPoP',
+    dpop: dpopProof(wallet, meta.credential_endpoint, fresh.headers.get('dpop-nonce'), accessToken),
+    json: {
+      credential_configuration_id: configId,
+      proofs: { jwt: [keyProof(wallet, credentialIssuer, keep(fresh.body.c_nonce))] },
+    },
+  });
+}
+section('REDELIVERY SAME KEY (same jti, new salts)');
+const copies = [sdJwt];
+for (const n of [2, 3]) {
+  says(
+    `POST ${meta.credential_endpoint}   (delivery ${n}: same token and key, fresh nonce and proofs)`,
+  );
+  const res = await again();
+  const copy = keep(res.body.credentials[0].credential);
+  copies.push(copy);
+  const part = decode(copy.split('.')[1]);
+  field('HTTP status', res.status);
+  field('credential (first 20 characters)', `${copy.slice(0, 20)}...`);
+  field('payload jti', part.jti);
+  field('payload iat / exp', `${part.iat} / ${part.exp}`);
+  field('cnf.jwk thumbprint', computeEcJwkThumbprint(part.cnf.jwk));
+  const kid = decode(copy.split('.')[0]).kid;
+  const result = await verifySdJwt(
+    copy,
+    jwks.find((key) => key.kid === kid),
+  );
+  check(result.valid, 'verifies with the JWKS');
+  check(
+    ['iss', 'vct', 'jti', 'iat', 'exp'].every((name) => part[name] === payload[name]) &&
+      computeEcJwkThumbprint(part.cnf.jwk) === walletThumbprint,
+    'the same iss, vct, jti, iat, exp and cnf as the first delivery',
+  );
+}
+const saltsOf = (copy) =>
+  copy
+    .split('~')
+    .slice(1, -1)
+    .map((d) => decode(d)[0]);
+const salts = copies.flatMap(saltsOf);
+field('disclosures per copy', saltsOf(sdJwt).length);
+field('different salts in all copies', new Set(salts).size);
+check(
+  new Set(salts).size === salts.length && copies.length === 3,
+  'every disclosure has a new salt',
+);
+
+section('REDELIVERY LIMIT (4th refused)');
+says(`POST ${meta.credential_endpoint}   (the same token and key, a fourth time)`);
+const fourth = await again();
+showError(fourth);
+check(fourth.status === 401 && fourth.body.error === 'invalid_token', 'at most 3 deliveries');
+
+section('REVOKED THEN REQUEST (refused)');
+const other = await newOffer();
+const otherToken = keep(
+  (await tokenRequest(other.code, dpopProof(wallet, as.token_endpoint, asNonce))).body.access_token,
+);
+const requestOther = async () => {
+  const fresh = await http('POST', meta.nonce_endpoint);
+  return http('POST', meta.credential_endpoint, {
+    token: otherToken,
+    scheme: 'DPoP',
+    dpop: dpopProof(wallet, meta.credential_endpoint, fresh.headers.get('dpop-nonce'), otherToken),
+    json: {
+      credential_configuration_id: configId,
+      proofs: { jwt: [keyProof(wallet, credentialIssuer, keep(fresh.body.c_nonce))] },
+    },
+  });
+};
+const before = await requestOther();
+keep(before.body.credentials[0].credential);
+field('first delivery', before.status);
+const adminLogin = await http('POST', '/auth/login', {
+  json: { email: 'admin@serendib-trading.example', password: PASSWORD },
+});
+const revoked = await http('POST', `/credentials/${other.credential.body.id}/revoke`, {
+  token: keep(adminLogin.body.accessToken),
+  json: { reason: 'issued_in_error' },
+});
+field('revoked by the administrator', revoked.status);
+says(`POST ${meta.credential_endpoint}   (the same token and key, after the revocation)`);
+const afterRevocation = await requestOther();
+showError(afterRevocation);
+check(
+  afterRevocation.status === 400 && afterRevocation.body.error === 'credential_request_denied',
+  'a revoked credential is not delivered again',
 );
 
 section('OFFER STATUS REDEEMED');
@@ -299,14 +410,24 @@ field('redeemedAt', status.redeemedAt);
 const { events } = (
   await http('GET', `/credentials/${credential.body.id}/events`, { token: staff })
 ).body;
-for (const event of events) field('event', `${event.fromStatus ?? '(new)'} -> ${event.toStatus}`);
+for (const event of events) {
+  const reason = event.reason ? ` (${event.reason})` : '';
+  field('event', `${event.fromStatus ?? '(new)'} -> ${event.toStatus}${reason}`);
+}
 const issuedAfter = await issuedCount();
 field('dashboard issued', `${issuedBefore} -> ${issuedAfter}`);
 check(
   status.status === 'redeemed' && status.credentialStatus === 'valid',
   'offer redeemed, credential valid',
 );
-check(issuedAfter === issuedBefore + 1, 'the dashboard counts one more issued credential');
+check(
+  events.filter((event) => event.reason === 'redelivered').length === 2,
+  'two re-deliveries recorded, no status change',
+);
+check(
+  issuedAfter === issuedBefore + 2,
+  'the dashboard counts two issued credentials (this one once, and the revoked one)',
+);
 
 writeFileSync(SECRETS_FILE, secrets.join('\n'));
 process.exit(unexpected === 0 ? 0 : 1);

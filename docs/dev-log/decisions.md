@@ -46,6 +46,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [029](#decision-029-one-issuer-identifier-per-organisation-with-its-own-openid4vci-endpoints)                                                                       | One issuer identifier per organisation, with its own OpenID4VCI endpoints                                                                         | Sun 29 Nov 2026 | S2                       | Accepted | FR-ISS-01, FR-ISS-02, NFR-01, NFR-06, NFR-08                  |
 | [030](#decision-030-rs256-on-the-phone-in-pure-javascript-one-shared-verifier)                                                                                      | RS256 on the phone in pure JavaScript; one shared verifier                                                                                        | Sun 29 Nov 2026 | S2                       | Accepted | FR-WAL-06, FR-VER-02, NFR-01                                  |
 | [031](#decision-031-dpop-bound-access-tokens-and-a-single-holder-key-per-redemption)                                                                                | DPoP-bound access tokens and a single holder key per redemption                                                                                   | Mon 30 Nov 2026 | S2                       | Accepted | FR-ISS-02, FR-WAL-03, NFR-01, NFR-06                          |
+| [032](#decision-032-signed-at-delivery-with-bounded-re-delivery-to-the-same-key)                                                                                    | Signed-at-delivery with bounded re-delivery to the same key                                                                                       | Mon 30 Nov 2026 | S2                       | Accepted | FR-ISS-02, FR-WAL-03, NFR-01, NFR-08                          |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -2627,7 +2628,7 @@ wallets live in the schema files (`x-univault.display`).
 - The 501 placeholders under `/credential-offers` are gone (404).
 - `scope` was added to the configuration and the token response, because §12.2.4 otherwise allows only
   `authorization_details`; the text does not cover the pre-authorised flow fully (openid4vci-api.md section 8).
-- **A lost response loses the credential** (nothing is stored): staff reissue. Deferred issuance or a re-download
+- **A lost response loses the credential** (nothing is stored): staff reissue. _(Since Decision 032 only after the token expires.)_ Deferred issuance or a re-download
   would need stored credentials, which privacy rules out.
 - Bearer token without DPoP, no `tx_code`, no batch issuance, no attestation: future work.
 - The development-only simulated redemption stays until the wallet flow is verified on a phone.
@@ -2741,3 +2742,53 @@ For the nonce: none; stateless (a signed timestamp); **stored as a hash** (chose
 - Migration 0010: `issuance_access_tokens.dpop_jkt`, `issuance_dpop_nonces`, `issuance_dpop_proofs`. Tokens from before it (300 s) are refused.
 - A stolen **code** is still redeemable by a thief who is first (Decision 021).
 - One key signs three kinds of JWT, kept apart by `typ`.
+
+## Decision 032: Signed-at-delivery with bounded re-delivery to the same key
+
+- **Date:** Mon 30 Nov 2026
+- **Sprint:** S2
+- **Status:** Accepted (30 Nov 2026)
+- **Requirements:** FR-ISS-02, FR-WAL-03, NFR-01, NFR-08
+- **Related:** Decisions 010 (signing at redemption), 012 (status events), 027 (one key per credential), 029, 031;
+  [openid4vci-api.md](../api/openid4vci-api.md) §7, [token-binding.md](../security/token-binding.md)
+- **Evidence:** `backend/test/openid4vci.test.ts`, `backend/test/wallet-receive.test.ts`, `wallet/test/receive-flow.test.ts`,
+  `scripts/evidence/s2-openid4vci.ps1`
+
+### Context
+
+The credential is signed when the wallet asks for it, bound to the wallet's key, and never stored (NFR-08). So an answer lost
+on the way (a phone changing networks) left a `valid` credential that nobody had; staff had to reissue it (Decision 029).
+
+### Options considered
+
+1. **Reissue only** (until now): safe; a lost packet costs the holder another visit.
+2. **Store the signed credential until it is collected:** exactly the same bytes again, but signed personal data at rest.
+3. **Deferred issuance (OpenID4VCI 1.0 section 9):** made for credentials that take time; more endpoints, and the same question of what is stored.
+4. **Leave the credential pending until the wallet confirms (section 11, notification):** optional for wallets; a wallet that does not
+   confirm would hold a credential that the issuer calls pending.
+5. **Sign again for the same token and the same key, a few times** (chosen).
+
+### Decision
+
+- **Option 5:** at most **3 deliveries per access token**, the first included, within its 300 seconds. Each needs the DPoP proof and
+  the key proof of the same key with fresh nonces; the key must also be the record's. Same `jti`, `iat`, `exp`, claims (snapshot) and
+  `cnf`; new salts. Only while the credential is `valid` and unexpired, checked under a row lock.
+- First delivery and re-delivery use one signing function. A re-delivery is an append-only event `valid → valid` with reason
+  `redelivered`, without a staff member; the credential record does not change.
+- **The wallet repeats a lost credential request once,** after a second, with fresh nonces and proofs and the same key.
+
+### Reason
+
+- **Nothing new at rest:** the snapshot of claims is stored anyway; no SD-JWT.
+- **No new authority:** the only party that can ask again is the one that could ask the first time (token and key), for the same credential.
+- **Bounded:** three covers the wallet's own repetition and one concurrent request, and limits copies and signing work.
+- **Visible:** staff see in the timeline that it was collected again.
+
+### Consequences
+
+- The access token is no longer single use; **signing for the first time** is. Concurrent requests may get up to three copies.
+- Copies differ in salts and signature (and `kid`, if the issuer's key was rotated in between): one credential with one status.
+- A lost response loses the credential only after the token expires or its deliveries are used, and, for the UniVault wallet, when its
+  one repetition fails too or the app is locked or closed: it keeps the token and key in memory for one attempt only.
+- Migration 0011: `issuance_access_tokens.deliveries`; tokens used before it count as used up.
+- Response encryption and the notification endpoint remain future work.

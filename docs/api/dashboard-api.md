@@ -138,15 +138,15 @@ the API returns up to 10 entries.)
 From `credential_status_events` (append-only, Decision 012), joined to `credential_records`
 and `issuer_staff`, filtered to the token's issuer.
 
-| Field            | Value                                                                                               |
-| ---------------- | --------------------------------------------------------------------------------------------------- |
-| `credentialId`   | The credential's id                                                                                 |
-| `credentialType` | `EmploymentCredential` or `KYCCredential`                                                           |
-| `fromStatus`     | Stored status before (`null` for creation)                                                          |
-| `toStatus`       | Stored status after                                                                                 |
-| `reason`         | The reason **code** (revocation / reissue enums, or the dev-only `dev_simulated_expiry`), or `null` |
-| `staffName`      | `issuer_staff.display_name` of the staff member, or `null` for wallet events (signing)              |
-| `at`             | When it happened (ISO 8601)                                                                         |
+| Field            | Value                                                                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `credentialId`   | The credential's id                                                                                                                                                                  |
+| `credentialType` | `EmploymentCredential` or `KYCCredential`                                                                                                                                            |
+| `fromStatus`     | Stored status before (`null` for creation)                                                                                                                                           |
+| `toStatus`       | Stored status after                                                                                                                                                                  |
+| `reason`         | The reason **code** (revocation / reissue enums, `redelivered` (the wallet collected the same credential again, `valid → valid`), or the dev-only `dev_simulated_expiry`), or `null` |
+| `staffName`      | `issuer_staff.display_name` of the staff member, or `null` for wallet events (signing)                                                                                               |
+| `at`             | When it happened (ISO 8601)                                                                                                                                                          |
 
 - **Order:** newest first; events of the same instant in reverse lifecycle order (a reissue's
   `valid → superseded` before the replacement's creation; signing after creation).

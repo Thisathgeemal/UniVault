@@ -1,6 +1,6 @@
 # UniVault Database Design (v1)
 
-**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0010` (section 8)
+**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0011` (section 8)
 **Requirements supported:** FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08
 
 ## 1. Technology decision
@@ -109,6 +109,7 @@ erDiagram
         timestamptz expires_at "300 s"
         timestamptz used_at "credential issued"
         text dpop_jkt "0010, key thumbprint"
+        smallint deliveries "0011, 0 to 3"
     }
     ISSUANCE_DPOP_NONCES {
         text nonce_hash PK "0010, SHA-256"
@@ -148,7 +149,7 @@ erDiagram
 | `credential_records`       | One row per credential (`id` = `jti`)                                         | See section 4                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `credential_offers`        | Pre-authorised offers behind the QR code                                      | Only a SHA-256 hash of the code is stored, unique; it cannot be created already expired; redemption time and wallet key are recorded together; `invalidated_at` is set when a newer offer replaces it or the credential is revoked or reissued, and an offer can never be both redeemed and invalidated (migration 0004); `invalidation_reason` says why, set exactly when `invalidated_at` is (migration 0008)           |
 | `credential_status_events` | Append-only status history of every credential (migration 0005, Decision 012) | A trigger refuses UPDATE and DELETE; composite FK `(credential_id, issuer_id)` → `credential_records (id, issuer_id)`, so an event's issuer is always its credential's issuer; `from_status` is NULL exactly for creation (`→ pending`) and differs from `to_status`; `note` ≤ 500 characters; `staff_id` is `ON DELETE RESTRICT` (a staff member with history cannot be deleted); index on `(credential_id, created_at)` |
-| `issuance_access_tokens`   | OpenID4VCI access tokens (migration 0009)                                     | SHA-256 hash only, unique; `offer_id` UNIQUE (one token per offer), `ON DELETE CASCADE`; cannot be created already expired; `used_at` set when the credential is issued                                                                                                                                                                                                                                                   |
+| `issuance_access_tokens`   | OpenID4VCI access tokens (migration 0009)                                     | SHA-256 hash only, unique; `offer_id` UNIQUE (one token per offer), `ON DELETE CASCADE`; cannot be created already expired; `used_at` set at the first delivery, `deliveries` counts them (0–3, migration 0011)                                                                                                                                                                                                           |
 | `issuance_nonces`          | Unused `c_nonce` values (migration 0009)                                      | SHA-256 hash only (primary key); belongs to one issuer; deleted when used, expired ones deleted by the next nonce request; index on `expires_at`                                                                                                                                                                                                                                                                          |
 | `issuance_dpop_nonces`     | Server-provided DPoP nonces (migration 0010, Decision 031)                    | SHA-256 hash only; belongs to one issuer; usable until it expires, then deleted by the next one                                                                                                                                                                                                                                                                                                                           |
 | `issuance_dpop_proofs`     | DPoP proofs already used (migration 0010)                                     | SHA-256 of key thumbprint and `jti` (primary key: one atomic INSERT detects a replay); deleted when the proof would be too old                                                                                                                                                                                                                                                                                            |
@@ -232,6 +233,9 @@ expiry and the check time ([status-api.md](../api/status-api.md)). Lookups are n
 in the database. Credentials that were never signed (`issued_at IS NULL`: pending, or
 revoked while pending) get the same 404 as unknown IDs.
 
+**Re-delivery (migration 0011, Decision 032).** When a wallet collects its credential again (the first answer was lost), a
+`valid → valid` event with reason `redelivered` and no staff member is recorded; the credential record does not change.
+
 **Development-only simulated expiry (migration 0007, temporary).** The dev route
 `simulate-expiry` moves a valid credential's `expires_at` into the past and records a
 `valid → valid` event with reason `dev_simulated_expiry`.
@@ -299,6 +303,7 @@ never be edited; changes go in a new file.
 | `0008_offer_invalidation_reason.sql`    | `credential_offers.invalidation_reason` (text): `replaced` (newer offer), `cancelled` (`POST /credential-offers/:id/cancel`), `credential_revoked`, `credential_superseded`; CHECKs: one of these values, and set exactly when `invalidated_at` is. Older invalidated rows backfilled (newer offer created at that instant → `replaced`, else from the credential's status, else `replaced`). Decision 021                                                                                         |
 | `0009_openid4vci_tokens.sql`            | `credential_offers.code_redeemed_at` (timestamptz, NULL = code not used; backfilled from `redeemed_at`); tables `issuance_access_tokens` and `issuance_nonces` (hashes only). Decision 029                                                                                                                                                                                                                                                                                                         |
 | `0010_dpop.sql`                         | `issuance_access_tokens.dpop_jkt` (thumbprint of the DPoP key; NULL = made before, never accepted); tables `issuance_dpop_nonces` and `issuance_dpop_proofs` (hashes only; Decision 031)                                                                                                                                                                                                                                                                                                           |
+| `0011_credential_redelivery.sql`        | `issuance_access_tokens.deliveries` (smallint 0–3, 0 exactly while `used_at` is NULL; tokens used before: 3); reason `redelivered` added to `credential_status_events_reason_value` (`NOT VALID`) and to the `valid → valid` exception; `credential_status_events_redelivered`: that reason only for `valid → valid` without a staff member. Decision 032                                                                                                                                          |
 
 `backend/src/db/schema.ts` (Drizzle) must match; `backend/test/db/schema.test.ts`
 checks the two agree.

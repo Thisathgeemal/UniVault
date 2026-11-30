@@ -40,6 +40,9 @@ import { PRE_AUTHORIZED_GRANT, type CredentialOffer } from './parse-offer';
 import { safeFetch, type SafeResponse } from './safe-fetch';
 import { verifyReceivedCredential, type VerifiedCredential } from './verify-credential';
 
+/** Before the one repetition of a credential request whose answer was lost. */
+export const LOST_RETRY_DELAY_MS = 1000;
+
 /** A credential with an embedded portrait (40 KB, base64 twice) fits. */
 export const MAX_CREDENTIAL_BYTES = 256 * 1024;
 
@@ -218,11 +221,11 @@ async function receive(current: Session, plan: IssuerPlan): Promise<ReceivedCred
     assertRunning();
 
     const dpop = createDpopSession(kid, holderKey);
-    const accessToken = await requestToken(current, plan, options, dpop);
+    const token = await requestToken(current, plan, options, dpop);
     current.offer = null; // used
     assertRunning();
 
-    const sdJwt = await requestCredential(plan, options, accessToken, kid, holderKey, dpop);
+    const sdJwt = await requestCredential(plan, options, token, kid, holderKey, dpop);
     assertRunning();
 
     const verified = await verifyReceivedCredential(sdJwt, {
@@ -261,13 +264,20 @@ const textOf = (value: unknown): string | null =>
 const isToken68 = (value: string | null): value is string =>
   value !== null && /^[A-Za-z0-9._~+/-]+=*$/.test(value);
 
+interface AccessToken {
+  value: string;
+  /** ms since 1970; null if the issuer did not say. */
+  expiresAt: number | null;
+}
+
 /** The pre-authorised code, with a DPoP proof, for an access token bound to its key (§6). */
 async function requestToken(
   current: Session,
   plan: IssuerPlan,
   options: FetchOptions,
   dpop: DpopSession,
-): Promise<string> {
+): Promise<AccessToken> {
+  const asked = Date.now();
   const form = [
     ['grant_type', PRE_AUTHORIZED_GRANT],
     ['pre-authorized_code', current.offer!.preAuthorizedCode],
@@ -287,10 +297,18 @@ async function requestToken(
   const type = String(answer.token_type).toLowerCase();
   // RFC 9449 section 5: another token type is not sender-constrained, so it is discarded
   if (!isToken68(token) || type !== 'dpop') throw new Stop('failed');
-  return token;
+  const { expires_in: seconds } = answer;
+  return { value: token, expiresAt: typeof seconds === 'number' ? asked + seconds * 1000 : null };
 }
 
-/** A fresh c_nonce (§7). The code is used by now, so a lost connection cannot be repaired. */
+/** Waits, but not longer than the session: a lock ends it at once, so that the key is deleted at once. */
+const pause = (ms: number, signal: AbortSignal | undefined): Promise<void> =>
+  Promise.race([
+    delay(ms),
+    new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve())),
+  ]);
+
+/** A fresh c_nonce (§7). The code is used by now: no connection here ends the attempt. */
 async function requestNonce(
   plan: IssuerPlan,
   options: FetchOptions,
@@ -305,16 +323,22 @@ async function requestNonce(
   return nonce;
 }
 
-/** Nonce, key proof and credential request (§8) with the same key; once more if the proof or nonce was refused. */
+/**
+ * Nonce, key proof and credential request (§8) with the same key. Once more, with a fresh nonce and fresh
+ * proofs, if the proof or nonce was refused; and once more if the answer was lost while the token is
+ * valid: the issuer then delivers the same credential again (Decision 032).
+ */
 async function requestCredential(
   plan: IssuerPlan,
   options: FetchOptions,
-  accessToken: string,
+  token: AccessToken,
   kid: string,
   { kty, crv, x, y }: HolderPublicJwk,
   dpop: DpopSession,
 ): Promise<string> {
-  for (let attempt = 1; ; attempt += 1) {
+  let refused = 0;
+  let lost = 0;
+  for (;;) {
     const nonce = await requestNonce(plan, options, dpop);
     // Appendix F.1: the key as `jwk` (so no kid), and no iss (anonymous access)
     const proof = await signJwt(
@@ -334,13 +358,22 @@ async function requestCredential(
         }),
         maxBytes: MAX_CREDENTIAL_BYTES,
       },
-      accessToken,
+      token.value,
     );
-    if (!response.ok) throw new Stop('lost');
+    if (!response.ok) {
+      lost += 1;
+      const expired = token.expiresAt !== null && Date.now() >= token.expiresAt;
+      const final = lost > 1 || expired || response.reason !== 'fetch-failed';
+      if (final || options.signal?.aborted) throw new Stop('lost');
+      await pause(LOST_RETRY_DELAY_MS, options.signal);
+      if (options.signal?.aborted) throw new Stop('lost'); // locked or left meanwhile
+      continue;
+    }
     const answer = members(response.text);
     if (ok(response)) return readCredential(answer);
     const again = answer.error === 'invalid_proof' || answer.error === 'invalid_nonce';
-    if (!again || attempt > 1) throw new Stop('failed');
+    refused += 1;
+    if (!again || refused > 1) throw new Stop('failed');
   }
 }
 

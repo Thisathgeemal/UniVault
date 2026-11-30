@@ -153,6 +153,7 @@ export const en = {
         superseded: 'Replaced by a new credential',
         revoked: 'Revoked – {{reason}}',
         expirySimulated: 'Expiry simulated (development)',
+        redelivered: 'Delivered to the same wallet again',
         other: 'Status changed',
       },
       reasons: {
@@ -761,6 +762,7 @@ export const en = {
         revoked: 'Revoked',
         superseded: 'Replaced by a reissued credential',
         same: 'Updated',
+        redelivered: 'Delivered to the same wallet again',
       },
       by: 'by {{name}}',
       byWallet: "by the holder's wallet",

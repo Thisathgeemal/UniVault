@@ -1,6 +1,6 @@
 # Token binding: DPoP and one key per redemption
 
-**Sprint:** 2 · **Requirements:** FR-ISS-02, FR-WAL-03, NFR-01, NFR-06 · **Decision:** 031 (with 007, 027, 029)
+**Sprint:** 2 · **Requirements:** FR-ISS-02, FR-WAL-03, NFR-01, NFR-06 · **Decisions:** 031, 032 (with 007, 027, 029)
 **Code:** `backend/src/services/dpop-proof.ts`, `openid4vci.service.ts`; `wallet/src/offers/dpop.ts`, `receive-flow.ts`
 **Tests:** `backend/test/openid4vci.test.ts`, `backend/test/wallet-receive.test.ts`, `wallet/test/receive-flow.test.ts`
 **Protocol details:** [openid4vci-api.md](../api/openid4vci-api.md) sections 5 to 8
@@ -30,6 +30,18 @@ token lived 300 seconds and worked once, which made the theft harder, not useles
 credential key as unrelated. Its effect: from the token request on, only one key can ever end up in `cnf`, and
 `cnf` thumbprint = `jkt` = `redeemed_wallet_thumbprint` = `holder_key_thumbprint` in the issuer's records.
 
+**Re-delivery (Decision 032) keeps this rule.** A token can deliver its credential up to 3 times in its 300 seconds, so that a lost
+answer does not lose the credential. Every delivery needs the token, a fresh DPoP proof **and** a fresh key proof of the bound key,
+whose thumbprint must also be the record's. It is refused once the credential is revoked, superseded or expired.
+
+| Attack on re-delivery                 | Result                                                                                    |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Stolen token after the first delivery | Nothing without the key: `401 invalid_token`                                              |
+| Replayed request                      | Refused: the DPoP proof and the `c_nonce` are single use                                  |
+| A second, different credential        | Not possible: same `jti`, claims, dates and key; one status and one revocation for all    |
+| A copy after a revocation or reissue  | Refused: the row is locked and checked in the transaction that counts the delivery        |
+| Unnoticed extra copies                | At most 3, and every re-delivery is an event (`redelivered`) in the credential's timeline |
+
 ## 3. Cost and privacy of the rule
 
 - **No new linkability.** Each received credential already has a key of its own (Decision 027); the DPoP key is that key and
@@ -44,7 +56,7 @@ credential key as unrelated. Its effect: from the token request on, only one key
 
 | Value        | Server                                                                                  | Wallet                                 |
 | ------------ | --------------------------------------------------------------------------------------- | -------------------------------------- |
-| Access token | SHA-256 and the key's thumbprint                                                        | Memory, one redemption                 |
+| Access token | SHA-256, the key's thumbprint, number of deliveries                                     | Memory, one redemption                 |
 | DPoP nonce   | SHA-256, 300 s, usable until then                                                       | Memory, one redemption                 |
 | Used proof   | SHA-256 of thumbprint and `jti`, until the proof would be refused for its age (≤ 2 min) | Nothing                                |
 | Private key  | Never                                                                                   | Secure store, one per credential (027) |
@@ -53,7 +65,7 @@ Nothing of it is logged (`REDACT_PATHS` is the second line; the evidence script 
 
 ## 5. Order of the checks
 
-1. **Credential endpoint:** scheme → token (hash, unused, unexpired, offer still open) → proof (format, signature, `htm`,
+1. **Credential endpoint:** scheme → token (hash, fewer than 3 deliveries, unexpired, offer not ended) → proof (format, signature, `htm`,
    `htu`, `iat`, `ath`) → key = `jkt` → nonce → `jti` → request → key proof → same key → `c_nonce` → sign. A caller without
    a valid token and its key causes **no write**.
 2. **Token endpoint:** parameters → proof → nonce → `jti` → code. A refused proof does not use up the code and does not

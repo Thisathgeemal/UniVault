@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Sprint 2 evidence: OpenID4VCI 1.0 wallet endpoints of the backend, with DPoP (Decisions 029, 031).
+  Sprint 2 evidence: OpenID4VCI 1.0 wallet endpoints of the backend, with DPoP (Decisions 029, 031, 032).
 
 .DESCRIPTION
   Self-contained: creates its OWN throwaway folder with a fresh embedded database, fresh issuer
@@ -14,14 +14,19 @@
     EXPIRED CODE (rejected)
     REUSED CODE (rejected)
     NONCE
-    STOLEN TOKEN - DIFFERENT KEY (rejected)
-    KEY MISMATCH CREDENTIAL PROOF (rejected)
+    NO TOKEN (rejected)
+    STOLEN TOKEN - DIFFERENT KEY / WRONG KEY (rejected)
+    BEARER INSTEAD OF DPOP (rejected)
+    KEY MISMATCH CREDENTIAL PROOF / PROOF KEY MISMATCH (rejected)
     BAD PROOF (rejected)
     CREDENTIAL OK
+    REDELIVERY SAME KEY (same jti, new salts)
+    REDELIVERY LIMIT (4th refused)
+    REVOKED THEN REQUEST (refused)
     OFFER STATUS REDEEMED
     LEAK CHECK
 
-  Codes, nonces and proofs are never printed; access tokens are cut to 6 characters, the SD-JWT to 20.
+  Codes, tokens, nonces and proofs are never printed; the SD-JWT is cut to its first 20 characters.
   Offers live 15 seconds here (EXPIRED CODE waits for one).
   The leak check searches the server log (level debug) for every one of them.
 
@@ -195,7 +200,7 @@ $serverText = $script:Logs -join "`n"
 $secrets = @()
 if (Test-Path $SecretsFile) { $secrets = @(Get-Content $SecretsFile -Encoding UTF8 | Where-Object { $_ }) }
 $found = @($secrets | Where-Object { $serverText.Contains($_) }).Count
-$issuanceLines = @($serverText -split "`n" | Where-Object { $_ -match 'Pre-authorised code|Credential issued to a wallet' })
+$issuanceLines = @($serverText -split "`n" | Where-Object { $_ -match 'Pre-authorised code|Credential issued to a wallet|Credential delivered to a wallet again' })
 Write-Field 'secrets searched for' $secrets.Count
 Write-Field 'issuance log lines' $issuanceLines.Count
 Write-Check ($secrets.Count -ge 20 -and $found -eq 0) 'no code, token, nonce, proof or SD-JWT in the log'

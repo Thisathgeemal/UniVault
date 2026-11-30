@@ -39,6 +39,10 @@ export function activityAction(
   if (fromStatus === 'valid' && toStatus === 'valid' && reason === 'dev_simulated_expiry') {
     return t('dashboard.activity.actions.expirySimulated');
   }
+  // the wallet collected the same credential again: the status did not change (Decision 032)
+  if (fromStatus === 'valid' && toStatus === 'valid' && reason === 'redelivered') {
+    return t('dashboard.activity.actions.redelivered');
+  }
   if (toStatus === 'superseded') return t('dashboard.activity.actions.superseded');
   if (toStatus === 'revoked') {
     return t('dashboard.activity.actions.revoked', { reason: reasonLabel(reason, t) });

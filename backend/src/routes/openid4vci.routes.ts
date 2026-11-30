@@ -123,8 +123,15 @@ export function openId4VciRouter(deps: {
       const token = accessToken('DPoP', req.headers.authorization) ?? '';
       const result = await issuance().issueCredential(issuerId, token, req.get('DPoP'), req.body);
       req.log?.info(
-        { offerId: result.offerId, credentialId: result.credentialId, issuerId },
-        'Credential issued to a wallet',
+        {
+          offerId: result.offerId,
+          credentialId: result.credentialId,
+          issuerId,
+          delivery: result.delivery,
+        },
+        result.delivery === 1
+          ? 'Credential issued to a wallet'
+          : 'Credential delivered to a wallet again',
       );
       res.json(result.response);
     },

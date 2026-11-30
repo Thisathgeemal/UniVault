@@ -260,7 +260,9 @@ release Android build (Sprint 5, task 5.6). Steps:
 
 Token and credential requests carry DPoP proofs (RFC 9449, `src/offers/dpop.ts`) of the key made for the credential
 (Decision 031, [token-binding.md](../docs/security/token-binding.md)). A backend from before 30 Nov 2026 is refused as
-`unsupported` (it does not offer DPoP): update both together. The phone's clock must be right to 60 seconds.
+`unsupported` (it does not offer DPoP): update both together. The phone's clock must be right to 60 seconds. If the
+answer with the credential is lost, the wallet asks for it once more with the same token and key (Decision 032); a backend without
+migration 0011 refuses that, and the credential must then be issued again.
 
 ## Identifiers
 

@@ -185,6 +185,10 @@ describe('dashboard – recent activity', () => {
         { fromStatus: 'valid', toStatus: 'valid', reason: 'dev_simulated_expiry' },
         'Expiry simulated (development)',
       ],
+      [
+        { fromStatus: 'valid', toStatus: 'valid', reason: 'redelivered' },
+        'Delivered to the same wallet again',
+      ],
       [{ fromStatus: 'valid', toStatus: 'valid', reason: null }, 'Status changed'],
     ];
     for (const [event, text] of wording) expect(activityAction(event, t)).toBe(text);

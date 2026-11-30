@@ -840,6 +840,143 @@ describe('after the code was used there is no retry', () => {
   });
 });
 
+describe('a lost credential response (Decision 032)', () => {
+  /** The issuer handles the request, but its answer does not arrive. */
+  const loseAnswers = (times: number) => {
+    let lost = 0;
+    issuer.on('credential', async (request) => {
+      const answer = await issuer.normal.credential(request);
+      lost += 1;
+      return lost <= times ? networkDown() : answer;
+    });
+  };
+  const payloads = (proofs: string[]) => proofs.map((proof) => decodePart(proof.split('.')[1]!));
+
+  it('is asked for once more: fresh nonce and proofs, the same key and token; then stored once', async () => {
+    issuer.requireDpopNonce = true;
+    loseAnswers(1);
+    expect((await receive()).step).toBe('success');
+    expect(issuer.calls.map((c) => c.endpoint).slice(-4)).toEqual([
+      'nonce',
+      'credential',
+      'nonce',
+      'credential',
+    ]);
+    expect(issuer.sdJwts).toHaveLength(2);
+    const [first, second] = payloads(issuer.proofs);
+    expect([first!.nonce, second!.nonce]).toEqual(issuer.nonces);
+    const heads = issuer.proofs.map((proof) => proof.split('.')[0]);
+    expect(heads[0]).toBe(heads[1]); // the same key
+    const dpop = issuer.dpopProofs.filter((sent) => sent.endpoint === 'credential');
+    const [one, two] = payloads(dpop.map(({ proof }) => proof));
+    expect(two!.jti).not.toBe(one!.jti);
+    expect(two!.nonce).not.toBe(one!.nonce);
+    expect(two!.ath).toBe(one!.ath);
+    const tokens = issuer.calls
+      .filter((c) => c.endpoint === 'credential')
+      .map((c) => c.request.headers.Authorization);
+    expect(new Set(tokens)).toEqual(new Set([`DPoP ${issuer.accessToken}`]));
+    expect(issuer.count('token')).toBe(2); // use_dpop_nonce, then the one that counted
+    // one credential, one key: the copy that arrived
+    expect(await vault.list()).toHaveLength(1);
+    const [item] = await vault.list();
+    expect((await vault.get(item!.id))!.sdJwt).toBe(issuer.sdJwts[1]);
+    expect(await credentialKeys()).toHaveLength(1);
+    expectNoSecrets();
+  });
+
+  it('lost again: the existing message, nothing kept, no third request', async () => {
+    loseAnswers(2);
+    await expectProblem('lost');
+    expect(issuer.count('credential')).toBe(2);
+  });
+
+  it('an answer that is not JSON (a proxy’s error page) counts as lost', async () => {
+    let calls = 0;
+    issuer.on('credential', async (request) => {
+      calls += 1;
+      return calls === 1
+        ? { status: 502, text: '<html>', type: 'text/html' }
+        : issuer.normal.credential(request);
+    });
+    expect((await receive()).step).toBe('success');
+  });
+
+  it.each<[string, () => FakeAnswer]>([
+    ['refused', () => ({ status: 400, json: { error: 'credential_request_denied' } })],
+    ['used up', () => ({ status: 401, json: { error: 'invalid_token' } })],
+  ])('the repetition is %s → failed', async (_name, answer) => {
+    let calls = 0;
+    issuer.on('credential', () => {
+      calls += 1;
+      return calls === 1 ? networkDown() : answer();
+    });
+    await expectProblem('failed');
+    expect(calls).toBe(2);
+  });
+
+  it('a lost answer and a refused nonce are counted apart', async () => {
+    let calls = 0;
+    issuer.on('credential', async (request) => {
+      calls += 1;
+      if (calls === 1) return { status: 400, json: { error: 'invalid_nonce' } };
+      if (calls === 2) return networkDown();
+      return issuer.normal.credential(request);
+    });
+    expect((await receive()).step).toBe('success');
+    expect(calls).toBe(3);
+  });
+
+  it('the nonce request before the repetition fails: the existing message', async () => {
+    loseAnswers(1);
+    let asked = 0;
+    issuer.on('nonce', (request) => {
+      asked += 1;
+      return asked === 1 ? issuer.normal.nonce(request) : networkDown();
+    });
+    await expectProblem('lost');
+    expect(issuer.count('credential')).toBe(1);
+  });
+
+  it('no repetition once the token has expired', async () => {
+    issuer.on('token', async (request) => {
+      const answer = await issuer.normal.token(request);
+      return { json: { ...(answer.json as object), expires_in: 0 } };
+    });
+    loseAnswers(1);
+    await expectProblem('lost');
+    expect(issuer.count('credential')).toBe(1);
+  });
+
+  it('an issuer that does not say how long the token lives is asked again', async () => {
+    issuer.on('token', async (request) => {
+      const answer = await issuer.normal.token(request);
+      return { json: { ...(answer.json as object), expires_in: undefined } };
+    });
+    loseAnswers(1);
+    expect((await receive()).step).toBe('success');
+  });
+
+  it.each(['while it is lost', 'during the pause'])('a lock %s: no repetition', async (when) => {
+    const lockNow = () => {
+      vault.closeVault();
+      abortReceiving();
+    };
+    issuer.on('credential', async () => {
+      if (when === 'while it is lost') lockNow();
+      else setTimeout(lockNow, 5);
+      return networkDown();
+    });
+    await review();
+    acceptOffer();
+    expect(await settled()).toMatchObject({ reason: 'interrupted' });
+    await quiet();
+    expect(issuer.count('credential')).toBe(1);
+    vault.openVault();
+    await expectNothingKept();
+  });
+});
+
 describe('verification before saving', () => {
   const kept = async (options: SdJwtOptions, change: (sdJwt: string) => string = (s) => s) => {
     const put = jest.spyOn(vault, 'put');

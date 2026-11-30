@@ -39,6 +39,10 @@ export default defineConfig({
           name: 'fast',
           include: ['test/**/*.test.ts'],
           exclude: HEAVY_TESTS,
+          // Sprint 2, Issue 18: every file starts its own PGlite. With Vitest's default (one worker
+          // per CPU thread but one, 15 on the development laptop) they starve each other and hooks
+          // time out; with 4 the whole run is also faster. The heavy project runs one file at a time.
+          maxWorkers: 4,
           sequence: { groupOrder: 0 },
         },
       },

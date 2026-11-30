@@ -404,7 +404,18 @@ describe('decrypt once, reload on rotation', () => {
     expect(rotated.status).toBe(201);
     // The rotation response carries public information only
     for (const member of PRIVATE_MEMBERS) expect(rotated.body).not.toHaveProperty(member);
-    expect(rotated.text).not.toMatch(/PRIVATE KEY|privateKey|Pem|passphrase/i);
+    expect(Object.keys(rotated.body).sort()).toEqual([
+      'alg',
+      'createdAt',
+      'issuerId',
+      'kid',
+      'retiredKid',
+    ]);
+    // without the random kids, in which "pem" can occur by chance
+    const { kid, retiredKid } = rotated.body as { kid: string; retiredKid: string };
+    expect(rotated.text.replace(kid, '').replace(retiredKid, '')).not.toMatch(
+      /PRIVATE KEY|privateKey|Pem|passphrase/i,
+    );
     expect(decryptions).toBe(2);
     expect((await store.getSigningKey('employer-a')).kid).toBe(rotated.body.kid);
     const after = await simulateRedemption(

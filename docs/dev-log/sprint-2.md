@@ -720,8 +720,24 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
 - **Evidence:** `backend/test/openid4vci.test.ts` (157), `wallet/test/receive-flow.test.ts`,
   `scripts/evidence/s2-openid4vci.ps1` (all sections as expected).
 
+### Mon 30 Nov (credential delivery: confirmed, hardened, safe re-delivery)
+
+- **Done:** Acceptance mapping of the credential endpoint ([openid4vci-api.md](../api/openid4vci-api.md) §11), missing tests added
+  (both credential types: response format, header, claims, `cnf`, JWKS; no deferred issuance; no private member in `cnf`). Safe
+  re-delivery (Decision 032): at most 3 deliveries per token to the same key, same credential with new salts, event `redelivered`,
+  refused once revoked, superseded or expired; migration 0011. Wallet: one repetition of a lost credential request; tested against the
+  real backend with the answer cut off. Issuer portal: wording of the event in the timeline and the activity list. Backend tests 740 →
+  **761** (25 files; 92.61 / 89.85 / 95.79 / 93.04), wallet 1631 → **1642** (40 files; 99.46 / 97.32 / 99.35 / 99.94), issuer portal
+  426 → **427** (97.56 / 92.25 / 98.02 / 98.57).
+- **Next:** Receive once on the phone (backend and wallet updated together). Native-speaker review of 1 Sinhala text (two keys).
+- **Blockers:** None. Issue 18 again (hook timeouts): the backend alone with the default workers failed in one file, which passes
+  alone; with 4 workers the backend and portal suites pass.
+- **Evidence:** `backend/test/openid4vci.test.ts` (175), `backend/test/wallet-receive.test.ts` (6), `wallet/test/receive-flow.test.ts`
+  (151), `scripts/evidence/s2-openid4vci.ps1` (all sections as expected).
+
 ## Backlog
 
+- **Credential response encryption** (OpenID4VCI 1.0 section 10) and the **notification endpoint** (section 11): future work (Decision 032).
 - **Interoperability of the same-key rule** (Decision 031): try another vendor's wallet and issuer; make the rule configurable if needed.
 - **Sprint 5 testing checklist** (release Android build, task 5.6):
   - [ ] **Cold start offline:** install the release build, receive a credential, force-stop the app, flight mode on (Wi-Fi off),
@@ -787,7 +803,7 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 
 | Test / check                              | Type (unit / integration / manual)               | Result         | Evidence                                                                                      |
 | ----------------------------------------- | ------------------------------------------------ | -------------- | --------------------------------------------------------------------------------------------- |
-| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1631 passed    |
+| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1642 passed    |
 | Shared PIN check flow                     | component (all PIN entry points)                 | 16 passed      | `wallet/test/pin-check.test.tsx`                                                              |
 | Status colours only for status            | unit (source scan, wallet and portals)           | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`                         |
 | Holder keys (generation, storage, setup)  | unit / component (Node crypto as the verifier)   | 73 passed      | `wallet/test/keys.test.ts`, `keys-flow.test.tsx`                                              |
@@ -799,10 +815,10 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 | Offline use and no-network audit          | unit / component (every request fails)           | 61 passed      | `wallet/test/offline.test.tsx`, `no-network.ts`                                               |
 | Offline use on the phone                  | manual (Expo Go)                                 | to be recorded | [s2-wallet-offline-guide.md](evidence/s2-wallet-offline-guide.md)                             |
 | Credential list on the phone              | manual (Expo Go)                                 | to be recorded | [s2-wallet-list-guide.md](evidence/s2-wallet-list-guide.md)                                   |
-| Wallet receive flow                       | unit / component / integration                   | 156 passed     | `wallet/test/receive-flow.test.ts`, `receive.test.tsx`, `backend/test/wallet-receive.test.ts` |
+| Wallet receive flow                       | unit / component / integration                   | 189 passed     | `wallet/test/receive-flow.test.ts`, `receive.test.tsx`, `backend/test/wallet-receive.test.ts` |
 | RS256 verification                        | unit (Wycheproof, OpenSSL)                       | 289 passed     | `crypto-core/test/rs256.test.ts`, `sd-jwt-verifier-universal.test.ts`                         |
 | Receiving on the phone                    | manual (Expo Go)                                 | to be recorded | [s2-wallet-receive-guide.md](evidence/s2-wallet-receive-guide.md)                             |
-| OpenID4VCI wallet endpoints               | integration (supertest, PGlite, crypto-core)     | 157 passed     | `backend/test/openid4vci.test.ts`, `scripts/evidence/s2-openid4vci.ps1`                       |
+| OpenID4VCI wallet endpoints               | integration (supertest, PGlite, crypto-core)     | 175 passed     | `backend/test/openid4vci.test.ts`, `scripts/evidence/s2-openid4vci.ps1`                       |
 | Offer scanning                            | unit / component (real `app/` tree)              | 161 passed     | `wallet/test/parse-offer.test.ts`, `scan.test.tsx`                                            |
 | Holder keys on the phone                  | manual (Diagnostics self-test, Expo Go)          | to be recorded | [s2-wallet-keys-guide.md](evidence/s2-wallet-keys-guide.md)                                   |
 | App lock and re-authentication            | component (mocked AppState, fake clock)          | 33 passed      | `wallet/test/app-lock.test.tsx`                                                               |
@@ -1105,4 +1121,15 @@ jest.advanceTimersByTime(PROCESSING_MIN_MS + 100); })`; otherwise wait with `fin
 - **Cause:** load on the laptop, not the code (mains power was on): every failed file passes alone in seconds, and
   both full suites pass with 4 workers. Every backend test file starts its own PGlite, and there is one file more.
 - **Resolution:** `npx vitest run --coverage --maxWorkers=4` (backend 676 of 676 in 124 s, portal 426 of 426 in
-  39 s); later the unchanged `npm run test:coverage` passed in the backend too (130 s). Timeouts and thresholds unchanged. If it recurs, set `maxWorkers` in the Vitest configuration.
+  39 s); later the unchanged `npm run test:coverage` passed in the backend too (130 s). Timeouts and thresholds unchanged.
+- **Recurred (30 Nov):** so `maxWorkers: 4` is now in `backend/vitest.config.ts` (fast project) and `issuer-portal/vite.config.ts`.
+  Confirmed with the plain commands, each twice: backend `npm test` and `npm run test:coverage` 761 of 761 (96 to 123 s; 200 s
+  and failing with the default 15 workers), portal 427 of 427 (31 to 36 s). Timeouts and thresholds unchanged.
+- **Lesson:** Run the suites one after another; the limit is per run.
+
+### Issue 19: A leak test failed by chance on a random key id (30 Nov 2026)
+
+- **Problem:** one run failed in `key-store.test.ts`: the rotation response matched `/…|Pem|…/i`; four later tests failed as a result.
+- **Cause:** the random key id contained "PeM" (about 1 run in 400). Nothing secret was in the response.
+- **Resolution:** the test requires the exact members of the response, and searches its text without the two random ids.
+- **Lesson:** Do not search random base64url text for short words; check the structure.

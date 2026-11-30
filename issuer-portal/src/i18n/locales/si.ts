@@ -156,6 +156,7 @@ export const si: Messages = {
         superseded: 'නව අක්තපත්‍රයකින් ප්‍රතිස්ථාපනය කරන ලදී',
         revoked: 'අවලංගු කරන ලදී – {{reason}}',
         expirySimulated: 'කල් ඉකුත්වීම අනුකරණය කරන ලදී (සංවර්ධන)',
+        redelivered: 'එම පසුම්බියටම නැවත ලබා දුන්නා',
         other: 'තත්ත්වය වෙනස් විය',
       },
       reasons: {
@@ -757,6 +758,7 @@ export const si: Messages = {
         revoked: 'අවලංගු කරන ලදී',
         superseded: 'නැවත නිකුත් කළ අක්තපත්‍රයකින් ප්‍රතිස්ථාපනය කරන ලදී',
         same: 'යාවත්කාලීන කරන ලදී',
+        redelivered: 'එම පසුම්බියටම නැවත ලබා දුන්නා',
       },
       by: '{{name}} විසින්',
       byWallet: 'හිමිකරුගේ පසුම්බිය විසින්',

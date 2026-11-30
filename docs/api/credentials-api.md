@@ -372,6 +372,12 @@ same value.
 The JWT header is `{ "alg": "RS256", "typ": "dc+sd-jwt", "kid": "<issuer key thumbprint>" }`.
 A verifier picks the key from `GET /api/v1/issuers/:issuerId/keys` by that `kid`.
 
+**Re-delivery (Decision 032):** `redeliver(credentialId, holderPublicJwk, { inTransaction })` signs a `valid`, unexpired credential
+again for the same key (its thumbprint must be `holder_key_thumbprint`), with the same id, dates, claims snapshot and `cnf` and new
+salts, through the same private signing function. It changes nothing in the record and adds a `valid → valid` event with reason
+`redelivered` (no staff member). Otherwise `409 CREDENTIAL_NOT_REDELIVERABLE` (internal: wallets see `credential_request_denied`).
+Only the OpenID4VCI credential endpoint calls it, at most twice per access token ([openid4vci-api.md](openid4vci-api.md) §7.3).
+
 ## 5. Expiry rules
 
 `expires_at` is fixed when the pending record is created (credential-schemas.md §6, Decision 005):

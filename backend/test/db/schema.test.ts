@@ -9,6 +9,7 @@ import { MIGRATIONS_DIR, runMigrations } from '../../src/db/migrate.js';
 import * as schema from '../../src/db/schema.js';
 import {
   DEV_EVENT_REASONS,
+  REDELIVERED_REASON,
   REISSUE_REASONS,
   REVOCATION_REASONS,
 } from '../../src/services/credentials.service.js';
@@ -38,6 +39,7 @@ describe('migrations', () => {
       '0008_offer_invalidation_reason.sql',
       '0009_openid4vci_tokens.sql',
       '0010_dpop.sql',
+      '0011_credential_redelivery.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -74,6 +76,7 @@ describe('migrations', () => {
         '0008_offer_invalidation_reason.sql',
         '0009_openid4vci_tokens.sql',
         '0010_dpop.sql',
+        '0011_credential_redelivery.sql',
       ],
     });
   });
@@ -355,16 +358,23 @@ describe('migration 0007 (dev simulated expiry event)', () => {
   });
   afterAll(() => database.close());
 
-  it("allows a valid → valid event only with reason 'dev_simulated_expiry'", async () => {
+  it("allows a valid → valid event only with 'dev_simulated_expiry' or 'redelivered' (0011)", async () => {
     await insertEvent('valid', 'valid', 'dev_simulated_expiry');
+    await insertEvent('valid', 'valid', 'redelivered');
     expect(await dbError(insertEvent('valid', 'valid', null))).toContain(
       'credential_status_events_changes_status',
     );
     expect(await dbError(insertEvent('valid', 'valid', 'other'))).toContain(
       'credential_status_events_changes_status',
     );
-    expect(await dbError(insertEvent('revoked', 'revoked', 'dev_simulated_expiry'))).toContain(
-      'credential_status_events_changes_status',
+    for (const reason of ['dev_simulated_expiry', 'redelivered']) {
+      expect(await dbError(insertEvent('revoked', 'revoked', reason))).toContain(
+        'credential_status_events_changes_status',
+      );
+    }
+    // 'redelivered' is never the reason of a real change
+    expect(await dbError(insertEvent('valid', 'revoked', 'redelivered'))).toContain(
+      'credential_status_events_redelivered',
     );
   });
 
@@ -377,11 +387,85 @@ describe('migration 0007 (dev simulated expiry event)', () => {
     expect(constraint!.convalidated).toBe(false);
     const values = [...constraint!.def.matchAll(/'([a-z_]+)'::text/g)].map((m) => m[1]).sort();
     expect(values).toEqual(
-      [...new Set([...REVOCATION_REASONS, ...REISSUE_REASONS, ...DEV_EVENT_REASONS])].sort(),
+      [
+        ...new Set([
+          ...REVOCATION_REASONS,
+          ...REISSUE_REASONS,
+          ...DEV_EVENT_REASONS,
+          REDELIVERED_REASON,
+        ]),
+      ].sort(),
     );
     expect(await dbError(insertEvent('valid', 'revoked', 'Left the company'))).toContain(
       'credential_status_events_reason_value',
     );
+  });
+});
+
+describe('migration 0011 (re-delivery)', () => {
+  let database: Database;
+  let oldDir: string;
+  const KID = 'F'.repeat(43);
+  const HOLDER = '55555555-5555-4555-8555-555555555555';
+  const credential = (n: number) => `f0000000-0000-4000-8000-00000000000${n}`;
+  const offer = (n: number) => `f1000000-0000-4000-8000-00000000000${n}`;
+  const token = (n: number, used: boolean) => `
+    INSERT INTO issuance_access_tokens (offer_id, token_hash, expires_at, used_at)
+    VALUES ('${offer(n)}', '${String(n).repeat(43)}', now() + interval '5 minutes',
+            ${used ? 'now()' : 'NULL'});`;
+
+  beforeAll(async () => {
+    database = await createDatabase('pglite://memory');
+    oldDir = await mkdtemp(join(tmpdir(), 'univault-0011-'));
+    for (const file of (await readdir(MIGRATIONS_DIR)).filter((f) => f < '0011')) {
+      await copyFile(join(MIGRATIONS_DIR, file), join(oldDir, file));
+    }
+    await runMigrations(database, `${oldDir}/`);
+    const record = (n: number) => `
+      INSERT INTO credential_records (id, issuer_id, holder_id, credential_type, vct, status,
+          claims_snapshot, expires_at)
+      VALUES ('${credential(n)}', 'employer-a', '${HOLDER}', 'EmploymentCredential', 'v', 'pending',
+          '{}', now() + interval '1 year');
+      INSERT INTO credential_offers (id, credential_id, pre_authorized_code_hash, expires_at)
+      VALUES ('${offer(n)}', '${credential(n)}', '${String(n + 4).repeat(43)}',
+          now() + interval '5 minutes');`;
+    await database.exec(`
+      INSERT INTO issuers (id, name, issuer_type) VALUES ('employer-a', 'Employer A', 'employer');
+      INSERT INTO issuer_keys (kid, issuer_id, public_jwk)
+        VALUES ('${KID}', 'employer-a', '{"kty":"RSA","kid":"${KID}"}');
+      INSERT INTO holders (id, issuer_id, record_type, external_ref, full_name, claims)
+        VALUES ('${HOLDER}', 'employer-a', 'employee', 'E-1', 'Test', '{}');
+      ${record(1)} ${record(2)} ${token(1, true)} ${token(2, false)}
+    `);
+    await copyFile(
+      join(MIGRATIONS_DIR, '0011_credential_redelivery.sql'),
+      join(oldDir, '0011_credential_redelivery.sql'),
+    );
+    await runMigrations(database, `${oldDir}/`);
+  });
+  afterAll(async () => {
+    await database.close();
+    await rm(oldDir, { recursive: true, force: true });
+  });
+
+  it('a token used before it counts as used up; an unused one can still deliver', async () => {
+    const found = await rows<{ offer_id: string; deliveries: number }>(
+      database,
+      sql`select offer_id, deliveries from issuance_access_tokens order by offer_id`,
+    );
+    expect(found).toEqual([
+      { offer_id: offer(1), deliveries: 3 },
+      { offer_id: offer(2), deliveries: 0 },
+    ]);
+  });
+
+  it('never more than 3 deliveries, and deliveries exactly when used', async () => {
+    const set = (values: string) =>
+      database.exec(`UPDATE issuance_access_tokens SET ${values} WHERE offer_id = '${offer(2)}'`);
+    expect(await dbError(set('deliveries = 4, used_at = now()'))).toContain('deliveries');
+    expect(await dbError(set('deliveries = 1'))).toContain('issuance_access_tokens_deliveries');
+    expect(await dbError(set('used_at = now()'))).toContain('issuance_access_tokens_deliveries');
+    await set('deliveries = 1, used_at = now()');
   });
 });
 

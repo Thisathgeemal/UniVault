@@ -3,14 +3,16 @@
  *
  *   redeemCode()       code + DPoP proof → access token bound to its key (§6, single use)
  *   createNonce()      –                 → c_nonce and a DPoP nonce      (§7)
- *   issueCredential()  token + DPoP proof + key proof, all of ONE key → signed SD-JWT (§8)
+ *   issueCredential()  token + DPoP proof + key proof, all of ONE key → signed SD-JWT (§8); again with
+ *                      the same token and key: the same credential signed again (Decision 032)
  *
  * DPoP: RFC 9449, Decision 031. Only SHA-256 hashes of codes, tokens, nonces and used proofs are stored.
- * Codes, tokens, nonces, proofs and the SD-JWT are never logged. Signing is signCredential() and nothing else.
+ * Codes, tokens, nonces, proofs and the SD-JWT are never logged. Signing is signCredential() and
+ * redeliver() (credentials.service.ts) and nothing else.
  */
 import { randomBytes } from 'node:crypto';
 import { computeEcJwkThumbprint } from '@univault/crypto-core';
-import { and, eq, exists, gt, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, exists, gt, isNull, lt, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../db/client.js';
 import {
@@ -31,7 +33,7 @@ import {
   type CredentialOffersService,
 } from './credential-offers.service.js';
 import { verifyJwtProof } from './credential-proof.js';
-import type { CredentialsService } from './credentials.service.js';
+import type { CredentialsService, HolderPublicJwk } from './credentials.service.js';
 import {
   DPOP_ALG,
   DpopProofError,
@@ -43,6 +45,8 @@ import {
 export const ACCESS_TOKEN_TTL_SECONDS = 300;
 export const NONCE_TTL_SECONDS = 300;
 export const DPOP_NONCE_TTL_SECONDS = 300;
+/** How often the credential is delivered with one access token (migration 0011). */
+export const MAX_DELIVERIES = 3;
 const SECRET_BYTES = 32; // 256 bits
 const SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -108,6 +112,8 @@ export interface TokenResult extends IssuanceIds {
 }
 
 export interface CredentialResult extends IssuanceIds {
+  /** 1 = the first delivery. */
+  delivery: number;
   response: { credentials: { credential: string }[] };
 }
 
@@ -259,6 +265,7 @@ export function createOpenId4VciService(
         credentialId: credentialRecords.id,
         credentialType: credentialRecords.credentialType,
         dpopJkt: issuanceAccessTokens.dpopJkt,
+        deliveries: issuanceAccessTokens.deliveries,
       })
       .from(issuanceAccessTokens)
       .innerJoin(credentialOffers, eq(credentialOffers.id, issuanceAccessTokens.offerId))
@@ -266,16 +273,84 @@ export function createOpenId4VciService(
       .where(
         and(
           eq(issuanceAccessTokens.tokenHash, hashSecret(accessToken)),
-          isNull(issuanceAccessTokens.usedAt),
+          lt(issuanceAccessTokens.deliveries, MAX_DELIVERIES),
           gt(issuanceAccessTokens.expiresAt, at),
           eq(credentialRecords.issuerId, issuerId),
           // Cancelling or replacing the offer, revoking or reissuing also ends its token
           isNull(credentialOffers.invalidatedAt),
-          isNull(credentialOffers.redeemedAt),
+          // Redeemed exactly when the credential was delivered with this token
+          sql`(${credentialOffers.redeemedAt} is null) = (${issuanceAccessTokens.deliveries} = 0)`,
         ),
       );
     if (!row) throw invalidToken();
     return row;
+  };
+
+  type UsableToken = Awaited<ReturnType<typeof findToken>>;
+
+  /** The first delivery: signs, and in the same transaction uses the token and redeems the offer. */
+  const deliver = async (token: UsableToken, holderKey: HolderPublicJwk) => {
+    try {
+      const { sdJwt } = await credentials.signCredential(token.credentialId, holderKey, {
+        // Same transaction as pending → valid: all of it happens, or none
+        async inTransaction(tx, { signedAt, holderKeyThumbprint }) {
+          const used = await tx
+            .update(issuanceAccessTokens)
+            .set({ usedAt: signedAt, deliveries: 1 })
+            .where(
+              and(
+                eq(issuanceAccessTokens.id, token.tokenId),
+                isNull(issuanceAccessTokens.usedAt),
+                gt(issuanceAccessTokens.expiresAt, signedAt),
+              ),
+            )
+            .returning({ id: issuanceAccessTokens.id });
+          const redeemed = await tx
+            .update(credentialOffers)
+            .set({ redeemedAt: signedAt, redeemedWalletThumbprint: holderKeyThumbprint })
+            .where(
+              and(
+                eq(credentialOffers.id, token.offerId),
+                isNull(credentialOffers.redeemedAt),
+                isNull(credentialOffers.invalidatedAt), // cancelled or replaced meanwhile
+              ),
+            )
+            .returning({ id: credentialOffers.id });
+          if (used.length === 0 || redeemed.length === 0) throw invalidToken();
+        },
+      });
+      return sdJwt;
+    } catch (err) {
+      if (err instanceof AppError && err.code === 'CREDENTIAL_NOT_PENDING') return null;
+      throw err;
+    }
+  };
+
+  /** A further delivery, counted by ONE conditional UPDATE: never more than MAX_DELIVERIES. */
+  const redeliver = async (
+    token: UsableToken,
+    holderKey: HolderPublicJwk,
+  ): Promise<[sdJwt: string, delivery: number]> => {
+    let delivery = 0;
+    const { sdJwt } = await credentials.redeliver(token.credentialId, holderKey, {
+      async inTransaction(tx, { deliveredAt }) {
+        const [counted] = await tx
+          .update(issuanceAccessTokens)
+          .set({ deliveries: sql`${issuanceAccessTokens.deliveries} + 1` })
+          .where(
+            and(
+              eq(issuanceAccessTokens.id, token.tokenId),
+              gt(issuanceAccessTokens.deliveries, 0),
+              lt(issuanceAccessTokens.deliveries, MAX_DELIVERIES),
+              gt(issuanceAccessTokens.expiresAt, deliveredAt),
+            ),
+          )
+          .returning({ deliveries: issuanceAccessTokens.deliveries });
+        if (!counted) throw invalidToken();
+        delivery = counted.deliveries;
+      },
+    });
+    return [sdJwt, delivery];
   };
 
   /** The one jwt proof of a credential request for the offered configuration. */
@@ -462,45 +537,26 @@ export function createOpenId4VciService(
         throw oauthBadRequest('invalid_nonce', 'The c_nonce is unknown, expired or already used');
       }
 
+      const ids = { offerId: token.offerId, credentialId: token.credentialId };
+      const answer = (sdJwt: string, delivery: number): CredentialResult => ({
+        ...ids,
+        delivery,
+        response: { credentials: [{ credential: sdJwt }] },
+      });
       try {
-        const { sdJwt } = await credentials.signCredential(token.credentialId, holderKey, {
-          // Same transaction as pending → valid: all of it happens, or none
-          async inTransaction(tx, { signedAt, holderKeyThumbprint }) {
-            const used = await tx
-              .update(issuanceAccessTokens)
-              .set({ usedAt: signedAt })
-              .where(
-                and(
-                  eq(issuanceAccessTokens.id, token.tokenId),
-                  isNull(issuanceAccessTokens.usedAt),
-                  gt(issuanceAccessTokens.expiresAt, signedAt),
-                ),
-              )
-              .returning({ id: issuanceAccessTokens.id });
-            const redeemed = await tx
-              .update(credentialOffers)
-              .set({ redeemedAt: signedAt, redeemedWalletThumbprint: holderKeyThumbprint })
-              .where(
-                and(
-                  eq(credentialOffers.id, token.offerId),
-                  isNull(credentialOffers.redeemedAt),
-                  isNull(credentialOffers.invalidatedAt), // cancelled or replaced meanwhile
-                ),
-              )
-              .returning({ id: credentialOffers.id });
-            if (used.length === 0 || redeemed.length === 0) throw invalidToken();
-          },
-        });
-        return {
-          offerId: token.offerId,
-          credentialId: token.credentialId,
-          response: { credentials: [{ credential: sdJwt }] },
-        };
+        if (token.deliveries > 0) return answer(...(await redeliver(token, holderKey)));
+        const sdJwt = await deliver(token, holderKey);
+        if (sdJwt !== null) return answer(sdJwt, 1);
+        // Not pending any more. If this token's own first request has just been answered (the wallet
+        // gave up waiting and asked again), this is a re-delivery; otherwise it is final
+        const current = await findToken(issuerId, accessToken, at);
+        if (current.deliveries === 0) throw requestDenied();
+        return answer(...(await redeliver(current, holderKey)));
       } catch (err) {
-        // Revoked, superseded, already signed or expired meanwhile: final for the wallet
+        // Revoked, superseded or expired meanwhile: final for the wallet
         if (
           err instanceof AppError &&
-          ['CREDENTIAL_NOT_PENDING', 'CREDENTIAL_EXPIRED'].includes(err.code)
+          ['CREDENTIAL_EXPIRED', 'CREDENTIAL_NOT_REDELIVERABLE'].includes(err.code)
         ) {
           throw requestDenied();
         }

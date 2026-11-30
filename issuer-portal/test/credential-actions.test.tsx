@@ -612,6 +612,33 @@ describe('credential page', () => {
     ).toBeInTheDocument();
   });
 
+  it('a re-delivery is its own timeline entry, by the wallet, without a reason line', async () => {
+    const id = addPendingCredential(HOLDER_IDS.lahiru, 'valid');
+    server.use(
+      http.get(`${API}/credentials/:credentialId/events`, () =>
+        HttpResponse.json({
+          credentialId: id,
+          events: [
+            {
+              id: 'e1',
+              fromStatus: 'valid',
+              toStatus: 'valid',
+              reason: 'redelivered',
+              note: null,
+              staff: null,
+              createdAt: '2026-11-30T04:30:00.000Z',
+            },
+          ],
+        }),
+      ),
+    );
+    renderApp(`/credentials/${id}`, { signedInAs: OFFICER });
+    const entry = (await screen.findByText('Delivered to the same wallet again')).closest('li')!;
+    expect(entry).toHaveTextContent("by the holder's wallet");
+    expect(entry).not.toHaveTextContent('Reason');
+    expect(entry).not.toHaveTextContent('redelivered');
+  });
+
   it('timeline error offers a retry', async () => {
     const id = addPendingCredential(HOLDER_IDS.lahiru, 'valid');
     let fail = true;

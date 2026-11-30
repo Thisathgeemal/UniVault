@@ -336,9 +336,11 @@ function TimelineItem({ event, language }: { event: CredentialStatusEvent; langu
   const { t } = useTranslation();
   const reasonLabel = useReasonLabel();
   const label =
-    event.fromStatus === event.toStatus
-      ? t('credentials.detail.events.same')
-      : t(`credentials.detail.events.${event.toStatus}`);
+    event.reason === 'redelivered'
+      ? t('credentials.detail.events.redelivered')
+      : event.fromStatus === event.toStatus
+        ? t('credentials.detail.events.same')
+        : t(`credentials.detail.events.${event.toStatus}`);
   const who = event.staff
     ? t('credentials.detail.by', { name: event.staff.displayName })
     : event.toStatus === 'valid'
@@ -353,7 +355,7 @@ function TimelineItem({ event, language }: { event: CredentialStatusEvent; langu
         </time>
         {who ? ` · ${who}` : null}
       </span>
-      {event.reason ? (
+      {event.reason && event.reason !== 'redelivered' ? (
         <span className="text-body-sm">
           {t('credentials.detail.reason', { reason: reasonLabel(event.reason) })}
         </span>

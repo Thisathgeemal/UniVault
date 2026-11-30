@@ -10,6 +10,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  smallint,
   text,
   timestamp,
   uuid,
@@ -150,6 +151,8 @@ export const issuanceAccessTokens = pgTable('issuance_access_tokens', {
   tokenHash: text('token_hash').notNull().unique(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   usedAt: timestamp('used_at', { withTimezone: true }),
+  /** Deliveries of the credential with this token, 0 to 3 (migration 0011); > 0 exactly when used. */
+  deliveries: smallint('deliveries').notNull().default(0),
   /** RFC 7638 thumbprint of the DPoP key (migration 0010); null = made before it, never accepted. */
   dpopJkt: text('dpop_jkt'),
   ...timestamps,
