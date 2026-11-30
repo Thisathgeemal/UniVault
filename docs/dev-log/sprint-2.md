@@ -657,8 +657,36 @@ lockedUntil }` record with helpers for app lock. The PIN is cleared from state a
 - **Evidence:** `wallet/test/credential-sections.test.ts` (43), `credential-list.test.tsx` (23);
   [s2-wallet-list-guide.md](evidence/s2-wallet-list-guide.md).
 
+### Mon 30 Nov (credential detail and claims view)
+
+- **Done:** The credential detail ([mobile-wallet.md](../frontend/mobile-wallet.md) §26): header card, a plain sentence per
+  status, "Check now" (disabled until the status task), "Always shown to verifiers", "You choose what to share",
+  technical details, Remove. `buildClaimView()` reads the decoded SD-JWT; ID numbers masked with Show; photo thumbnail and
+  full size; copy for the credential ID only. The receive flow now stores the issuer's claim names (en, si) with the
+  credential. Data and revealed values go on every lock and on leaving, also from the vault's cache. The mixed samples
+  have claims of their own. Found on the way: the vault test fixture was no valid SD-JWT (now it is). Wallet tests 1457
+  → **1542** (39 files; 99.47 / 97.15 / 99.43 / 99.94).
+- **Next:** The status task (`refreshStatuses(id)`, `statusChecksAvailable()`). Screenshots on a phone. Native-speaker
+  review of 79 new Sinhala strings (25 of them are the schemas' own claim names).
+- **Blockers:** None. Not run on a phone yet.
+- **Evidence:** `wallet/test/claim-view.test.ts` (47), `credential-detail.test.tsx` (36);
+  [s2-wallet-detail-guide.md](evidence/s2-wallet-detail-guide.md).
+
+### Mon 30 Nov (follow-up: sensitive actions)
+
+- **Done:** Removing a credential (detail and the list's error cards) asks for `authenticate()` after the dialog; cancelled,
+  wrong PIN or a lock: nothing deleted. Sensitive actions defined in CLAUDE.md (sharing, removing, changing security
+  settings); two settings did not follow that rule yet and now do: turning biometric unlock on (PIN first) and "Lock
+  after leaving the app". Show for ID numbers stays without. Both `.env.example` files back to placeholders. Sinhala
+  "Credential ID" = "අක්තපත්‍ර හැඳුනුම් අංකය". Wallet tests 1542 → **1549** (39 files).
+- **Next:** The status task. Native-speaker review of 1 more Sinhala string and 3 changed ones.
+- **Blockers:** None.
+- **Evidence:** `wallet/test/credential-detail.test.tsx` (42), `app-lock.test.tsx`, `biometrics.test.tsx`.
+
 ## Backlog
 
+- **Portrait upload in issuer-portal holder registration** – JPEG/PNG, resized in the browser to fit the 40 KB schema limit,
+  validated by the shared schema.
 - **Clean up unused credential keys** left if the app is killed while a credential is being received: only keys never
   linked to a vault record, and older than 1 hour. (Needs a change to the rule of Decision 028 that no holder key is
   deleted automatically, and the vault index must be readable, so that "never linked" is certain.)
@@ -718,13 +746,15 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 
 | Test / check                              | Type (unit / integration / manual)               | Result         | Evidence                                                                                      |
 | ----------------------------------------- | ------------------------------------------------ | -------------- | --------------------------------------------------------------------------------------------- |
-| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1457 passed    |
+| Wallet unit and component tests           | unit / component (Jest + RNTL)                   | 1549 passed    |
 | Shared PIN check flow                     | component (all PIN entry points)                 | 16 passed      | `wallet/test/pin-check.test.tsx`                                                              |
 | Status colours only for status            | unit (source scan, wallet and portals)           | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`                         |
 | Holder keys (generation, storage, setup)  | unit / component (Node crypto as the verifier)   | 73 passed      | `wallet/test/keys.test.ts`, `keys-flow.test.tsx`                                              |
 | Damaged / unavailable data, fresh install | component (real `app/` tree)                     | 38 passed      | `wallet/test/recovery.test.tsx`                                                               |
-| Credential vault                          | unit / component (GCM vectors, real `app/` tree) | 128 passed     | `wallet/test/vault.test.ts`, `vault-ui.test.tsx`                                              |
+| Credential vault                          | unit / component (GCM vectors, real `app/` tree) | 130 passed     | `wallet/test/vault.test.ts`, `vault-ui.test.tsx`                                              |
 | Credential list                           | unit / component (real `app/` tree)              | 66 passed      | `wallet/test/credential-sections.test.ts`, `credential-list.test.tsx`                         |
+| Credential detail and claims              | unit / component (real `app/` tree)              | 89 passed      | `wallet/test/claim-view.test.ts`, `credential-detail.test.tsx`                                |
+| Credential detail on the phone            | manual (Expo Go)                                 | to be recorded | [s2-wallet-detail-guide.md](evidence/s2-wallet-detail-guide.md)                               |
 | Credential list on the phone              | manual (Expo Go)                                 | to be recorded | [s2-wallet-list-guide.md](evidence/s2-wallet-list-guide.md)                                   |
 | Wallet receive flow                       | unit / component / integration                   | 156 passed     | `wallet/test/receive-flow.test.ts`, `receive.test.tsx`, `backend/test/wallet-receive.test.ts` |
 | RS256 verification                        | unit (Wycheproof, OpenSSL)                       | 289 passed     | `crypto-core/test/rs256.test.ts`, `sd-jwt-verifier-universal.test.ts`                         |

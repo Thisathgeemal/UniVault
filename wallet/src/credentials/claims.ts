@@ -47,12 +47,12 @@ export interface Claim {
   value: unknown;
 }
 
-/** The claims in their groups; unknown ones (and the photo) come last, in 'other'. */
+/** The claims in their groups (of an unknown type: one group); unknown ones (and the photo) come last, in 'other'. */
 export function groupClaims(
-  type: CredentialTypeKey,
+  type: CredentialTypeKey | null,
   claims: readonly Claim[],
 ): { id: ClaimGroupId; claims: Claim[] }[] {
-  const groups = Object.entries(CLAIM_GROUPS[type]).map(([id, names]) => ({
+  const groups = Object.entries(type ? CLAIM_GROUPS[type] : {}).map(([id, names]) => ({
     id: id as ClaimGroupId,
     claims: names.flatMap((name: string) => claims.filter((claim) => claim.name === name)),
   }));
@@ -66,7 +66,7 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const ADDRESS_PARTS = ['line1', 'line2', 'city', 'district', 'postal_code'] as const;
 
 /** The translated word of a fixed option ("permanent"), or the text itself. */
-function optionText(t: TFunction, name: string, value: string): string {
+export function optionText(t: TFunction, name: string, value: string): string {
   const known = Object.hasOwn(OPTIONS, name) && Object.hasOwn(OPTIONS[name]!, value);
   return known ? t(`claims.options.${name}.${value}` as 'claims.yes') : displayText(value);
 }

@@ -271,6 +271,13 @@ describe('success', () => {
     expect(screen).toHavePathname(ROUTES.credential(item!.id));
     expect(await screen.findByText('Zyx Fixture Person')).toBeOnTheScreen();
     expect(screen.getByText('Valid')).toBeOnTheScreen();
+    // the issuer's names for the claims were stored with the credential
+    expect(screen.getByLabelText('Full name (meta), Zyx Fixture Person')).toBeOnTheScreen();
+    expect((await vault.get(item!.id))!.claimLabels).toContainEqual({
+      name: 'nic_number',
+      en: 'NIC (meta)',
+      si: 'හැඳුනුම්පත',
+    });
     expect(flow.getReceiveState()).toEqual({ step: 'none' }); // the values are dropped
     await u.press(screen.getByTestId('tab-scan'));
     expect(screen.queryByTestId('receive-success')).toBeNull();

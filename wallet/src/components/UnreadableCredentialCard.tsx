@@ -12,7 +12,7 @@ export interface UnreadableCredentialCardProps {
   problem: 'unreadable' | 'missing';
   /** What is known about it (type and issuer), already translated. */
   details?: string;
-  /** Deletes the record; the card shows a spinner until it resolves. */
+  /** Authenticates and deletes the record; the card shows a spinner until it resolves. */
   onRemove: () => Promise<void>;
   testID: string;
 }
@@ -35,10 +35,10 @@ export function UnreadableCredentialCard({
   const text = { color: theme.colors.statusRevokedText };
 
   const remove = async () => {
+    setConfirming(false); // onRemove asks the holder to authenticate: no second Modal over this one
     setBusy(true);
     await onRemove();
     setBusy(false);
-    setConfirming(false);
   };
 
   return (
@@ -66,6 +66,7 @@ export function UnreadableCredentialCard({
       <Button
         variant="secondary"
         label={t('credentials.unreadable.remove')}
+        loading={busy}
         onPress={() => setConfirming(true)}
         testID={`${testID}-remove`}
       />
@@ -75,7 +76,6 @@ export function UnreadableCredentialCard({
         message={t(`credentials.${problem}.confirmMessage`)}
         confirmLabel={t('credentials.unreadable.remove')}
         destructive
-        loading={busy}
         onConfirm={() => void remove()}
         onCancel={() => setConfirming(false)}
         testID={`${testID}-dialog`}

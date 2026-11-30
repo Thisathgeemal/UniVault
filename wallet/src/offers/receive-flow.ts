@@ -15,6 +15,7 @@
  */
 import { privateHttpOffersAllowed } from '../config/app-info';
 import { delay, PROCESSING_MIN_MS } from '../lib/timing';
+import { labelsToStore } from '../credentials/claim-labels';
 import type { CredentialTypeKey } from '../credentials/types';
 import {
   createKey,
@@ -357,6 +358,7 @@ async function save(
         issuedAt: verified.issuedAt,
         expiresAt: verified.expiresAt,
         receivedAt: now,
+        claimLabels: labelsToStore(plan.claims),
       },
       { value: 'valid', checkedAt: now }, // the issuer has just signed it
     );

@@ -2,18 +2,22 @@ import { useTranslation } from 'react-i18next';
 import { AppText, Card, ChoiceList, Screen, useToast } from '../../../src/components';
 import { LOCK_DELAYS, type LockDelay } from '../../../src/lib/preferences';
 import { useLock } from '../../../src/security/app-lock';
+import { useAuthenticate } from '../../../src/security/authenticate';
 
 /**
  * Settings → Security → "Lock after leaving the app": Immediately (default), 30 seconds, 1 minute,
- * 5 minutes. Applies at once and is saved as a non-secret preference (univault.lockDelay).
+ * 5 minutes. A security setting: authenticate() first. Applies at once and is saved as a non-secret preference (univault.lockDelay).
  */
 export default function LockDelayScreen() {
   const { t } = useTranslation();
   const toast = useToast();
+  const authenticate = useAuthenticate();
   const { delay, setDelay } = useLock();
 
   const choose = async (value: LockDelay) => {
     if (value === delay) return;
+    const result = await authenticate({ reason: t('lockDelay.reason') });
+    if (!result.ok) return;
     const saved = await setDelay(value);
     toast.show({
       message: saved ? t('lockDelay.saved') : t('lockDelay.notSaved'),

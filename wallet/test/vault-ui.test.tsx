@@ -57,7 +57,7 @@ describe('Credentials tab', () => {
 
   it('lists what is in the vault and opens the detail', async () => {
     const [a, b] = await stored({}, { holderDisplayName: 'Second Holder' });
-    const u = userEvent.setup();
+    const u = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     await open(ROUTES.credentials);
     expect(await screen.findByTestId(`credential-${a}`, {}, SLOW)).toBeOnTheScreen();
     expect(screen.getByTestId(`credential-${a}`).props.accessibilityLabel).toContain(
@@ -74,7 +74,7 @@ describe('Credentials tab', () => {
   it('an unreadable credential: an error card in the revoked colours; the others work', async () => {
     const [good, bad] = await stored({}, {});
     corrupt(bad!);
-    const u = userEvent.setup();
+    const u = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     await open(ROUTES.credentials);
     const card = await screen.findByTestId(`unreadable-${bad}`, {}, SLOW);
     expect(flat(card.props.style).backgroundColor).toBe(lightColors.statusRevokedBg);
@@ -89,6 +89,8 @@ describe('Credentials tab', () => {
     expect(vaultFileNames()).toContain(`${bad}.json`);
     await u.press(screen.getByTestId(`unreadable-${bad}-remove`));
     await u.press(screen.getByTestId(`unreadable-${bad}-dialog-confirm`));
+    await screen.findByTestId('pin-prompt', {}, SLOW);
+    await typePin(u);
     await waitFor(() => expect(screen.queryByTestId(`unreadable-${bad}`)).toBeNull(), SLOW);
     expect(vaultFileNames()).not.toContain(`${bad}.json`);
     expect(screen.getByTestId(`credential-${good}`)).toBeOnTheScreen();
@@ -102,7 +104,7 @@ describe('Credentials tab', () => {
     const [good] = await stored({});
     deleteRaw(`${gone}.json`);
     const hasKey = async () => (await keys.listKeys()).some((k) => k.kid === record.holderKid);
-    const u = userEvent.setup();
+    const u = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     await open(ROUTES.credentials);
     const card = await screen.findByTestId(`missing-${gone}`, {}, SLOW);
     expect(flat(card.props.style).backgroundColor).toBe(lightColors.statusRevokedBg);
@@ -117,6 +119,8 @@ describe('Credentials tab', () => {
     expect(await hasKey()).toBe(true);
     await u.press(screen.getByTestId(`missing-${gone}-remove`));
     await u.press(screen.getByTestId(`missing-${gone}-dialog-confirm`));
+    await screen.findByTestId('pin-prompt', {}, SLOW);
+    await typePin(u);
     await waitFor(() => expect(screen.queryByTestId(`missing-${gone}`)).toBeNull(), SLOW);
     expect(await hasKey()).toBe(false);
   });
@@ -125,10 +129,12 @@ describe('Credentials tab', () => {
     const [bad] = await stored({});
     corrupt(bad!);
     jest.spyOn(vault, 'remove').mockRejectedValueOnce(new Error('disk'));
-    const u = userEvent.setup();
+    const u = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     await open(ROUTES.credentials);
     await u.press(await screen.findByTestId(`unreadable-${bad}-remove`, {}, SLOW));
     await u.press(screen.getByTestId(`unreadable-${bad}-dialog-confirm`));
+    await screen.findByTestId('pin-prompt', {}, SLOW);
+    await typePin(u);
     expect(await screen.findByText(en.credentials.unreadable.removeFailed)).toBeOnTheScreen();
     expect(screen.getByTestId(`unreadable-${bad}`)).toBeOnTheScreen();
   });
@@ -143,7 +149,7 @@ describe('Credentials tab', () => {
       if (key === SECURE_ITEMS.vaultKey) throw new Error('keystore');
       return real(key, ...rest) as Promise<string | null>;
     });
-    const u = userEvent.setup();
+    const u = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     await u.press(screen.getByTestId('tab-credentials'));
     expect(await screen.findByTestId('credentials-failed', {}, SLOW)).toBeOnTheScreen();
     get.mockImplementation(real);
@@ -290,11 +296,7 @@ describe('Sinhala review markers', () => {
       );
       expect([name, at.length > 0]).toEqual([name, true]);
     }
-    for (const text of [
-      si.onboarding.security.offline,
-      si.onboarding.privacyDetails.onPhone,
-      si.credentials.detailPlaceholder,
-    ]) {
+    for (const text of [si.onboarding.security.offline, si.onboarding.privacyDetails.onPhone]) {
       const n = lines.findIndex((line) => line.includes(text));
       expect(marker.test(lines[n - 1]! + lines[n - 2]!)).toBe(true);
     }

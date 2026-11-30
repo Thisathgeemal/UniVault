@@ -5,8 +5,8 @@
 [`wallet/src/security/`](../../wallet/src/security/) (`authenticate.tsx`, `biometrics.ts`,
 `pin-attempts.ts`) · **Tests:** `wallet/test/biometrics.test.tsx`
 
-Every sensitive action in the wallet (opening it once app lock exists, approving a share,
-turning biometric unlock off) calls **`authenticate({ reason })`**. It returns
+Every sensitive action in the wallet (sharing a credential, removing a credential, changing a security
+setting: biometric unlock on or off, the lock delay, the PIN), opening it and accepting a credential call **`authenticate({ reason })`**. It returns
 `{ ok: true, method: 'biometric' | 'pin' }` or `{ ok: false, reason: 'cancelled' | 'locked-out' |
 'no-pin' }`, never a secret. Nothing else may decide that the holder is present.
 
@@ -158,7 +158,7 @@ in `src/security/pin-attempts.ts`:
   biometrics the step is skipped and "PIN set" shows one line explaining why.
 - **Settings → Security**:
   - a status line saying what the phone supports;
-  - the "Unlock with fingerprint" switch: ON enrols the secret (OS prompt), OFF needs the PIN
+  - the "Unlock with fingerprint" switch: ON needs the PIN, then enrols the secret (OS prompt); OFF needs the PIN
     (`pinOnly`) and deletes the secret;
   - **Test unlock**: runs `authenticate({ reason: 'Test unlock' })` and shows the method or why it
     failed. It is in every build and changes nothing;
@@ -226,6 +226,7 @@ stateDiagram-v2
 - **Delay** ("Lock after leaving the app", Settings → Security; `univault.lockDelay`, a non-secret
   preference): Immediately (default), 30 seconds, 1 minute, 5 minutes. The time of going to the
   background is kept in memory; on `'active'` the app locks if `now − then ≥ delay`.
+- **Changing the delay** is a security setting: `authenticate()` first (30 Nov).
 - **Clock rule:** if the clock went backwards (`now < then`) or the time is missing or not a
   number, the app locks; a user cannot stay unlocked by changing the phone's time.
 - **Our own prompts, short absences only (follow-up 28 Nov):** every `authenticate()` and the

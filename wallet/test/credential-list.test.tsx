@@ -165,7 +165,7 @@ describe('cards', () => {
     expect(card.props.accessibilityRole).toBe('button');
     expect(within(card).getByText('Checked 5 minutes ago')).toBeOnTheScreen();
     await u.press(card);
-    expect(await screen.findByText(en.credentials.detailPlaceholder, {}, SLOW)).toBeOnTheScreen();
+    expect(await screen.findByTestId('credential-detail-header', {}, SLOW)).toBeOnTheScreen();
     expect(screen).toHavePathname(ROUTES.credential(id!));
   });
 

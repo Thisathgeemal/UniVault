@@ -73,7 +73,7 @@ The pre-authorised code lets whoever has it collect the credential. It exists **
 - the paste field is cleared when used, on blur and on every lock; autocorrect, autofill and suggestions
   are off. It is a screen, not a dialog, so it stays below the lock screen.
 
-- **Clipboard** (`src/offers/clipboard.ts`): the Paste button reads it once. If that text, unedited, turns out
+- **Clipboard** (`src/offers/clipboard.ts`, which also copies a credential ID, only on a tap on Copy): the Paste button reads it once. If that text, unedited, turns out
   to be a valid offer, the wallet reads it a second time and, if it still holds exactly that text, empties it
   and says "Copied link removed from the clipboard for your security." Text typed or inserted by the
   keyboard's own paste is never compared, so the clipboard is then neither read nor cleared.

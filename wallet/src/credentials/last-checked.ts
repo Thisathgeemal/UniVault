@@ -15,14 +15,16 @@ export function lastCheckedText(
   checkedAt: string | null | undefined,
   now: number,
   language: string,
+  /** 'lastCheckedLong': "Last checked 5 minutes ago" (the detail screen). */
+  form: 'lastChecked' | 'lastCheckedLong' = 'lastChecked',
 ): string | null {
   if (!checkedAt) return null;
   const age = now - Date.parse(checkedAt);
   if (age <= -MINUTE || age >= 30 * DAY) {
-    return t('lastChecked.onDate', { date: formatDate(checkedAt, language) });
+    return t(`${form}.onDate`, { date: formatDate(checkedAt, language) });
   }
-  if (age < MINUTE) return t('lastChecked.justNow');
-  if (age < HOUR) return t('lastChecked.minutes', { count: Math.floor(age / MINUTE) });
-  if (age < DAY) return t('lastChecked.hours', { count: Math.floor(age / HOUR) });
-  return t('lastChecked.days', { count: Math.floor(age / DAY) });
+  if (age < MINUTE) return t(`${form}.justNow`);
+  if (age < HOUR) return t(`${form}.minutes`, { count: Math.floor(age / MINUTE) });
+  if (age < DAY) return t(`${form}.hours`, { count: Math.floor(age / HOUR) });
+  return t(`${form}.days`, { count: Math.floor(age / DAY) });
 }

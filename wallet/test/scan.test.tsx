@@ -628,7 +628,7 @@ describe('clipboard', () => {
     expect(await screen.findByText(en.scan.problem['too-large'])).toBeOnTheScreen();
   });
 
-  it('only src/offers/clipboard.ts uses it, and only the paste screen uses that', () => {
+  it('only src/offers/clipboard.ts uses it; only the paste screen reads, only the detail screen copies', () => {
     const root = join(__dirname, '..');
     const files = ['src', 'app'].flatMap((dir) =>
       readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })
@@ -638,7 +638,13 @@ describe('clipboard', () => {
     const using = (text: RegExp) =>
       files.filter((file) => text.test(readFileSync(join(root, file), 'utf8')));
     expect(using(/from 'expo-clipboard'/)).toEqual(['src/offers/clipboard.ts']);
-    expect(using(/offers\/clipboard'/)).toEqual(['app/(tabs)/scan/paste.tsx']);
+    expect(using(/offers\/clipboard'/).sort()).toEqual([
+      'app/(tabs)/credentials/[id].tsx',
+      'app/(tabs)/scan/paste.tsx',
+    ]);
+    const call = (name: string) => using(new RegExp(`import \\{[^}]*${name}[^}]*\\}`));
+    expect(call('readClipboardOnPaste')).toEqual(['app/(tabs)/scan/paste.tsx']);
+    expect(call('copyText')).toEqual(['app/(tabs)/credentials/[id].tsx']);
   });
 });
 

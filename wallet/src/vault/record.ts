@@ -2,6 +2,7 @@
  * What the vault stores (plaintext payloads, only ever inside the ciphertext) and their strict
  * parsers: anything unexpected makes the record unreadable instead of half-understood.
  */
+import { MAX_STORED_LABELS, type StoredClaimLabel } from '../credentials/claim-labels';
 import { BACKEND_STATUSES, type BackendStatus } from '../credentials/status';
 import { CREDENTIAL_TYPES, type CredentialTypeKey } from '../credentials/types';
 import { VaultRecordUnreadable } from './errors';
@@ -33,6 +34,8 @@ export interface VaultRecord {
   issuedAt: string;
   expiresAt: string;
   receivedAt: string;
+  /** The issuer's names for the claims (not in credentials received before 30 Nov 2026). */
+  claimLabels?: readonly StoredClaimLabel[];
 }
 
 export type NewVaultRecord = Omit<VaultRecord, 'v'>;
@@ -94,6 +97,17 @@ function isStatus(value: unknown): value is StatusCache | null {
   );
 }
 
+const isLabel = (value: unknown): value is StoredClaimLabel =>
+  isObject(value) &&
+  isText(value.name) &&
+  (value.en === undefined || isText(value.en)) &&
+  (value.si === undefined || isText(value.si));
+
+function isLabels(value: unknown): boolean {
+  if (value === undefined) return true;
+  return Array.isArray(value) && value.length <= MAX_STORED_LABELS && value.every(isLabel);
+}
+
 function isRecord(value: unknown): value is VaultRecord {
   return (
     isObject(value) &&
@@ -108,7 +122,8 @@ function isRecord(value: unknown): value is VaultRecord {
     isText(value.holderDisplayName) &&
     isInstant(value.issuedAt) &&
     isInstant(value.expiresAt) &&
-    isInstant(value.receivedAt)
+    isInstant(value.receivedAt) &&
+    isLabels(value.claimLabels)
   );
 }
 
@@ -122,7 +137,7 @@ export function parseRecord(text: string): VaultRecord {
   }
   if (!isRecord(value)) throw new VaultRecordUnreadable();
   const { sdJwt, holderKid, credentialId, credentialType, issuer, holderDisplayName } = value;
-  const { issuedAt, expiresAt, receivedAt } = value;
+  const { issuedAt, expiresAt, receivedAt, claimLabels } = value;
   // the known members only: nothing else is ever stored or returned
   return {
     v: 1,
@@ -135,6 +150,15 @@ export function parseRecord(text: string): VaultRecord {
     issuedAt,
     expiresAt,
     receivedAt,
+    ...(claimLabels
+      ? {
+          claimLabels: claimLabels.map(({ name, en, si }) => ({
+            name,
+            ...(en ? { en } : {}),
+            ...(si ? { si } : {}),
+          })),
+        }
+      : {}),
   };
 }
 

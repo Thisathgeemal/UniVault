@@ -530,9 +530,13 @@ describe('Settings → Security', () => {
       '5 minutes',
     ]);
     await u.press(screen.getByTestId('lock-delay-1m'));
-    expect(await screen.findByText(en.lockDelay.saved)).toBeOnTheScreen();
+    await screen.findByTestId('pin-prompt');
+    expect(screen.getByTestId('pin-prompt-reason')).toHaveTextContent(en.lockDelay.reason);
+    await typePin(TEST_PIN, u);
+    expect(await screen.findByText(en.lockDelay.saved, {}, { timeout: 5000 })).toBeOnTheScreen();
     expect(await AsyncStorage.getItem(PREFERENCE_KEYS.lockDelay)).toBe('1m');
     await u.press(screen.getByTestId('lock-delay-1m')); // the same again: nothing
+    expect(screen.queryByTestId('pin-prompt')).toBeNull();
     await u.press(screen.getByTestId('stack-header-back'));
     expect(screen.getByTestId('settings-lock-delay').props.accessibilityLabel).toBe(
       'Lock after leaving the app, 1 minute',
@@ -545,7 +549,20 @@ describe('Settings → Security', () => {
     const u = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     await openApp(ROUTES.lockDelay);
     await u.press(await screen.findByTestId('lock-delay-5m'));
-    expect(await screen.findByText(en.lockDelay.notSaved)).toBeOnTheScreen();
+    await screen.findByTestId('pin-prompt');
+    await typePin(TEST_PIN, u);
+    expect(await screen.findByText(en.lockDelay.notSaved, {}, { timeout: 5000 })).toBeOnTheScreen();
+  });
+
+  it('not authenticated: the delay stays as it was', async () => {
+    const u = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await openApp(ROUTES.lockDelay);
+    await u.press(await screen.findByTestId('lock-delay-5m'));
+    await u.press(await screen.findByTestId('pin-prompt-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('pin-prompt')).toBeNull());
+    expect(screen.getByTestId('lock-delay-immediately')).toBeChecked();
+    expect(await AsyncStorage.getItem(PREFERENCE_KEYS.lockDelay)).toBeNull();
+    expect(screen.queryByText(en.lockDelay.saved)).toBeNull();
   });
 });
 

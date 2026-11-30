@@ -149,7 +149,8 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
                     receive-flow.ts (OpenID4VCI), verify-credential.ts (before every save)
   plugins/          with-no-android-backup.js (Expo config plugin: nothing in Android backups)
   src/credentials/  status.ts: walletStatusFromBackend() = THE backend → wallet status mapping, displayStatus() = THE
-                    state shown; sections.ts (the list), last-checked.ts, refresh-statuses.ts (empty until the status task)
+                    state shown; sections.ts (the list), claim-view.ts (the detail),
+                    claim-labels.ts, last-checked.ts, refresh-statuses.ts (empty until the status task)
   src/navigation/   routes.ts = THE route table (ROUTES, ROUTE_FILES), tabs.ts, TabStack, stack-options,
                     status-bar.tsx (the ONE computed StatusBar), navigation-theme.ts
   src/theme/        theme = the tokens (light/dark, design names), useTheme(), appearance.tsx (Appearance
@@ -252,7 +253,7 @@ cd crypto-core && npm test                  # crypto-core tests (454) + coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation (23 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (101 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1457 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1549 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd issuer-portal && npm run dev             # http://localhost:5173 (backend: npm run dev in backend/)
 cd issuer-portal && npm test | test:coverage | typecheck | build | preview   # 426 tests; build also checks the bundle
@@ -390,6 +391,10 @@ of `D:/...`. See Sprint 1, Issue 6.
     `displayStatus(summary, now)` (cached revoked / superseded, then the local date, then the cached value), with
     `now` from `useNow()`; the list is built only from `vault.list()` summaries by `buildCredentialSections()`
     (mobile-wallet.md §25). Dim with tokens, never opacity.
+  - **Decrypted claims on screen (mobile-wallet.md §26):** through `useVaultRecord()` only (dropped on lock and on
+    leaving); revealed values are state of the row; never in a Modal, route param, log or selectable text; only
+    `data:image/jpeg|png` is ever given to `Image`; ID numbers masked (`ID_NUMBERS` in `claim-view.ts`: add new ones
+    there); the only copyable value is the credential ID (`copyText()`). Labels: `claimLabel()`.
   - **Contrast:** every pairing the design system uses is in `DESIGN_PAIRS` and every component
     pair in `colorPairs()` (`src/theme/contrast.ts`); both must pass WCAG AA (4.5:1 text, 3:1
     borders, focus ring, icons, large text) in light AND dark (`test/contrast.test.ts`). Use
@@ -447,7 +452,13 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     real phone; old verifiers keep their stored parameters.
   - **Authentication (Decision 026, `docs/security/wallet-authentication.md`): every sensitive
     action uses `authenticate({ reason })` (`useAuthenticate()`); never a bare biometric boolean**
-    (`LocalAuthentication.authenticateAsync` is not proof and is not used). Biometric unlock =
+    (`LocalAuthentication.authenticateAsync` is not proof and is not used). **Sensitive actions are:
+    sharing a credential, removing a credential (only through `useRemoveCredential()`, also for a damaged or
+    missing one) and changing security settings (biometric unlock on or off: `pinOnly`; the lock delay; the
+    PIN); all go through `authenticate()`, and a cancelled or failed one changes nothing.** Accepting a
+    credential and unlocking use it too. Not sensitive: Show for a masked ID number, Lock now. Exempt: the first
+    setup (the PIN has just been set) and Recovery's reset (there is nothing to check against). Close a dialog
+    (Modal) before calling it: iOS shows no second Modal. Biometric unlock =
     the OS releasing the `univault.biometricUnlockSecret` item (`requireAuthentication: true`,
     this device only); only `available-strong` may be enabled; no device-passcode fallback, the
     app PIN is the only fallback; changed biometrics (null read, or no strong biometric any more)
@@ -457,7 +468,7 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     left, the limit → countdown; `test/pin-check.test.tsx` fails on any other `verifyPin()` /
     `checkPinWithLimits()` caller or keypad); PIN attempts go through
     `checkPinWithLimits()` (4 free, then 30 s / 1 min / 5 min / 15 min / 1 h, stored in the secure
-    store). Turning biometric unlock off needs `pinOnly`. iOS Expo Go: PIN only. Wherever
+    store). iOS Expo Go: PIN only. Wherever
     biometric unlock can be turned on, show `SharedBiometricNotice` (the OS cannot tell whose
     enrolled biometric matched).
   - **Holder keys (Decision 027, `docs/security/holder-keys.md`): private keys never leave
@@ -1002,8 +1013,8 @@ statements, 95.61% branches, 100% functions, 99.21% lines), **backend
 files; 97.56% statements, 92.2% branches, 98.02% functions, 98.57% lines;
 thresholds 96 / 91 / 97 / 98) plus **10 Playwright e2e tests**, **portal-ui 101
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 1457 tests** (37 files, Jest + RNTL; 99.48% statements,
-97.16% branches, 99.38% functions, 99.93% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 1549 tests** (39 files, Jest + RNTL; 99.47% statements,
+97.16% branches, 99.43% functions, 99.94% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 23 tests** (1 file; 98.63%
 statements, 90.47% branches, 100% functions, 98.57% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1212,4 +1223,8 @@ replaces }`.
   organisation ("Needs attention" first), summary line, last check and offline expiry, dimmed replaced cards, empty
   state → Scan, pull-to-refresh with the empty `refreshStatuses()` hook, Diagnostics → Add mixed samples; index summaries
   gained `issuerId` and `receivedAt`. Not run on a phone yet.
+- **Credential detail and claims view** (30 Nov, Sprint 2, `docs/frontend/mobile-wallet.md` §26): always shown / you
+  choose / technical details from the decoded SD-JWT, status sentences, masked ID numbers, photo, Remove;
+  `claimLabels` (issuer's claim names, en and si) stored by the receive flow. Removing a credential and changing
+  security settings authenticate first. Not run on a phone yet.
 - **Planned routes (return `501` until built):** verifications.

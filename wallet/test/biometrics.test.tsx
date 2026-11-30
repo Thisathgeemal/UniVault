@@ -571,7 +571,7 @@ describe('Settings → Security', () => {
     );
   });
 
-  it('switch ON enrols the secret (OS prompt); OFF needs the PIN and deletes it', async () => {
+  it('switch ON needs the PIN, then enrols the secret (OS prompt); OFF needs the PIN and deletes it', async () => {
     phone('strong');
     const u = userEvent.setup();
     await openSecurity();
@@ -579,7 +579,15 @@ describe('Settings → Security', () => {
       await screen.findByText('This phone supports unlock with fingerprint.'),
     ).toBeOnTheScreen();
     await toggle(true);
-    expect(await screen.findByText('Unlock with fingerprint is on')).toBeOnTheScreen();
+    await screen.findByTestId('pin-prompt');
+    expect(screen.getByTestId('pin-prompt-reason')).toHaveTextContent(
+      'Turn on unlock with fingerprint',
+    );
+    expect(secureStore.has(UNLOCK_SECRET_KEY)).toBe(false);
+    await typePin(TEST_PIN, u);
+    expect(
+      await screen.findByText('Unlock with fingerprint is on', {}, { timeout: 6000 }),
+    ).toBeOnTheScreen();
     expect(theSwitch().props.accessibilityState.checked).toBe(true);
     expect(secureStore.has(UNLOCK_SECRET_KEY)).toBe(true);
 
@@ -602,12 +610,26 @@ describe('Settings → Security', () => {
     await openSecurity();
     await screen.findByTestId('biometric-status');
     await toggle(true);
+    await u.press(await screen.findByTestId('pin-prompt-cancel')); // no PIN: not even the OS prompt
+    await waitFor(() => expect(theSwitch()).toBeEnabled());
+    expect(osPrompt.shown).toEqual([]);
+    await toggle(true);
+    await screen.findByTestId('pin-prompt');
+    await typePin(TEST_PIN, u);
     expect(
-      await screen.findByText('Unlock with fingerprint is still off. Try again.'),
+      await screen.findByText(
+        'Unlock with fingerprint is still off. Try again.',
+        {},
+        { timeout: 6000 },
+      ),
     ).toBeOnTheScreen();
     osPrompt.set('success');
     await toggle(true);
-    await waitFor(() => expect(theSwitch().props.accessibilityState.checked).toBe(true));
+    await screen.findByTestId('pin-prompt');
+    await typePin(TEST_PIN, u);
+    await waitFor(() => expect(theSwitch().props.accessibilityState.checked).toBe(true), {
+      timeout: 6000,
+    });
     await toggle(false);
     await u.press(await screen.findByTestId('pin-prompt-cancel'));
     await waitFor(() => expect(theSwitch().props.accessibilityState.checked).toBe(true));

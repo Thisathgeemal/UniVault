@@ -50,9 +50,13 @@ with Node's own crypto.
 - **Associated data:** UTF-8 of `univault-vault|v1|<id>`, with the id from the **file name**. A file
   copied or renamed to another id fails, also when the inner `id` is changed to match.
 - **Payload (inside the ciphertext), versioned and immutable:** `{ v: 1, sdJwt, holderKid, credentialId,
-credentialType, issuer { id, name }, holderDisplayName, issuedAt, expiresAt, receivedAt }`. The
+credentialType, issuer { id, name }, holderDisplayName, issuedAt, expiresAt, receivedAt, claimLabels? }`. The
   disclosures are part of the compact `sdJwt` and are not stored twice. Anything unexpected makes the
   record unreadable; unknown members are dropped.
+- **Claim labels:** `claimLabels` = `[{ name, en?, si? }]` (at most 100), the issuer's names for the claims from its
+  metadata at the time of receiving, for the detail screen. Cleaned (no invisible characters, 100 characters); other
+  languages are dropped. They are **not signed**: display only, never used to decide anything (masking goes by the
+  claim's own name). Optional: files from before 30 Nov 2026 have none and stay as they are (a file is never replaced).
 - **Index (same format, id `index`):** `{ v: 1, indexVersion, entries }`, entry = `{ id, sha256,
 holderKid, state, summary }`. `sha256` (of the file content) notices a changed file, so listing decrypts
   only the index and what changed. `state` is `active` or `deleting` (§4).
@@ -107,6 +111,7 @@ reset. Every vault operation refuses a rolled-back index and writes nothing.
 - **Locked:** `put`, `get`, `list` and `delete` throw `VaultLockedError` before the key is read. An
   operation that is still running when the lock comes delivers nothing, even if the wallet is unlocked
   again at once.
+- **Leaving the detail screen** drops that credential too, from the screen and from the cache (`forget(id)`).
 - **Every lock** (`onLock`) closes the vault and clears its cache synchronously. Screens stay mounted
   behind the lock screen, so they drop decrypted data too (`src/vault/use-vault.ts`) and read it again
   after the unlock.
@@ -175,8 +180,8 @@ phone are unreadable: the wallet there opens Recovery (files without a key), and
 
 Diagnostics → **Vault**: the number of credentials, Add sample credential (the synthetic Diagnostics
 SD-JWT with a holder key of its own; the fixture's `cnf` is another, discarded key, so it is for
-storage tests only), Add mixed samples (an employer and a bank, one credential per state and one unreadable, with
-the same SD-JWT: for the list only), Run vault self-test (vectors, round trip, swap, tamper; removes what it made),
+storage tests only), Add mixed samples (an employer and a bank, one credential per state and one unreadable, each with
+an unsigned SD-JWT of invented claims: for the list and the detail only), Run vault self-test (vectors, round trip, swap, tamper; removes what it made),
 Show raw file (the JSON with the ciphertext) and Corrupt one record. Inline `__DEV__` gates drop the
 card and the tools from release bundles (checked in a minified export; only constants remain, such as the
 public test vectors and the synthetic fixture).
@@ -199,7 +204,7 @@ credential (Diagnostics' samples are development only). All of these must hold:
 
 **Stored:** `sdJwt`, `holderKid`, `credentialId` (`jti`), `credentialType`, `issuer { id: iss, name }` (the signed
 `issuer_name`, else the metadata name, else the host), `holderDisplayName` (`full_name`), `issuedAt`, `expiresAt`,
-`receivedAt`; status `{ value: "valid", checkedAt: now }` in the index, because the issuer has just signed it.
+`receivedAt`, `claimLabels`; status `{ value: "valid", checkedAt: now }` in the index, because the issuer has just signed it.
 **Not stored:** the code, the access token, the nonce, the proof, the issuer's metadata.
 
 `put()` and a lock: before the file is written it throws `VaultLockedError` and nothing is stored; after that it

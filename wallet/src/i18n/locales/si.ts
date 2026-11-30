@@ -77,6 +77,117 @@ export const si: Messages = {
     // needs native-speaker review
     onDate: '{{date}} දින පරීක්ෂා කළා',
   },
+  lastCheckedLong: {
+    // needs native-speaker review
+    justNow: 'අවසන් වරට පරීක්ෂා කළේ මේ දැන්',
+    // needs native-speaker review
+    minutes_one: 'අවසන් වරට පරීක්ෂා කළේ මිනිත්තු {{count}} කට පෙර',
+    // needs native-speaker review
+    minutes_other: 'අවසන් වරට පරීක්ෂා කළේ මිනිත්තු {{count}} කට පෙර',
+    // needs native-speaker review
+    hours_one: 'අවසන් වරට පරීක්ෂා කළේ පැය {{count}} කට පෙර',
+    // needs native-speaker review
+    hours_other: 'අවසන් වරට පරීක්ෂා කළේ පැය {{count}} කට පෙර',
+    // needs native-speaker review
+    days_one: 'අවසන් වරට පරීක්ෂා කළේ දින {{count}} කට පෙර',
+    // needs native-speaker review
+    days_other: 'අවසන් වරට පරීක්ෂා කළේ දින {{count}} කට පෙර',
+    // needs native-speaker review
+    onDate: 'අවසන් වරට පරීක්ෂා කළේ {{date}} දින',
+  },
+  detail: {
+    // needs native-speaker review
+    statusTitle: 'තත්ත්වය',
+    status: {
+      // needs native-speaker review
+      valid: 'වලංගුයි. පරීක්ෂා කරන්නන් එය පිළිගනු ඇත.',
+      // needs native-speaker review
+      expired: 'මෙම අක්තපත්‍රය {{date}} දින කල් ඉකුත් විය.',
+      // needs native-speaker review
+      revoked: 'ආයතනය මෙම අක්තපත්‍රය අවලංගු කර ඇත. පරීක්ෂා කරන්නන් එය ප්‍රතික්ෂේප කරනු ඇත.',
+      // needs native-speaker review
+      replaced: 'මෙම අක්තපත්‍රයේ නව අනුවාදයක් ඇත.',
+      // needs native-speaker review
+      notChecked: 'තත්ත්වය තවම පරීක්ෂා කර නැත.',
+      // needs native-speaker review
+      checking: 'තත්ත්වය පරීක්ෂා කරමින්…',
+    },
+    // needs native-speaker review
+    checkNow: 'දැන් පරීක්ෂා කරන්න',
+    // needs native-speaker review
+    checkSoon: 'තත්ත්ව පරීක්ෂාව ළඟදීම පැමිණේ',
+    // needs native-speaker review
+    always: 'පරීක්ෂා කරන්නන්ට සැමවිටම පෙන්වන',
+    // needs native-speaker review
+    issuer: 'නිකුත්කරු',
+    // needs native-speaker review
+    type: 'අක්තපත්‍ර වර්ගය',
+    // needs native-speaker review
+    issuedOn: 'නිකුත් කළ දිනය',
+    // needs native-speaker review
+    expiresOn: 'කල් ඉකුත් වන දිනය',
+    // needs native-speaker review
+    expiredOn: 'කල් ඉකුත් වූ දිනය',
+    // needs native-speaker review
+    credentialId: 'අක්තපත්‍ර හැඳුනුම් අංකය',
+    // needs native-speaker review
+    copy: 'පිටපත් කරන්න',
+    // needs native-speaker review
+    copyLabel: '{{label}} පිටපත් කරන්න',
+    // needs native-speaker review
+    copied: 'අක්තපත්‍ර හැඳුනුම් අංකය පිටපත් කළා',
+    // needs native-speaker review
+    copyFailed: 'අක්තපත්‍ර හැඳුනුම් අංකය පිටපත් කළ නොහැකි විය',
+    // needs native-speaker review
+    hidden: 'සඟවා ඇත',
+    // needs native-speaker review
+    show: 'පෙන්වන්න',
+    // needs native-speaker review
+    hide: 'සඟවන්න',
+    // needs native-speaker review
+    showLabel: '{{label}} පෙන්වන්න',
+    // needs native-speaker review
+    hideLabel: '{{label}} සඟවන්න',
+    // needs native-speaker review
+    calculated: 'නිකුත්කරු විසින් ගණනය කර ඇත',
+    // needs native-speaker review
+    photoOf: '{{name}} ගේ ඡායාරූපය',
+    // needs native-speaker review
+    openPhotoHint: 'ඡායාරූපය සම්පූර්ණ ප්‍රමාණයෙන් විවෘත කරයි',
+    // needs native-speaker review
+    closePhoto: 'ඡායාරූපය වසන්න',
+    // needs native-speaker review
+    photoUnavailable: 'මෙම ඡායාරූපය පෙන්විය නොහැක',
+    // needs native-speaker review
+    technical: 'තාක්ෂණික විස්තර',
+    // needs native-speaker review
+    format: 'ආකෘතිය',
+    // needs native-speaker review
+    vct: 'වර්ග හඳුන්වනය (vct)',
+    // needs native-speaker review
+    algorithm: 'අත්සන් ඇල්ගොරිතමය',
+    // needs native-speaker review
+    issuerKey: 'නිකුත්කරුගේ යතුරු අංකය',
+    // needs native-speaker review
+    walletKey: 'පසුම්බියේ යතුරු අංකය',
+    // needs native-speaker review
+    issuerId: 'අක්තපත්‍ර නිකුත්කරුගේ හඳුන්වනය',
+    // needs native-speaker review
+    receivedOn: 'ලැබුණු දිනය',
+    // needs native-speaker review
+    schemaVersion: 'ආකෘති අනුවාදය',
+    // needs native-speaker review
+    statusAddress: 'තත්ත්ව ලිපිනය',
+    // needs native-speaker review
+    remove: 'අක්තපත්‍රය ඉවත් කරන්න',
+    // needs native-speaker review
+    removeTitle: 'මෙම අක්තපත්‍රය ඔබේ පසුම්බියෙන් ඉවත් කරන්නද?',
+    // needs native-speaker review
+    removeMessage:
+      'ආයතනය එය තවදුරටත් වලංගු ලෙස සලකනු ඇත – ඔබට එය තවදුරටත් අවශ්‍ය නැත්නම් එය අවලංගු කරන ලෙස ඔවුන්ගෙන් ඉල්ලන්න.',
+    // needs native-speaker review
+    removed: 'අක්තපත්‍රය ඉවත් කළා',
+  },
   sampleData: {
     notice: 'නියැදි දත්ත (සංවර්ධන අනුවාදයේ පමණි). සැබෑ අක්තපත්‍ර පසු අනුවාදයකින් ලැබේ.',
   },
@@ -101,8 +212,6 @@ export const si: Messages = {
     organisationCount_other: 'ආයතන {{count}} ක්',
     // needs native-speaker review
     needsAttention: 'අවධානය අවශ්‍යයි',
-    // needs native-speaker review
-    detailPlaceholder: 'සම්පූර්ණ විස්තර සහ බෙදා ගැනීමේ විකල්ප පසු අනුවාදයක මෙහි දිස්වේ.',
     // needs native-speaker review
     loadFailed: 'ඔබේ අක්තපත්‍ර විවෘත කළ නොහැකි විය. කරුණාකර නැවත උත්සාහ කරන්න.',
     unreadable: {
@@ -295,6 +404,62 @@ export const si: Messages = {
     no: 'නැත',
     // needs native-speaker review
     photo: 'ඡායාරූපය ඇතුළත්',
+    labels: {
+      // needs native-speaker review
+      employee_id: 'සේවක අංකය',
+      // needs native-speaker review
+      full_name: 'සම්පූර්ණ නම',
+      // needs native-speaker review
+      nic_number: 'ජාතික හැඳුනුම්පත් අංකය',
+      // needs native-speaker review
+      designation: 'තනතුර',
+      // needs native-speaker review
+      department: 'දෙපාර්තමේන්තුව',
+      // needs native-speaker review
+      employment_type: 'රැකියා වර්ගය',
+      // needs native-speaker review
+      date_of_joining: 'සේවයට බැඳුණු දිනය',
+      // needs native-speaker review
+      work_location: 'සේවා ස්ථානය',
+      // needs native-speaker review
+      work_email: 'කාර්යාල විද්‍යුත් තැපෑල',
+      // needs native-speaker review
+      work_phone: 'කාර්යාල දුරකථන අංකය',
+      // needs native-speaker review
+      portrait: 'ඡායාරූපය',
+      // needs native-speaker review
+      id_document_type: 'හැඳුනුම් ලේඛන වර්ගය',
+      // needs native-speaker review
+      id_document_number: 'හැඳුනුම් ලේඛන අංකය',
+      // needs native-speaker review
+      id_document_expiry: 'හැඳුනුම් ලේඛනය කල් ඉකුත් වන දිනය',
+      // needs native-speaker review
+      date_of_birth: 'උපන් දිනය',
+      // needs native-speaker review
+      age_over_18: 'වයස අවුරුදු 18ට වැඩි',
+      // needs native-speaker review
+      nationality: 'ජාතිකත්වය',
+      // needs native-speaker review
+      permanent_address: 'ස්ථිර ලිපිනය',
+      // needs native-speaker review
+      residential_address: 'පදිංචි ලිපිනය',
+      // needs native-speaker review
+      residence_proof_type: 'පදිංචි ලිපිනයේ සාක්ෂිය',
+      // needs native-speaker review
+      mobile_number: 'ජංගම දුරකථන අංකය',
+      // needs native-speaker review
+      email: 'විද්‍යුත් තැපෑල',
+      // needs native-speaker review
+      occupation: 'රැකියාව',
+      // needs native-speaker review
+      employer_name: 'සේවා යෝජකයා',
+      // needs native-speaker review
+      public_position: 'දරන රාජ්‍ය තනතුර',
+      // needs native-speaker review
+      kyc_verification_date: 'KYC තහවුරු කළ දිනය',
+    },
+    // needs native-speaker review
+    sriLanka: 'ශ්‍රී ලංකාව',
     groups: {
       personal: 'පුද්ගලික විස්තර',
       employment: 'රැකියා විස්තර',
@@ -485,6 +650,8 @@ export const si: Messages = {
   lockDelay: {
     title: 'යෙදුමෙන් ඉවත් වූ පසු අගුළු දමන්න',
     hint: 'ඔබ වෙනත් යෙදුමකට මාරු වූ විට හෝ තිරය නිවී ගිය විට UniVault කොතරම් ඉක්මනින් අගුළු වැටේද.',
+    // needs native-speaker review
+    reason: 'UniVault අගුළු වැටෙන වේලාව වෙනස් කරන්න',
     options: {
       immediately: 'වහාම',
       '30s': 'තත්පර 30',

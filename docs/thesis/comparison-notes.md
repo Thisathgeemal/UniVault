@@ -29,9 +29,10 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 ### 2.1 Credential format: SD-JWT VC with selective disclosure
 
 - **UniVault:** Employment and KYC credentials as SD-JWT VC. Issuer signature RS256; every personal claim selectively disclosable; envelope claims (issuer, type, dates, credential ID) always visible. (Decisions 003, 006)
+- **In the wallet:** before sharing anything, the holder sees the credential in two parts, read from the signed credential itself: "Always shown to verifiers" (every visible claim, including the bank's verification date) and "You choose what to share" (every disclosable claim). ID numbers are hidden until asked for and hidden again on leaving or locking. (Decisions 003, 028; 30 Nov)
 - **Others:** the EUDI Wallet uses SD-JWT VC and mdoc. Microsoft Entra Verified ID lists JWT-VC as its credential format, which signs the whole credential, so selective disclosure is not part of that format. AnonCreds offers selective disclosure through zero-knowledge proofs (verify).
-- **UniVault is stronger:** same format as the EU framework, so it is standards-aligned and interoperable (NFR-06); selective disclosure meets the survey finding that 76.8% of respondents had been asked for more information than necessary.
-- **UniVault is weaker:** no mdoc, so no proximity (offline Bluetooth/NFC) presentation; SD-JWT is less private than zero-knowledge credentials (see 2.6).
+- **UniVault is stronger:** the line between always visible and chosen is shown to the holder, not only a technical property; same format as the EU framework, so it is standards-aligned and interoperable (NFR-06); selective disclosure meets the survey finding that 76.8% of respondents had been asked for more information than necessary.
+- **UniVault is weaker:** claim names come from the issuer's unsigned metadata, so an issuer could name a claim misleadingly; no mdoc, so no proximity (offline Bluetooth/NFC) presentation; SD-JWT is less private than zero-knowledge credentials (see 2.6).
 
 ### 2.2 Issuance protocol: OpenID4VCI 1.0 with a pre-authorised offer
 
@@ -143,7 +144,7 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
-- Automated tests across all packages (backend 681, issuer portal 426 plus 10 end-to-end, wallet 1457, crypto library 454, of which 259 are published RSA vectors, UI library 101 as of 30 Nov).
+- Automated tests across all packages (backend 681, issuer portal 426 plus 10 end-to-end, wallet 1549, crypto library 454, of which 259 are published RSA vectors, UI library 101 as of 30 Nov).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
 - 30 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 

@@ -1,8 +1,10 @@
 /**
  * Vault data for screens. Decrypted data lives in a screen's state only while the wallet is
  * unlocked: it is dropped on every lock (the screens stay mounted behind the lock screen) and read
- * again after the unlock and whenever the screen gets focus.
+ * again after the unlock and whenever the screen gets focus. A single credential is also dropped, here
+ * and in the vault's cache, when its screen is left.
  */
+import { decodeSdJwt, type DecodedSdJwt } from '@univault/crypto-core';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { useSetup } from '../onboarding/SetupProvider';
@@ -24,6 +26,18 @@ export type Loaded<T> =
 
 const LOADING = { state: 'loading' } as const;
 
+/** Whether the screen is shown, and how often its data was dropped (what is read across a drop is not shown). */
+function createVisit() {
+  let drops = 0;
+  let shown = false;
+  return {
+    drops: () => drops,
+    drop: () => void (drops += 1),
+    isShown: () => shown,
+    setShown: (value: boolean) => void (shown = value),
+  };
+}
+
 type EffectHook = (effect: () => undefined | (() => void)) => void;
 
 const useWhileMounted: EffectHook = (effect) => useEffect(effect, [effect]);
@@ -35,13 +49,22 @@ const useWhileMounted: EffectHook = (effect) => useEffect(effect, [effect]);
 function useUnlocked<T>(
   load: () => Promise<T>,
   useWhileShown: EffectHook = useFocusEffect,
+  /** Drop the data when the screen is left; must be stable. */
+  onLeave?: () => void,
 ): { data: Loaded<T>; reload: () => Promise<void> } {
   const { locked, onLock } = useLock();
   const { reload: reloadApp } = useSetup();
   const [data, setData] = useState<Loaded<T>>(LOADING);
+  const [visit] = useState(createVisit);
+
+  const drop = useCallback(() => {
+    visit.drop();
+    setData(LOADING);
+  }, [visit]);
 
   const read = useCallback(
     async (isCurrent: () => boolean) => {
+      const started = visit.drops();
       let next: Loaded<T>;
       try {
         next = { state: 'ready', value: await load() };
@@ -57,25 +80,31 @@ function useUnlocked<T>(
         }
         next = { state: error instanceof VaultRecordUnreadable ? 'unreadable' : 'failed' };
       }
-      if (isCurrent()) setData(next);
+      if (isCurrent() && visit.drops() === started) setData(next);
+      else onLeave?.(); // read for nobody
     },
-    [load, reloadApp],
+    [load, reloadApp, visit, onLeave],
   );
 
   useWhileShown(
     useCallback(() => {
       if (locked) return undefined;
       let current = true;
+      visit.setShown(true);
       void read(() => current);
       return () => {
         current = false;
+        visit.setShown(false);
+        if (!onLeave) return;
+        drop();
+        onLeave();
       };
-    }, [locked, read]),
+    }, [locked, read, drop, onLeave, visit]),
   );
 
-  useEffect(() => onLock(() => setData(LOADING)), [onLock]);
+  useEffect(() => onLock(drop), [onLock, drop]);
 
-  const reload = useCallback(() => read(() => true), [read]);
+  const reload = useCallback(() => read(visit.isShown), [read, visit]);
   return { data, reload };
 }
 
@@ -84,7 +113,26 @@ export const useVaultList = () => useUnlocked(vault.list);
 /** For a card that also works outside a navigator (Diagnostics). */
 export const useVaultListWhileMounted = () => useUnlocked(vault.list, useWhileMounted);
 
+export interface DecodedCredential {
+  record: VaultCredential;
+  decoded: Pick<DecodedSdJwt, 'header' | 'payload' | 'disclosures'>;
+}
+
+/** Decodes only: the signature was verified before the credential was stored. */
+async function loadCredential(id: string): Promise<DecodedCredential | null> {
+  const record = await vault.get(id);
+  if (!record) return null;
+  try {
+    const { header, payload, disclosures } = await decodeSdJwt(record.sdJwt);
+    return { record, decoded: { header, payload, disclosures } };
+  } catch {
+    throw new VaultRecordUnreadable(); // the decoder's message could quote the credential
+  }
+}
+
+/** One credential, only while its screen is shown. */
 export function useVaultRecord(id: string) {
-  const load = useCallback((): Promise<VaultCredential | null> => vault.get(id), [id]);
-  return useUnlocked(load).data;
+  const load = useCallback(() => loadCredential(id), [id]);
+  const onLeave = useCallback(() => vault.forget(id), [id]);
+  return useUnlocked(load, useFocusEffect, onLeave);
 }

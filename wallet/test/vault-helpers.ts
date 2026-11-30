@@ -46,7 +46,7 @@ export const SECRETS = {
   issuer: 'Qwv Fixture Issuer (Demo)',
   issuerId: 'https://issuer.example/qwv-fixture',
   sdJwt:
-    'eyJmaXh0dXJlIjoidmF1bHQifQ.eyJmdWxsX25hbWUiOiJaeXgifQ.c2ln~WyJzYWx0IiwiZnVsbF9uYW1lIiwiWnl4Il0~',
+    'eyJmaXh0dXJlIjoidmF1bHQifQ.eyJmaXh0dXJlIjoidmF1bHQiLCJfc2RfYWxnIjoic2hhLTI1NiIsIl9zZCI6WyJkU1ozYXpIWVl5a2tmN01adm85d3ZvNkxZdTFPbnZCZWh4c3FNelI4eDRNIl19.c2ln~WyJzYWx0IiwiZnVsbF9uYW1lIiwiWnl4Il0~',
   credentialId: 'fixture-credential-7f3a',
   type: 'KYCCredential',
 } as const;

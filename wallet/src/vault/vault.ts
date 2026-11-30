@@ -88,6 +88,11 @@ export function closeVault(): void {
   cache.clear();
 }
 
+/** Drops one decrypted credential: its screen was left. */
+export function forget(id: string): void {
+  cache.delete(id);
+}
+
 /** Drops the cached credentials (Diagnostics, after changing a file behind the vault's back). */
 export function dropVaultCache(): void {
   cache.clear();

@@ -5,8 +5,11 @@ export { Button, type ButtonProps, type ButtonVariant } from './Button';
 export { Card, type CardProps } from './Card';
 export { Checkbox, type CheckboxProps } from './Checkbox';
 export { ChoiceList, type Choice, type ChoiceListProps } from './ChoiceList';
+export { ClaimRow, type ClaimRowProps } from './ClaimRow';
+export { Collapsible, type CollapsibleProps } from './Collapsible';
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export { CredentialCard, issuerInitial, type CredentialCardProps } from './CredentialCard';
+export { CredentialSkeleton } from './CredentialSkeleton';
 export {
   CredentialSectionHeader,
   type CredentialSectionHeaderProps,
@@ -19,6 +22,7 @@ export { Icon, type IconName, type IconProps } from './Icon';
 export { ListItem, type ListItemProps } from './ListItem';
 export { LoadingState, type LoadingStateProps } from './LoadingState';
 export { OfflineNotice, type OfflineNoticeProps } from './OfflineNotice';
+export { PhotoView, type PhotoViewProps } from './PhotoView';
 export { PIN_KEY_MIN_SIZE, PinPad, type PinPadProps } from './PinPad';
 export { ProcessingState, type ProcessingStateProps } from './ProcessingState';
 export {

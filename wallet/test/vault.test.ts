@@ -5,6 +5,7 @@
  * writes, unreadable records, the key, wiping, and that no plaintext is ever written or logged.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { decodeSdJwt } from '@univault/crypto-core';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { File } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
@@ -12,7 +13,6 @@ import { createDecipheriv } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildCredentialSections } from '../src/credentials/sections';
-import { DIAGNOSTICS_CREDENTIAL } from '../src/fixtures/diagnostics-credential';
 import * as cryptoSetup from '../src/lib/crypto-setup';
 import { readSecurityStatus } from '../src/onboarding/security-setup';
 import * as keys from '../src/security/keys';
@@ -206,6 +206,46 @@ describe('put, get, list, delete', () => {
     expect(await vault.get('../univault')).toBeNull();
     await expect(vault.delete('index')).resolves.toBeUndefined(); // no record id: nothing happens
     expect(vaultFileNames()).toHaveLength(3);
+  });
+
+  it('keeps the issuer’s claim labels; records without them are fine; bad ones are refused', async () => {
+    const claimLabels = [
+      { name: 'a', en: 'A', si: 'අ' },
+      { name: 'b', en: 'B' },
+      { name: 'c', si: 'ක' },
+    ];
+    const id = await vault.put({ ...(await newRecord()), claimLabels });
+    expect((await vault.get(id))!.claimLabels).toEqual(claimLabels);
+    const plain = await vault.put(await newRecord());
+    expect(await vault.get(plain)).not.toHaveProperty('claimLabels');
+    const extra = [{ name: 'a', en: 'A', more: 'x' }] as never;
+    const cleaned = await vault.put({ ...(await newRecord()), claimLabels: extra });
+    expect((await vault.get(cleaned))!.claimLabels).toEqual([{ name: 'a', en: 'A' }]);
+    for (const bad of [
+      'x',
+      [null],
+      [{ en: 'A' }],
+      [{ name: '', en: 'A' }],
+      [{ name: 'a', en: 1 }],
+      [{ name: 'a', si: '' }],
+      Array.from({ length: 101 }, () => ({ name: 'a' })),
+    ]) {
+      await expect(
+        vault.put({ ...(await newRecord()), claimLabels: bad as never }),
+      ).rejects.toThrow(VaultRecordUnreadable);
+    }
+  });
+
+  it('forget drops one credential from the cache', async () => {
+    const [a, b] = [await vault.put(await newRecord()), await vault.put(await newRecord())];
+    await vault.get(a);
+    await vault.get(b);
+    vault.forget(a);
+    const decrypt = jest.spyOn(cipher, 'open');
+    await vault.get(b);
+    expect(decrypt).not.toHaveBeenCalled();
+    await vault.get(a);
+    expect(decrypt.mock.calls.map(([, id]) => id)).toContain(a);
   });
 
   it('refuses a record it could not read back, before writing anything', async () => {
@@ -1107,7 +1147,12 @@ describe('developer tools', () => {
     for (const { id, summary } of sections.flatMap((s) => s.items)) {
       expect(summary.holderDisplayName).toBe('Sample Holder One');
       expect(summary.issuerId).toMatch(/^https:\/\/[a-z-]+\.example\//);
-      expect((await vault.get(id))?.sdJwt).toBe(DIAGNOSTICS_CREDENTIAL.sdJwt);
+      const record = (await vault.get(id))!;
+      const { payload, claims } = await decodeSdJwt(record.sdJwt);
+      expect(payload).toMatchObject({ iss: summary.issuerId, jti: record.credentialId });
+      expect(Number(payload.exp) * 1000).toBe(Date.parse(summary.expiresAt));
+      expect(claims.full_name).toBe('Sample Holder One');
+      expect(claims.portrait).toMatch(/^data:image\/jpeg;base64,/);
     }
   });
 
@@ -1193,7 +1238,7 @@ describe('developer tools', () => {
     expect(vaultFileNames()).toEqual([]);
     // inline gates, so that Metro drops the bodies from release bundles
     const source = readFileSync(join(__dirname, '../src/vault/dev-tools.ts'), 'utf8');
-    const functions = source.match(/async function \w+/g)!.length;
+    const functions = source.match(/^(?:export )?(?:async )?function \w+/gm)!.length;
     expect(source.match(/if \(!__DEV__\) throw new DevOnlyError\(\);/g)).toHaveLength(functions);
   });
 });

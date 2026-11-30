@@ -3,11 +3,16 @@
  * check, so a release bundle drops its body (and it could not run there anyway).
  * Nothing here returns credential plaintext: counts, pass / fail, and a file's ciphertext.
  */
-import { base64UrlToBytes, bytesToBase64Url, decodeSdJwt } from '@univault/crypto-core';
+import {
+  base64UrlToBytes,
+  bytesToBase64Url,
+  decodeSdJwt,
+  sha256Hasher,
+} from '@univault/crypto-core';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { DIAGNOSTICS_CREDENTIAL } from '../fixtures/diagnostics-credential';
 import { secureRandomBytes } from '../lib/crypto-setup';
-import { createKey, deleteKey } from '../security/keys';
+import { createKey, deleteKey, getPublicJwk, type HolderPublicJwk } from '../security/keys';
 import { gcmDecrypt, gcmEncrypt, importKey, type Envelope } from './cipher';
 import { VaultRecordUnreadable } from './errors';
 import { deleteVaultFile, listRecordIds, readVaultFile, writeVaultFile } from './files';
@@ -23,10 +28,7 @@ export class DevOnlyError extends Error {
 }
 
 /** The synthetic Diagnostics SD-JWT as a vault record, with a holder key of its own. */
-async function sampleRecord(
-  now: Date,
-  overrides: Partial<NewVaultRecord> = {},
-): Promise<NewVaultRecord> {
+async function sampleRecord(now: Date): Promise<NewVaultRecord> {
   if (!__DEV__) throw new DevOnlyError();
   const { claims } = await decodeSdJwt(DIAGNOSTICS_CREDENTIAL.sdJwt);
   const instant = (seconds: unknown) => new Date(Number(seconds) * 1000).toISOString();
@@ -41,7 +43,6 @@ async function sampleRecord(
     issuedAt: instant(claims.iat),
     expiresAt: instant(claims.exp),
     receivedAt: now.toISOString(),
-    ...overrides,
   };
 }
 
@@ -62,9 +63,69 @@ export async function addSampleCredential(now: Date = new Date()): Promise<strin
   return storeSample(await sampleRecord(now), null);
 }
 
+/** An SD-JWT to look at: real disclosures, but the signature is only a word. */
+function unsignedSdJwt(payload: Record<string, unknown>, claims: Record<string, unknown>): string {
+  if (!__DEV__) throw new DevOnlyError();
+  const text = (value: unknown) =>
+    bytesToBase64Url(
+      new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value)),
+    );
+  const disclosures = Object.entries(claims).map(([name, value]) =>
+    text([bytesToBase64Url(secureRandomBytes(16)), name, value]),
+  );
+  const digests = disclosures.map((d) => bytesToBase64Url(sha256Hasher(d)));
+  const header = { alg: 'RS256', typ: 'dc+sd-jwt', kid: 'sample-issuer-key' };
+  const body = { ...payload, _sd_alg: 'sha-256', _sd: digests };
+  return `${text(header)}.${text(body)}.${text('unsigned')}~${disclosures.map((d) => `${d}~`).join('')}`;
+}
+
+/** Invented claims of a sample, for both types; the photo is a drawing. */
+function sampleClaims(type: NewVaultRecord['credentialType']): Record<string, unknown> {
+  if (!__DEV__) throw new DevOnlyError();
+  const portrait =
+    'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABcQERQRDhcUEhQaGBcbIjklIh8fIkYyNSk5UkhXVVFIUE5bZoNvW2F8Yk5QcptzfIeLkpSSWG2grJ+OqoOPko3/2wBDARgaGiIeIkMlJUONXlBejY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY3/wAARCABgAGADASIAAhEBAxEB/8QAGQABAAMBAQAAAAAAAAAAAAAAAAQFBgMC/8QAMhAAAgICAAMFBgQHAAAAAAAAAAECAwQRBSFREkFhkdEiIzEyNMETc4GxQlJxoaLh8P/EABcBAQEBAQAAAAAAAAAAAAAAAAACAwH/xAAYEQEBAQEBAAAAAAAAAAAAAAAAAQIRQf/aAAwDAQACEQMRAD8A0IALSAAAAAAAAAAAAAAAAAADnffXj1Oy16S82+iKa7jGRN+6Ual/Tb/uceI5MsjKn7W4RfZik9rXX9SKaTKbU+ri+TCXtuNi6Na8tFviZdeXV24cmvmj3pmZOuNfPGvjZBvl8Vv4roLlyVqAE1KKcWmnzTXeDNYAAAAAAADJAm8UxZ0ZMrNN12Pafj3ohGsQAEjCxZ5d6ik+wuc5dF6hxoMT6Oj8uP7HUAyaAAAAAAAAPNlcLa3CyKlGXJplVdwR73RatdJ+q9DtlcXqq3GhfiS6/wAK9SBPi2XOW4yjBdIxX3Kkqbx3q4JNy99bFLpDnv0LWiivHqVdS0l5t9WUcOK5cZJuxSXRxWn5EzG4zCXs5Mew/wCaPNeXxO2UnFoAmpRTi00+aa7wQoAAAAAG1GLcmklzbfcUPEeIPJk66m1Sv8v9EvjOU6640QbUp85a6dP1+xSl5nqbQAFpAABLwM6eJZp7lVL5o/deJoK7IW1qdclKMuaaMoWnBcpqx4823F84eD71/wB0I1PVSrkAEKAABm+I2u3Otb3qL7KW961yIwBqgAB1wAAA90Wum+Fi3uLT0nrfgeABrQcsT6Oj8uP7HUxaP//Z';
+  if (type === 'EmploymentCredential') {
+    return {
+      full_name: 'Sample Holder One',
+      nic_number: '200000000123',
+      employee_id: 'SMP-0001',
+      designation: 'Sample Analyst',
+      department: 'Testing',
+      employment_type: 'permanent',
+      date_of_joining: '2024-03-01',
+      work_location: 'Colombo',
+      work_email: 'sample.one@serendib-trading.example',
+      work_phone: '+94110000000',
+      portrait,
+    };
+  }
+  return {
+    full_name: 'Sample Holder One',
+    date_of_birth: '2000-01-01',
+    age_over_18: true,
+    nationality: 'LK',
+    occupation: 'Sample Analyst',
+    id_document_type: 'passport',
+    id_document_number: 'N0000123',
+    id_document_expiry: '2031-05-31',
+    mobile_number: '+94700000000',
+    email: 'sample.one@demo-bank.example',
+    permanent_address: {
+      line1: 'No. 1, Sample Road',
+      line2: 'Sample Village',
+      city: 'Kandy',
+      district: 'Kandy',
+      postal_code: '20000',
+      country: 'LK',
+    },
+    portrait,
+  };
+}
+
 /**
  * "Add mixed samples": one credential per state of the list, from two invented organisations (an
- * employer and a bank), and one that cannot be read. All carry the synthetic Diagnostics SD-JWT.
+ * employer and a bank), and one that cannot be read. Each has an SD-JWT of its own with invented claims
+ * (no issuer signed it: for the list and the detail screen only).
  */
 export async function addMixedSamples(now: Date = new Date()): Promise<void> {
   if (!__DEV__) throw new DevOnlyError();
@@ -94,14 +155,39 @@ export async function addMixedSamples(now: Date = new Date()): Promise<void> {
   ] as const;
   let last = '';
   for (const [organisation, expiresIn, receivedAgo, status] of samples) {
-    const record = await sampleRecord(now, {
-      ...organisation,
-      holderDisplayName: 'Sample Holder One',
-      issuedAt: at(-receivedAgo * day),
-      receivedAt: at(-receivedAgo * day),
-      expiresAt: at(expiresIn * day),
-    });
-    last = await storeSample(record, status);
+    const { kid: holderKid } = await createKey('credential');
+    const { kty, crv, x, y }: HolderPublicJwk = await getPublicJwk(holderKid);
+    const [issuedAt, expiresAt] = [at(-receivedAgo * day), at(expiresIn * day)];
+    const seconds = (instant: string) => Math.floor(Date.parse(instant) / 1000);
+    const { credentialType, issuer } = organisation;
+    const credentialId = `sample-${bytesToHex(secureRandomBytes(12))}`;
+    const payload = {
+      iss: issuer.id,
+      issuer_name: issuer.name,
+      vct: `urn:univault:vct:${credentialType}:1`,
+      schema_version: '1.0',
+      jti: credentialId,
+      iat: seconds(issuedAt),
+      exp: seconds(expiresAt),
+      cnf: { jwk: { kty, crv, x, y } },
+      ...(credentialType === 'KYCCredential'
+        ? { kyc_verification_date: issuedAt.slice(0, 10) }
+        : {}),
+    };
+    last = await storeSample(
+      {
+        sdJwt: unsignedSdJwt(payload, sampleClaims(credentialType)),
+        holderKid,
+        credentialId,
+        credentialType,
+        issuer,
+        holderDisplayName: 'Sample Holder One',
+        issuedAt,
+        expiresAt,
+        receivedAt: issuedAt,
+      },
+      status,
+    );
   }
   await flipByte(last);
 }

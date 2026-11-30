@@ -73,6 +73,16 @@ export default function SecurityScreen() {
 
   const toggle = async (on: boolean) => {
     setBusy(true);
+    // a security setting: the PIN first, in both directions (never the biometric being changed)
+    const allowed = await authenticate({
+      reason: t(on ? 'biometrics.enablePrompt' : 'biometrics.disableReason', { kind }),
+      pinOnly: true,
+    });
+    if (!allowed.ok) {
+      apply(await load());
+      setBusy(false);
+      return;
+    }
     if (on) {
       const result = await enableBiometricUnlock(t('biometrics.enablePrompt', { kind }));
       toast.show(
@@ -81,14 +91,8 @@ export default function SecurityScreen() {
           : { message: t('biometrics.enableFailed', { kind }), tone: 'danger' },
       );
     } else {
-      const result = await authenticate({
-        reason: t('biometrics.disableReason', { kind }),
-        pinOnly: true,
-      });
-      if (result.ok) {
-        await disableBiometricUnlock();
-        toast.show({ message: t('biometrics.turnedOff', { kind }), tone: 'success' });
-      }
+      await disableBiometricUnlock();
+      toast.show({ message: t('biometrics.turnedOff', { kind }), tone: 'success' });
     }
     apply(await load());
     setBusy(false);

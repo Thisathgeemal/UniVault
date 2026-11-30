@@ -12,7 +12,6 @@ import {
   Screen,
   SCREEN_CONTENT,
   UnreadableCredentialCard,
-  useToast,
 } from '../../../src/components';
 import { lastCheckedText } from '../../../src/credentials/last-checked';
 import { refreshStatuses } from '../../../src/credentials/refresh-statuses';
@@ -22,13 +21,13 @@ import {
   type NeedsAttentionItem,
 } from '../../../src/credentials/sections';
 import { isPastExpiry } from '../../../src/credentials/status';
+import { useRemoveCredential } from '../../../src/credentials/use-remove-credential';
 import { useNow } from '../../../src/lib/use-now';
 import { ROUTES } from '../../../src/navigation/routes';
 import { EmptyWalletIllustration } from '../../../src/onboarding/illustrations';
 import { SECTION_GAP } from '../../../src/theme';
 import { useTheme } from '../../../src/theme/use-theme';
 import { useVaultList } from '../../../src/vault/use-vault';
-import * as vault from '../../../src/vault/vault';
 
 type Row = CredentialItem | NeedsAttentionItem;
 
@@ -48,18 +47,14 @@ interface ListSection {
 export default function CredentialsScreen() {
   const { t, i18n } = useTranslation();
   const router = useRouter();
-  const toast = useToast();
+  const removeCredential = useRemoveCredential();
   const theme = useTheme();
   const now = useNow();
   const { data, reload } = useVaultList();
   const [refreshing, setRefreshing] = useState(false);
 
   const remove = async (id: string) => {
-    try {
-      await vault.remove(id);
-    } catch {
-      toast.show({ message: t('credentials.unreadable.removeFailed'), tone: 'danger' });
-    }
+    await removeCredential(id);
     await reload();
   };
 
