@@ -33,7 +33,7 @@ export function credentialOffersRouter(
   router.post(
     '/',
     auth.requireAuth,
-    auth.requireRole('officer', 'admin'),
+    auth.requireRole('issuer_officer', 'issuer_admin'),
     validate({ body: createOfferBody }),
     async (req, res) => {
       const { body } = getValidated<{ body: z.infer<typeof createOfferBody> }>(res);
@@ -74,7 +74,7 @@ export function credentialOffersRouter(
   router.post(
     '/:offerId/cancel',
     auth.requireAuth,
-    auth.requireRole('officer', 'admin'),
+    auth.requireRole('issuer_officer', 'issuer_admin'),
     validate({ params: offerIdParams }),
     async (req, res) => {
       const offer = await service().cancelOffer(req.auth!, String(req.params.offerId));

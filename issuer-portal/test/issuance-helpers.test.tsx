@@ -6,7 +6,7 @@
 import { screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import type { ApiClient } from '../src/api/client.js';
+import { type ApiClient, ApiError, networkError } from '@univault/portal-core';
 import {
   fetchCredential,
   fetchCredentialSchemas,
@@ -14,7 +14,6 @@ import {
   previewCredential,
   type CredentialPreview,
 } from '../src/api/credentials.js';
-import { ApiError, networkError } from '../src/api/errors.js';
 import { i18n } from '../src/i18n/index.js';
 import {
   capExplanation,

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { AuthService } from '../auth/auth-service.js';
-import type { AuthMiddleware } from '../auth/middleware.js';
+import type { PortalAuthMiddleware } from '../auth/middleware.js';
 import type { Database } from '../db/client.js';
 import type { NotificationStats } from '../events/notification-stats.js';
 import type { KeyStore } from '../keys/key-store.js';
@@ -10,6 +10,7 @@ import type { CredentialsService } from '../services/credentials.service.js';
 import type { DashboardService } from '../services/dashboard.service.js';
 import type { HoldersService } from '../services/holders.service.js';
 import type { IssuerKeysService } from '../services/issuer-keys.service.js';
+import type { VerifierProfileService } from '../services/verifier-profile.service.js';
 import { authRouter } from './auth.routes.js';
 import { credentialOffersRouter } from './credential-offers.routes.js';
 import { credentialSchemasRouter } from './credential-schemas.routes.js';
@@ -22,6 +23,7 @@ import { issuersRouter } from './issuers.routes.js';
 import { staffRouter } from './staff.routes.js';
 import { statusRouter } from './status.routes.js';
 import { verificationsRouter } from './verifications.routes.js';
+import { verifierRouter } from './verifier.routes.js';
 
 export interface ApiRouterDeps {
   version: string;
@@ -35,7 +37,8 @@ export interface ApiRouterDeps {
   credentialOffers?: CredentialOffersService;
   credentialStatus?: CredentialStatusService;
   dashboard?: DashboardService;
-  auth: AuthMiddleware;
+  verifierProfiles?: VerifierProfileService;
+  auth: PortalAuthMiddleware;
   loginRateLimit: { max: number; windowMinutes: number };
   statusRateLimit: { max: number; windowMinutes: number };
   now: () => Date;
@@ -47,11 +50,12 @@ export interface ApiRouterDeps {
 /** All API routes, mounted under /api/v1 by app.ts. */
 export function apiRouter(deps: ApiRouterDeps): Router {
   const router = Router();
+  const { issuer } = deps.auth; // every route but /auth and /verifier is public or the issuer portal's
   router.use('/health', healthRouter(deps));
   router.use(
     '/auth',
     authRouter({
-      auth: deps.auth,
+      auth: deps.auth.any,
       rateLimit: deps.loginRateLimit,
       ...(deps.authService ? { authService: deps.authService } : {}),
     }),
@@ -59,25 +63,34 @@ export function apiRouter(deps: ApiRouterDeps): Router {
   router.use(
     '/staff',
     staffRouter({
-      auth: deps.auth,
+      auth: issuer,
       now: deps.now,
       ...(deps.database ? { db: deps.database.db } : {}),
     }),
   );
-  router.use('/issuers', issuersRouter(deps.auth, deps.notificationStats, deps.issuerKeys));
-  router.use('/holders', holdersRouter(deps.auth, deps.holders));
-  router.use('/credentials', credentialsRouter(deps.auth, deps.credentials));
-  router.use('/credential-schemas', credentialSchemasRouter(deps.auth, deps.credentials));
-  router.use('/dashboard', dashboardRouter(deps.auth, deps.dashboard));
-  router.use('/credential-offers', credentialOffersRouter(deps.auth, deps.credentialOffers));
+  router.use('/issuers', issuersRouter(issuer, deps.notificationStats, deps.issuerKeys));
+  router.use('/holders', holdersRouter(issuer, deps.holders));
+  router.use('/credentials', credentialsRouter(issuer, deps.credentials));
+  router.use('/credential-schemas', credentialSchemasRouter(issuer, deps.credentials));
+  router.use('/dashboard', dashboardRouter(issuer, deps.dashboard));
+  router.use('/credential-offers', credentialOffersRouter(issuer, deps.credentialOffers));
   if (deps.devSimulateRedemption && deps.credentials) {
-    router.use('/dev', devRouter(deps.auth, deps.credentials));
+    router.use('/dev', devRouter(issuer, deps.credentials));
   }
   router.use(
     '/status',
     statusRouter({
       rateLimit: deps.statusRateLimit,
       ...(deps.credentialStatus ? { status: deps.credentialStatus } : {}),
+    }),
+  );
+  router.use(
+    '/verifier',
+    verifierRouter({
+      auth: deps.auth.verifier,
+      now: deps.now,
+      ...(deps.database ? { db: deps.database.db } : {}),
+      ...(deps.verifierProfiles ? { profiles: deps.verifierProfiles } : {}),
     }),
   );
   router.use('/verifications', verificationsRouter());

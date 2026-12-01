@@ -23,7 +23,7 @@ import { credentialIdParams } from './schemas.js';
  */
 export function devRouter(auth: AuthMiddleware, credentials: CredentialsService): Router {
   const router = Router();
-  router.use(auth.requireAuth, auth.requireRole('admin'));
+  router.use(auth.requireAuth, auth.requireRole('issuer_admin'));
 
   router.post(
     '/credentials/:credentialId/simulate-redemption',

@@ -44,7 +44,7 @@ export function issuersRouter(
   router.get(
     '/:issuerId/signing-keys',
     auth.requireAuth,
-    auth.requireRole('admin'),
+    auth.requireRole('issuer_admin'),
     validate({ params: issuerIdParams }),
     auth.requireOwnIssuer,
     async (req, res) => {
@@ -57,7 +57,7 @@ export function issuersRouter(
   router.post(
     '/:issuerId/keys',
     auth.requireAuth,
-    auth.requireRole('admin'),
+    auth.requireRole('issuer_admin'),
     validate({ params: issuerIdParams }),
     auth.requireOwnIssuer,
     async (req, res) => {
@@ -78,7 +78,7 @@ export function issuersRouter(
   router.get(
     '/:issuerId/notifications/stats',
     auth.requireAuth,
-    auth.requireRole('admin'),
+    auth.requireRole('issuer_admin'),
     validate({ params: issuerIdParams }),
     auth.requireOwnIssuer,
     (req, res) => {

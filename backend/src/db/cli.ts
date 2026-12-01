@@ -1,7 +1,7 @@
 /**
  * Database commands (run from backend/):
  *   npm run db:migrate   apply new SQL migrations
- *   npm run db:seed      migrate, then load synthetic issuers, staff and holders
+ *   npm run db:seed      migrate, then load synthetic organisations, staff and holders
  *   npm run db:inspect   show tables, row counts and sample rows
  *   npm run db:reset     DELETE all data and recreate (development only)
  *   npm run keys:init    generate a signing key for every issuer without one
@@ -29,9 +29,10 @@ import { demoCountsTable, removeDemoData, seedDemoData } from './seed-demo.js';
 import { devUpdateHolderClaim } from './dev-holder-update.js';
 
 const TABLES = [
-  ['issuers', schema.issuers],
+  ['organisations', schema.organisations],
+  ['verifier_profiles', schema.verifierProfiles],
   ['issuer_keys', schema.issuerKeys],
-  ['issuer_staff', schema.issuerStaff],
+  ['organisation_staff', schema.organisationStaff],
   ['holders', schema.holders],
   ['credential_records', schema.credentialRecords],
   ['credential_offers', schema.credentialOffers],
@@ -57,12 +58,13 @@ async function inspect(database: Database): Promise<void> {
   }
   console.table(counts);
 
-  console.log('Issuers');
+  console.log('Organisations');
   console.table(
-    (await db.select().from(schema.issuers)).map((i) => ({
-      id: i.id,
-      name: i.name,
-      type: i.issuerType,
+    (await db.select().from(schema.organisations)).map((o) => ({
+      id: o.id,
+      name: o.name,
+      issues: o.canIssue ? o.issuerType : '–',
+      verifies: o.canVerify ? 'yes' : '–',
     })),
   );
 
@@ -132,9 +134,9 @@ async function main(): Promise<void> {
         const password = process.env.SEED_STAFF_PASSWORD || DEFAULT_SEED_PASSWORD;
         const result = await seedDatabase(database.db, { staffPassword: password });
         console.log(
-          `  seeded    ${result.issuers} issuers, ${result.staff} staff, ${result.holders} holders (new rows)`,
+          `  seeded    ${result.issuers} issuers, ${result.staff} issuer staff, ${result.verifiers} verifiers, ${result.verifierStaff} verifier staff, ${result.holders} holders (new rows)`,
         );
-        console.log('\nIssuer portal logins (development only):');
+        console.log('\nPortal logins (development only):');
         console.table(result.staffLogins);
         if (password === DEFAULT_SEED_PASSWORD)
           console.log(`Password for all: ${DEFAULT_SEED_PASSWORD}`);

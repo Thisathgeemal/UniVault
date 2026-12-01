@@ -5,7 +5,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
-import { RouteErrorPage } from '../src/pages/StatusPages.js';
+import { RouteErrorPage } from '@univault/portal-core';
 import { APP_ROUTES, canAccess } from '../src/routes/app-routes.js';
 import { ADMIN, OFFICER } from './mock-backend.js';
 import { renderApp } from './render-app.js';

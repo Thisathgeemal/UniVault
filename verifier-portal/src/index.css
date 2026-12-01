@@ -1,0 +1,23 @@
+@import 'tailwindcss';
+@import '@univault/portal-ui/theme.css';
+
+/* Let Tailwind see the class names used by the shared layout package */
+@source '../../portal-ui/src';
+@source '../../portal-core/src';
+/* ...but not the token data: words like "ring" or "muted" there are not class names */
+@source not '../../portal-ui/src/tokens.ts';
+@source not '../../portal-ui/src/theme-css.ts';
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+  }
+
+  /* Design system: bg page, text colour, body type step (16 px / 26 px, generous for Sinhala) */
+  body {
+    background-color: var(--bg);
+    color: var(--text);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+  }
+}

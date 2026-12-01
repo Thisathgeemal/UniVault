@@ -46,7 +46,7 @@ export function createTestClient({
   // --- Staff --------------------------------------------------------------------------------------
   const loginAs = async (who) => {
     const res = await http('POST', '/auth/login', {
-      json: { email: `${who}@${domain}`, password },
+      json: { email: `${who}@${domain}`, password, portal: 'issuer' },
     });
     if (res.status !== 200) throw new Error(`${who} could not sign in (HTTP ${res.status})`);
     return keep(res.body.accessToken);

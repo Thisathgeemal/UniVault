@@ -10,16 +10,14 @@ import { screen, waitFor, within } from '@testing-library/react';
 import type { TFunction } from 'i18next';
 import { delay, http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import type { Role } from '../src/api/auth.js';
+import { ApiError, formatColomboDateTime } from '@univault/portal-core';
+import type { Role } from '../src/portal.js';
 import type { EffectiveStatus } from '../src/api/credentials.js';
-import { ApiError } from '../src/api/errors.js';
 import { credentialActionItems } from '../src/credentials/action-items.js';
 import { credentialActions } from '../src/credentials/actions.js';
 import { actionErrorMessage, isConflict } from '../src/credentials/conflicts.js';
 import { i18n } from '../src/i18n/index.js';
-import { en } from '../src/i18n/locales/en.js';
-import { si } from '../src/i18n/locales/si.js';
-import { formatColomboDateTime } from '../src/lib/format.js';
+import { en, si } from '../src/i18n/index.js';
 import {
   addPendingCredential,
   ADMIN,

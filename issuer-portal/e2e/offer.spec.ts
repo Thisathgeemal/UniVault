@@ -1,5 +1,5 @@
 /**
- * The wallet offer screen against the real backend (e2e/start-backend.mjs runs it with
+ * The wallet offer screen against the real backend (portal-core/e2e/start-backend.mjs runs it with
  * CREDENTIAL_OFFER_TTL_SECONDS=15, so expiry can be watched):
  *   - employer admin issues an Employment credential, creates the wallet offer; the QR code
  *     ON SCREEN (a screenshot, decoded with jsQR) is a valid openid-credential-offer:// URI

@@ -18,7 +18,15 @@ import {
   ErrorFallback,
   Skeleton,
 } from '@univault/portal-ui';
-import { PageHeader } from '../../components/PageHeader.js';
+import {
+  ApiError,
+  apiErrorMessage,
+  formatColomboDate,
+  formatColomboDateTime,
+  formatColomboTime,
+  PageHeader,
+} from '@univault/portal-core';
+import { useAuth } from '../../portal.js';
 import { CircleCheck, QrCode } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,13 +39,9 @@ import {
   type CredentialDetail,
   type CredentialStatusEvent,
 } from '../../api/credentials.js';
-import { ApiError } from '../../api/errors.js';
-import { useAuth } from '../../auth/auth-context.js';
 import { credentialActionItems } from '../../credentials/action-items.js';
 import { CredentialStatusBadge } from '../../credentials/CredentialStatusBadge.js';
 import { RevokeDialog } from '../../credentials/RevokeDialog.js';
-import { apiErrorMessage } from '../../lib/api-errors.js';
-import { formatColomboDate, formatColomboDateTime, formatColomboTime } from '../../lib/format.js';
 
 export function CredentialPage() {
   const { t, i18n } = useTranslation();

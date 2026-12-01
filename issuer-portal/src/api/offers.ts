@@ -9,7 +9,7 @@
  * (fetchOffer) and cancelOffer() never contain the code, so they may be cached briefly.
  */
 import { z } from 'zod';
-import type { ApiClient } from './client.js';
+import type { ApiClient } from '@univault/portal-core';
 
 const credentialType = z.enum(['EmploymentCredential', 'KYCCredential']);
 const holder = z.object({ id: z.string(), fullName: z.string(), externalRef: z.string() });

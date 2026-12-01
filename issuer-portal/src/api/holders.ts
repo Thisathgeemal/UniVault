@@ -1,6 +1,6 @@
 /** Holder records (backend /api/v1/holders, docs/api/holders-api.md). */
 import { z } from 'zod';
-import type { ApiClient } from './client.js';
+import type { ApiClient } from '@univault/portal-core';
 
 /** Sort orders the backend accepts (GET /holders?sort=). */
 export const HOLDER_SORTS = ['newest', 'oldest', 'name', 'name_desc', 'ref', 'ref_desc'] as const;

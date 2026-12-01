@@ -15,12 +15,11 @@ import {
   Select,
   type ErrorSummaryItem,
 } from '@univault/portal-ui';
-import { PageHeader } from '../components/PageHeader.js';
+import { ApiError, type ApiErrorMessage, apiErrorMessage, PageHeader } from '@univault/portal-core';
 import type { CredentialTypeName } from '@univault/claims-validation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useBlocker } from 'react-router';
-import { ApiError } from '../api/errors.js';
 import type { HolderDetail } from '../api/holders.js';
 import { optionLabel } from './display.js';
 import {
@@ -47,7 +46,6 @@ import {
   type FieldIssue,
 } from './validation.js';
 import { PortraitField } from './PortraitField.js';
-import { apiErrorMessage, type ApiErrorMessage } from '../lib/api-errors.js';
 
 /** The first issue per path. */
 function byPath(issues: readonly FieldIssue[]): Map<string, FieldIssue> {

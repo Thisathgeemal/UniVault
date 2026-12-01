@@ -19,19 +19,22 @@ import { ExternalLink, KeyRound } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError } from '../api/errors.js';
+import {
+  ApiError,
+  apiErrorMessage,
+  type ApiErrorMessage,
+  formatColomboDateTime,
+  PageHeader,
+  QueryProblem,
+} from '@univault/portal-core';
+import { useAuth } from '../portal.js';
 import {
   fetchSigningKeys,
   generateSigningKey,
   SIGNING_KEYS_QUERY_KEY,
   type SigningKey,
 } from '../api/issuer-keys.js';
-import { useAuth } from '../auth/auth-context.js';
 import { NotificationsCard } from '../components/NotificationsCard.js';
-import { PageHeader } from '../components/PageHeader.js';
-import { QueryProblem } from '../components/QueryProblem.js';
-import { apiErrorMessage, type ApiErrorMessage } from '../lib/api-errors.js';
-import { formatColomboDateTime } from '../lib/format.js';
 
 const shortKid = (kid: string) => `${kid.slice(0, 8)}…${kid.slice(-4)}`;
 

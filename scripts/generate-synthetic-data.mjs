@@ -197,6 +197,43 @@ const STREETS = [
 ];
 
 // Fictional issuers. Names are invented and marked "(Demo)".
+/**
+ * Organisations that verify (Decision 037). A key of ISSUERS = that issuer also verifies; the others
+ * only verify. No random value is drawn for them, so the holder records stay the same.
+ */
+const VERIFIERS = [
+  {
+    organisation_key: 'agency-a',
+    name: 'Lanka Talent Bridge Recruitment (Demo)',
+    email_domain: 'lanka-talent-bridge.example',
+    profile: {
+      display_name: 'Lanka Talent Bridge (Demo)',
+      website: 'https://lanka-talent-bridge.example/',
+      description: 'Recruitment agency. Checks where a candidate works before an interview.',
+    },
+  },
+  {
+    organisation_key: 'phone-shop-a',
+    name: 'Ceylon Mobile House (Demo)',
+    email_domain: 'ceylon-mobile.example',
+    profile: {
+      display_name: 'Ceylon Mobile House (Demo)',
+      website: 'https://ceylon-mobile.example/',
+      description: 'Mobile phone shop. Checks that a customer is at least 18 for a contract.',
+    },
+  },
+  {
+    organisation_key: 'bank-a',
+    name: 'UniVault Demo Bank',
+    email_domain: 'bank-a.example',
+    profile: {
+      display_name: 'UniVault Demo Bank',
+      website: 'https://bank-a.example/',
+      description: 'Bank. Checks the employment of a customer who applies for a loan.',
+    },
+  },
+];
+
 const ISSUERS = [
   {
     issuer_key: 'employer-a',
@@ -542,6 +579,7 @@ function main() {
       ...(email_domain ? { email_domain } : {}),
     })),
   });
+  write('verifiers.json', { ...meta, verifiers: VERIFIERS });
   write('employees.json', { ...meta, count: employees.length, records: employees });
   write('customers.json', { ...meta, count: customers.length, records: customers });
 

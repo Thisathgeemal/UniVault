@@ -136,7 +136,7 @@ the API returns up to 10 entries.)
 ## 5. Recent activity
 
 From `credential_status_events` (append-only, Decision 012), joined to `credential_records`
-and `issuer_staff`, filtered to the token's issuer.
+and `organisation_staff`, filtered to the token's issuer.
 
 | Field            | Value                                                                                                                                                                                |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -145,7 +145,7 @@ and `issuer_staff`, filtered to the token's issuer.
 | `fromStatus`     | Stored status before (`null` for creation)                                                                                                                                           |
 | `toStatus`       | Stored status after                                                                                                                                                                  |
 | `reason`         | The reason **code** (revocation / reissue enums, `redelivered` (the wallet collected the same credential again, `valid → valid`), or the dev-only `dev_simulated_expiry`), or `null` |
-| `staffName`      | `issuer_staff.display_name` of the staff member, or `null` for wallet events (signing)                                                                                               |
+| `staffName`      | `organisation_staff.display_name` of the staff member, or `null` for wallet events (signing)                                                                                         |
 | `at`             | When it happened (ISO 8601)                                                                                                                                                          |
 
 - **Order:** newest first; events of the same instant in reverse lifecycle order (a reissue's
@@ -169,7 +169,7 @@ the request.
 ```powershell
 $token = (Invoke-RestMethod -Method Post http://localhost:4000/api/v1/auth/login `
   -ContentType 'application/json' `
-  -Body '{"email":"admin@serendib-trading.example","password":"<seed password>"}').accessToken
+  -Body '{"email":"admin@serendib-trading.example","password":"<seed password>","portal":"issuer"}').accessToken
 Invoke-RestMethod http://localhost:4000/api/v1/dashboard/summary `
   -Headers @{ Authorization = "Bearer $token" } | ConvertTo-Json -Depth 5
 ```

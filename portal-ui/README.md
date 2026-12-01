@@ -2,8 +2,10 @@
 
 Shared, app-agnostic layout and building blocks for the UniVault web portals:
 
-- **Issuer portal** uses it now.
-- **Verifier portal** will use it in Sprint 3.
+- the **issuer portal** and the **verifier portal** use it.
+
+**Shared sign-in, session, guards and API client are not here** but in [portal-core](../portal-core/README.md), which builds on this package: they need a
+router, a query client and texts (Decision 038).
 
 It is built like `@univault/crypto-core`: compiled with `tsc` to `dist/` (JS and `.d.ts`). The
 portals depend on it through `file:../portal-ui`, and a `pre…` script builds it first (Decision
@@ -66,7 +68,7 @@ import-free plain TypeScript: Metro, Jest, Expo's config loader and Node load it
 ```json
 // package.json
 "dependencies": { "@univault/portal-ui": "file:../portal-ui" },
-"scripts": { "build:deps": "npm --prefix ../portal-ui run build", "predev": "npm run build:deps" }
+"scripts": { "build:deps": "npm --prefix ../portal-core run build", "predev": "npm run build:deps" }
 ```
 
 **Fonts:** nothing is loaded from a CDN, because the portals' CSP allows `font-src 'self'`.

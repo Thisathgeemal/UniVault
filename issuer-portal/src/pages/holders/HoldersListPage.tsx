@@ -14,13 +14,18 @@ import {
   SearchInput,
   type DataTableColumn,
 } from '@univault/portal-ui';
-import { PageHeader } from '../../components/PageHeader.js';
+import {
+  apiErrorMessage,
+  formatColomboDate,
+  formatNumber,
+  PageHeader,
+} from '@univault/portal-core';
+import { useAuth } from '../../portal.js';
 import { SearchX, UserPlus, Users } from 'lucide-react';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { fetchHolders, HOLDERS_QUERY_KEY, type HolderSummary } from '../../api/holders.js';
-import { useAuth } from '../../auth/auth-context.js';
 import { maskIdNumber } from '../../holders/display.js';
 import {
   PAGE_SIZES,
@@ -30,8 +35,6 @@ import {
   writeListParams,
   type ListParams,
 } from '../../holders/list-params.js';
-import { apiErrorMessage } from '../../lib/api-errors.js';
-import { formatColomboDate, formatNumber } from '../../lib/format.js';
 
 export function HoldersListPage() {
   const { t, i18n } = useTranslation();

@@ -2,8 +2,7 @@
 import { Alert, Button, buttonVariants, ErrorFallback, Skeleton } from '@univault/portal-ui';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { ApiError } from '../../api/errors.js';
-import { apiErrorMessage } from '../../lib/api-errors.js';
+import { ApiError, apiErrorMessage } from '@univault/portal-core';
 
 export function HolderLoading() {
   const { t } = useTranslation();

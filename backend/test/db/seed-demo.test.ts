@@ -14,8 +14,8 @@ import {
   credentialOffers,
   credentialRecords,
   credentialStatusEvents,
-  issuers,
-  issuerStaff,
+  organisations,
+  organisationStaff,
 } from '../../src/db/schema.js';
 import { seedDatabase } from '../../src/db/seed.js';
 import { hashPassword } from '../../src/lib/passwords.js';
@@ -69,23 +69,27 @@ const EXPECTED_COUNTS = {
 };
 
 const staffProfile = async (email: string): Promise<StaffProfile> => {
-  const row = await database.db.query.issuerStaff.findFirst({
-    where: eq(issuerStaff.email, email),
-    with: { issuer: true },
+  const row = await database.db.query.organisationStaff.findFirst({
+    where: eq(organisationStaff.email, email),
+    with: { organisation: true },
   });
   return {
     id: row!.id,
     email: row!.email,
     displayName: row!.displayName,
-    role: row!.role,
-    issuer: { id: row!.issuer.id, name: row!.issuer.name, type: row!.issuer.issuerType },
+    role: row!.issuerRole!,
+    issuer: {
+      id: row!.organisation.id,
+      name: row!.organisation.name,
+      type: row!.organisation.issuerType!,
+    },
   };
 };
 const rowCounts = async () => ({
   credentials: (await database.db.select().from(credentialRecords)).length,
   events: (await database.db.select().from(credentialStatusEvents)).length,
   offers: (await database.db.select().from(credentialOffers)).length,
-  staff: (await database.db.select().from(issuerStaff)).length,
+  staff: (await database.db.select().from(organisationStaff)).length,
 });
 
 beforeAll(async () => {
@@ -168,12 +172,12 @@ describe('db:seed:demo', () => {
   it('uses an inactive demo account that can never sign in', async () => {
     const [staff] = await database.db
       .select()
-      .from(issuerStaff)
-      .where(eq(issuerStaff.email, DEMO_EMAIL));
+      .from(organisationStaff)
+      .where(eq(organisationStaff.email, DEMO_EMAIL));
     expect(staff).toMatchObject({
       isActive: false,
       displayName: DEMO_STAFF_NAME,
-      issuerId: 'employer-a',
+      organisationId: 'employer-a',
     });
   });
 
@@ -214,7 +218,10 @@ describe('db:seed:demo', () => {
     const leftEvents = await database.db.select().from(credentialStatusEvents);
     expect(leftEvents.every((e) => e.credentialId === own.id)).toBe(true);
     expect(
-      await database.db.select().from(issuerStaff).where(eq(issuerStaff.email, DEMO_EMAIL)),
+      await database.db
+        .select()
+        .from(organisationStaff)
+        .where(eq(organisationStaff.email, DEMO_EMAIL)),
     ).toEqual([]);
     expect(await removeDemoData(database.db, 'development')).toEqual({
       credentials: 0,
@@ -263,8 +270,8 @@ describe('db:seed:demo', () => {
       generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ format: 'jwk' });
     const [demoStaff] = await database.db
       .select()
-      .from(issuerStaff)
-      .where(eq(issuerStaff.email, DEMO_EMAIL));
+      .from(organisationStaff)
+      .where(eq(organisationStaff.email, DEMO_EMAIL));
     const demoValid = await database.db
       .select({ id: credentialRecords.id })
       .from(credentialRecords)
@@ -336,7 +343,10 @@ describe('db:seed:demo', () => {
       .where(eq(credentialRecords.id, mineNext.credential.id));
     expect(kept!.replacesCredentialId).toBe(mine.id); // non-demo links untouched
     expect(
-      await database.db.select().from(issuerStaff).where(eq(issuerStaff.email, DEMO_EMAIL)),
+      await database.db
+        .select()
+        .from(organisationStaff)
+        .where(eq(organisationStaff.email, DEMO_EMAIL)),
     ).toEqual([]);
     // The append-only guard is back on
     await expect(
@@ -374,7 +384,10 @@ describe('db:seed:demo – missing prerequisites', () => {
     const dir = await mkdtemp(join(tmpdir(), 'univault-demo-plain-'));
     try {
       await seedDatabase(plain.db, { staffPassword: 'test-password-123' });
-      await plain.db.update(issuers).set({ emailDomain: null }).where(eq(issuers.id, 'employer-a'));
+      await plain.db
+        .update(organisations)
+        .set({ emailDomain: null })
+        .where(eq(organisations.id, 'employer-a'));
       const store = createKeyStore({
         db: plain.db,
         source: 'file',
@@ -387,17 +400,20 @@ describe('db:seed:demo – missing prerequisites', () => {
       }).generateKey('employer-a');
       const fallback = 'demo-data@employer-a.example';
       // A seed interrupted after creating the demo account but before any credential
-      await plain.db.insert(issuerStaff).values({
-        issuerId: 'employer-a',
+      await plain.db.insert(organisationStaff).values({
+        organisationId: 'employer-a',
         email: fallback,
         displayName: DEMO_STAFF_NAME,
-        role: 'admin',
+        issuerRole: 'issuer_admin',
         isActive: false,
         passwordHash: await hashPassword(randomBytes(32).toString('base64url')),
       });
       expect(await removeDemoData(plain.db, 'development')).toEqual({ credentials: 0, derived: 0 });
       expect(
-        await plain.db.select().from(issuerStaff).where(eq(issuerStaff.email, fallback)),
+        await plain.db
+          .select()
+          .from(organisationStaff)
+          .where(eq(organisationStaff.email, fallback)),
       ).toEqual([]);
 
       // No injected clock: the real time places the steps and counts them
@@ -411,8 +427,8 @@ describe('db:seed:demo – missing prerequisites', () => {
       expect(result).toEqual({ outcome: 'created', counts: EXPECTED_COUNTS });
       const [account] = await plain.db
         .select()
-        .from(issuerStaff)
-        .where(eq(issuerStaff.email, fallback));
+        .from(organisationStaff)
+        .where(eq(organisationStaff.email, fallback));
       expect(account).toMatchObject({ isActive: false, displayName: DEMO_STAFF_NAME });
     } finally {
       await plain.close();
@@ -444,7 +460,10 @@ describe('db:seed:demo – missing prerequisites', () => {
       );
       expect(await small.db.select().from(credentialRecords)).toEqual([]);
       expect(
-        await small.db.select().from(issuerStaff).where(eq(issuerStaff.email, DEMO_EMAIL)),
+        await small.db
+          .select()
+          .from(organisationStaff)
+          .where(eq(organisationStaff.email, DEMO_EMAIL)),
       ).toEqual([]);
     } finally {
       await small.close();

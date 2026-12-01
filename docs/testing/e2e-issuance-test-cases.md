@@ -125,7 +125,7 @@ PowerShell; the password is asked for and the token is never shown. It prints th
 $api = 'http://localhost:4000/api/v1'
 $id = Read-Host 'Credential id'
 $pw = [Net.NetworkCredential]::new('', (Read-Host 'Officer password' -AsSecureString)).Password
-$login = @{ email = 'officer@serendib-trading.example'; password = $pw } | ConvertTo-Json
+$login = @{ email = 'officer@serendib-trading.example'; password = $pw; portal = 'issuer' } | ConvertTo-Json
 $token = (Invoke-RestMethod "$api/auth/login" -Method Post -ContentType 'application/json' -Body $login).accessToken
 try {
   Invoke-WebRequest "$api/credentials/$id/revoke" -Method Post -UseBasicParsing -ContentType 'application/json' -Headers @{ Authorization = "Bearer $token" } -Body '{"reason":"issued_in_error"}' | Out-Null

@@ -50,7 +50,7 @@ const loginAs = async (who) =>
   keep(
     (
       await http('POST', '/auth/login', {
-        json: { email: `${who}@serendib-trading.example`, password: PASSWORD },
+        json: { email: `${who}@serendib-trading.example`, password: PASSWORD, portal: 'issuer' },
       })
     ).body.accessToken,
   );

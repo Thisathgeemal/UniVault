@@ -14,7 +14,7 @@ import { eq } from 'drizzle-orm';
 import express from 'express';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { credentialRecords, holders, issuers, issuerStaff } from '../src/db/schema.js';
+import { credentialRecords, holders, organisations, organisationStaff } from '../src/db/schema.js';
 import { createKeyStore } from '../src/keys/key-store.js';
 import { hashPassword } from '../src/lib/passwords.js';
 import type { AuthMiddleware } from '../src/auth/middleware.js';
@@ -155,13 +155,13 @@ beforeAll(async () => {
   );
   // An issuer with no holders and no credentials at all
   await t.database.db
-    .insert(issuers)
+    .insert(organisations)
     .values({ id: 'empty-issuer', name: 'Empty Issuer (Test)', issuerType: 'employer' });
-  await t.database.db.insert(issuerStaff).values({
-    issuerId: 'empty-issuer',
+  await t.database.db.insert(organisationStaff).values({
+    organisationId: 'empty-issuer',
     email: EMPTY_ADMIN,
     displayName: 'Empty Admin',
-    role: 'admin',
+    issuerRole: 'issuer_admin',
     passwordHash: await hashPassword(PASSWORD),
   });
   const [officer, admin, bankOfficer, bankAdmin, emptyAdmin] = await Promise.all([

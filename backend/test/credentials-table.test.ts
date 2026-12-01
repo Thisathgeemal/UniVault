@@ -28,7 +28,7 @@ import {
   credentialStatusEvents,
   holders,
   issuerKeys,
-  issuerStaff,
+  organisationStaff,
 } from '../src/db/schema.js';
 import { createKeyStore } from '../src/keys/key-store.js';
 import { changedClaimNames } from '../src/lib/claims-diff.js';
@@ -119,12 +119,15 @@ const tableCounts = async () => {
   return { credentials: c!.n, events: e!.n, offers: o!.n };
 };
 async function staffProfile(email: string): Promise<StaffProfile> {
-  const [row] = await t.database.db.select().from(issuerStaff).where(eq(issuerStaff.email, email));
+  const [row] = await t.database.db
+    .select()
+    .from(organisationStaff)
+    .where(eq(organisationStaff.email, email));
   return {
     id: row!.id,
     email: row!.email,
     displayName: row!.displayName,
-    role: row!.role,
+    role: row!.issuerRole!,
     issuer: { id: 'employer-a', name: 'Serendib Trading Company (Demo)', type: 'employer' },
   };
 }

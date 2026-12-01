@@ -12,8 +12,8 @@ import {
   credentialStatusEvents,
   holders,
   issuerKeys,
-  issuerStaff,
-  issuers,
+  organisationStaff,
+  organisations,
 } from '../../src/db/schema.js';
 import { hashPassword, verifyPassword } from '../../src/lib/passwords.js';
 import { dbError, freshDatabase, insertIssuersAndKey, KID_A, KID_B } from './helpers.js';
@@ -49,13 +49,13 @@ beforeAll(async () => {
     .returning();
   holderId = holder!.id;
   const [staff] = await database.db
-    .insert(issuerStaff)
+    .insert(organisationStaff)
     .values({
-      issuerId: 'employer-a',
+      organisationId: 'employer-a',
       email: 'Admin@Serendib-Trading.example',
       displayName: 'Admin',
       passwordHash: await hashPassword('correct horse battery'),
-      role: 'admin',
+      issuerRole: 'issuer_admin',
     })
     .returning();
   staffId = staff!.id;
@@ -79,14 +79,17 @@ const validCredential = (overrides: Partial<typeof credentialRecords.$inferInser
 
 describe('issuers and issuer keys', () => {
   it('stores and retrieves an issuer with its name and type', async () => {
-    const [bank] = await database.db.select().from(issuers).where(eq(issuers.id, 'bank-a'));
+    const [bank] = await database.db
+      .select()
+      .from(organisations)
+      .where(eq(organisations.id, 'bank-a'));
     expect(bank).toMatchObject({ name: 'UniVault Demo Bank', issuerType: 'bank' });
     expect(bank?.createdAt).toBeInstanceOf(Date);
   });
 
   it('stores the public key and key ID, linked to the issuer', async () => {
-    const issuer = await database.db.query.issuers.findFirst({
-      where: eq(issuers.id, 'employer-a'),
+    const issuer = await database.db.query.organisations.findFirst({
+      where: eq(organisations.id, 'employer-a'),
       with: { keys: true },
     });
     expect(issuer?.keys).toHaveLength(1);
@@ -97,13 +100,15 @@ describe('issuers and issuer keys', () => {
   it('rejects an invalid issuer ID or type', async () => {
     expect(
       await dbError(
-        database.db.insert(issuers).values({ id: 'Bad ID!', name: 'X Corp', issuerType: 'bank' }),
+        database.db
+          .insert(organisations)
+          .values({ id: 'Bad ID!', name: 'X Corp', issuerType: 'bank' }),
       ),
     ).toMatch(/check constraint/);
     expect(
       await dbError(
         database.db
-          .insert(issuers)
+          .insert(organisations)
           .values({ id: 'gov-a', name: 'Gov', issuerType: 'government' as 'bank' }),
       ),
     ).toMatch(/invalid input value for enum/);
@@ -147,19 +152,20 @@ describe('issuers and issuer keys', () => {
 
 describe('issuer staff', () => {
   it('stores staff linked to their issuer, with a verifiable password hash', async () => {
-    const staff = await database.db.query.issuerStaff.findFirst({
-      where: eq(issuerStaff.id, staffId),
-      with: { issuer: true },
+    const staff = await database.db.query.organisationStaff.findFirst({
+      where: eq(organisationStaff.id, staffId),
+      with: { organisation: true },
     });
-    expect(staff?.issuer.name).toBe('Serendib Trading Company (Demo)');
+    expect(staff?.organisation.name).toBe('Serendib Trading Company (Demo)');
     expect(staff?.passwordHash).toMatch(/^scrypt\$/);
     expect(await verifyPassword('correct horse battery', staff!.passwordHash)).toBe(true);
     expect(await verifyPassword('wrong password', staff!.passwordHash)).toBe(false);
   });
 
   it('treats email addresses as unique regardless of case', async () => {
-    const duplicate = database.db.insert(issuerStaff).values({
-      issuerId: 'bank-a',
+    const duplicate = database.db.insert(organisationStaff).values({
+      organisationId: 'bank-a',
+      issuerRole: 'issuer_officer',
       email: 'admin@serendib-trading.EXAMPLE',
       displayName: 'Copy',
       passwordHash: 'scrypt$x',
@@ -168,8 +174,9 @@ describe('issuer staff', () => {
   });
 
   it('refuses a plain-text password', async () => {
-    const bad = database.db.insert(issuerStaff).values({
-      issuerId: 'bank-a',
+    const bad = database.db.insert(organisationStaff).values({
+      organisationId: 'bank-a',
+      issuerRole: 'issuer_officer',
       email: 'x@bank-a.example',
       displayName: 'X',
       passwordHash: 'password123',
@@ -236,9 +243,9 @@ describe('holders', () => {
   });
 
   it('cannot delete an issuer that still has holders', async () => {
-    expect(await dbError(database.db.delete(issuers).where(eq(issuers.id, 'employer-a')))).toMatch(
-      /foreign key/,
-    );
+    expect(
+      await dbError(database.db.delete(organisations).where(eq(organisations.id, 'employer-a'))),
+    ).toMatch(/foreign key/);
   });
 });
 
@@ -595,7 +602,7 @@ describe('revocation, supersede and status history (migration 0005)', () => {
     });
 
     it('keeps the audit trail: a staff member with events cannot be deleted', async () => {
-      const remove = database.db.delete(issuerStaff).where(eq(issuerStaff.id, staffId));
+      const remove = database.db.delete(organisationStaff).where(eq(organisationStaff.id, staffId));
       expect(await dbError(remove)).toMatch(/foreign key/);
     });
   });

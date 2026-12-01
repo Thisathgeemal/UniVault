@@ -75,9 +75,11 @@ UniVault/
 │
 ├── portal-ui/         # Shared layout package for the two web portals
 │
+├── portal-core/       # Shared sign-in, session and API client of the two web portals
+│
 ├── wallet/            # React Native mobile wallet (Expo SDK 58, Expo Router; see wallet/README.md)
 │
-├── verifier-portal/   # React.js verifier application
+├── verifier-portal/   # React.js verifier application (sign-in and frame; see verifier-portal/README.md)
 │
 ├── ai-service/        # Python / Flask AI anomaly service
 │

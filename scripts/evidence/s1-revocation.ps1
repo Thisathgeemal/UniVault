@@ -160,7 +160,7 @@ function Stop-WithMessage([string]$Message) {
 }
 
 function Connect-Staff([string]$Email, [string]$Role) {
-  $result = Invoke-Api POST '/auth/login' -Body @{ email = $Email; password = $SeedPassword }
+  $result = Invoke-Api POST '/auth/login' -Body @{ email = $Email; password = $SeedPassword; portal = 'issuer' }
   if ($result.Status -ne 200) {
     Stop-WithMessage "login as the seeded $Role failed (HTTP $($result.Status) $(Get-ErrorCode $result)). Run 'npm run db:seed' and check -SeedPassword."
   }

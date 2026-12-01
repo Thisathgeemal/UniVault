@@ -455,7 +455,7 @@ describe('createHoldersService – database errors', () => {
     id: 'staff-1',
     email: 'officer@serendib-trading.example',
     displayName: 'Officer',
-    role: 'officer' as const,
+    role: 'issuer_officer' as const,
     issuer: { id: 'employer-a', name: 'Serendib Trading', type: 'employer' as const },
   };
   /** A database whose insert fails with `error` and whose lookups find nothing. */

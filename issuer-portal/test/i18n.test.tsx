@@ -5,8 +5,7 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { i18n, LANGUAGE_STORAGE_KEY, setupI18n, storedLanguage } from '../src/i18n/index.js';
-import { en } from '../src/i18n/locales/en.js';
-import { si } from '../src/i18n/locales/si.js';
+import { en, si } from '../src/i18n/index.js';
 import { ADMIN } from './mock-backend.js';
 import { renderApp } from './render-app.js';
 

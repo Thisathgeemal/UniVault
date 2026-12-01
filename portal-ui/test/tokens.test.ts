@@ -125,6 +125,7 @@ describe('no hex colour outside tokens.ts and the generated theme.css', () => {
   /** Source folders of every app (tests, fixtures and generated code excluded). */
   const ROOTS = [
     'portal-ui/src',
+    'portal-core/src',
     'issuer-portal/src',
     'verifier-portal/src',
     'wallet/src',
@@ -187,11 +188,16 @@ describe('no hex colour outside tokens.ts and the generated theme.css', () => {
     'portal-ui/src/ui/select.tsx': ['revoked'],
     'issuer-portal/src/credentials/RevokeDialog.tsx': ['revoked'],
     'issuer-portal/src/holders/PortraitField.tsx': ['revoked'],
-    'issuer-portal/src/pages/LoginPage.tsx': ['revoked'],
+    'portal-core/src/pages/LoginPage.tsx': ['revoked'],
     'issuer-portal/src/pages/credentials/IssueCredentialPage.tsx': ['revoked'],
     'issuer-portal/src/pages/credentials/ReissueCredentialPage.tsx': ['revoked'],
   };
-  const PORTAL_ROOTS = ['portal-ui/src', 'issuer-portal/src', 'verifier-portal/src'];
+  const PORTAL_ROOTS = [
+    'portal-ui/src',
+    'portal-core/src',
+    'issuer-portal/src',
+    'verifier-portal/src',
+  ];
   const statusSets = (code: string): string[] => {
     const src = code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
     const found = new Set<string>();

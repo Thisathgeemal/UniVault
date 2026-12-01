@@ -42,6 +42,7 @@ import { createIssuerKeysService } from './services/issuer-keys.service.js';
 import { createOpenId4VciMetadataService } from './services/openid4vci-metadata.service.js';
 import { createOpenId4VciService } from './services/openid4vci.service.js';
 import { createStatusResponseService } from './services/status-response.js';
+import { createVerifierProfileService } from './services/verifier-profile.service.js';
 
 export const API_PREFIX = '/api/v1';
 export const APP_VERSION = '0.1.0';
@@ -210,6 +211,9 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
         })
       : undefined;
   const dashboard = deps.database ? createDashboardService(deps.database.db, { now }) : undefined;
+  const verifierProfiles = deps.database
+    ? createVerifierProfileService(deps.database.db)
+    : undefined;
   const credentialOffers = deps.database
     ? createCredentialOffersService(deps.database.db, {
         ttlSeconds: config.CREDENTIAL_OFFER_TTL_SECONDS,
@@ -288,6 +292,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       ...(credentialOffers ? { credentialOffers } : {}),
       ...(credentialStatus ? { credentialStatus } : {}),
       ...(dashboard ? { dashboard } : {}),
+      ...(verifierProfiles ? { verifierProfiles } : {}),
       statusRateLimit: {
         max: config.STATUS_RATE_LIMIT_MAX,
         windowMinutes: config.STATUS_RATE_LIMIT_WINDOW_MINUTES,

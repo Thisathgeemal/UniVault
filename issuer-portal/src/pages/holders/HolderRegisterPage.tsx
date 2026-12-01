@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { DASHBOARD_SUMMARY_QUERY_KEY } from '../../api/dashboard.js';
 import { createHolder, HOLDERS_QUERY_KEY } from '../../api/holders.js';
-import { useAuth } from '../../auth/auth-context.js';
+import { useAuth } from '../../portal.js';
 import {
   CREDENTIAL_TYPE_OF_ISSUER,
   initialFormState,

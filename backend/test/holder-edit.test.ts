@@ -10,7 +10,12 @@ import { join } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { credentialRecords, holderChangeEvents, holders, issuerStaff } from '../src/db/schema.js';
+import {
+  credentialRecords,
+  holderChangeEvents,
+  holders,
+  organisationStaff,
+} from '../src/db/schema.js';
 import { createKeyStore } from '../src/keys/key-store.js';
 import { loadCredentialSchemas } from '../src/services/credential-schemas.js';
 import {
@@ -424,8 +429,8 @@ describe('the audit trail', () => {
     });
     const [officer] = await t.database.db
       .select()
-      .from(issuerStaff)
-      .where(eq(issuerStaff.email, STAFF.employerOfficer));
+      .from(organisationStaff)
+      .where(eq(organisationStaff.email, STAFF.employerOfficer));
     expect(rows[0]!.staffId).toBe(officer!.id);
     expect(res.body.changes).toEqual([
       {
@@ -457,8 +462,8 @@ describe('the audit trail', () => {
     const before = await newEmployee();
     const [officer] = await t.database.db
       .select()
-      .from(issuerStaff)
-      .where(eq(issuerStaff.email, STAFF.employerOfficer));
+      .from(organisationStaff)
+      .where(eq(organisationStaff.email, STAFF.employerOfficer));
     await t.database.db.insert(holderChangeEvents).values(
       Array.from({ length: MAX_CHANGES_SHOWN + 5 }, (_, i) => ({
         holderId: before.id,
@@ -487,8 +492,8 @@ describe('the audit trail', () => {
     const before = await newEmployee();
     const [officer] = await t.database.db
       .select()
-      .from(issuerStaff)
-      .where(eq(issuerStaff.email, STAFF.employerOfficer));
+      .from(organisationStaff)
+      .where(eq(organisationStaff.email, STAFF.employerOfficer));
     const insert = (changedFields: string[], issuerId = 'employer-a') =>
       t.database.db
         .insert(holderChangeEvents)

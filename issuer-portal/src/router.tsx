@@ -2,7 +2,7 @@
  * Route tree (React Router data router, so every route has an error boundary):
  *
  *   /login                  public (signed in → returnTo or the dashboard)
- *   <ProtectedLayout>       everything else: session required
+ *   <PortalLayout>       everything else: session required
  *     APP_ROUTES            each wrapped in RequireRole with the route's roles
  *     /holders/new          register a holder (the Holders route's roles)
  *     /holders/:holderId    one holder (the Holders route's roles)
@@ -15,23 +15,28 @@
  */
 import type { ReactNode } from 'react';
 import type { RouteObject } from 'react-router';
-import { RequireRole } from './auth/RequireRole.js';
-import { ProtectedLayout } from './layout/ProtectedLayout.js';
-import { RootLayout } from './layout/RootLayout.js';
+import {
+  NotFoundPage,
+  PortalLayout,
+  PortalRoot,
+  RequireRole,
+  RouteErrorPage,
+  StaffPage,
+} from '@univault/portal-core';
+import { Certificate } from 'lucide-react';
 import { CredentialOfferPage } from './pages/credentials/CredentialOfferPage.js';
 import { CredentialPage } from './pages/credentials/CredentialPage.js';
 import { CredentialsPage } from './pages/credentials/CredentialsPage.js';
 import { ReissueCredentialPage } from './pages/credentials/ReissueCredentialPage.js';
 import { IssueCredentialPage } from './pages/credentials/IssueCredentialPage.js';
+import { LoginPage } from './pages/LoginPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { IssuerKeysPage } from './pages/IssuerKeysPage.js';
 import { HolderDetailPage } from './pages/holders/HolderDetailPage.js';
 import { HolderEditPage } from './pages/holders/HolderEditPage.js';
 import { HolderRegisterPage } from './pages/holders/HolderRegisterPage.js';
 import { HoldersListPage } from './pages/holders/HoldersListPage.js';
-import { LoginPage } from './pages/LoginPage.js';
-import { StaffPage } from './pages/StaffPage.js';
-import { NotFoundPage, RouteErrorPage } from './pages/StatusPages.js';
+import { PORTAL } from './portal.js';
 import { APP_ROUTES } from './routes/app-routes.js';
 
 /** The page of every menu route (a test checks that none is missing). */
@@ -49,12 +54,12 @@ const CREDENTIALS = APP_ROUTES.find((route) => route.id === 'credentials')!;
 export function createRoutes(): RouteObject[] {
   return [
     {
-      element: <RootLayout />,
+      element: <PortalRoot config={PORTAL} />,
       errorElement: <RouteErrorPage />,
       children: [
         { path: '/login', element: <LoginPage />, errorElement: <RouteErrorPage /> },
         {
-          element: <ProtectedLayout />,
+          element: <PortalLayout routes={APP_ROUTES} roleTagIcon={Certificate} />,
           children: [
             ...APP_ROUTES.map((route): RouteObject => ({
               path: route.path,

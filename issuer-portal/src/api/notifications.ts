@@ -3,7 +3,7 @@
  * is independent of any wallet being connected: never deliveries or connections.
  */
 import { z } from 'zod';
-import type { ApiClient } from './client.js';
+import type { ApiClient } from '@univault/portal-core';
 
 export const NOTIFICATION_COUNTS = ['eventsPublished', 'publishFailures'] as const;
 

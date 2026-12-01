@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { fetchHolders, HOLDERS_QUERY_KEY } from '../api/holders.js';
-import { useAuth } from '../auth/auth-context.js';
+import { useAuth } from '../portal.js';
 import { maskIdNumber } from '../holders/display.js';
 
 export const PICKER_LIMIT = 10;

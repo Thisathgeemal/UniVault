@@ -1,7 +1,7 @@
 /**
  * End-to-end test (`npm run test:e2e`, Chromium only; not part of `npm test`).
  *
- * Starts the real backend on a throwaway embedded database (e2e/start-backend.mjs) and the
+ * Starts the real backend on a throwaway embedded database (portal-core/e2e/start-backend.mjs) and the
  * portal's Vite dev server, on their own ports so a running `npm run dev` is not disturbed.
  * The staff password is random per run and only passed through environment variables.
  */
@@ -32,7 +32,7 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
     {
-      command: 'node e2e/start-backend.mjs',
+      command: 'node ../portal-core/e2e/start-backend.mjs',
       url: `http://localhost:${BACKEND_PORT}/api/v1/health`,
       timeout: 180_000,
       reuseExistingServer: false,

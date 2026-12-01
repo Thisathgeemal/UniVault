@@ -6,15 +6,14 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../src/i18n/index.js';
-import { en } from '../src/i18n/locales/en.js';
-import { si } from '../src/i18n/locales/si.js';
+import { en, si } from '../src/i18n/index.js';
 import {
   formatCalendarDate,
   formatColomboDate,
   formatColomboDateTime,
   formatList,
   formatRelativeTime,
-} from '../src/lib/format.js';
+} from '@univault/portal-core';
 import { addPendingCredential, ADMIN, HOLDER_IDS, holderStore, OFFICER } from './mock-backend.js';
 import { renderApp } from './render-app.js';
 

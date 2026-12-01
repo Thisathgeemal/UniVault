@@ -14,7 +14,7 @@
  * The backend enforces the same (revoke: admin only, pending/valid/expired; reissue: valid or
  * expired, never pending). The UI rule is a convenience; a refused request is still handled.
  */
-import type { Role } from '../api/auth.js';
+import type { Role } from '../portal.js';
 import type { EffectiveStatus } from '../api/credentials.js';
 
 export interface ActionState {

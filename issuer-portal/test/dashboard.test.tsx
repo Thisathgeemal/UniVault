@@ -7,12 +7,16 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import type { DashboardSummary } from '../src/api/dashboard.js';
-import { si } from '../src/i18n/locales/si.js';
+import { si } from '../src/i18n/index.js';
 import { i18n } from '../src/i18n/index.js';
 import { activityAction, credentialTypeLabel, reasonLabel, shortId } from '../src/lib/activity.js';
-import { apiErrorMessage } from '../src/lib/api-errors.js';
-import { ApiError } from '../src/api/errors.js';
-import { formatNumber, formatPercent, formatRelativeTime } from '../src/lib/format.js';
+import {
+  ApiError,
+  apiErrorMessage,
+  formatNumber,
+  formatPercent,
+  formatRelativeTime,
+} from '@univault/portal-core';
 import { ADMIN, API, DEMO_SUMMARY, errorBody, OFFICER, requests, server } from './mock-backend.js';
 import { renderApp } from './render-app.js';
 

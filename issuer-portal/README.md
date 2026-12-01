@@ -27,6 +27,7 @@ You need **Node.js 22.22 or newer** (the repo uses Node 26).
 
 ```
 cd portal-ui && npm install
+cd ../portal-core && npm install
 cd ../issuer-portal && npm install
 cp .env.example .env          # optional: only needed to change the API URL
 ```
@@ -50,6 +51,8 @@ cd issuer-portal
 npm run dev
 ```
 
+**Sign-in:** the portal sends `portal: "issuer"`, so the backend must be of 1 Dec 2026 or later (Decision 037).
+
 **CORS:** the backend must allow `http://localhost:5173` in `CORS_ORIGINS`. This is the default
 and is in `backend/.env.example`.
 
@@ -65,6 +68,10 @@ The password for all of them is the backend's default seed password, printed by 
 | `officer@lanka-agro-tools.example` | officer | Lanka Agro Tools Enterprises (Demo) |
 | `admin@bank-a.example`             | admin   | UniVault Demo Bank                  |
 | `officer@bank-a.example`           | officer | UniVault Demo Bank                  |
+
+`admin@bank-a.example` also has a role in the verifier portal (the bank verifies too). The accounts of organisations that
+only verify, and `verifier-officer@bank-a.example`, cannot sign in here: they get the message of a wrong password. All
+accounts of both portals: [backend/seed-data/README.md](../backend/seed-data/README.md).
 
 Never use these accounts or that password outside local development.
 
@@ -91,7 +98,7 @@ visitor downloads. Never put a secret (API key, JWT secret, password, private ke
 | `npm run test:e2e`          | Playwright (Chromium) against the real backend on a throwaway database. Not part of `npm test`                          |
 | `npm run test:e2e:delivery` | Only `e2e/status-delivery.spec.ts`: a click in the portal reaches a test wallet (about 30 s). Needs Node.js 22 or later |
 
-Every script except `preview` builds `@univault/portal-ui` first through a `pre…` hook. Run
+Every script except `preview` builds `@univault/portal-ui` and `@univault/portal-core` first through a `pre…` hook. Run
 Vitest from PowerShell or cmd, not Git Bash (CLAUDE.md, Sprint 1 Issue 6).
 
 **End-to-end test:**
@@ -109,10 +116,9 @@ src/
   main.tsx                 entry: i18n, QueryClient, router, top-level error boundary
   router.tsx               route tree (React Router data router)
   routes/app-routes.tsx    protected pages + roles: ONE list for the router guards and the sidebar
-  api/                     client (Bearer, ApiError, session-ending 401s), auth, dashboard,
-                           holders, credentials, offers (create is NOT cached: one-time code)
-  auth/                    AuthProvider (session), RequireRole, returnTo checks, sessionStorage
-  layout/                  RootLayout (session provider), ProtectedLayout (AppShell + redirect)
+  portal.ts                THIS portal: PortalConfig (issuer), session schema, useAuth
+                           (sign-in, session, layout, API client, dates: ../portal-core)
+  api/                     dashboard, holders, credentials, offers (create is NOT cached: one-time code)
   pages/                   Login, Dashboard, holders/ (list, register, detail), credentials/
                            (credentials table, issue flow with picker, credential page with
                            timeline and actions / success page, reissue / renew, wallet offer QR
@@ -124,12 +130,11 @@ src/
   issuance/                preview claim display, problems, HolderPicker (claims never built here)
   offers/                  useNow (1 s clock), offer screen settings
   i18n/                    react-i18next set-up; locales/en.ts, locales/si.ts
-  lib/                     sign-in messages, Asia/Colombo time formatting
-csp.ts                     production Content-Security-Policy
+  lib/                     dashboard activity wording
 claims-validators-plugin.ts virtual:claims-validators (docs/schemas compiled at build time)
 public/_redirects          SPA fallback (Netlify / Cloudflare Pages format)
 test/                      Vitest tests and the MSW mock backend
-e2e/                       Playwright spec and the throwaway-backend launcher
+e2e/                       Playwright specs (the throwaway backend: ../portal-core/e2e)
 ```
 
 ## Deployment notes

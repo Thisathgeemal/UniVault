@@ -1,0 +1,40 @@
+{
+  "_synthetic": true,
+  "generator": "scripts/generate-synthetic-data.mjs",
+  "seed": 2026,
+  "as_of": "2026-11-20",
+  "schema_version": "1.0",
+  "notice": "Fictional test data for the UniVault prototype. Not real people or organisations.",
+  "verifiers": [
+    {
+      "organisation_key": "agency-a",
+      "name": "Lanka Talent Bridge Recruitment (Demo)",
+      "email_domain": "lanka-talent-bridge.example",
+      "profile": {
+        "display_name": "Lanka Talent Bridge (Demo)",
+        "website": "https://lanka-talent-bridge.example/",
+        "description": "Recruitment agency. Checks where a candidate works before an interview."
+      }
+    },
+    {
+      "organisation_key": "phone-shop-a",
+      "name": "Ceylon Mobile House (Demo)",
+      "email_domain": "ceylon-mobile.example",
+      "profile": {
+        "display_name": "Ceylon Mobile House (Demo)",
+        "website": "https://ceylon-mobile.example/",
+        "description": "Mobile phone shop. Checks that a customer is at least 18 for a contract."
+      }
+    },
+    {
+      "organisation_key": "bank-a",
+      "name": "UniVault Demo Bank",
+      "email_domain": "bank-a.example",
+      "profile": {
+        "display_name": "UniVault Demo Bank",
+        "website": "https://bank-a.example/",
+        "description": "Bank. Checks the employment of a customer who applies for a loan."
+      }
+    }
+  ]
+}

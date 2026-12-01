@@ -1,18 +1,28 @@
 /**
  * Loads the synthetic seed data (backend/seed-data, from scripts/generate-synthetic-data.mjs)
- * into the database: issuers, one admin and one officer per issuer, and holder records.
+ * into the database: issuers, one admin and one officer per issuer, and holder records; and the
+ * organisations that verify (Decision 037), with a profile, an admin and an officer each.
  *
- * Safe to run repeatedly: existing rows (same issuer ID / staff email /
- * issuer + external reference) are left unchanged.
+ * Safe to run repeatedly: existing rows (same organisation ID / staff email /
+ * issuer + external reference) are left unchanged, with ONE exception: an issuer that is also in
+ * verifiers.json gets the verifies capability, and its admin the verifier_admin role if it has none
+ * (so that a database seeded before migration 0013 gets its dual-role organisation).
  * Credential records and offers are NOT seeded – they are created through the
  * issuance API, which signs them with the issuer's real key.
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { hashPassword } from '../lib/passwords.js';
 import type { Db } from './client.js';
-import { holders, issuerStaff, issuers, type NewHolder } from './schema.js';
+import {
+  holders,
+  organisations,
+  organisationStaff,
+  verifierProfiles,
+  type NewHolder,
+} from './schema.js';
 
 export const SEED_DATA_DIR = fileURLToPath(new URL('../../seed-data/', import.meta.url));
 export const DEFAULT_SEED_PASSWORD = 'UniVault-Dev-2026!';
@@ -22,6 +32,13 @@ interface SeedIssuer {
   issuer_type: 'employer' | 'bank';
   name: string;
   email_domain?: string;
+}
+interface SeedVerifier {
+  /** A new organisation, or an issuer of issuers.json that also verifies. */
+  organisation_key: string;
+  name: string;
+  email_domain: string;
+  profile: { display_name: string; website: string; description: string };
 }
 interface SeedRecord {
   _synthetic: true;
@@ -36,7 +53,11 @@ export interface SeedResult {
   issuers: number;
   staff: number;
   holders: number;
-  staffLogins: { email: string; role: string }[];
+  /** Organisations that only verify. */
+  verifiers: number;
+  /** Staff with no issuer role. */
+  verifierStaff: number;
+  staffLogins: { email: string; issuerPortal: string; verifierPortal: string }[];
 }
 
 async function readJson<T>(dir: string, file: string): Promise<T> {
@@ -52,16 +73,20 @@ export async function seedDatabase(
     dir,
     'issuers.json',
   );
+  const verifierFile = await readJson<{ _synthetic: true; verifiers: SeedVerifier[] }>(
+    dir,
+    'verifiers.json',
+  );
   const employees = await readJson<{ records: SeedRecord[] }>(dir, 'employees.json');
   const customers = await readJson<{ records: SeedRecord[] }>(dir, 'customers.json');
-  if (issuerFile._synthetic !== true)
+  if (issuerFile._synthetic !== true || verifierFile._synthetic !== true)
     throw new Error('Refusing to seed: data is not marked _synthetic');
 
   const passwordHash = await hashPassword(options.staffPassword ?? DEFAULT_SEED_PASSWORD);
 
   return db.transaction(async (tx) => {
     const insertedIssuers = await tx
-      .insert(issuers)
+      .insert(organisations)
       .values(
         issuerFile.issuers.map((i) => ({
           id: i.issuer_key,
@@ -71,30 +96,112 @@ export async function seedDatabase(
         })),
       )
       .onConflictDoNothing()
-      .returning({ id: issuers.id });
+      .returning({ id: organisations.id });
 
     const staffRows = issuerFile.issuers.flatMap((i) => {
       const domain = i.email_domain ?? `${i.issuer_key}.example`;
       return [
         {
-          issuerId: i.issuer_key,
+          organisationId: i.issuer_key,
           email: `admin@${domain}`,
           displayName: `${i.name} Admin`,
-          role: 'admin' as const,
+          issuerRole: 'issuer_admin' as const,
         },
         {
-          issuerId: i.issuer_key,
+          organisationId: i.issuer_key,
           email: `officer@${domain}`,
           displayName: `${i.name} Officer`,
-          role: 'officer' as const,
+          issuerRole: 'issuer_officer' as const,
         },
       ];
     });
     const insertedStaff = await tx
-      .insert(issuerStaff)
+      .insert(organisationStaff)
       .values(staffRows.map((s) => ({ ...s, passwordHash })))
       .onConflictDoNothing()
-      .returning({ id: issuerStaff.id });
+      .returning({ id: organisationStaff.id });
+
+    // Verifiers: two organisations that only verify, and one issuer that also does
+    const issuerIds = new Set(issuerFile.issuers.map((i) => i.issuer_key));
+    const isIssuer = (v: SeedVerifier) => issuerIds.has(v.organisation_key);
+    const verifiers = verifierFile.verifiers;
+    const insertedVerifiers = await tx
+      .insert(organisations)
+      .values(
+        verifiers
+          .filter((v) => !isIssuer(v))
+          .map((v) => ({
+            id: v.organisation_key,
+            name: v.name,
+            emailDomain: v.email_domain,
+            canIssue: false,
+            canVerify: true,
+          })),
+      )
+      .onConflictDoNothing()
+      .returning({ id: organisations.id });
+    const dual = verifiers.filter(isIssuer);
+    await tx
+      .update(organisations)
+      .set({ canVerify: true })
+      .where(
+        and(
+          inArray(
+            organisations.id,
+            dual.map((v) => v.organisation_key),
+          ),
+          eq(organisations.canVerify, false),
+        ),
+      );
+    await tx
+      .insert(verifierProfiles)
+      .values(
+        verifiers.map((v) => ({
+          organisationId: v.organisation_key,
+          displayName: v.profile.display_name,
+          website: v.profile.website,
+          description: v.profile.description,
+        })),
+      )
+      .onConflictDoNothing();
+
+    const verifierRows = verifiers.flatMap((v) => [
+      // The admin of an issuer that also verifies is ONE account with a role in both portals
+      ...(isIssuer(v)
+        ? []
+        : [
+            {
+              organisationId: v.organisation_key,
+              email: `admin@${v.email_domain}`,
+              displayName: `${v.name} Admin`,
+              verifierRole: 'verifier_admin' as const,
+            },
+          ]),
+      {
+        organisationId: v.organisation_key,
+        email: `${isIssuer(v) ? 'verifier-officer' : 'officer'}@${v.email_domain}`,
+        displayName: `${v.name} ${isIssuer(v) ? 'Verifier Officer' : 'Officer'}`,
+        verifierRole: 'verifier_officer' as const,
+      },
+    ]);
+    const dualAdmins = dual.map((v) => `admin@${v.email_domain}`);
+    for (const v of dual) {
+      await tx
+        .update(organisationStaff)
+        .set({ verifierRole: 'verifier_admin' })
+        .where(
+          and(
+            eq(organisationStaff.organisationId, v.organisation_key),
+            eq(organisationStaff.email, `admin@${v.email_domain}`),
+            isNull(organisationStaff.verifierRole),
+          ),
+        );
+    }
+    const insertedVerifierStaff = await tx
+      .insert(organisationStaff)
+      .values(verifierRows.map((s) => ({ ...s, passwordHash })))
+      .onConflictDoNothing()
+      .returning({ id: organisationStaff.id });
 
     const holderRows: NewHolder[] = [...employees.records, ...customers.records].map((r) => ({
       issuerId: r.issuer_key,
@@ -116,7 +223,20 @@ export async function seedDatabase(
       issuers: insertedIssuers.length,
       staff: insertedStaff.length,
       holders: insertedHolders.length,
-      staffLogins: staffRows.map((s) => ({ email: s.email, role: s.role })),
+      verifiers: insertedVerifiers.length,
+      verifierStaff: insertedVerifierStaff.length,
+      staffLogins: [
+        ...staffRows.map((s) => ({
+          email: s.email,
+          issuerPortal: s.issuerRole,
+          verifierPortal: dualAdmins.includes(s.email) ? 'verifier_admin' : '–',
+        })),
+        ...verifierRows.map((s) => ({
+          email: s.email,
+          issuerPortal: '–',
+          verifierPortal: s.verifierRole,
+        })),
+      ],
     };
   });
 }

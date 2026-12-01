@@ -1,37 +1,18 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { loadEnv, type Plugin } from 'vite';
+import { cspMetaTag, PORTAL_BUILD, PORTAL_DEDUPE } from '@univault/portal-core/vite';
+import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { claimsValidators } from './claims-validators-plugin.js';
-import { contentSecurityPolicy } from './csp.js';
 
 export const DEFAULT_API_BASE_URL = 'http://localhost:4000/api/v1';
-
-/** Adds the Content-Security-Policy <meta> tag to index.html in production builds only. */
-function cspMetaTag(apiBaseUrl: string): Plugin {
-  return {
-    name: 'univault-csp-meta',
-    apply: 'build',
-    transformIndexHtml: () => [
-      {
-        tag: 'meta',
-        attrs: {
-          'http-equiv': 'Content-Security-Policy',
-          content: contentSecurityPolicy(apiBaseUrl),
-        },
-        injectTo: 'head-prepend',
-      },
-    ],
-  };
-}
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   const apiBaseUrl = env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL;
   return {
     plugins: [react(), tailwindcss(), claimsValidators(), cspMetaTag(apiBaseUrl)],
-    // portal-ui is linked (file:../portal-ui) and has its own React for its tests: always use one
-    resolve: { dedupe: ['react', 'react-dom'] },
+    resolve: { dedupe: PORTAL_DEDUPE },
     // The linked claims-validation package's CommonJS runtime helpers (ajv, ajv-formats) are
     // not under the portal's node_modules, so name them for pre-bundling (dev server)
     optimizeDeps: {
@@ -44,27 +25,7 @@ export default defineConfig(({ mode }) => {
     },
     server: { port: 5173, strictPort: true },
     preview: { port: 4173, strictPort: true },
-    build: {
-      // No data: URIs for assets (fonts stay files, served from 'self')
-      assetsInlineLimit: 0,
-      sourcemap: false,
-      // Libraries change less often than the app: separate chunks stay cached across releases
-      rolldownOptions: {
-        output: {
-          codeSplitting: {
-            groups: [
-              {
-                name: 'react',
-                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
-                priority: 3,
-              },
-              { name: 'router', test: /node_modules[\\/]react-router[\\/]/, priority: 2 },
-              { name: 'vendor', test: /node_modules[\\/]/, priority: 1 },
-            ],
-          },
-        },
-      },
-    },
+    build: PORTAL_BUILD,
     test: {
       environment: 'jsdom',
       include: ['test/**/*.test.{ts,tsx}'],

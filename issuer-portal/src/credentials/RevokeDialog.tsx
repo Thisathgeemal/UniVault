@@ -18,7 +18,7 @@ import {
   type EffectiveStatus,
   type RevocationReason,
 } from '../api/credentials.js';
-import { useAuth } from '../auth/auth-context.js';
+import { useAuth } from '../portal.js';
 import { actionErrorMessage, isConflict } from './conflicts.js';
 import { invalidateAfterCredentialChange } from './invalidate.js';
 

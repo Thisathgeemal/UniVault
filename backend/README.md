@@ -24,7 +24,7 @@ npm run dev                 # http://localhost:4000/api/v1/health
 | `npm run typecheck`     | Type-check without emitting files                                                                                                                                                                                                                                                           |
 | `npm run build:deps`    | Build `@univault/crypto-core` (`../crypto-core`)                                                                                                                                                                                                                                            |
 | `npm run db:migrate`    | Apply new SQL migrations                                                                                                                                                                                                                                                                    |
-| `npm run db:seed`       | Migrate, then load the synthetic issuers, staff and holders                                                                                                                                                                                                                                 |
+| `npm run db:seed`       | Migrate, then load the synthetic organisations, staff and holders                                                                                                                                                                                                                           |
 | `npm run db:inspect`    | Show tables, row counts and sample rows                                                                                                                                                                                                                                                     |
 | `npm run db:reset`      | Delete the embedded development database, then migrate and seed again                                                                                                                                                                                                                       |
 | `npm run db:seed:demo`  | **Development only.** Dashboard demo credentials of every status for Serendib Trading (needs `db:seed`, `keys:init`); skips if present, `-- --reset` removes only the demo rows and replacements made from them (also after staff reissued or revoked demo credentials); prints counts only |
@@ -50,14 +50,15 @@ src/
   lib/passwords.ts       scrypt password hashing
   middleware/validate.ts request validation (body / query / params) with zod
   middleware/error-handler.ts  404 handler + central error handler
-  auth/tokens.ts         JWT access tokens (issue / verify)
-  auth/auth-service.ts   staff login, account lockout
-  auth/middleware.ts     requireAuth, requireRole, requireOwnIssuer
+  auth/tokens.ts         JWT access tokens (issue / verify), one audience per portal
+  auth/auth-service.ts   staff login to a portal, sessionFor() (who may use it), account lockout
+  auth/middleware.ts     guards per portal: issuer (req.auth), verifier (req.verifier), any (req.session)
   routes/index.ts        mounts every router under /api/v1
   routes/schemas.ts      shared zod schemas for route parameters
   routes/health.routes.ts             GET /health
   routes/auth.routes.ts               login, me, logout (login rate limit)
-  routes/staff.routes.ts              staff list (admin)
+  routes/staff.routes.ts              issuer portal staff list (admin)
+  routes/verifier.routes.ts           verifier portal: profile and staff (Decision 037)
   routes/issuers.routes.ts            issuers, JWKS, key generation
   routes/holders.routes.ts            holder records
   routes/credentials.routes.ts        credential issuance (pending), preview, list (q, sort, counts), get, revoke, reissue, reissue preview, events
@@ -82,11 +83,13 @@ src/
                                    from @univault/claims-validation, shared with the portal)
   services/credential-status.ts    effectiveStatus() + its SQL twin effectiveStatusCondition(), public lookups
   services/status-response.ts      the signed batch answer (JWS by the issuer's active key; Decision 033)
+  services/organisation-staff.service.ts  the staff of one organisation in one portal
+  services/verifier-profile.service.ts    how a verifier presents itself
   services/dashboard.service.ts    dashboard counts (one aggregate query) and recent activity
   db/schema.ts           Drizzle table definitions and relations
   db/client.ts           database connection (embedded PGlite or PostgreSQL server)
   db/migrate.ts          SQL migration runner
-  db/seed.ts             loads seed-data/ (issuers, staff, holders)
+  db/seed.ts             loads seed-data/ (issuers, verifiers, staff, holders)
   db/seed-demo.ts        DEV ONLY: dashboard demo credentials (db:seed:demo), --reset
   db/dev-holder-update.ts  DEV ONLY: change one holder claim (db:holder:set)
   db/cli.ts              db:*, db:seed:demo, db:holder:set, keys:init and keys:bundle commands
@@ -113,6 +116,9 @@ OpenID4VCI (own body parsers, OAuth errors) → JSON body (size-limited) → `/a
 | GET    | `/auth/me`                                                                                                                     | Login            | ✅ Implemented                                                                                                  |
 | POST   | `/auth/logout`                                                                                                                 | Login            | ✅ Implemented                                                                                                  |
 | GET    | `/staff`                                                                                                                       | Admin            | ✅ Implemented                                                                                                  |
+| GET    | `/verifier/profile`                                                                                                            | Verifier login   | ✅ Implemented                                                                                                  |
+| PATCH  | `/verifier/profile`                                                                                                            | Verifier admin   | ✅ Implemented                                                                                                  |
+| GET    | `/verifier/staff`                                                                                                              | Verifier admin   | ✅ Implemented                                                                                                  |
 | GET    | `/issuers`                                                                                                                     | Public           | ✅ Implemented                                                                                                  |
 | GET    | `/issuers/:issuerId/keys`                                                                                                      | Public           | ✅ Implemented                                                                                                  |
 | GET    | `/issuers/:issuerId/signing-keys`                                                                                              | Admin (own)      | ✅ Implemented                                                                                                  |
@@ -291,13 +297,15 @@ table enforces.
 
 ## Authentication
 
-Issuer staff log in with `POST /api/v1/auth/login` and send the returned
-token as `Authorization: Bearer <token>`. The holder, credential, offer, staff
-and key-management routes require login:
+Staff log in with `POST /api/v1/auth/login` `{ email, password, portal }`, where `portal` is `issuer` or `verifier`
+(Decision 037), and send the returned token as `Authorization: Bearer <token>`. A token works in its own portal only. The
+holder, credential, offer, staff and key-management routes require a login to the issuer portal, `/verifier/…` one to the
+verifier portal:
 
 - **Officers:** can issue and reissue credentials.
 - **Admins:** can also revoke credentials, manage keys and list staff.
-- **Isolation:** staff can only act for their own issuer.
+- **Verifier officers** read the verifier profile; **verifier admins** also change it and list verifier staff.
+- **Isolation:** staff can only act for their own organisation, with a role for the portal and the organisation's capability.
 
 **Security measures:**
 
@@ -308,8 +316,9 @@ and key-management routes require login:
 
 See `docs/security/issuer-staff-authentication.md`.
 
-**Development logins** (after `npm run db:seed`): `admin@…` / `officer@…` for
-each issuer, with password `UniVault-Dev-2026!` (or `SEED_STAFF_PASSWORD`).
+**Development logins** (after `npm run db:seed`): `admin@…` / `officer@…` for each
+organisation, with password `UniVault-Dev-2026!` (or `SEED_STAFF_PASSWORD`). All of them, with the portals they open:
+[seed-data/README.md](seed-data/README.md).
 
 ## Issuer signing keys
 

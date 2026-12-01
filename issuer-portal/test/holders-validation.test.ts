@@ -12,7 +12,7 @@ import type { CredentialTypeName } from '@univault/claims-validation';
 import { describe, expect, it } from 'vitest';
 import { schemas } from 'virtual:claims-validators';
 import { loadCredentialSchemas } from '../../backend/src/services/credential-schemas.js';
-import type { ApiClient } from '../src/api/client.js';
+import { type ApiClient, formatCalendarDate, formatColomboDate } from '@univault/portal-core';
 import { fetchHolderCredentials } from '../src/api/credentials.js';
 import { createHolder, fetchHolder, fetchHolders } from '../src/api/holders.js';
 import { maskIdNumber, optionLabel } from '../src/holders/display.js';
@@ -40,9 +40,7 @@ import {
   validateClaims,
   validateHolderForm,
 } from '../src/holders/validation.js';
-import { en } from '../src/i18n/locales/en.js';
-import { si } from '../src/i18n/locales/si.js';
-import { formatCalendarDate, formatColomboDate } from '../src/lib/format.js';
+import { en, si } from '../src/i18n/index.js';
 import { i18n } from '../src/i18n/index.js';
 
 // Plain paths (a new URL(..., import.meta.url) template would become a Vite asset glob)

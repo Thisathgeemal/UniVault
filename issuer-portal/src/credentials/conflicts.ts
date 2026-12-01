@@ -3,8 +3,7 @@
  * or the credential changed meanwhile). After any of them the page refreshes its data.
  */
 import type { TFunction } from 'i18next';
-import { ApiError } from '../api/errors.js';
-import { apiErrorMessage } from '../lib/api-errors.js';
+import { ApiError, apiErrorMessage } from '@univault/portal-core';
 
 const CONFLICT_KEYS: Record<string, string> = {
   CREDENTIAL_ALREADY_REVOKED: 'credentials.conflicts.alreadyRevoked',

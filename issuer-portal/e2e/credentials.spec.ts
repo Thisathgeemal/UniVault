@@ -1,6 +1,6 @@
 /**
  * The credentials table, revoke and reissue against the real backend (throwaway database with
- * the seed and dashboard demo data; e2e/start-backend.mjs changed STC-00003's designation
+ * the seed and dashboard demo data; portal-core/e2e/start-backend.mjs changed STC-00003's designation
  * after its demo credential was signed):
  *   - admin revokes an active credential: badge → Revoked, dashboard Revoked +1, Valid −1;
  *   - officer sees Revoke disabled ("Only administrators can revoke credentials");

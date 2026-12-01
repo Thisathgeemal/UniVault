@@ -1,6 +1,6 @@
 /** Credential metadata (backend GET /api/v1/credentials, docs/api/credentials-api.md). */
 import { z } from 'zod';
-import type { ApiClient } from './client.js';
+import type { ApiClient } from '@univault/portal-core';
 
 export const EFFECTIVE_STATUSES = ['pending', 'valid', 'revoked', 'superseded', 'expired'] as const;
 export type EffectiveStatus = (typeof EFFECTIVE_STATUSES)[number];

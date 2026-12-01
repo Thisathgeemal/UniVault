@@ -1,6 +1,6 @@
 /** The organisation's signing keys (backend, docs/api/issuer-keys-api.md). Administrators only; never key material. */
 import { z } from 'zod';
-import type { ApiClient } from './client.js';
+import type { ApiClient } from '@univault/portal-core';
 
 export const signingKeySchema = z.object({
   kid: z.string(),

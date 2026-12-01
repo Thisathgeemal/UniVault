@@ -7,9 +7,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import { i18n } from '../src/i18n/index.js';
-import { en } from '../src/i18n/locales/en.js';
-import { si } from '../src/i18n/locales/si.js';
-import { formatColomboDateTime } from '../src/lib/format.js';
+import { en, si } from '../src/i18n/index.js';
+import { formatColomboDateTime } from '@univault/portal-core';
 import { PAGES } from '../src/router.js';
 import { APP_ROUTES } from '../src/routes/app-routes.js';
 import {

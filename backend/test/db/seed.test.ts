@@ -5,7 +5,12 @@ import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { createDatabase, type Database } from '../../src/db/client.js';
-import { holders, issuerStaff } from '../../src/db/schema.js';
+import {
+  holders,
+  organisations,
+  organisationStaff,
+  verifierProfiles,
+} from '../../src/db/schema.js';
 import { seedDatabase } from '../../src/db/seed.js';
 import { verifyPassword } from '../../src/lib/passwords.js';
 import { testConfig } from '../helpers.js';
@@ -25,7 +30,13 @@ describe('seeding sample records', () => {
       dataDir: FIXTURES,
       staffPassword: 'test-password-123',
     });
-    expect(result).toMatchObject({ issuers: 3, staff: 6, holders: 5 });
+    expect(result).toMatchObject({
+      issuers: 3,
+      staff: 6,
+      holders: 5,
+      verifiers: 2,
+      verifierStaff: 5,
+    });
   });
 
   it('retrieves holders with their issuer and original claims', async () => {
@@ -52,11 +63,74 @@ describe('seeding sample records', () => {
   });
 
   it('creates working staff logins', async () => {
-    const admin = await database.db.query.issuerStaff.findFirst({
-      where: eq(issuerStaff.email, 'admin@bank-a.example'),
+    const admin = await database.db.query.organisationStaff.findFirst({
+      where: eq(organisationStaff.email, 'admin@bank-a.example'),
     });
-    expect(admin?.role).toBe('admin');
+    expect(admin?.issuerRole).toBe('issuer_admin');
     expect(await verifyPassword('test-password-123', admin!.passwordHash)).toBe(true);
+  });
+
+  it('stores the organisations that verify, with their profiles and roles', async () => {
+    const all = await database.db.select().from(organisations).orderBy(organisations.id);
+    expect(all.map((o) => [o.id, o.canIssue, o.canVerify, o.issuerType])).toEqual([
+      ['agency-a', false, true, null],
+      ['bank-a', true, true, 'bank'],
+      ['employer-a', true, false, 'employer'],
+      ['employer-b', true, false, 'employer'],
+      ['phone-shop-a', false, true, null],
+    ]);
+    const profiles = await database.db
+      .select()
+      .from(verifierProfiles)
+      .orderBy(verifierProfiles.organisationId);
+    expect(profiles.map((p) => p.organisationId)).toEqual(['agency-a', 'bank-a', 'phone-shop-a']);
+    for (const profile of profiles)
+      expect(profile.website).toMatch(/^https:\/\/[a-z-]+\.example\/$/);
+    const bankAdmin = await database.db.query.organisationStaff.findFirst({
+      where: eq(organisationStaff.email, 'admin@bank-a.example'),
+    });
+    expect(bankAdmin).toMatchObject({
+      issuerRole: 'issuer_admin',
+      verifierRole: 'verifier_admin',
+    });
+  });
+
+  it('a database seeded before verifiers existed gets them; what was changed since stays', async () => {
+    const set = (values: object) =>
+      database.db
+        .update(organisationStaff)
+        .set(values)
+        .where(eq(organisationStaff.email, 'admin@bank-a.example'));
+    await set({ verifierRole: null });
+    await database.db
+      .update(organisations)
+      .set({ canVerify: false })
+      .where(eq(organisations.id, 'bank-a'));
+    await database.db
+      .update(verifierProfiles)
+      .set({ displayName: 'Changed since' })
+      .where(eq(verifierProfiles.organisationId, 'agency-a'));
+    await seedDatabase(database.db, { dataDir: FIXTURES, staffPassword: 'another-password-1' });
+    const admin = await database.db.query.organisationStaff.findFirst({
+      where: eq(organisationStaff.email, 'admin@bank-a.example'),
+      with: { organisation: { with: { verifierProfile: true } } },
+    });
+    expect(admin).toMatchObject({ issuerRole: 'issuer_admin', verifierRole: 'verifier_admin' });
+    expect(admin?.organisation.canVerify).toBe(true);
+    expect(admin?.organisation.verifierProfile?.displayName).toBe('UniVault Demo Bank');
+    expect(await verifyPassword('test-password-123', admin!.passwordHash)).toBe(true);
+    const [agency] = await database.db
+      .select()
+      .from(verifierProfiles)
+      .where(eq(verifierProfiles.organisationId, 'agency-a'));
+    expect(agency?.displayName).toBe('Changed since');
+    // A role somebody gave on purpose is not raised
+    await set({ verifierRole: 'verifier_officer' });
+    await seedDatabase(database.db, { dataDir: FIXTURES, staffPassword: 'another-password-1' });
+    const again = await database.db.query.organisationStaff.findFirst({
+      where: eq(organisationStaff.email, 'admin@bank-a.example'),
+    });
+    expect(again?.verifierRole).toBe('verifier_officer');
   });
 
   it('is safe to run again (no duplicates)', async () => {
@@ -64,7 +138,13 @@ describe('seeding sample records', () => {
       dataDir: FIXTURES,
       staffPassword: 'test-password-123',
     });
-    expect(again).toMatchObject({ issuers: 0, staff: 0, holders: 0 });
+    expect(again).toMatchObject({
+      issuers: 0,
+      staff: 0,
+      holders: 0,
+      verifiers: 0,
+      verifierStaff: 0,
+    });
   });
 });
 

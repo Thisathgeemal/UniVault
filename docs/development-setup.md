@@ -47,7 +47,7 @@ block device-to-device traffic, use `npm run start:tunnel` in `wallet/` (ngrok).
    | ------------------------------ | ------------------------------------------------------------------- |
    | `backend/.env.example`         | `backend/.env`                                                      |
    | `issuer-portal/.env.example`   | `issuer-portal/.env` (optional: only to change `VITE_API_BASE_URL`) |
-   | `verifier-portal/.env.example` | `verifier-portal/.env`                                              |
+   | `verifier-portal/.env.example` | `verifier-portal/.env` (optional, likewise)                         |
    | `wallet/.env.example`          | `wallet/.env`                                                       |
    | `ai-service/.env.example`      | `ai-service/.env`                                                   |
 
@@ -91,12 +91,16 @@ block device-to-device traffic, use `npm run start:tunnel` in `wallet/` (ngrok).
 
    ```bash
    cd portal-ui && npm install
+   cd ../portal-core && npm install
    cd ../issuer-portal && npm install
-   npm run dev         # http://localhost:5173 (builds portal-ui first)
+   npm run dev         # http://localhost:5173 (builds portal-ui and portal-core first)
    ```
 
+   The verifier portal likewise: `cd verifier-portal && npm install && npm run dev` (http://localhost:5174). Its seeded
+   accounts are in [verifier-portal/README.md](../verifier-portal/README.md), e.g. `admin@lanka-talent-bridge.example`.
+
    Run the backend and the portal in two terminals (`backend: npm run dev`, `issuer-portal:
-npm run dev`). The backend's `CORS_ORIGINS` must include `http://localhost:5173` (it does
+npm run dev`). The backend's `CORS_ORIGINS` must include `http://localhost:5173` and `http://localhost:5174` (it does
    by default and in `backend/.env.example`). Sign in with a seeded account, e.g.
    `admin@serendib-trading.example` or `officer@serendib-trading.example`, with the
    development seed password printed by `npm run db:seed` (development only). For the
@@ -141,8 +145,8 @@ Run these from the repository root.
 | `npm run seed:generate` | Regenerates the synthetic data in `backend/seed-data/` and formats it                                                               |
 
 Package tests run inside each package: `cd crypto-core && npm test`,
-`cd backend && npm test`, `cd portal-ui && npm test`, `cd issuer-portal && npm test`
-(the portal's Playwright test: `npm run test:e2e`, not part of `npm test`) and
+`cd backend && npm test`, `cd portal-ui && npm test`, `cd portal-core && npm test`, `cd issuer-portal && npm test`,
+`cd verifier-portal && npm test` (the portals' Playwright tests: `npm run test:e2e`, not part of `npm test`) and
 `cd wallet && npm test` (Jest; also `npm run doctor` for expo-doctor). **On Windows, run them
 from PowerShell or cmd, not Git Bash**: under Git Bash, Vitest fails in every test file because
 of how the drive path is reported.

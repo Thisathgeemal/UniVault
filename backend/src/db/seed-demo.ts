@@ -40,7 +40,7 @@ import {
   holders,
   issuerKeys,
   issuers,
-  issuerStaff,
+  organisationStaff,
 } from './schema.js';
 
 /** The seed issuer the demo data belongs to (backend/seed-data/issuers.json). */
@@ -110,7 +110,10 @@ const demoStaffEmail = (issuer: { id: string; emailDomain: string | null }) =>
   `${DEMO_STAFF_LOCAL_PART}@${issuer.emailDomain ?? `${issuer.id}.example`}`;
 
 async function findDemoStaff(db: Db, email: string) {
-  const [staff] = await db.select().from(issuerStaff).where(eq(issuerStaff.email, email));
+  const [staff] = await db
+    .select()
+    .from(organisationStaff)
+    .where(eq(organisationStaff.email, email));
   return staff ?? null;
 }
 
@@ -228,12 +231,12 @@ export async function seedDemoData(db: Db, options: DemoSeedOptions): Promise<De
     existing ??
     (
       await db
-        .insert(issuerStaff)
+        .insert(organisationStaff)
         .values({
-          issuerId: issuer.id,
+          organisationId: issuer.id,
           email,
           displayName: DEMO_STAFF_NAME,
-          role: 'admin',
+          issuerRole: 'issuer_admin',
           isActive: false, // can never sign in; the random password is not kept anywhere
           passwordHash: await hashPassword(randomBytes(32).toString('base64url')),
         })
@@ -243,7 +246,7 @@ export async function seedDemoData(db: Db, options: DemoSeedOptions): Promise<De
     id: staffRow.id,
     email: staffRow.email,
     displayName: staffRow.displayName,
-    role: 'admin',
+    role: 'issuer_admin',
     issuer: { id: issuer.id, name: issuer.name, type: issuer.issuerType },
   };
 
@@ -388,7 +391,7 @@ export async function removeDemoData(
       // One statement: replaces_credential_id references inside the set are checked at its end
       await tx.delete(credentialRecords).where(inArray(credentialRecords.id, all));
     }
-    await tx.delete(issuerStaff).where(eq(issuerStaff.id, staff.id));
+    await tx.delete(organisationStaff).where(eq(organisationStaff.id, staff.id));
     return { credentials: demoIds.length, derived: all.length - demoIds.length };
   });
 }

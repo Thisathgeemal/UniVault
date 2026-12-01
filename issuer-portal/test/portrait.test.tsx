@@ -21,7 +21,7 @@ import {
   withoutJpegMetadata,
 } from '../src/holders/portrait.js';
 import { validateClaims } from '../src/holders/validation.js';
-import { si } from '../src/i18n/locales/si.js';
+import { si } from '../src/i18n/index.js';
 import { i18n } from '../src/i18n/index.js';
 import { ADMIN, BANK_ADMIN, requests } from './mock-backend.js';
 import { renderApp } from './render-app.js';

@@ -1,6 +1,6 @@
 /**
  * Holder management against the real backend (throwaway database with the synthetic seed
- * data, see e2e/start-backend.mjs):
+ * data, see portal-core/e2e/start-backend.mjs):
  *   - employer admin registers an employee: a validation error first, then fixed; finds the
  *     new employee by search and opens the detail page;
  *   - bank admin registers a customer with a passport (the expiry date appears);

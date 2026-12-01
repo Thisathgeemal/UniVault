@@ -15,7 +15,7 @@ import {
   updateHolder,
   type HolderDetail,
 } from '../../api/holders.js';
-import { useAuth } from '../../auth/auth-context.js';
+import { useAuth } from '../../portal.js';
 import { changedClaims, formStateOf } from '../../holders/form-model.js';
 import { HolderForm } from '../../holders/HolderForm.js';
 import { HolderLoadError, HolderLoading } from './HolderLoadState.js';

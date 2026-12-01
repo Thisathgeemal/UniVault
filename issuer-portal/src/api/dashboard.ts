@@ -1,6 +1,6 @@
 /** Issuer dashboard summary (backend GET /api/v1/dashboard/summary, docs/api/dashboard-api.md). */
 import { z } from 'zod';
-import type { ApiClient } from './client.js';
+import type { ApiClient } from '@univault/portal-core';
 
 const STORED_STATUSES = ['pending', 'valid', 'revoked', 'superseded'] as const;
 const count = z.number().int().min(0);

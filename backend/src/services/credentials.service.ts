@@ -62,7 +62,7 @@ import {
   holders,
   issuerKeys,
   issuers,
-  issuerStaff,
+  organisationStaff,
   type Holder,
   type NewCredentialStatusEvent,
 } from '../db/schema.js';
@@ -1358,12 +1358,12 @@ export function createCredentialsService(
           toStatus: credentialStatusEvents.toStatus,
           reason: credentialStatusEvents.reason,
           note: credentialStatusEvents.note,
-          staffId: issuerStaff.id,
-          staffName: issuerStaff.displayName,
+          staffId: organisationStaff.id,
+          staffName: organisationStaff.displayName,
           createdAt: credentialStatusEvents.createdAt,
         })
         .from(credentialStatusEvents)
-        .leftJoin(issuerStaff, eq(issuerStaff.id, credentialStatusEvents.staffId))
+        .leftJoin(organisationStaff, eq(organisationStaff.id, credentialStatusEvents.staffId))
         .where(eq(credentialStatusEvents.credentialId, credential.id))
         .orderBy(asc(credentialStatusEvents.createdAt), asc(EVENT_ORDER));
 

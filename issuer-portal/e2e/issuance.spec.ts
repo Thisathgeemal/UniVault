@@ -1,6 +1,6 @@
 /**
  * Credential issuance against the real backend (throwaway database with the seed data and the
- * dashboard demo data, e2e/start-backend.mjs):
+ * dashboard demo data, portal-core/e2e/start-backend.mjs):
  *   - employer admin issues an Employment credential to a seed employee end to end; the
  *     dashboard's "Awaiting wallet" count rises by 1; issuing again for the same holder shows
  *     ACTIVE_CREDENTIAL_EXISTS with a link to the existing credential;

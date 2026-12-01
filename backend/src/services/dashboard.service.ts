@@ -23,7 +23,12 @@
 import { and, count, desc, eq, isNotNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { StaffProfile } from '../auth/auth-service.js';
 import type { Db } from '../db/client.js';
-import { credentialRecords, credentialStatusEvents, holders, issuerStaff } from '../db/schema.js';
+import {
+  credentialRecords,
+  credentialStatusEvents,
+  holders,
+  organisationStaff,
+} from '../db/schema.js';
 import { effectiveStatusCondition, type CredentialStatus } from './credential-status.js';
 import { EVENT_ORDER } from './credentials.service.js';
 import type { CredentialTypeName } from './credential-schemas.js';
@@ -104,7 +109,7 @@ export function createDashboardService(db: Db, options: { now: () => Date }): Da
         .where(eq(credentialRecords.issuerId, issuerId));
 
       // Most recent status changes of this issuer's credentials. Reason codes only (no note);
-      // the staff name comes from issuer_staff, null for wallet events
+      // the staff name comes from organisation_staff, null for wallet events
       const activity = await db
         .select({
           credentialId: credentialStatusEvents.credentialId,
@@ -112,7 +117,7 @@ export function createDashboardService(db: Db, options: { now: () => Date }): Da
           fromStatus: credentialStatusEvents.fromStatus,
           toStatus: credentialStatusEvents.toStatus,
           reason: credentialStatusEvents.reason,
-          staffName: issuerStaff.displayName,
+          staffName: organisationStaff.displayName,
           at: credentialStatusEvents.createdAt,
         })
         .from(credentialStatusEvents)
@@ -123,7 +128,7 @@ export function createDashboardService(db: Db, options: { now: () => Date }): Da
             eq(credentialRecords.issuerId, issuerId),
           ),
         )
-        .leftJoin(issuerStaff, eq(issuerStaff.id, credentialStatusEvents.staffId))
+        .leftJoin(organisationStaff, eq(organisationStaff.id, credentialStatusEvents.staffId))
         .where(eq(credentialStatusEvents.issuerId, issuerId))
         // Newest first; events of the same instant in reverse lifecycle order (sign after create)
         .orderBy(

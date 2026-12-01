@@ -1,0 +1,60 @@
+/**
+ * The protected pages: ONE list used by both the router (with a RequireRole guard per route)
+ * and the sidebar (filtered by the same roles), so the menu and the guards cannot disagree.
+ */
+import type { PortalRoute, Role } from '@univault/portal-core';
+import type { ParseKeys } from 'i18next';
+import {
+  Building2,
+  ClipboardList,
+  FileCheck2,
+  LayoutDashboard,
+  ScanSearch,
+  UserCog,
+} from 'lucide-react';
+
+export type RouteId =
+  'dashboard' | 'newVerification' | 'verificationLog' | 'requestTemplates' | 'profile' | 'staff';
+
+/** The shared route, with this portal's own ids and label keys. */
+export interface AppRoute extends PortalRoute {
+  id: RouteId;
+  labelKey: ParseKeys;
+}
+
+const EVERYONE: readonly Role[] = ['admin', 'officer'];
+const ADMIN_ONLY: readonly Role[] = ['admin'];
+
+/** No path is a prefix of another one (the sidebar marks a path and everything below it). */
+export const APP_ROUTES: readonly AppRoute[] = [
+  { id: 'dashboard', path: '/', labelKey: 'nav.dashboard', icon: LayoutDashboard, roles: EVERYONE },
+  {
+    id: 'newVerification',
+    path: '/verify',
+    labelKey: 'nav.newVerification',
+    icon: ScanSearch,
+    roles: EVERYONE,
+  },
+  {
+    id: 'verificationLog',
+    path: '/verifications',
+    labelKey: 'nav.verificationLog',
+    icon: ClipboardList,
+    roles: EVERYONE,
+  },
+  {
+    id: 'requestTemplates',
+    path: '/templates',
+    labelKey: 'nav.requestTemplates',
+    icon: FileCheck2,
+    roles: EVERYONE,
+  },
+  {
+    id: 'profile',
+    path: '/profile',
+    labelKey: 'nav.profile',
+    icon: Building2,
+    roles: EVERYONE,
+  },
+  { id: 'staff', path: '/staff', labelKey: 'nav.staff', icon: UserCog, roles: ADMIN_ONLY },
+];

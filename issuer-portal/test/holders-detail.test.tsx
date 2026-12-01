@@ -7,7 +7,7 @@
 import { screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
-import { si } from '../src/i18n/locales/si.js';
+import { si } from '../src/i18n/index.js';
 import { ADMIN, API, BANK_ADMIN, errorBody, HOLDER_IDS, server } from './mock-backend.js';
 import { renderApp } from './render-app.js';
 

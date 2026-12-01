@@ -6,7 +6,12 @@ import { join } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { credentialOffers, credentialRecords, holders, issuerStaff } from '../src/db/schema.js';
+import {
+  credentialOffers,
+  credentialRecords,
+  holders,
+  organisationStaff,
+} from '../src/db/schema.js';
 import { loadCredentialSchemas } from '../src/services/credential-schemas.js';
 import type { StaffProfile } from '../src/auth/auth-service.js';
 import { loadConfig } from '../src/config/env.js';
@@ -244,9 +249,9 @@ describe('POST /credential-offers – Employment credential', () => {
       failedAttempts: 0,
     });
     const [officer] = await t.database.db
-      .select({ id: issuerStaff.id })
-      .from(issuerStaff)
-      .where(eq(issuerStaff.email, STAFF.employerOfficer));
+      .select({ id: organisationStaff.id })
+      .from(organisationStaff)
+      .where(eq(organisationStaff.email, STAFF.employerOfficer));
     expect(row.createdByStaffId).toBe(officer!.id);
     expect(row.expiresAt.toISOString()).toBe(res.body.expiresAt);
   });
@@ -892,14 +897,14 @@ describe('the offer payload follows OpenID4VCI 1.0', () => {
       publicBaseUrl: 'https://issuer.univault.example/',
     });
     const [officer] = await t.database.db
-      .select({ id: issuerStaff.id })
-      .from(issuerStaff)
-      .where(eq(issuerStaff.email, STAFF.employerOfficer));
+      .select({ id: organisationStaff.id })
+      .from(organisationStaff)
+      .where(eq(organisationStaff.email, STAFF.employerOfficer));
     const staff: StaffProfile = {
       id: officer!.id,
       email: STAFF.employerOfficer,
       displayName: 'Officer',
-      role: 'officer',
+      role: 'issuer_officer',
       issuer: { id: 'employer-a', name: 'Serendib Trading Company (Demo)', type: 'employer' },
     };
     const offer = await httpsOffers.createOffer(staff, await newPendingEmployment());

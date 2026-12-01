@@ -13,7 +13,7 @@ export function dashboardRouter(auth: AuthMiddleware, dashboard?: DashboardServi
   const router = Router();
   router.use(auth.requireAuth);
 
-  router.get('/summary', auth.requireRole('officer', 'admin'), async (req, res) => {
+  router.get('/summary', auth.requireRole('issuer_officer', 'issuer_admin'), async (req, res) => {
     if (!dashboard)
       throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Dashboard service is not available');
     const summary = await dashboard.summary(req.auth!);

@@ -2,7 +2,7 @@ import { copyFile, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getTableColumns, sql } from 'drizzle-orm';
-import { getTableConfig } from 'drizzle-orm/pg-core';
+import { getTableConfig, getViewConfig } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type Database } from '../../src/db/client.js';
 import { MIGRATIONS_DIR, runMigrations } from '../../src/db/migrate.js';
@@ -13,6 +13,7 @@ import {
   REISSUE_REASONS,
   REVOCATION_REASONS,
 } from '../../src/services/credentials.service.js';
+import { issuerIdentifier } from '../../src/lib/issuer-identifier.js';
 import { OFFER_INVALIDATION_REASONS } from '../../src/services/credential-offers.service.js';
 import { dbError, freshDatabase } from './helpers.js';
 
@@ -41,6 +42,7 @@ describe('migrations', () => {
       '0010_dpop.sql',
       '0011_credential_redelivery.sql',
       '0012_holder_edit.sql',
+      '0013_verifier_organisations.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -57,9 +59,11 @@ describe('migrations', () => {
       'issuance_dpop_proofs',
       'issuance_nonces',
       'issuer_keys',
-      'issuer_staff',
-      'issuers',
+      'issuers', // a view (migration 0013)
+      'organisation_staff',
+      'organisations',
       'schema_migrations',
+      'verifier_profiles',
     ]);
   });
 
@@ -80,6 +84,7 @@ describe('migrations', () => {
         '0010_dpop.sql',
         '0011_credential_redelivery.sql',
         '0012_holder_edit.sql',
+        '0013_verifier_organisations.sql',
       ],
     });
   });
@@ -472,6 +477,209 @@ describe('migration 0011 (re-delivery)', () => {
   });
 });
 
+describe('migration 0013 (organisations that issue and/or verify)', () => {
+  let database: Database;
+  let oldDir: string;
+  let before: Record<string, Record<string, unknown>[]>;
+  const KID = 'G'.repeat(43);
+  const HOLDER = '66666666-6666-4666-8666-666666666666';
+  const ADMIN = '66666666-0000-4000-8000-000000000001';
+  const OFFICER = '66666666-0000-4000-8000-000000000002';
+  const CREDENTIAL = '66666666-0000-4000-8000-000000000003';
+  const OFFER = '66666666-0000-4000-8000-000000000004';
+  /** Every table with data, before and after: the columns that existed before it. */
+  const UNCHANGED = [
+    'issuer_keys',
+    'holders',
+    'holder_change_events',
+    'credential_records',
+    'credential_offers',
+    'credential_status_events',
+    'issuance_nonces',
+    'issuance_dpop_nonces',
+  ];
+  const all = (table: string) =>
+    rows<Record<string, unknown>>(database, sql.raw(`select * from ${table} order by 1`));
+  const run = (statement: string) => database.exec(statement);
+
+  beforeAll(async () => {
+    database = await createDatabase('pglite://memory');
+    oldDir = await mkdtemp(join(tmpdir(), 'univault-0013-'));
+    for (const file of (await readdir(MIGRATIONS_DIR)).filter((f) => f < '0013')) {
+      await copyFile(join(MIGRATIONS_DIR, file), join(oldDir, file));
+    }
+    await runMigrations(database, `${oldDir}/`);
+    await run(`
+      INSERT INTO issuers (id, name, issuer_type, email_domain, created_at, updated_at) VALUES
+        ('employer-a', 'Employer A', 'employer', 'a.example', '2026-11-20T10:00:00Z', '2026-11-21T10:00:00Z'),
+        ('bank-a', 'Bank A', 'bank', NULL, '2026-11-20T10:00:00Z', '2026-11-20T10:00:00Z');
+      INSERT INTO issuer_keys (kid, issuer_id, public_jwk)
+        VALUES ('${KID}', 'employer-a', '{"kty":"RSA","kid":"${KID}"}');
+      INSERT INTO issuer_staff (id, issuer_id, email, display_name, password_hash, role, is_active,
+          last_login_at, failed_login_attempts, locked_until, created_at, updated_at) VALUES
+        ('${ADMIN}', 'employer-a', 'Admin@a.example', 'Admin', 'scrypt$a', 'admin', true,
+         '2026-11-30T08:00:00Z', 3, NULL, '2026-11-20T10:00:00Z', '2026-11-30T08:00:00Z'),
+        ('${OFFICER}', 'employer-a', 'officer@a.example', 'Officer', 'scrypt$o', 'officer', false,
+         NULL, 0, '2026-11-30T09:00:00Z', '2026-11-20T10:00:00Z', '2026-11-30T08:30:00Z');
+      INSERT INTO holders (id, issuer_id, record_type, external_ref, full_name, claims, created_by_staff_id)
+        VALUES ('${HOLDER}', 'employer-a', 'employee', 'E-1', 'Test', '{}', '${OFFICER}');
+      INSERT INTO holder_change_events (holder_id, issuer_id, staff_id, changed_fields)
+        VALUES ('${HOLDER}', 'employer-a', '${ADMIN}', '{designation}');
+      INSERT INTO credential_records (id, issuer_id, holder_id, credential_type, vct, status,
+          claims_snapshot, issuer_kid, holder_key_thumbprint, issued_at, expires_at,
+          created_by_staff_id)
+        VALUES ('${CREDENTIAL}', 'employer-a', '${HOLDER}', 'EmploymentCredential', 'v', 'valid',
+          '{}', '${KID}', 't', now() - interval '1 day', now() + interval '1 year', '${OFFICER}');
+      INSERT INTO credential_offers (id, credential_id, pre_authorized_code_hash, expires_at,
+          created_by_staff_id)
+        VALUES ('${OFFER}', '${CREDENTIAL}', '${'H'.repeat(43)}', now() + interval '5 minutes', '${OFFICER}');
+      INSERT INTO credential_status_events (credential_id, issuer_id, from_status, to_status, staff_id)
+        VALUES ('${CREDENTIAL}', 'employer-a', NULL, 'pending', '${OFFICER}');
+      INSERT INTO issuance_nonces (nonce_hash, issuer_id, expires_at)
+        VALUES ('${'N'.repeat(43)}', 'employer-a', now() + interval '5 minutes');
+      INSERT INTO issuance_dpop_nonces (nonce_hash, issuer_id, expires_at)
+        VALUES ('${'D'.repeat(43)}', 'employer-a', now() + interval '5 minutes');
+    `);
+    before = {};
+    for (const table of [...UNCHANGED, 'issuers', 'issuer_staff']) before[table] = await all(table);
+    const result = await runMigrations(database);
+    expect(result.applied[0]).toBe('0013_verifier_organisations.sql');
+  });
+  afterAll(async () => {
+    await database.close();
+    await rm(oldDir, { recursive: true, force: true });
+  });
+
+  it.each(UNCHANGED)('%s: every row, id and reference is what it was', async (table) => {
+    expect(before[table]!.length).toBeGreaterThan(0);
+    expect(await all(table)).toEqual(before[table]);
+  });
+
+  it('issuers: the same rows with the same ids, all of them issuing and none verifying', async () => {
+    const was = before.issuers!;
+    expect((await all('organisations')).map((o) => ({ ...o }))).toEqual(
+      was.map((i) => ({ ...i, can_issue: true, can_verify: false })),
+    );
+    expect(await all('issuers')).toEqual(was); // the view: exactly the old table
+  });
+
+  it('staff: the same rows, with the role mapped and no verifier role; updated_at untouched', async () => {
+    const was = before.issuer_staff!;
+    expect(was.map((s) => s.role)).toEqual(['admin', 'officer']);
+    expect(await all('organisation_staff')).toEqual(
+      was.map(({ issuer_id, role, ...rest }) => ({
+        ...rest,
+        organisation_id: issuer_id,
+        issuer_role: `issuer_${String(role)}`,
+        verifier_role: null,
+      })),
+    );
+  });
+
+  it('the issuer identifier of every existing issuer is unchanged (it is made of the id)', async () => {
+    const identifiers = (await all('issuers')).map((i) =>
+      issuerIdentifier('https://issuer.example', String(i.id)),
+    );
+    expect(identifiers).toEqual([
+      'https://issuer.example/api/v1/issuers/bank-a',
+      'https://issuer.example/api/v1/issuers/employer-a',
+    ]);
+  });
+
+  it('foreign keys and the case-insensitive email still hold', async () => {
+    expect(await dbError(run(`DELETE FROM organisations WHERE id = 'employer-a'`))).toMatch(
+      /foreign key/,
+    );
+    expect(
+      await dbError(
+        run(`INSERT INTO organisation_staff (organisation_id, email, display_name, password_hash, issuer_role)
+             VALUES ('bank-a', 'ADMIN@A.EXAMPLE', 'X', 'scrypt$x', 'issuer_officer')`),
+      ),
+    ).toContain('issuer_staff_email_unique');
+    expect(await dbError(run(`DELETE FROM organisation_staff WHERE id = '${OFFICER}'`))).toMatch(
+      /foreign key/,
+    );
+  });
+
+  it('an organisation has a capability, and an issuer type exactly when it issues', async () => {
+    const add = (id: string, columns: string, values: string) =>
+      run(`INSERT INTO organisations (id, name, ${columns}) VALUES ('${id}', 'Name', ${values})`);
+    expect(await dbError(add('org-x', 'can_issue, can_verify', 'false, false'))).toContain(
+      'organisations_some_capability',
+    );
+    for (const [columns, values] of [
+      ['can_verify', 'true'], // can_issue by default, without a type
+      ['can_issue', 'true'],
+      ['can_issue, can_verify, issuer_type', `false, true, 'bank'`],
+    ] as const) {
+      expect(await dbError(add('org-x', columns, values))).toContain('organisations_issuer_type');
+    }
+    await add('agency-a', 'can_issue, can_verify', 'false, true');
+    await add('both-a', 'can_verify, issuer_type', `true, 'bank'`);
+  });
+
+  it('the issuers view shows no organisation that only verifies, and cannot make one', async () => {
+    expect((await all('issuers')).map((i) => i.id)).toEqual(['bank-a', 'both-a', 'employer-a']);
+    expect(
+      await dbError(
+        run(`INSERT INTO issuers (id, name, issuer_type) VALUES ('org-x', 'Name', NULL)`),
+      ),
+    ).toContain('organisations_issuer_type');
+    await run(`UPDATE issuers SET name = 'Changed' WHERE id = 'agency-a'`); // not there: nothing happens
+    expect((await all('organisations')).find((o) => o.id === 'agency-a')?.name).toBe('Name');
+  });
+
+  it('an organisation that only verifies gets no key, holder or credential', async () => {
+    const refused = [
+      `INSERT INTO issuer_keys (kid, issuer_id, public_jwk)
+         VALUES ('${'V'.repeat(43)}', 'agency-a', '{"kty":"RSA","kid":"${'V'.repeat(43)}"}')`,
+      `INSERT INTO holders (issuer_id, record_type, external_ref, full_name, claims)
+         VALUES ('agency-a', 'employee', 'E-2', 'Test', '{}')`,
+      `INSERT INTO credential_records (issuer_id, holder_id, credential_type, vct, claims_snapshot, expires_at)
+         VALUES ('agency-a', '${HOLDER}', 'EmploymentCredential', 'v', '{}', now() + interval '1 year')`,
+      `UPDATE holders SET issuer_id = 'agency-a' WHERE id = '${HOLDER}'`,
+    ];
+    for (const statement of refused) {
+      expect(await dbError(run(statement))).toContain('may not issue credentials');
+    }
+  });
+
+  it('a staff member has at least one role, and only roles the organisation has the capability for', async () => {
+    const add = (organisation: string, roles: string) =>
+      run(`INSERT INTO organisation_staff (organisation_id, email, display_name, password_hash, issuer_role, verifier_role)
+           VALUES ('${organisation}', 'new-${organisation}@x.example', 'X', 'scrypt$x', ${roles})`);
+    expect(await dbError(add('agency-a', 'NULL, NULL'))).toContain('organisation_staff_some_role');
+    expect(await dbError(add('agency-a', `'issuer_admin', 'verifier_admin'`))).toContain(
+      'does not have the capability',
+    );
+    expect(await dbError(add('employer-a', `'issuer_admin', 'verifier_admin'`))).toContain(
+      'does not have the capability',
+    );
+    expect(await dbError(add('agency-a', `NULL, 'issuer_admin'`))).toContain('invalid input value');
+    await add('agency-a', `NULL, 'verifier_officer'`);
+    await add('both-a', `'issuer_officer', 'verifier_admin'`);
+  });
+
+  it('a verifier profile: only of an organisation that verifies, with a plain https website', async () => {
+    const add = (organisation: string, website: string, name = 'Name') =>
+      run(`INSERT INTO verifier_profiles (organisation_id, display_name, website)
+           VALUES ('${organisation}', '${name}', ${website})`);
+    expect(await dbError(add('employer-a', 'NULL'))).toContain('may not verify credentials');
+    expect(await dbError(add('nobody', 'NULL'))).toMatch(/foreign key/);
+    expect(await dbError(add('agency-a', 'NULL', 'A'))).toMatch(/check constraint/);
+    for (const website of [
+      'http://a.example/',
+      'https://user@a.example/',
+      'https://a.example/?q',
+      'https://a.example/#f',
+      'javascript:x',
+    ]) {
+      expect(await dbError(add('agency-a', `'${website}'`)), website).toMatch(/check constraint/);
+    }
+    await add('agency-a', `'https://a.example/path'`);
+  });
+});
+
 describe('migration 0008 (offer invalidation reason)', () => {
   let database: Database;
   let oldDir: string;
@@ -579,9 +787,10 @@ describe('Drizzle definitions match the SQL migration', () => {
   afterAll(() => database.close());
 
   const tables = [
-    schema.issuers,
+    schema.organisations,
+    schema.verifierProfiles,
     schema.issuerKeys,
-    schema.issuerStaff,
+    schema.organisationStaff,
     schema.holders,
     schema.credentialRecords,
     schema.credentialOffers,
@@ -591,6 +800,18 @@ describe('Drizzle definitions match the SQL migration', () => {
     schema.issuanceDpopNonces,
     schema.issuanceDpopProofs,
   ];
+
+  it('the issuers view has exactly the columns Drizzle expects', async () => {
+    const dbColumns = await rows<{ column_name: string }>(
+      database,
+      sql`select column_name from information_schema.columns
+          where table_schema = 'public' and table_name = 'issuers'`,
+    );
+    const expected = Object.values(getViewConfig(schema.issuers).selectedFields).map(
+      (column) => (column as { name: string }).name,
+    );
+    expect(dbColumns.map((c) => c.column_name).sort()).toEqual(expected.sort());
+  });
 
   it.each(tables.map((t) => [getTableConfig(t).name, t] as const))(
     'table %s has exactly the columns Drizzle expects, with matching nullability',

@@ -10,8 +10,7 @@ import type { EffectiveStatus } from '../src/api/credentials.js';
 import { CredentialStatusBadge } from '../src/credentials/CredentialStatusBadge.js';
 import { STATUS_PRESENTATION } from '../src/credentials/status.js';
 import { setupI18n } from '../src/i18n/index.js';
-import { en } from '../src/i18n/locales/en.js';
-import { si } from '../src/i18n/locales/si.js';
+import { en, si } from '../src/i18n/index.js';
 import { ADMIN, addPendingCredential, HOLDER_IDS } from './mock-backend.js';
 import { renderApp } from './render-app.js';
 

@@ -1,0 +1,110 @@
+# Sprint 3: Verifier Portal and Selective Disclosure (MVP)
+
+| Item   | Detail                                                                                                   |
+| ------ | -------------------------------------------------------------------------------------------------------- |
+| Dates  | Mon 30 Nov – Sat 5 Dec 2026                                                                              |
+| Goal   | A verifier can ask for claims of a credential, the holder chooses what to share, and the result is shown |
+| Review | Sun 6 Dec 2026                                                                                           |
+
+[Back to the dev-log index](README.md)
+
+Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged in [sprint-2.md](sprint-2.md).
+
+## Daily log
+
+### Tue 1 Dec (verifier organisations, roles and authentication, part 1: backend)
+
+- **Done:** **Decision 037:** one `organisations` table with capabilities (issues, verifies) and a role per portal. **Migration 0013:** `issuers` and `issuer_staff` are renamed, not copied (ids, foreign keys
+  and rows untouched); `issuers` is now a view of the organisations that issue, so a verifier does not exist for wallets; roles mapped to `issuer_admin` / `issuer_officer`; `verifier_profiles`; triggers for
+  the capabilities. Compared on a copy of the development database: all rows identical. **Auth:** login names the portal, token audience per portal, guards per route group, one rule (`sessionFor()`) at login and
+  with every request; a refused portal looks like a wrong password and counts as one. **API:** `GET` / `PATCH /verifier/profile`, `GET /verifier/staff`. **Seed:** a recruitment agency, a phone shop, and the bank
+  in both roles. The issuer portal sends its portal and maps the roles where it reads them; its screens did not change. The evidence scripts log in with a portal.
+  Backend 934 → **1040** (31 files; 93.83 / 90.68 / 95.87 / 94.1), issuer portal 541, e2e 19.
+- **Found on the way:** a disabled account with the right password did not count towards the lockout, so five tries told whether the password was right; it counts now. Decision 036 was missing from the decision index.
+- **Next:** Part 2 (verifier portal, next entry).
+- **Blockers:** None.
+- **Evidence:** `backend/test/verifier-portal.test.ts`, `backend/test/db/schema.test.ts` (migration 0013), `backend/test/db/seed.test.ts`; `scripts/evidence/s2-openid4vci.ps1` (identifiers unchanged).
+
+### Tue 1 Dec (verifier portal on a shared foundation, part 2)
+
+- **Done:** **Decision 038:** new package `portal-core` with everything the portals share besides their looks (auth provider and session restore, token storage, 401 and expiry handling, returnTo, API client and
+  error format, RequireAuth / RequireRole, layout, login page, staff page, status pages, language switcher, dates, shared texts, CSP and build settings, e2e backend), configured per portal. The issuer portal uses it;
+  no page, address, storage key or text changed. **Verifier portal:** sign-in, dashboard, new verification, log, templates ("Coming soon"), organisation profile (read-only), staff (admins), English and Sinhala
+  (for review), CSP, SPA fallback. Both portals now end a session of the other portal. portal-core **63** tests (98.6 / 94.69 / 98.21 / 99.45), verifier portal **27** (100 / 81.25 / 100 / 100) and **5** e2e, issuer
+  portal 541 → **529** (12 moved; 98.21 / 92.86 / 98.48 / 98.83) and 19 e2e, portal-ui 101 → **102**. Both production builds opened in Chromium under their CSP: no console message.
+- **Next:** Screenshots; native-speaker review of the new texts; verification requests (OpenID4VP).
+- **Blockers:** None.
+- **Evidence:** `portal-core/test/`, `verifier-portal/test/`, `verifier-portal/e2e/login.spec.ts`; pictures: [s3-verifier-login-guide.md](evidence/s3-verifier-login-guide.md) (to be taken).
+
+### Tue 1 Dec (follow-up: verifier portal branches, key store 503)
+
+- **Done:** Tests for the three untested branches of the verifier portal (dashboard without a session, `fetchProfile` without a signal, a date that cannot be read): 27 → **30** tests, branches 81.25 → **100%**,
+  threshold 81 → **99**. Key store tests five times in a row on mains power: 5 × 35 passed, the 503 of Issue 1 **not reproduced**.
+- **Next:** As above.
+- **Blockers:** None.
+- **Evidence:** `verifier-portal/test/pages.test.tsx`; Issue 1.
+
+## Backlog
+
+- **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, history of changes.
+- **Staff administration** for both portals (see the Sprint 2 backlog): roles per portal.
+- **Withdrawing the issuing capability** of an organisation whose credentials are in wallets (Decision 037, consequences).
+- **Lockout and account existence:** 423 tells that an account exists (Decision 009, as before).
+
+## Testing evidence
+
+| Date  | What                                    | Result                                                                                                              |
+| ----- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| 1 Dec | Backend `test:coverage`                 | 1040 passed; 93.83 / 90.68 / 95.87 / 94.1 (thresholds 90 / 86 / 93 / 90)                                            |
+| 1 Dec | portal-core, verifier portal, portal-ui | 63, 30 plus 5 end-to-end, 102 passed                                                                                |
+| 1 Dec | Issuer portal (part 2)                  | 529 passed (12 moved to portal-core); 19 end-to-end passed                                                          |
+| 1 Dec | Issuer portal (part 1)                  | 541 passed; 19 end-to-end passed                                                                                    |
+| 1 Dec | `s2-openid4vci.ps1`                     | All sections as expected; one issuer identifier in offer, metadata, authorization server and jwt-vc-issuer metadata |
+
+## Sprint review (Sun 6 Dec)
+
+### Demoed
+
+-
+
+### Supervisor feedback
+
+-
+
+### Actions
+
+| Action | Owner | Due / sprint |
+| ------ | ----- | ------------ |
+|        |       |              |
+
+## Retrospective
+
+### What went well
+
+-
+
+### What did not go well
+
+-
+
+### What to change in Sprint 4
+
+-
+
+## Issues and resolutions
+
+### Issue 1: Backend tests timed out on battery (1 Dec 2026)
+
+- **Problem:** one run of the fast tests had hook timeouts in three files, a test timeout and one unexpected 503 in the key store tests.
+- **Cause:** the laptop ran on battery (Sprint 2, Issue 17). Two of the three files were run alone and passed; the key store tests were not investigated then (follow-up below).
+- **Resolution:** the whole suite again on mains power: 1040 of 1040. No timeout was changed.
+- **Follow-up (1 Dec), the 503: not reproduced.** `key-store.test.ts` five times in a row on mains power: 35 of 35 each time (6 to 8 s). **Probable cause, not proven:** a test effect, not a race at start-up. In that run an
+  earlier test of the file had timed out; Vitest does not stop a timed-out test, and this one goes on to rotate the key of `employer-a` in the shared test database. If that happens while the start-up test runs on its copy of
+  the key files, the new key is not in the copy: `KEY_NOT_FOUND`, 503, as designed. Reading `getSigningKey()` / `load()` showed no race that would give a wrong 503: the active key is read from the database every time and the
+  cache counts only for the same kid. If it appears without a timeout before it, it must be investigated again.
+
+### Issue 2: One issuer portal test timed out once (1 Dec 2026)
+
+- **Problem:** in one of four full runs the first test of `login.test.tsx` exceeded 5 s.
+- **Cause:** not proven. It was the last of several suites run back to back and everything in that run was slow (90 s instead of 44 s); on its own the test takes 1.1 s.
+- **Resolution:** two more full runs passed (529 of 529, 44 s). No timeout was changed.

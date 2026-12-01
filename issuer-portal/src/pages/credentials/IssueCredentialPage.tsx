@@ -28,7 +28,8 @@ import {
   Tooltip,
   type CredentialCardItem,
 } from '@univault/portal-ui';
-import { PageHeader } from '../../components/PageHeader.js';
+import { formatCalendarDate, formatColomboDate, PageHeader } from '@univault/portal-core';
+import { useAuth } from '../../portal.js';
 import { Info } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -44,7 +45,6 @@ import {
 } from '../../api/credentials.js';
 import { DASHBOARD_SUMMARY_QUERY_KEY } from '../../api/dashboard.js';
 import { fetchHolder, HOLDERS_QUERY_KEY, type HolderDetail } from '../../api/holders.js';
-import { useAuth } from '../../auth/auth-context.js';
 import { maskIdNumber } from '../../holders/display.js';
 import { tKey } from '../../holders/validation.js';
 import {
@@ -56,7 +56,6 @@ import {
 import { HolderPicker } from '../../issuance/HolderPicker.js';
 import { IssuanceProblemAlert } from '../../issuance/IssuanceProblemAlert.js';
 import { issuanceProblem, type IssuanceProblem } from '../../issuance/problems.js';
-import { formatCalendarDate, formatColomboDate } from '../../lib/format.js';
 
 const STEP_IDS = ['holder', 'details', 'preview', 'confirm'] as const;
 /** A changed "Valid until" asks for a new preview after this pause. */

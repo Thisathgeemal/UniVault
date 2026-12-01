@@ -20,7 +20,13 @@ import {
   SearchInput,
   type DataTableColumn,
 } from '@univault/portal-ui';
-import { PageHeader } from '../../components/PageHeader.js';
+import {
+  apiErrorMessage,
+  formatColomboDate,
+  formatNumber,
+  PageHeader,
+} from '@univault/portal-core';
+import { useAuth } from '../../portal.js';
 import { FileBadge, FilePlus2, MoreHorizontal, SearchX } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -30,7 +36,6 @@ import {
   listCredentials,
   type CredentialListItem,
 } from '../../api/credentials.js';
-import { useAuth } from '../../auth/auth-context.js';
 import { credentialActionItems } from '../../credentials/action-items.js';
 import { CredentialStatusBadge } from '../../credentials/CredentialStatusBadge.js';
 import {
@@ -45,8 +50,6 @@ import {
   type CredentialListState,
 } from '../../credentials/list-params.js';
 import { RevokeDialog, type RevokeTarget } from '../../credentials/RevokeDialog.js';
-import { apiErrorMessage } from '../../lib/api-errors.js';
-import { formatColomboDate, formatNumber } from '../../lib/format.js';
 
 const TAB_ORDER: readonly CredentialListState['status'][] = [
   'all',

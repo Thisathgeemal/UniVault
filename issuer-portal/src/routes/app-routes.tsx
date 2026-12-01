@@ -2,24 +2,13 @@
  * The protected pages: ONE list used by both the router (with a RequireRole guard per route)
  * and the sidebar (filtered by the same roles), so the menu and the guards cannot disagree.
  */
-import {
-  FileBadge,
-  KeyRound,
-  LayoutDashboard,
-  UserCog,
-  Users,
-  type LucideIcon,
-} from 'lucide-react';
+import { FileBadge, KeyRound, LayoutDashboard, UserCog, Users } from 'lucide-react';
 import type { ParseKeys } from 'i18next';
-import type { Role } from '../api/auth.js';
+import { canAccess, type PortalRoute, type Role } from '@univault/portal-core';
 
-export interface AppRoute {
-  id: string;
-  path: string;
+/** The shared route, with this portal's own label keys. */
+export interface AppRoute extends PortalRoute {
   labelKey: ParseKeys;
-  icon: LucideIcon;
-  /** Roles allowed to open the page and see it in the menu. */
-  roles: readonly Role[];
 }
 
 const EVERYONE: readonly Role[] = ['admin', 'officer'];
@@ -57,5 +46,4 @@ export const APP_ROUTES: readonly AppRoute[] = [
   },
 ];
 
-export const canAccess = (route: Pick<AppRoute, 'roles'>, role: Role | undefined): boolean =>
-  role !== undefined && route.roles.includes(role);
+export { canAccess };

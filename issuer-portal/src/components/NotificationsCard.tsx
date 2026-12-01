@@ -10,9 +10,8 @@ import {
   NOTIFICATION_COUNTS,
   NOTIFICATION_STATS_QUERY_KEY,
 } from '../api/notifications.js';
-import { useAuth } from '../auth/auth-context.js';
-import { formatNumber } from '../lib/format.js';
-import { QueryProblem } from './QueryProblem.js';
+import { formatNumber, QueryProblem } from '@univault/portal-core';
+import { useAuth } from '../portal.js';
 
 export function NotificationsCard() {
   const { t, i18n } = useTranslation();

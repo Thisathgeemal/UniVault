@@ -16,7 +16,14 @@ import {
   Skeleton,
   StatusBadge,
 } from '@univault/portal-ui';
-import { PageHeader } from '../../components/PageHeader.js';
+import {
+  formatCalendarDate,
+  formatColomboDate,
+  formatColomboDateTime,
+  formatList,
+  PageHeader,
+} from '@univault/portal-core';
+import { useAuth } from '../../portal.js';
 import { ArrowLeft, FilePlus, Pencil } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -27,19 +34,12 @@ import {
   type CredentialItem,
 } from '../../api/credentials.js';
 import { fetchHolder, HOLDERS_QUERY_KEY, type HolderDetail } from '../../api/holders.js';
-import { useAuth } from '../../auth/auth-context.js';
 import { CredentialStatusBadge } from '../../credentials/CredentialStatusBadge.js';
 import { STATUS_PRESENTATION } from '../../credentials/status.js';
 import { optionLabel } from '../../holders/display.js';
 import { claimAt, EXTERNAL_REF, FORM_UI, inputKind } from '../../holders/form-model.js';
 import { fieldLabel, tKey } from '../../holders/validation.js';
 import { shortId } from '../../lib/activity.js';
-import {
-  formatCalendarDate,
-  formatColomboDate,
-  formatColomboDateTime,
-  formatList,
-} from '../../lib/format.js';
 import { claimLabel } from '../../issuance/claim-display.js';
 import { HolderLoadError, HolderLoading } from './HolderLoadState.js';
 

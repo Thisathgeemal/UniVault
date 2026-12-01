@@ -28,6 +28,7 @@ stops with an error if any record fails.
 | File             | Contents                                                      |
 | ---------------- | ------------------------------------------------------------- |
 | `issuers.json`   | Two fictional employers and one fictional bank                |
+| `verifiers.json` | Organisations that verify, with their verifier profiles       |
 | `employees.json` | Employment credential records (`claims` = credential subject) |
 | `customers.json` | KYC credential records (`claims` = credential subject)        |
 
@@ -48,6 +49,28 @@ KYC records also carry `kyc_verification_date` (an envelope claim) and
 `issuance_hints.suggested_valid_until`. The hint applies the expiry rules from
 `docs/schemas/credential-schemas.md` §6: 2 years by default, capped at the
 18th birthday for minors and at the ID document's expiry.
+
+## Organisations and logins
+
+Accounts made by `npm run db:seed` (development only). One password for all: the default seed password or
+`SEED_STAFF_PASSWORD`. An account signs in to the portals in which it has a role.
+
+| Organisation (id)                                      | Verifies           | Email                                 | Issuer portal    | Verifier portal    |
+| ------------------------------------------------------ | ------------------ | ------------------------------------- | ---------------- | ------------------ |
+| Serendib Trading Company (`employer-a`)                | –                  | `admin@serendib-trading.example`      | `issuer_admin`   | –                  |
+|                                                        |                    | `officer@serendib-trading.example`    | `issuer_officer` | –                  |
+| Lanka Agro Tools Enterprises (`employer-b`)            | –                  | `admin@lanka-agro-tools.example`      | `issuer_admin`   | –                  |
+|                                                        |                    | `officer@lanka-agro-tools.example`    | `issuer_officer` | –                  |
+| UniVault Demo Bank (`bank-a`, issues **and** verifies) | Employment (loans) | `admin@bank-a.example`                | `issuer_admin`   | `verifier_admin`   |
+|                                                        |                    | `officer@bank-a.example`              | `issuer_officer` | –                  |
+|                                                        |                    | `verifier-officer@bank-a.example`     | –                | `verifier_officer` |
+| Lanka Talent Bridge Recruitment (`agency-a`)           | Employment         | `admin@lanka-talent-bridge.example`   | –                | `verifier_admin`   |
+|                                                        |                    | `officer@lanka-talent-bridge.example` | –                | `verifier_officer` |
+| Ceylon Mobile House (`phone-shop-a`)                   | Age (18 or over)   | `admin@ceylon-mobile.example`         | –                | `verifier_admin`   |
+|                                                        |                    | `officer@ceylon-mobile.example`       | –                | `verifier_officer` |
+
+Running `db:seed` again leaves existing rows as they are, with one exception: an issuer in `verifiers.json` gets the
+verifies capability, and its admin the `verifier_admin` role if it has no verifier role (a database seeded before 1 Dec 2026).
 
 ## Built-in test cases
 

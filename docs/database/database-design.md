@@ -1,6 +1,6 @@
 # UniVault Database Design (v1)
 
-**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0012` (section 8)
+**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0013` (section 8)
 **Requirements supported:** FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08
 
 ## 1. Technology decision
@@ -17,31 +17,40 @@
 
 ```mermaid
 erDiagram
-    ISSUERS ||--o{ ISSUER_KEYS : "signs with"
-    ISSUERS ||--o{ ISSUER_STAFF : employs
-    ISSUERS ||--o{ HOLDERS : "keeps records of"
-    ISSUERS ||--o{ CREDENTIAL_RECORDS : issues
+    ORGANISATIONS ||--o{ ISSUER_KEYS : "signs with"
+    ORGANISATIONS ||--o{ ORGANISATION_STAFF : employs
+    ORGANISATIONS ||--o| VERIFIER_PROFILES : "presents itself with"
+    ORGANISATIONS ||--o{ HOLDERS : "keeps records of"
+    ORGANISATIONS ||--o{ CREDENTIAL_RECORDS : issues
     HOLDERS ||--o{ CREDENTIAL_RECORDS : "receives"
     HOLDERS ||--o{ HOLDER_CHANGE_EVENTS : "changes (names only)"
-    ISSUER_STAFF ||--o{ HOLDER_CHANGE_EVENTS : "changed"
+    ORGANISATION_STAFF ||--o{ HOLDER_CHANGE_EVENTS : "changed"
     ISSUER_KEYS |o--o{ CREDENTIAL_RECORDS : "signed"
     CREDENTIAL_RECORDS |o--o| CREDENTIAL_RECORDS : "replaces (reissue)"
     CREDENTIAL_RECORDS ||--o{ CREDENTIAL_OFFERS : "offered via"
     CREDENTIAL_OFFERS ||--o| ISSUANCE_ACCESS_TOKENS : "code buys"
-    ISSUERS ||--o{ ISSUANCE_NONCES : "hands out"
-    ISSUERS ||--o{ ISSUANCE_DPOP_NONCES : "hands out"
+    ORGANISATIONS ||--o{ ISSUANCE_NONCES : "hands out"
+    ORGANISATIONS ||--o{ ISSUANCE_DPOP_NONCES : "hands out"
     CREDENTIAL_RECORDS ||--|{ CREDENTIAL_STATUS_EVENTS : "history"
-    ISSUERS ||--o{ CREDENTIAL_STATUS_EVENTS : "scopes"
-    ISSUER_STAFF |o--o{ HOLDERS : "created"
-    ISSUER_STAFF |o--o{ CREDENTIAL_RECORDS : "created / revoked / superseded"
-    ISSUER_STAFF |o--o{ CREDENTIAL_OFFERS : "created"
-    ISSUER_STAFF |o--o{ CREDENTIAL_STATUS_EVENTS : "changed status"
+    ORGANISATIONS ||--o{ CREDENTIAL_STATUS_EVENTS : "scopes"
+    ORGANISATION_STAFF |o--o{ HOLDERS : "created"
+    ORGANISATION_STAFF |o--o{ CREDENTIAL_RECORDS : "created / revoked / superseded"
+    ORGANISATION_STAFF |o--o{ CREDENTIAL_OFFERS : "created"
+    ORGANISATION_STAFF |o--o{ CREDENTIAL_STATUS_EVENTS : "changed status"
 
-    ISSUERS {
+    ORGANISATIONS {
         text id PK "e.g. employer-a"
         text name
-        issuer_type issuer_type "employer | bank"
+        issuer_type issuer_type "employer | bank; set exactly when can_issue (0013)"
         text email_domain
+        boolean can_issue "0013, default true"
+        boolean can_verify "0013, default false"
+    }
+    VERIFIER_PROFILES {
+        text organisation_id PK "0013, FK"
+        text display_name
+        text website "https, optional"
+        text description "max 500, optional"
     }
     ISSUER_KEYS {
         text kid PK "RFC 7638 thumbprint"
@@ -51,12 +60,13 @@ erDiagram
         issuer_key_status status "active | retired"
         timestamptz retired_at
     }
-    ISSUER_STAFF {
+    ORGANISATION_STAFF {
         uuid id PK
-        text issuer_id FK
+        text organisation_id FK "0013, was issuer_id"
         text email UK "case-insensitive"
         text password_hash "scrypt"
-        staff_role role "admin | officer"
+        issuer_portal_role issuer_role "0013: issuer_admin | issuer_officer | NULL"
+        verifier_portal_role verifier_role "0013: verifier_admin | verifier_officer | NULL"
         boolean is_active
         timestamptz last_login_at
         integer failed_login_attempts "0002, >= 0"
@@ -140,13 +150,18 @@ erDiagram
     }
 ```
 
+`issuers` is a **view** of the organisations with `can_issue` (migration 0013, section 3.1). The `issuer_id` columns
+reference `organisations (id)`: the organisation in its role as issuer.
+
 ## 3. Tables
 
 | Table                      | Purpose                                                                       | Key rules enforced by the database                                                                                                                                                                                                                                                                                                                                                                                        |
 | -------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `issuers`                  | Employers and banks                                                           | ID format `^[a-z0-9-]{3,40}$`; type is an enum                                                                                                                                                                                                                                                                                                                                                                            |
+| `organisations`            | Every organisation (table `issuers` until migration 0013)                     | ID format `^[a-z0-9-]{3,40}$`; `can_issue` and/or `can_verify`; `issuer_type` (enum) set exactly when `can_issue`                                                                                                                                                                                                                                                                                                         |
+| `issuers` (view)           | The organisations that may issue; read by every issuer lookup                 | `WHERE can_issue` with check option                                                                                                                                                                                                                                                                                                                                                                                       |
+| `verifier_profiles`        | How a verifier presents itself to holders (migration 0013, Decision 037)      | One per organisation, only of one with `can_verify` (trigger); display name 2–120 characters; website https without user name, query or fragment; description at most 500                                                                                                                                                                                                                                                 |
 | `issuer_keys`              | RS256 **public** keys (private keys stay encrypted on disk)                   | `kid` is a 43-character thumbprint and must equal the JWK's `kid`; **only one active key per issuer** (partial unique index); a retired key must record `retired_at`                                                                                                                                                                                                                                                      |
-| `issuer_staff`             | Issuer portal users                                                           | Email unique regardless of case; only scrypt hashes accepted (no plain-text passwords); `failed_login_attempts` counts consecutive failures (never negative) and `locked_until` holds a temporary lockout (migration 0002)                                                                                                                                                                                                |
+| `organisation_staff`       | Portal users (table `issuer_staff` until migration 0013)                      | Email unique regardless of case; only scrypt hashes accepted (no plain-text passwords); `failed_login_attempts` counts consecutive failures (never negative) and `locked_until` holds a temporary lockout (migration 0002); `issuer_role` and `verifier_role`, at least one set, only where the organisation has the capability (trigger)                                                                                 |
 | `holders`                  | An issuer's employee or customer record                                       | `external_ref` unique per issuer; the same person at two issuers is two rows; `claims` must be a JSON object; `created_by_staff_id` records which staff member created the record (migration 0003, set to NULL if that staff member is deleted); `version` (integer, from 1, up by one with every change: optimistic concurrency, migration 0012)                                                                         |
 | `holder_change_events`     | Who changed which fields of a holder record (migration 0012, Decision 035)    | `changed_fields` text[]: 1 to 50 claim **names** (a CHECK refuses anything that is not a name); staff member and time; belongs to the holder's own issuer (composite foreign key); append-only (trigger)                                                                                                                                                                                                                  |
 | `credential_records`       | One row per credential (`id` = `jti`)                                         | See section 4                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -157,6 +172,16 @@ erDiagram
 | `issuance_dpop_nonces`     | Server-provided DPoP nonces (migration 0010, Decision 031)                    | SHA-256 hash only; belongs to one issuer; usable until it expires, then deleted by the next one                                                                                                                                                                                                                                                                                                                           |
 | `issuance_dpop_proofs`     | DPoP proofs already used (migration 0010)                                     | SHA-256 of key thumbprint and `jti` (primary key: one atomic INSERT detects a replay); deleted when the proof would be too old                                                                                                                                                                                                                                                                                            |
 | `schema_migrations`        | Applied migrations and checksums                                              | Created by the migration runner                                                                                                                                                                                                                                                                                                                                                                                           |
+
+### 3.1 Organisations, capabilities and staff (migration 0013, Decision 037)
+
+- **Renamed, not copied:** `ALTER TABLE … RENAME` changes the catalogue only. Ids, rows, foreign keys, indexes and triggers stay; constraint and index
+  names of earlier migrations keep their names (`issuers_pkey`, `issuer_staff_email_unique`). A test compares every table before and after.
+- **`issuer_role`** is the old `role` with its type changed (`admin` → `issuer_admin`, `officer` → `issuer_officer`); not an UPDATE, so `updated_at` is kept.
+- **View `issuers`:** exactly the columns of the old table. Anything that looks an issuer up reads it, so an organisation that only verifies does not exist there. A new
+  column that issuer code needs must be added to the view in the same migration.
+- **Triggers:** `issuer_keys`, `holders` and `credential_records` refuse an organisation that may not issue; `verifier_profiles` one that may not verify;
+  `organisation_staff` a role without the capability.
 
 ## 4. Credential lifecycle and status
 
@@ -272,8 +297,9 @@ only, and the reason CHECK lists it (still `NOT VALID`).
 
 `npm run db:seed` loads the synthetic data from Task 4:
 
-- **3 issuers**
-- **6 staff logins:** one admin and one officer per issuer
+- **3 issuers**, one of them (`bank-a`) also verifies
+- **2 organisations that only verify:** `agency-a` (recruitment agency), `phone-shop-a` (mobile phone shop)
+- **11 staff logins:** one admin and one officer per organisation, and `verifier-officer@bank-a.example`; `admin@bank-a.example` has a role in both portals
 - **100 holders:** 50 employees across the two employers, 50 bank customers
 
 Credential records and offers are not seeded. Credential records are created
@@ -287,7 +313,7 @@ code is stored).
 | Command              | Purpose                                                                     |
 | -------------------- | --------------------------------------------------------------------------- |
 | `npm run db:migrate` | Apply new migrations                                                        |
-| `npm run db:seed`    | Migrate, then load sample issuers, staff and holders                        |
+| `npm run db:seed`    | Migrate, then load sample organisations, staff and holders                  |
 | `npm run db:inspect` | Show tables, row counts and sample rows                                     |
 | `npm run db:reset`   | Delete the embedded development database and recreate it (development only) |
 
@@ -312,6 +338,7 @@ never be edited; changes go in a new file.
 | `0010_dpop.sql`                         | `issuance_access_tokens.dpop_jkt` (thumbprint of the DPoP key; NULL = made before, never accepted); tables `issuance_dpop_nonces` and `issuance_dpop_proofs` (hashes only; Decision 031)                                                                                                                                                                                                                                                                                                           |
 | `0011_credential_redelivery.sql`        | `issuance_access_tokens.deliveries` (smallint 0–3, 0 exactly while `used_at` is NULL; tokens used before: 3); reason `redelivered` added to `credential_status_events_reason_value` (`NOT VALID`) and to the `valid → valid` exception; `credential_status_events_redelivered`: that reason only for `valid → valid` without a staff member. Decision 032                                                                                                                                          |
 | `0012_holder_edit.sql`                  | `holders.version`; `UNIQUE (id, issuer_id)` on `holders`; table `holder_change_events` (names only, append-only; Decision 035)                                                                                                                                                                                                                                                                                                                                                                     |
+| `0013_verifier_organisations.sql`       | Renames `issuers` to `organisations` (`can_issue`, `can_verify`, `issuer_type` nullable) and `issuer_staff` to `organisation_staff` (`organisation_id`, `issuer_role`, `verifier_role`); view `issuers`; enums `issuer_portal_role` and `verifier_portal_role` instead of `staff_role`; table `verifier_profiles`; capability triggers (Decision 037)                                                                                                                                              |
 
 `backend/src/db/schema.ts` (Drizzle) must match; `backend/test/db/schema.test.ts`
 checks the two agree.

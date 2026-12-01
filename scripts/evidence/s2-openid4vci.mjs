@@ -53,7 +53,7 @@ const showError = (res) => {
 
 // --- Issuer staff: a holder, a pending credential and an offer --------------------------------
 const login = await http('POST', '/auth/login', {
-  json: { email: 'officer@serendib-trading.example', password: PASSWORD },
+  json: { email: 'officer@serendib-trading.example', password: PASSWORD, portal: 'issuer' },
 });
 const staff = keep(login.body.accessToken);
 const seed = JSON.parse(readFileSync(process.env.UNIVAULT_EVIDENCE_SEED, 'utf8')).records.find(
@@ -386,7 +386,7 @@ const before = await requestOther();
 keep(before.body.credentials[0].credential);
 field('first delivery', before.status);
 const adminLogin = await http('POST', '/auth/login', {
-  json: { email: 'admin@serendib-trading.example', password: PASSWORD },
+  json: { email: 'admin@serendib-trading.example', password: PASSWORD, portal: 'issuer' },
 });
 const revoked = await http('POST', `/credentials/${other.credential.body.id}/revoke`, {
   token: keep(adminLogin.body.accessToken),

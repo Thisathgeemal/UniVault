@@ -23,7 +23,8 @@ import {
   Skeleton,
   useToast,
 } from '@univault/portal-ui';
-import { PageHeader } from '../../components/PageHeader.js';
+import { ApiError, formatCalendarDate, formatColomboDate, PageHeader } from '@univault/portal-core';
+import { useAuth } from '../../portal.js';
 import { JPEG_DATA_URI_PREFIX } from '@univault/claims-validation';
 import type { TFunction } from 'i18next';
 import { useEffect, useState } from 'react';
@@ -41,8 +42,6 @@ import {
   type ReissuePreview,
   type ReissueReason,
 } from '../../api/credentials.js';
-import { ApiError } from '../../api/errors.js';
-import { useAuth } from '../../auth/auth-context.js';
 import { credentialActions } from '../../credentials/actions.js';
 import { actionErrorMessage, isConflict } from '../../credentials/conflicts.js';
 import { invalidateAfterCredentialChange } from '../../credentials/invalidate.js';
@@ -52,7 +51,6 @@ import {
   formatClaimValue,
   groupPreviewClaims,
 } from '../../issuance/claim-display.js';
-import { formatCalendarDate, formatColomboDate } from '../../lib/format.js';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DEBOUNCE_MS = 400;

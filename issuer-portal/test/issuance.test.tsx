@@ -9,7 +9,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { si } from '../src/i18n/locales/si.js';
+import { si } from '../src/i18n/index.js';
 import {
   ADMIN,
   API,

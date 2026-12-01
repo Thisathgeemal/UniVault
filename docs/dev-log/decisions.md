@@ -50,6 +50,9 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [033](#decision-033-per-issuer-signed-batch-status-pull-via-post)                                                                                                   | Per-issuer signed batch status pull via POST                                                                                                      | Mon 30 Nov 2026 | S2                       | Accepted | FR-BAK-01, FR-WAL-03, NFR-01, NFR-08                          |
 | [034](#decision-034-status-notifications-authenticated-websocket-channel-while-the-wallet-is-open--signed-status-pull-expo-push-as-future-work)                     | Status notifications: authenticated WebSocket channel while the wallet is open + signed status pull; Expo Push as future work                     | Mon 30 Nov 2026 | S2                       | Accepted | FR-BAK-01, FR-WAL-03, NFR-01, NFR-08                          |
 | [035](#decision-035-holder-edits-version-in-the-request-audit-of-field-names-only)                                                                                  | Holder edits: version in the request, audit of field names only                                                                                   | Mon 30 Nov 2026 | S2                       | Accepted | FR-ISS-01, FR-ISS-03, NFR-06, NFR-08                          |
+| [036](#decision-036-issuers-are-not-told-whether-a-holders-wallet-is-online)                                                                                        | Issuers are not told whether a holder's wallet is online                                                                                          | Tue 1 Dec 2026  | S2                       | Accepted | FR-ISS-03, FR-BAK-01, NFR-01, NFR-08                          |
+| [037](#decision-037-one-organisations-table-with-capabilities-and-a-role-per-portal)                                                                                | One organisations table with capabilities and a role per portal                                                                                   | Tue 1 Dec 2026  | S3                       | Accepted | FR-VER-01, FR-ISS-01, NFR-06, NFR-08                          |
+| [038](#decision-038-portal-core-the-shared-foundation-of-the-portals)                                                                                               | portal-core: the shared foundation of the portals                                                                                                 | Tue 1 Dec 2026  | S3                       | Accepted | FR-VER-01, NFR-02, NFR-05, NFR-08                             |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -3045,3 +3048,117 @@ credential. The portal could show that to the staff member who acted.
 - Never add a number that depends on a wallet to the staff endpoint (a test requires exactly the two members and the same change with and without a connected wallet).
 - The counters start at zero with the server and are per process; with several processes a broker or a metrics service would sum them.
 - No acknowledgement is added to the channel: it would be a read receipt.
+
+## Decision 037: One organisations table with capabilities and a role per portal
+
+- **Date:** Tue 1 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (1 Dec 2026)
+- **Requirements:** FR-VER-01, FR-ISS-01, NFR-06, NFR-08
+- **Related:** Decision 008 (migrations), 009 (staff authentication), 029 (issuer identifier); [verifier-api.md](../api/verifier-api.md),
+  [issuer-staff-authentication.md](../security/issuer-staff-authentication.md), [database-design.md](../database/database-design.md)
+- **Evidence:** `backend/test/verifier-portal.test.ts`, `backend/test/db/schema.test.ts` (migration 0013), `scripts/evidence/s2-openid4vci.ps1`
+
+### Context
+
+Sprint 3 adds the verifier portal. Until now every organisation was an issuer (`issuers`, type employer or bank) and every staff member belonged to one. A recruitment
+agency or a phone shop only verifies; a bank issues KYC credentials **and** verifies employment. Credentials already in wallets carry the issuer identifier
+`<PUBLIC_BASE_URL>/api/v1/issuers/<id>` (Decision 029), so no issuer id may change.
+
+### Options considered
+
+1. **(a) `verifiers` and `verifier_staff` tables** beside the issuer ones. Nothing existing changes, but a bank is two organisations, a person with both jobs has two accounts with two
+   passwords and two lockouts, and login, lockout and isolation exist twice.
+2. **(b) One organisations table with capabilities, and a role per portal (chosen).**
+3. **(c) A `kind` column on `issuers`** (issuer, verifier, both). Cheap, but a verifier is then a row in `issuers`: every query that looks up an issuer must remember to exclude it.
+
+How to get there, for (b):
+
+1. New tables and copied rows: ids and every foreign key must be rewired.
+2. Keep the name `issuers` and add columns: no rename, but each of the lookups behind the public wallet endpoints needs a filter that a new one can forget.
+3. **Rename the table, and make `issuers` a view of the organisations that issue (chosen).**
+
+### Decision
+
+- **`organisations`** (was `issuers`): `can_issue` and `can_verify`, at least one. `issuer_type` is set exactly when `can_issue` (CHECK).
+- **`issuers` is a view:** `WHERE can_issue`, with check option. Issuer lookups (metadata, key sets, nonce, token, status, events, `keys:init`) read it, so an organisation that only verifies is
+  answered like one that does not exist. In code it is a read-only Drizzle view; writes go to `organisations`.
+- **`organisation_staff`** (was `issuer_staff`): `issuer_role` (`issuer_admin`, `issuer_officer`) and `verifier_role` (`verifier_admin`, `verifier_officer`), each a type of its own, at least one set.
+  One account, one password, one lockout; one organisation.
+- **`verifier_profiles`**: display name, website (https), description.
+- **Login names the portal** (`portal` is required; nothing is assumed). The token's audience is `univault-issuer-portal` or `univault-verifier-portal`. Each route group accepts its own audience only;
+  `/auth/me` and `/auth/logout` accept either.
+- **Who may use a portal** is one rule (`sessionFor()`), checked at login and with every request: active, a role for it, and the organisation's capability. Refused at login = the same
+  `401 INVALID_CREDENTIALS` as a wrong password, **and it counts as one**.
+- **Isolation:** the organisation comes from the session. Verifier paths contain no organisation id at all. Issuer handlers get `req.auth`, verifier handlers `req.verifier`: different types, and a
+  verifier session has no `issuer`, so no issuer service accepts it.
+- **Triggers** refuse a key, holder or credential of an organisation that may not issue, a profile of one that may not verify, and a role without the capability.
+
+### Reason
+
+- **One organisation is one row** and one person one account: a bank's staff member who leaves is disabled once, and password guesses in both portals add up.
+- **Renaming is the safest migration:** in PostgreSQL it changes the catalogue only. Rows, ids, foreign keys, indexes, triggers and append-only tables are not touched, in one transaction. Copying would
+  have to touch all of them.
+- **The view makes forgetting harmless:** a lookup in `issuers` cannot find a verifier. With a filter (or option c) each new lookup is a chance to publish issuer metadata for a phone shop.
+- **Two role columns instead of a role table:** at most one role per portal is a property of the columns, and the enum types make "a verifier role in the issuer column" impossible.
+- **Counting a refused portal as a failure:** if only wrong passwords counted, five tries of one password at the wrong portal would tell whether it is right (no lockout = right). The same held for disabled
+  accounts before; they count now too.
+- **Audiences on top of roles:** a token stolen from one portal is useless in the other, also for a person with both roles.
+
+### Consequences
+
+- **Migration 0013** runs at the next start. Staff are signed out once: tokens name `organisation_id` instead of `issuer_id`. An issuer portal built before it cannot sign in (400: no portal): deploy both together.
+  The old server does not run on the new schema.
+- **Naming:** `issuer_id` columns of keys, holders, credentials and events keep their name (the organisation in its role as issuer). Constraint and index names of earlier migrations keep theirs
+  (`issuer_staff_email_unique`). API roles are `issuer_admin` … ; the issuer portal maps them to `admin` / `officer` where it reads them, and its screens did not change.
+- **The view lists its columns:** a new column of `organisations` that issuer code needs must be added to the view in the same migration.
+- **`can_issue` defaults to true** (so that inserts through the view work); an organisation that only verifies must say so, and the `issuer_type` CHECK refuses it otherwise.
+- **Withdrawing a capability:** sessions end with the next request. Withdrawing `issues` also takes the key set, metadata and batch status of that organisation offline, so its credentials could not be
+  verified any more. No API does it; ending an issuer properly needs a design of its own.
+- **Separation of duties** inside an organisation is its own choice (a bank's `issuer_officer` cannot verify, `admin@bank-a.example` can do both).
+- **Account existence** can still be learned from a lockout (423 after five tries; an unknown email never locks), as before (Decision 009).
+- The profile texts are claims of the verifier about itself; how a wallet shows and trusts them is decided with the presentation flow. No logo yet.
+
+## Decision 038: portal-core, the shared foundation of the portals
+
+- **Date:** Tue 1 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (1 Dec 2026)
+- **Requirements:** FR-VER-01, NFR-02, NFR-05, NFR-08
+- **Related:** Decision 015 (stack, portal-ui), 016 (token storage), 024 (one palette), 037 (portals); [portal-core README](../../portal-core/README.md),
+  [verifier-portal.md](../frontend/verifier-portal.md)
+- **Evidence:** `portal-core/test/`, `issuer-portal/test/`, `verifier-portal/test/` and both e2e suites
+
+### Context
+
+The verifier portal needs the issuer portal's sign-in, session, guards, API client, texts and build settings. These are security code (token storage, returnTo, the end of a session): two copies would
+drift apart.
+
+### Options considered
+
+1. **Copy** them into the verifier portal.
+2. **Into portal-ui.** It would need a router, TanStack Query, i18next, zod and an icon library, and contain texts and API calls; its rule (Decision 015) is none of these.
+3. **One app for both portals**, chosen by role: one origin and one storage for both tokens.
+4. **A package of its own, portal-core, on top of portal-ui (chosen).**
+
+### Decision
+
+- `@univault/portal-core`: everything the portals share besides their looks. portal-ui stays as it is.
+- **One `PortalConfig` per portal** (portal, API base URL, storage key, session schema, organisation name). `usePortalAuth<Staff>()` gives a portal its own session type.
+- **Texts:** the shared ones in portal-core, a portal's own in the portal, merged section by section.
+- **A session of the other portal ends at once:** `/auth/me` answers for either audience (Decision 037), so the client compares `portal`.
+- The issuer portal uses it; its pages, addresses, storage key and texts did not change.
+
+### Reason
+
+- The session code exists once and is tested for both portals; a fix reaches both.
+- portal-ui can still be used without a backend, and by its own tests.
+- Two apps on two origins: neither can read the other's sessionStorage.
+
+### Consequences
+
+- Libraries with a context (React, router, query client, i18next) must exist once in an app: exact peer versions and `PORTAL_DEDUPE` in each `vite.config.ts`. An upgrade is made in three packages together.
+- `npm install` in portal-core too (a fourth front-end package); the portals build it first.
+- `usePortalAuth<S>()` is a cast: the type is right because the portal renders the provider with its own config. Each portal does it in one place.
+- Text keys in portal-core are not checked by TypeScript (the portals' are); a test compares every key used with the texts.
+- The issuer portal's test count went down by the 12 tests that moved.

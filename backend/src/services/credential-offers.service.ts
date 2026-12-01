@@ -20,7 +20,7 @@ import { sha256Hasher } from '@univault/crypto-core';
 import { and, eq, gt, isNotNull, isNull, or } from 'drizzle-orm';
 import type { StaffProfile } from '../auth/auth-service.js';
 import type { Db } from '../db/client.js';
-import { credentialOffers, credentialRecords, holders, issuerStaff } from '../db/schema.js';
+import { credentialOffers, credentialRecords, holders, organisationStaff } from '../db/schema.js';
 import { AppError } from '../lib/errors.js';
 import { issuerIdentifier } from '../lib/issuer-identifier.js';
 import type { CredentialTypeName } from './credential-schemas.js';
@@ -180,8 +180,8 @@ export function createCredentialOffersService(
         redeemedAt: credentialOffers.redeemedAt,
         invalidatedAt: credentialOffers.invalidatedAt,
         invalidationReason: credentialOffers.invalidationReason,
-        createdById: issuerStaff.id,
-        createdByName: issuerStaff.displayName,
+        createdById: organisationStaff.id,
+        createdByName: organisationStaff.displayName,
         credentialId: credentialRecords.id,
         credentialType: credentialRecords.credentialType,
         credentialStatus: credentialRecords.status,
@@ -192,7 +192,7 @@ export function createCredentialOffersService(
       .from(credentialOffers)
       .innerJoin(credentialRecords, eq(credentialRecords.id, credentialOffers.credentialId))
       .innerJoin(holders, eq(holders.id, credentialRecords.holderId))
-      .leftJoin(issuerStaff, eq(issuerStaff.id, credentialOffers.createdByStaffId))
+      .leftJoin(organisationStaff, eq(organisationStaff.id, credentialOffers.createdByStaffId))
       .where(
         and(eq(credentialOffers.id, offerId), eq(credentialRecords.issuerId, staff.issuer.id)),
       );

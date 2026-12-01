@@ -19,7 +19,16 @@ import {
   StatCard,
   type StackedBarSegment,
 } from '@univault/portal-ui';
-import { PageHeader } from '../components/PageHeader.js';
+import {
+  apiErrorMessage,
+  formatColomboDateTime,
+  formatNumber,
+  formatPercent,
+  formatRelativeTime,
+  PageHeader,
+  RouterLink,
+} from '@univault/portal-core';
+import { useAuth } from '../portal.js';
 import {
   CalendarClock,
   CalendarX,
@@ -40,16 +49,7 @@ import {
   fetchDashboardSummary,
   type DashboardSummary,
 } from '../api/dashboard.js';
-import { useAuth } from '../auth/auth-context.js';
-import { RouterLink } from '../components/RouterLink.js';
 import { activityAction, credentialTypeLabel, shortId } from '../lib/activity.js';
-import { apiErrorMessage } from '../lib/api-errors.js';
-import {
-  formatColomboDateTime,
-  formatNumber,
-  formatPercent,
-  formatRelativeTime,
-} from '../lib/format.js';
 import { STATUS_PRESENTATION } from '../credentials/status.js';
 
 /** Counts are live: refetched after 30 s and whenever the window regains focus. */

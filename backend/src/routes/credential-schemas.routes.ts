@@ -16,7 +16,7 @@ export function credentialSchemasRouter(
   credentials?: CredentialsService,
 ): Router {
   const router = Router();
-  router.use(auth.requireAuth, auth.requireRole('officer', 'admin'));
+  router.use(auth.requireAuth, auth.requireRole('issuer_officer', 'issuer_admin'));
   router.get('/', (req, res) => {
     if (!credentials) {
       throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Credential service is not available');

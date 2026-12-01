@@ -7,9 +7,8 @@ import type { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ME_QUERY_KEY } from '../src/auth/auth-context.js';
-import { loginPathFor, safeReturnTo } from '../src/auth/return-to.js';
-import { SESSION_TOKEN_KEY, tokenExpiresAt } from '../src/auth/session-store.js';
+import { loginPathFor, ME_QUERY_KEY, safeReturnTo, tokenExpiresAt } from '@univault/portal-core';
+import { SESSION_TOKEN_KEY } from '../src/portal.js';
 import {
   ADMIN,
   API,

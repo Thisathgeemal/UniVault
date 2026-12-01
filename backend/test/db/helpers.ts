@@ -1,6 +1,6 @@
 import { createDatabase, type Database } from '../../src/db/client.js';
 import { runMigrations } from '../../src/db/migrate.js';
-import { issuerKeys, issuers } from '../../src/db/schema.js';
+import { issuerKeys, organisations } from '../../src/db/schema.js';
 
 /** A fresh, migrated, in-memory PostgreSQL database (PGlite). */
 export async function freshDatabase(): Promise<Database> {
@@ -14,7 +14,7 @@ export const KID_B = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 /** Inserts two issuers and an active signing key for employer-a. */
 export async function insertIssuersAndKey(database: Database): Promise<void> {
-  await database.db.insert(issuers).values([
+  await database.db.insert(organisations).values([
     { id: 'employer-a', name: 'Serendib Trading Company (Demo)', issuerType: 'employer' },
     { id: 'bank-a', name: 'UniVault Demo Bank', issuerType: 'bank' },
   ]);

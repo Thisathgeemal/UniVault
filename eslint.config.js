@@ -13,8 +13,8 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 const JS_TS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
-// React web packages: the two portals and their shared layout package
-const REACT_PACKAGES = ['issuer-portal', 'verifier-portal', 'portal-ui'];
+// React web packages: the two portals and their shared packages
+const REACT_PACKAGES = ['issuer-portal', 'verifier-portal', 'portal-ui', 'portal-core'];
 
 export default defineConfig([
   globalIgnores([
@@ -56,7 +56,7 @@ export default defineConfig([
     extends: [reactHooks.configs.flat['recommended-latest'], jsxA11y.flatConfigs.recommended],
     languageOptions: { globals: { ...globals.browser } },
   },
-  // Fast-refresh boundaries matter in the Vite apps only (portal-ui is a tsc-built library).
+  // Fast-refresh boundaries matter in the Vite apps only (portal-ui and portal-core are tsc-built libraries).
   {
     files: ['issuer-portal/src/**/*.{jsx,tsx}', 'verifier-portal/src/**/*.{jsx,tsx}'],
     extends: [reactRefresh.configs.vite],

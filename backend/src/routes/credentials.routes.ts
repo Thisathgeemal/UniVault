@@ -100,7 +100,7 @@ export function credentialsRouter(auth: AuthMiddleware, credentials?: Credential
 
   router.post(
     '/',
-    auth.requireRole('officer', 'admin'),
+    auth.requireRole('issuer_officer', 'issuer_admin'),
     validate({ body: issueCredentialBody }),
     async (req, res) => {
       const { body } = getValidated<{ body: z.infer<typeof issueCredentialBody> }>(res);
@@ -122,7 +122,7 @@ export function credentialsRouter(auth: AuthMiddleware, credentials?: Credential
 
   router.post(
     '/preview',
-    auth.requireRole('officer', 'admin'),
+    auth.requireRole('issuer_officer', 'issuer_admin'),
     validate({ body: issueCredentialBody }),
     async (req, res) => {
       const { body } = getValidated<{ body: z.infer<typeof issueCredentialBody> }>(res);
@@ -147,7 +147,7 @@ export function credentialsRouter(auth: AuthMiddleware, credentials?: Credential
 
   router.get(
     '/:credentialId/events',
-    auth.requireRole('officer', 'admin'),
+    auth.requireRole('issuer_officer', 'issuer_admin'),
     validate({ params: credentialIdParams }),
     async (req, res) => {
       res.json(await service().events(req.auth!, String(req.params.credentialId)));
@@ -156,7 +156,7 @@ export function credentialsRouter(auth: AuthMiddleware, credentials?: Credential
 
   router.post(
     '/:credentialId/revoke',
-    auth.requireRole('admin'),
+    auth.requireRole('issuer_admin'),
     validate({ params: credentialIdParams, body: revokeCredentialBody }),
     async (req, res) => {
       const { params, body } = getValidated<{
@@ -186,7 +186,7 @@ export function credentialsRouter(auth: AuthMiddleware, credentials?: Credential
 
   router.post(
     '/:credentialId/reissue',
-    auth.requireRole('officer', 'admin'),
+    auth.requireRole('issuer_officer', 'issuer_admin'),
     validate({ params: credentialIdParams, body: reissueCredentialBody }),
     async (req, res) => {
       const { params, body } = getValidated<{
@@ -216,7 +216,7 @@ export function credentialsRouter(auth: AuthMiddleware, credentials?: Credential
 
   router.post(
     '/:credentialId/reissue/preview',
-    auth.requireRole('officer', 'admin'),
+    auth.requireRole('issuer_officer', 'issuer_admin'),
     validate({ params: credentialIdParams, body: reissueCredentialBody }),
     async (req, res) => {
       const { params, body } = getValidated<{

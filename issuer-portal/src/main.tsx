@@ -14,7 +14,7 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { i18n, setupI18n } from './i18n/index.js';
-import { createQueryClient } from './query-client.js';
+import { createQueryClient } from '@univault/portal-core';
 import { createRoutes } from './router.js';
 
 setupI18n();

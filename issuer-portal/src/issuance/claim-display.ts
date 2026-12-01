@@ -9,7 +9,7 @@ import type { CredentialPreview } from '../api/credentials.js';
 import { optionLabel } from '../holders/display.js';
 import { EXTERNAL_REF, FORM_UI, inputKind } from '../holders/form-model.js';
 import { fieldLabel, tKey } from '../holders/validation.js';
-import { formatCalendarDate } from '../lib/format.js';
+import { formatCalendarDate } from '@univault/portal-core';
 
 /** Derived claims are shown next to the claim they come from (Decision 005). */
 const DERIVED_NEXT_TO: Record<string, string> = { age_over_18: 'date_of_birth' };

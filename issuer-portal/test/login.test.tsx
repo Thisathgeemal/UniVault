@@ -5,7 +5,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { SESSION_TOKEN_KEY } from '../src/auth/session-store.js';
+import { SESSION_TOKEN_KEY } from '../src/portal.js';
 import { ADMIN, API, errorBody, GOOD_PASSWORD, requests, server } from './mock-backend.js';
 import { renderApp, signIn } from './render-app.js';
 
@@ -34,7 +34,7 @@ describe('login page', () => {
     expect(requests[0]).toMatchObject({
       path: '/auth/login',
       authorization: null,
-      body: { email: ADMIN.email },
+      body: { email: ADMIN.email, portal: 'issuer' },
     });
   });
 
@@ -42,7 +42,11 @@ describe('login page', () => {
     const { user } = renderApp('/login');
     await signIn(user, `  ${ADMIN.email}  `);
     await screen.findByRole('heading', { level: 1 });
-    expect(requests[0]!.body).toEqual({ email: ADMIN.email, password: GOOD_PASSWORD });
+    expect(requests[0]!.body).toEqual({
+      email: ADMIN.email,
+      password: GOOD_PASSWORD,
+      portal: 'issuer',
+    });
   });
 
   it('INVALID_CREDENTIALS: one generic message that never says which field was wrong', async () => {

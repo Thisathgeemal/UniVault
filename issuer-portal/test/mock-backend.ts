@@ -9,13 +9,13 @@
  */
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import type { Staff } from '../src/api/auth.js';
+import { DEFAULT_API_BASE_URL } from '@univault/portal-core';
+import type { Staff } from '../src/portal.js';
 import { schemas as schemaFiles } from 'virtual:claims-validators';
 import type { CredentialItem, CredentialMetadata } from '../src/api/credentials.js';
 import type { DashboardSummary } from '../src/api/dashboard.js';
 import type { OfferInvalidationReason, OfferStatus } from '../src/api/offers.js';
 import type { HolderDetail } from '../src/api/holders.js';
-import { DEFAULT_API_BASE_URL } from '../src/config.js';
 
 export const API = DEFAULT_API_BASE_URL;
 export const GOOD_PASSWORD = 'correct horse battery';
@@ -55,6 +55,13 @@ export function makeToken(staff: Staff, expiresInSeconds = 3600): string {
     'fake-signature',
   ].join('.');
 }
+
+/** A staff member as the backend sends it: roles are named per portal (Decision 037). */
+const sent = <T extends { role: Staff['role'] }>(staff: T) => ({
+  ...staff,
+  role: `issuer_${staff.role}`,
+  portal: 'issuer',
+});
 
 const tokens = new Map<string, Staff>();
 export const issued = (staff: Staff, expiresInSeconds?: number) => {
@@ -142,7 +149,11 @@ const staffFor = (request: Request) =>
 
 export const handlers = [
   http.post(`${API}/auth/login`, async ({ request }) => {
-    const body = (await request.json()) as { email?: string; password?: string };
+    const body = (await request.json()) as {
+      email?: string;
+      password?: string;
+      portal?: string;
+    };
     requests.push({
       method: 'POST',
       path: '/auth/login',
@@ -150,7 +161,7 @@ export const handlers = [
       body,
     });
     const staff = STAFF.find((s) => s.email === body.email);
-    if (!staff || body.password !== GOOD_PASSWORD) {
+    if (!staff || body.password !== GOOD_PASSWORD || body.portal !== 'issuer') {
       return HttpResponse.json(errorBody('INVALID_CREDENTIALS', 'Invalid email or password'), {
         status: 401,
       });
@@ -159,7 +170,7 @@ export const handlers = [
       accessToken: issued(staff),
       tokenType: 'Bearer',
       expiresIn: 3600,
-      staff,
+      staff: sent(staff),
     });
   }),
   http.get(`${API}/auth/me`, ({ request }) => {
@@ -170,7 +181,7 @@ export const handlers = [
       return HttpResponse.json(errorBody('INVALID_TOKEN', 'Invalid authentication token'), {
         status: 401,
       });
-    return HttpResponse.json({ staff });
+    return HttpResponse.json({ staff: sent(staff) });
   }),
   http.get(`${API}/dashboard/summary`, ({ request }) => {
     requests.push({
@@ -414,7 +425,7 @@ export const adminHandlers = [
     return HttpResponse.json({
       staff: staffStore
         .filter((s) => s.issuerId === staff.issuer.id)
-        .map(({ issuerId: _issuerId, ...member }) => member),
+        .map(({ issuerId: _issuerId, ...member }) => sent(member)),
     });
   }),
 ];

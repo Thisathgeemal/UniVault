@@ -1,7 +1,7 @@
 import { Alert, Button } from '@univault/portal-ui';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { apiErrorMessage } from '../lib/api-errors.js';
+import { apiErrorMessage } from '@univault/portal-core';
 import type { IssuanceProblem } from './problems.js';
 
 const linkClass = 'font-medium underline underline-offset-2';

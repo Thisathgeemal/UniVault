@@ -33,13 +33,13 @@ import {
   QrCode,
   Skeleton,
 } from '@univault/portal-ui';
-import { PageHeader } from '../../components/PageHeader.js';
+import { ApiError, apiErrorMessage, formatColomboTime, PageHeader } from '@univault/portal-core';
+import { useAuth } from '../../portal.js';
 import { CircleCheck, Maximize2, QrCode as QrIcon, RefreshCw, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
 import { fetchCredential, type CredentialMetadata } from '../../api/credentials.js';
-import { ApiError } from '../../api/errors.js';
 import {
   cancelOffer,
   createOffer,
@@ -52,9 +52,6 @@ import {
   type OfferView,
   type Timed,
 } from '../../api/offers.js';
-import { useAuth } from '../../auth/auth-context.js';
-import { apiErrorMessage } from '../../lib/api-errors.js';
-import { formatColomboTime } from '../../lib/format.js';
 import { LAST_MINUTE_SECONDS, OFFER_POLL_INTERVAL_MS } from '../../offers/offer-config.js';
 import { useNow } from '../../offers/use-now.js';
 

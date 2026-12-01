@@ -12,9 +12,9 @@ import jsQR from 'jsqr';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../src/i18n/index.js';
-import { formatColomboTime } from '../src/lib/format.js';
+import { formatColomboTime } from '@univault/portal-core';
 import { formatCountdown } from '@univault/portal-ui';
-import { si } from '../src/i18n/locales/si.js';
+import { si } from '../src/i18n/index.js';
 import {
   addPendingCredential,
   ADMIN,

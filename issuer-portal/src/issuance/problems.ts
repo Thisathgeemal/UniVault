@@ -2,7 +2,7 @@
  * What went wrong with a preview or an issuance, in the terms the page explains to staff.
  * The backend raises the same errors for both (one issuance path, Decision 019).
  */
-import { ApiError, NETWORK_ERROR } from '../api/errors.js';
+import { ApiError, NETWORK_ERROR } from '@univault/portal-core';
 
 export type IssuanceProblem =
   /** 409: a pending or valid credential of this type exists (details.credentialId). */

@@ -1,6 +1,6 @@
 /**
  * Drizzle ORM table definitions – typed access to the tables created by
- * migrations/0001–0012. The SQL migrations are the source of truth for
+ * migrations/0001–0013. The SQL migrations are the source of truth for
  * structure and constraints; test/db/schema.test.ts checks the two match.
  */
 import { relations } from 'drizzle-orm';
@@ -10,6 +10,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  pgView,
   smallint,
   text,
   timestamp,
@@ -23,7 +24,12 @@ const timestamps = {
 
 export const issuerType = pgEnum('issuer_type', ['employer', 'bank']);
 export const issuerKeyStatus = pgEnum('issuer_key_status', ['active', 'retired']);
-export const staffRole = pgEnum('staff_role', ['admin', 'officer']);
+/** What a staff member may do in each portal (migration 0013, Decision 037). */
+export const issuerPortalRole = pgEnum('issuer_portal_role', ['issuer_admin', 'issuer_officer']);
+export const verifierPortalRole = pgEnum('verifier_portal_role', [
+  'verifier_admin',
+  'verifier_officer',
+]);
 export const holderRecordType = pgEnum('holder_record_type', ['employee', 'customer']);
 export const credentialType = pgEnum('credential_type', ['EmploymentCredential', 'KYCCredential']);
 export const credentialStatus = pgEnum('credential_status', [
@@ -33,11 +39,40 @@ export const credentialStatus = pgEnum('credential_status', [
   'superseded',
 ]);
 
-export const issuers = pgTable('issuers', {
+/** Every organisation, with what it may do (migration 0013, Decision 037). */
+export const organisations = pgTable('organisations', {
   id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  /** Which credentials it issues: set exactly when canIssue. */
+  issuerType: issuerType('issuer_type'),
+  emailDomain: text('email_domain'),
+  canIssue: boolean('can_issue').notNull().default(true),
+  canVerify: boolean('can_verify').notNull().default(false),
+  ...timestamps,
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * VIEW (read-only here) of the organisations that may issue. Look an issuer up HERE, never in
+ * organisations: an organisation that only verifies must not exist for wallets and issuer routes.
+ */
+export const issuers = pgView('issuers', {
+  id: text('id').notNull(),
   name: text('name').notNull(),
   issuerType: issuerType('issuer_type').notNull(),
   emailDomain: text('email_domain'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+}).existing();
+
+/** How a verifier presents itself to holders (migration 0013). */
+export const verifierProfiles = pgTable('verifier_profiles', {
+  organisationId: text('organisation_id')
+    .primaryKey()
+    .references(() => organisations.id),
+  displayName: text('display_name').notNull(),
+  website: text('website'),
+  description: text('description'),
   ...timestamps,
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -46,7 +81,7 @@ export const issuerKeys = pgTable('issuer_keys', {
   kid: text('kid').primaryKey(),
   issuerId: text('issuer_id')
     .notNull()
-    .references(() => issuers.id),
+    .references(() => organisations.id),
   alg: text('alg').notNull().default('RS256'),
   publicJwk: jsonb('public_jwk').$type<Record<string, unknown>>().notNull(),
   status: issuerKeyStatus('status').notNull().default('active'),
@@ -54,15 +89,17 @@ export const issuerKeys = pgTable('issuer_keys', {
   retiredAt: timestamp('retired_at', { withTimezone: true }),
 });
 
-export const issuerStaff = pgTable('issuer_staff', {
+export const organisationStaff = pgTable('organisation_staff', {
   id: uuid('id').primaryKey().defaultRandom(),
-  issuerId: text('issuer_id')
+  organisationId: text('organisation_id')
     .notNull()
-    .references(() => issuers.id),
+    .references(() => organisations.id),
   email: text('email').notNull(),
   displayName: text('display_name').notNull(),
   passwordHash: text('password_hash').notNull(),
-  role: staffRole('role').notNull().default('officer'),
+  /** Role in the issuer portal / the verifier portal; null = no access to it. At least one is set. */
+  issuerRole: issuerPortalRole('issuer_role'),
+  verifierRole: verifierPortalRole('verifier_role'),
   isActive: boolean('is_active').notNull().default(true),
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
   failedLoginAttempts: integer('failed_login_attempts').notNull().default(0),
@@ -75,7 +112,7 @@ export const holders = pgTable('holders', {
   id: uuid('id').primaryKey().defaultRandom(),
   issuerId: text('issuer_id')
     .notNull()
-    .references(() => issuers.id),
+    .references(() => organisations.id),
   recordType: holderRecordType('record_type').notNull(),
   externalRef: text('external_ref').notNull(),
   fullName: text('full_name').notNull(),
@@ -83,7 +120,7 @@ export const holders = pgTable('holders', {
   /** Up by one with every change (optimistic concurrency, migration 0012). */
   version: integer('version').notNull().default(1),
   subjectRef: text('subject_ref'),
-  createdByStaffId: uuid('created_by_staff_id').references(() => issuerStaff.id),
+  createdByStaffId: uuid('created_by_staff_id').references(() => organisationStaff.id),
   ...timestamps,
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -92,7 +129,7 @@ export const credentialRecords = pgTable('credential_records', {
   id: uuid('id').primaryKey().defaultRandom(),
   issuerId: text('issuer_id')
     .notNull()
-    .references(() => issuers.id),
+    .references(() => organisations.id),
   holderId: uuid('holder_id')
     .notNull()
     .references(() => holders.id),
@@ -109,14 +146,14 @@ export const credentialRecords = pgTable('credential_records', {
   /** Set iff status = 'revoked' (with revocationReason). */
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   revocationReason: text('revocation_reason'),
-  revokedByStaffId: uuid('revoked_by_staff_id').references(() => issuerStaff.id),
+  revokedByStaffId: uuid('revoked_by_staff_id').references(() => organisationStaff.id),
   /** Set iff status = 'superseded' (migration 0005). */
   supersededAt: timestamp('superseded_at', { withTimezone: true }),
-  supersededByStaffId: uuid('superseded_by_staff_id').references(() => issuerStaff.id),
+  supersededByStaffId: uuid('superseded_by_staff_id').references(() => organisationStaff.id),
   replacesCredentialId: uuid('replaces_credential_id')
     .unique()
     .references((): AnyPgColumn => credentialRecords.id),
-  createdByStaffId: uuid('created_by_staff_id').references(() => issuerStaff.id),
+  createdByStaffId: uuid('created_by_staff_id').references(() => organisationStaff.id),
   ...timestamps,
 });
 
@@ -139,7 +176,7 @@ export const credentialOffers = pgTable('credential_offers', {
   invalidationReason: text('invalidation_reason'),
   /** When the code was exchanged for an access token: it is single use (migration 0009). */
   codeRedeemedAt: timestamp('code_redeemed_at', { withTimezone: true }),
-  createdByStaffId: uuid('created_by_staff_id').references(() => issuerStaff.id),
+  createdByStaffId: uuid('created_by_staff_id').references(() => organisationStaff.id),
   ...timestamps,
 });
 
@@ -165,7 +202,7 @@ export const issuanceDpopNonces = pgTable('issuance_dpop_nonces', {
   nonceHash: text('nonce_hash').primaryKey(),
   issuerId: text('issuer_id')
     .notNull()
-    .references(() => issuers.id),
+    .references(() => organisations.id),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   ...timestamps,
 });
@@ -182,7 +219,7 @@ export const issuanceNonces = pgTable('issuance_nonces', {
   nonceHash: text('nonce_hash').primaryKey(),
   issuerId: text('issuer_id')
     .notNull()
-    .references(() => issuers.id),
+    .references(() => organisations.id),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   ...timestamps,
 });
@@ -198,12 +235,12 @@ export const credentialStatusEvents = pgTable('credential_status_events', {
     .references(() => credentialRecords.id),
   issuerId: text('issuer_id')
     .notNull()
-    .references(() => issuers.id),
+    .references(() => organisations.id),
   fromStatus: credentialStatus('from_status'),
   toStatus: credentialStatus('to_status').notNull(),
   reason: text('reason'),
   note: text('note'),
-  staffId: uuid('staff_id').references(() => issuerStaff.id),
+  staffId: uuid('staff_id').references(() => organisationStaff.id),
   ...timestamps,
 });
 
@@ -215,10 +252,10 @@ export const holderChangeEvents = pgTable('holder_change_events', {
     .references(() => holders.id),
   issuerId: text('issuer_id')
     .notNull()
-    .references(() => issuers.id),
+    .references(() => organisations.id),
   staffId: uuid('staff_id')
     .notNull()
-    .references(() => issuerStaff.id),
+    .references(() => organisationStaff.id),
   changedFields: text('changed_fields').array().notNull(),
   ...timestamps,
 });
@@ -226,49 +263,69 @@ export const holderChangeEvents = pgTable('holder_change_events', {
 // ---------------------------------------------------------------------------
 // Relations (for typed joins with db.query.*.findMany({ with: … }))
 // ---------------------------------------------------------------------------
-export const issuersRelations = relations(issuers, ({ many }) => ({
+export const organisationsRelations = relations(organisations, ({ many, one }) => ({
+  verifierProfile: one(verifierProfiles),
   keys: many(issuerKeys),
-  staff: many(issuerStaff),
+  staff: many(organisationStaff),
   holders: many(holders),
   credentials: many(credentialRecords),
 }));
 
-export const issuerKeysRelations = relations(issuerKeys, ({ one }) => ({
-  issuer: one(issuers, { fields: [issuerKeys.issuerId], references: [issuers.id] }),
+export const verifierProfilesRelations = relations(verifierProfiles, ({ one }) => ({
+  organisation: one(organisations, {
+    fields: [verifierProfiles.organisationId],
+    references: [organisations.id],
+  }),
 }));
 
-export const issuerStaffRelations = relations(issuerStaff, ({ one }) => ({
-  issuer: one(issuers, { fields: [issuerStaff.issuerId], references: [issuers.id] }),
+export const issuerKeysRelations = relations(issuerKeys, ({ one }) => ({
+  issuer: one(organisations, { fields: [issuerKeys.issuerId], references: [organisations.id] }),
+}));
+
+export const organisationStaffRelations = relations(organisationStaff, ({ one }) => ({
+  organisation: one(organisations, {
+    fields: [organisationStaff.organisationId],
+    references: [organisations.id],
+  }),
 }));
 
 export const holdersRelations = relations(holders, ({ one, many }) => ({
-  issuer: one(issuers, { fields: [holders.issuerId], references: [issuers.id] }),
-  createdBy: one(issuerStaff, { fields: [holders.createdByStaffId], references: [issuerStaff.id] }),
+  issuer: one(organisations, { fields: [holders.issuerId], references: [organisations.id] }),
+  createdBy: one(organisationStaff, {
+    fields: [holders.createdByStaffId],
+    references: [organisationStaff.id],
+  }),
   credentials: many(credentialRecords),
   changes: many(holderChangeEvents),
 }));
 
 export const holderChangeEventsRelations = relations(holderChangeEvents, ({ one }) => ({
   holder: one(holders, { fields: [holderChangeEvents.holderId], references: [holders.id] }),
-  staff: one(issuerStaff, { fields: [holderChangeEvents.staffId], references: [issuerStaff.id] }),
+  staff: one(organisationStaff, {
+    fields: [holderChangeEvents.staffId],
+    references: [organisationStaff.id],
+  }),
 }));
 
 export const credentialRecordsRelations = relations(credentialRecords, ({ one, many }) => ({
-  issuer: one(issuers, { fields: [credentialRecords.issuerId], references: [issuers.id] }),
+  issuer: one(organisations, {
+    fields: [credentialRecords.issuerId],
+    references: [organisations.id],
+  }),
   holder: one(holders, { fields: [credentialRecords.holderId], references: [holders.id] }),
-  createdBy: one(issuerStaff, {
+  createdBy: one(organisationStaff, {
     fields: [credentialRecords.createdByStaffId],
-    references: [issuerStaff.id],
+    references: [organisationStaff.id],
     relationName: 'credentialCreatedBy',
   }),
-  revokedBy: one(issuerStaff, {
+  revokedBy: one(organisationStaff, {
     fields: [credentialRecords.revokedByStaffId],
-    references: [issuerStaff.id],
+    references: [organisationStaff.id],
     relationName: 'credentialRevokedBy',
   }),
-  supersededBy: one(issuerStaff, {
+  supersededBy: one(organisationStaff, {
     fields: [credentialRecords.supersededByStaffId],
-    references: [issuerStaff.id],
+    references: [organisationStaff.id],
     relationName: 'credentialSupersededBy',
   }),
   signingKey: one(issuerKeys, {
@@ -290,10 +347,13 @@ export const credentialStatusEventsRelations = relations(credentialStatusEvents,
     fields: [credentialStatusEvents.credentialId],
     references: [credentialRecords.id],
   }),
-  issuer: one(issuers, { fields: [credentialStatusEvents.issuerId], references: [issuers.id] }),
-  staff: one(issuerStaff, {
+  issuer: one(organisations, {
+    fields: [credentialStatusEvents.issuerId],
+    references: [organisations.id],
+  }),
+  staff: one(organisationStaff, {
     fields: [credentialStatusEvents.staffId],
-    references: [issuerStaff.id],
+    references: [organisationStaff.id],
   }),
 }));
 
@@ -302,16 +362,17 @@ export const credentialOffersRelations = relations(credentialOffers, ({ one }) =
     fields: [credentialOffers.credentialId],
     references: [credentialRecords.id],
   }),
-  createdBy: one(issuerStaff, {
+  createdBy: one(organisationStaff, {
     fields: [credentialOffers.createdByStaffId],
-    references: [issuerStaff.id],
+    references: [organisationStaff.id],
   }),
 }));
 
-export type Issuer = typeof issuers.$inferSelect;
-export type NewIssuer = typeof issuers.$inferInsert;
+export type Organisation = typeof organisations.$inferSelect;
+export type NewOrganisation = typeof organisations.$inferInsert;
+export type VerifierProfile = typeof verifierProfiles.$inferSelect;
 export type IssuerKey = typeof issuerKeys.$inferSelect;
-export type IssuerStaffMember = typeof issuerStaff.$inferSelect;
+export type OrganisationStaffMember = typeof organisationStaff.$inferSelect;
 export type Holder = typeof holders.$inferSelect;
 export type NewHolder = typeof holders.$inferInsert;
 export type CredentialRecord = typeof credentialRecords.$inferSelect;

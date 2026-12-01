@@ -203,7 +203,7 @@ function Invoke-Http([string]$Method, [string]$Path, [string]$Token, [object]$Bo
   [pscustomobject]@{ Status = $status; Content = $content; Body = $(if ($content) { $content | ConvertFrom-Json } else { $null }) }
 }
 function Connect-Staff([string]$Email) {
-  $r = Invoke-Http POST '/auth/login' $null @{ email = $Email; password = $StaffPassword }
+  $r = Invoke-Http POST '/auth/login' $null @{ email = $Email; password = $StaffPassword; portal = 'issuer' }
   if ($r.Status -ne 200) { Stop-WithMessage "login failed for $Email (HTTP $($r.Status))" }
   $r.Body.accessToken # never printed
 }

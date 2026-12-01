@@ -1,6 +1,6 @@
 /**
  * @univault/portal-ui – app-agnostic building blocks shared by the UniVault web portals
- * (issuer portal now; verifier portal in Sprint 3). No routes, API calls or text strings:
+ * (issuer and verifier portal). No routes, API calls or text strings:
  * every label is passed in already translated.
  */
 export { cn } from './cn.js';

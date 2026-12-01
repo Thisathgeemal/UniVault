@@ -2,9 +2,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import type { Staff } from '../src/api/auth.js';
-import { sessionTokenStore } from '../src/auth/session-store.js';
-import { createQueryClient } from '../src/query-client.js';
+import { createQueryClient } from '@univault/portal-core';
+import { sessionTokenStore, type Staff } from '../src/portal.js';
 import { createRoutes } from '../src/router.js';
 import { GOOD_PASSWORD, issued } from './mock-backend.js';
 

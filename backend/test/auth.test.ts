@@ -2,8 +2,8 @@ import { eq } from 'drizzle-orm';
 import { decodeJwt, SignJWT } from 'jose';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { TOKEN_AUDIENCE, TOKEN_ISSUER } from '../src/auth/tokens.js';
-import { issuerStaff } from '../src/db/schema.js';
+import { TOKEN_AUDIENCES, TOKEN_ISSUER } from '../src/auth/tokens.js';
+import { organisationStaff } from '../src/db/schema.js';
 import { authedTestApp, PASSWORD, STAFF, type AuthedTestApp } from './auth-helpers.js';
 
 const SECRET = 'test-jwt-secret-that-is-long-enough-123456';
@@ -24,13 +24,13 @@ async function craftToken(
 ) {
   const now = Math.floor(Date.now() / 1000);
   return new SignJWT({
-    issuer_id: overrides.issuerId ?? 'employer-a',
-    role: overrides.role ?? 'admin',
+    organisation_id: overrides.issuerId ?? 'employer-a',
+    role: overrides.role ?? 'issuer_admin',
   })
     .setProtectedHeader({ alg: overrides.alg ?? 'HS256' })
     .setSubject(overrides.sub ?? UUID)
     .setIssuer(TOKEN_ISSUER)
-    .setAudience(overrides.aud ?? TOKEN_AUDIENCE)
+    .setAudience(overrides.aud ?? TOKEN_AUDIENCES.issuer)
     .setIssuedAt(now - 7200)
     .setExpirationTime(overrides.exp ?? now + 3600)
     .sign(new TextEncoder().encode(overrides.secret ?? SECRET));
@@ -43,7 +43,9 @@ beforeAll(async () => {
 afterAll(() => t.database.close());
 
 const staffRow = async (email: string) =>
-  (await t.database.db.select().from(issuerStaff).where(eq(issuerStaff.email, email)))[0]!;
+  (
+    await t.database.db.select().from(organisationStaff).where(eq(organisationStaff.email, email))
+  )[0]!;
 
 // ---------------------------------------------------------------------------
 describe('AC1 – valid issuer staff can log in', () => {
@@ -55,7 +57,7 @@ describe('AC1 – valid issuer staff can log in', () => {
       expiresIn: 3600,
       staff: {
         email: STAFF.employerOfficer,
-        role: 'officer',
+        role: 'issuer_officer',
         issuer: { id: 'employer-a', name: 'Serendib Trading Company (Demo)', type: 'employer' },
       },
     });
@@ -81,7 +83,7 @@ describe('AC1 – valid issuer staff can log in', () => {
     expect(res.status).toBe(200);
     expect(res.body.staff).toMatchObject({
       email: STAFF.bankAdmin,
-      role: 'admin',
+      role: 'issuer_admin',
       issuer: { id: 'bank-a' },
     });
   });
@@ -117,10 +119,10 @@ describe('AC2 – authentication tokens are generated', () => {
     const row = await staffRow(STAFF.employerAdmin);
     expect(claims).toMatchObject({
       sub: row.id,
-      issuer_id: 'employer-a',
-      role: 'admin',
+      organisation_id: 'employer-a',
+      role: 'issuer_admin',
       iss: TOKEN_ISSUER,
-      aud: TOKEN_AUDIENCE,
+      aud: TOKEN_AUDIENCES.issuer,
     });
     expect(claims.exp! - claims.iat!).toBe(3600);
     expect(claims.jti).toMatch(/^[0-9a-f-]{36}$/);
@@ -188,13 +190,13 @@ describe('AC3 – protected endpoints require valid authentication', () => {
     const token = await t.tokenFor(STAFF.employerOfficer);
     const [h, p, s] = token.split('.');
     const payload = JSON.parse(Buffer.from(p!, 'base64url').toString());
-    const forged = `${h}.${Buffer.from(JSON.stringify({ ...payload, role: 'admin' })).toString('base64url')}.${s}`;
+    const forged = `${h}.${Buffer.from(JSON.stringify({ ...payload, role: 'issuer_admin' })).toString('base64url')}.${s}`;
     expect((await request(t.app).get('/api/v1/staff').set(bearer(forged))).status).toBe(401);
   });
 
   it('rejects an unsigned "alg: none" token', async () => {
     const enc = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
-    const none = `${enc({ alg: 'none' })}.${enc({ sub: UUID, issuer_id: 'employer-a', role: 'admin', iss: TOKEN_ISSUER, aud: TOKEN_AUDIENCE })}.`;
+    const none = `${enc({ alg: 'none' })}.${enc({ sub: UUID, organisation_id: 'employer-a', role: 'issuer_admin', iss: TOKEN_ISSUER, aud: TOKEN_AUDIENCES.issuer })}.`;
     expect((await request(t.app).get('/api/v1/auth/me').set(bearer(none))).status).toBe(401);
   });
 
@@ -240,30 +242,30 @@ describe('AC4 – unauthorised users are rejected', () => {
 
   it('rejects a disabled account with the same generic error, even with the right password', async () => {
     await t.database.db
-      .update(issuerStaff)
+      .update(organisationStaff)
       .set({ isActive: false })
-      .where(eq(issuerStaff.email, STAFF.bankOfficer));
+      .where(eq(organisationStaff.email, STAFF.bankOfficer));
     const res = await t.login(STAFF.bankOfficer);
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
     await t.database.db
-      .update(issuerStaff)
+      .update(organisationStaff)
       .set({ isActive: true })
-      .where(eq(issuerStaff.email, STAFF.bankOfficer));
+      .where(eq(organisationStaff.email, STAFF.bankOfficer));
   });
 
   it('immediately rejects an existing token once the account is disabled', async () => {
     const token = await t.tokenFor(STAFF.bankOfficer);
     await t.database.db
-      .update(issuerStaff)
+      .update(organisationStaff)
       .set({ isActive: false })
-      .where(eq(issuerStaff.email, STAFF.bankOfficer));
+      .where(eq(organisationStaff.email, STAFF.bankOfficer));
     const res = await request(t.app).get('/api/v1/auth/me').set(bearer(token));
     expect(res.status).toBe(401);
     await t.database.db
-      .update(issuerStaff)
+      .update(organisationStaff)
       .set({ isActive: true })
-      .where(eq(issuerStaff.email, STAFF.bankOfficer));
+      .where(eq(organisationStaff.email, STAFF.bankOfficer));
   });
 
   it('validates the login request', async () => {
@@ -288,9 +290,9 @@ describe('AC4 – unauthorised users are rejected', () => {
 
     // Once the lock period has passed, the correct password works again
     await locked.database.db
-      .update(issuerStaff)
+      .update(organisationStaff)
       .set({ lockedUntil: new Date(Date.now() - 1000) })
-      .where(eq(issuerStaff.email, STAFF.employerOfficer));
+      .where(eq(organisationStaff.email, STAFF.employerOfficer));
     expect((await locked.login(STAFF.employerOfficer)).status).toBe(200);
     await locked.database.close();
   });
@@ -368,8 +370,8 @@ describe('AC5 – issuer role restrictions are enforced', () => {
 
   it('the staff list: role, status, last login, and a lockout only while it lasts', async () => {
     const now = new Date();
-    const update = (email: string, values: Partial<typeof issuerStaff.$inferInsert>) =>
-      t.database.db.update(issuerStaff).set(values).where(eq(issuerStaff.email, email));
+    const update = (email: string, values: Partial<typeof organisationStaff.$inferInsert>) =>
+      t.database.db.update(organisationStaff).set(values).where(eq(organisationStaff.email, email));
     const list = async () => {
       const res = await request(t.app).get('/api/v1/staff').set(bearer(bankAdmin));
       expect(res.headers['cache-control']).toBe('no-store');
@@ -393,12 +395,12 @@ describe('AC5 – issuer role restrictions are enforced', () => {
       'role',
     ]);
     expect(officer).toMatchObject({
-      role: 'officer',
+      role: 'issuer_officer',
       isActive: false,
       lastLoginAt: null,
       lockedUntil: until.toISOString(),
     });
-    expect(admin).toMatchObject({ role: 'admin', isActive: true, lockedUntil: null });
+    expect(admin).toMatchObject({ role: 'issuer_admin', isActive: true, lockedUntil: null });
     expect(admin!.lastLoginAt).toEqual(expect.any(String));
     await update(STAFF.bankOfficer, { lockedUntil: new Date(now.getTime() - 1000) });
     expect((await list())[1]).toMatchObject({ lockedUntil: null });
@@ -420,14 +422,14 @@ describe('AC5 – issuer role restrictions are enforced', () => {
   it('applies a role change immediately, without logging in again', async () => {
     const token = await t.tokenFor(STAFF.bankAdmin);
     await t.database.db
-      .update(issuerStaff)
-      .set({ role: 'officer' })
-      .where(eq(issuerStaff.email, STAFF.bankAdmin));
+      .update(organisationStaff)
+      .set({ issuerRole: 'issuer_officer' })
+      .where(eq(organisationStaff.email, STAFF.bankAdmin));
     expect((await request(t.app).get('/api/v1/staff').set(bearer(token))).status).toBe(403);
     await t.database.db
-      .update(issuerStaff)
-      .set({ role: 'admin' })
-      .where(eq(issuerStaff.email, STAFF.bankAdmin));
+      .update(organisationStaff)
+      .set({ issuerRole: 'issuer_admin' })
+      .where(eq(organisationStaff.email, STAFF.bankAdmin));
   });
 
   it('ignores a token that claims a different issuer than the database record', async () => {
