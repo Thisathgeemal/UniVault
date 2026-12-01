@@ -36,9 +36,13 @@ import {
   createRequestObjectSigner,
   REQUEST_OBJECT_TYP,
   SELF_ISSUED_AUDIENCE,
+  VERIFIER_ATTESTATION_TYP,
 } from '../src/services/request-object.js';
 import { createVerifierKeysService } from '../src/services/verifier-keys.service.js';
-import { VERIFIER_METADATA_TYP } from '../src/services/verifier-metadata.service.js';
+import {
+  createVerifierMetadataService,
+  VERIFIER_METADATA_TYP,
+} from '../src/services/verifier-metadata.service.js';
 import { printable, setVerification } from '../src/services/verifier-profile.service.js';
 import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
 import { testConfig } from './helpers.js';
@@ -614,17 +618,33 @@ describe('signRequestObject', () => {
   const signer = () =>
     createRequestObjectSigner(t.database.db, {
       keyStore: store,
+      metadata: metadataService,
       publicBaseUrl: BASE,
-      lifetimeSeconds: 300,
       now: () => NOW,
     });
+  const metadataService = {
+    metadata: (id: string) =>
+      createVerifierMetadataService(t.database.db, {
+        keys,
+        keyStore: store,
+        publicBaseUrl: BASE,
+        now: () => NOW,
+      }).metadata(id),
+  };
+  const UNTIL = new Date(NOW.getTime() + 300_000);
+  const signed = (id: string) => signer().signRequestObject(id, PAYLOAD, UNTIL);
   /** What a wallet does: the keys of the verifier's metadata, the typ of OpenID4VP. */
   const verifyWith = async (token: string, id: string) =>
     verifyEs256Jwt(token, (await metadata(id)).body.jwks.keys as EcPublicJwk[], REQUEST_OBJECT_TYP);
-  const PAYLOAD = { response_type: 'vp_token', nonce: 'n-1', dcql_query: { credentials: [] } };
+  const PAYLOAD = {
+    response_type: 'vp_token',
+    response_uri: `${BASE}/answer`,
+    nonce: 'n-1',
+    dcql_query: { credentials: [] },
+  };
 
   it('signs with the key of this verifier: typ, kid, client_id, aud and lifetime', async () => {
-    const token = await signer().signRequestObject(AGENCY, PAYLOAD);
+    const token = await signed(AGENCY);
     const result = await verifyWith(token, AGENCY);
     const iat = NOW.getTime() / 1000;
     expect(result).toEqual({
@@ -633,23 +653,65 @@ describe('signRequestObject', () => {
         alg: 'ES256',
         typ: 'oauth-authz-req+jwt',
         kid: (await store.getSigningKey(verifierKeyOwner(AGENCY))).kid,
+        jwt: expect.any(String),
       },
       payload: {
         ...PAYLOAD,
-        client_id: `${BASE}/api/v1/verifiers/agency-a`,
+        client_id: `verifier_attestation:${BASE}/api/v1/verifiers/agency-a`,
         aud: SELF_ISSUED_AUDIENCE,
         iat,
         exp: iat + 300,
       },
     });
-    // OpenID4VP 1.0 §5.9.2: no prefix of §5.9.3, so a pre-registered client
-    expect(`${BASE}/api/v1/verifiers/agency-a`).not.toMatch(
-      /^(redirect_uri|openid_federation|decentralized_identifier|verifier_attestation|x509_san_dns|x509_hash|origin):/,
+  });
+
+  it('carries the platform’s attestation of that key, for this address and until the request ends', async () => {
+    const token = await signed(AGENCY);
+    const request_ = await verifyWith(token, AGENCY);
+    if (!request_.valid) throw new Error(request_.error);
+    const attestation = verifyEs256Jwt(
+      request_.header.jwt as string,
+      await platformJwks(),
+      VERIFIER_ATTESTATION_TYP,
     );
+    const { verifier_id, jwks, ...profile } = (await metadata()).body as {
+      verifier_id: string;
+      jwks: { keys: EcPublicJwk[] };
+    };
+    const iat = NOW.getTime() / 1000;
+    expect(attestation).toMatchObject({
+      valid: true,
+      payload: {
+        iss: BASE,
+        sub: verifier_id,
+        iat,
+        exp: iat + 300,
+        cnf: { jwk: jwks.keys[0] },
+        redirect_uris: [PAYLOAD.response_uri],
+        ...profile,
+      },
+    });
+    // §5.9.3: the client_id without its prefix is the sub, and the key in cnf verifies the request
+    if (!attestation.valid) throw new Error(attestation.error);
+    expect(request_.payload.client_id).toBe(
+      `verifier_attestation:${String(attestation.payload.sub)}`,
+    );
+    const { jwk } = attestation.payload.cnf as { jwk: EcPublicJwk };
+    expect(verifyEs256Jwt(token, [jwk], REQUEST_OBJECT_TYP).valid).toBe(true);
+    expect(Object.keys(jwk)).not.toContain('d');
+    expect(JSON.stringify(attestation.payload)).not.toMatch(/registration|contact|@/);
+    // neither passes as the other, nor as metadata
+    expect(verifyEs256Jwt(request_.header.jwt as string, [jwk], REQUEST_OBJECT_TYP).valid).toBe(
+      false,
+    );
+    expect(
+      verifyEs256Jwt(request_.header.jwt as string, await platformJwks(), VERIFIER_METADATA_TYP)
+        .valid,
+    ).toBe(false);
   });
 
   it("another verifier's keys, the platform's and an issuer's do not verify it", async () => {
-    const token = await signer().signRequestObject(AGENCY, PAYLOAD);
+    const token = await signed(AGENCY);
     expect(await verifyWith(token, 'phone-shop-a')).toEqual({
       valid: false,
       error: 'KEY_ID_MISMATCH',
@@ -659,14 +721,14 @@ describe('signRequestObject', () => {
   });
 
   it.each(['client_id', 'aud', 'iat', 'exp', 'iss'])('a payload cannot set %s', async (name) => {
-    await expect(signer().signRequestObject(AGENCY, { ...PAYLOAD, [name]: 'x' })).rejects.toThrow(
-      /must not set/,
-    );
+    await expect(
+      signer().signRequestObject(AGENCY, { ...PAYLOAD, [name]: 'x' }, UNTIL),
+    ).rejects.toThrow(/must not set/);
   });
 
   it('only for an organisation that verifies, and only with a usable key', async () => {
     for (const id of ['employer-a', 'nobody-x'])
-      await expect(signer().signRequestObject(id, PAYLOAD)).rejects.toMatchObject({ status: 404 });
+      await expect(signed(id)).rejects.toMatchObject({ status: 404 });
     const lost = createRequestObjectSigner(t.database.db, {
       keyStore: createKeyStore({
         db: t.database.db,
@@ -674,20 +736,20 @@ describe('signRequestObject', () => {
         keysDir: join(keysDir, 'nowhere'),
         passphrase: PASSPHRASE,
       }),
+      metadata: metadataService,
       publicBaseUrl: `${BASE}/`,
-      lifetimeSeconds: 300,
       now: () => NOW,
     });
-    await expect(lost.signRequestObject(AGENCY, PAYLOAD)).rejects.toBeInstanceOf(KeyStoreError);
+    await expect(lost.signRequestObject(AGENCY, PAYLOAD, UNTIL)).rejects.toBeInstanceOf(
+      KeyStoreError,
+    );
   });
 
   it('an old key is not used after a rotation', async () => {
-    const before = await signer().signRequestObject(AGENCY, PAYLOAD);
+    const before = await signed(AGENCY);
     await keys.generateForVerifier(AGENCY);
     expect((await verifyWith(before, AGENCY)).valid).toBe(false);
-    expect(
-      (await verifyWith(await signer().signRequestObject(AGENCY, PAYLOAD), AGENCY)).valid,
-    ).toBe(true);
+    expect((await verifyWith(await signed(AGENCY), AGENCY)).valid).toBe(true);
   });
 
   it('logs nothing of a key or a request', () => {

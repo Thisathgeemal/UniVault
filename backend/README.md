@@ -61,7 +61,7 @@ src/
   routes/health.routes.ts             GET /health
   routes/auth.routes.ts               login, me, logout (login rate limit)
   routes/staff.routes.ts              issuer portal staff list (admin)
-  routes/verifier.routes.ts           verifier portal: profile and staff (Decision 037)
+  routes/verifier.routes.ts           verifier portal: profile, keys, templates and staff (Decisions 037, 039, 040)
   routes/issuers.routes.ts            issuers, JWKS, key generation
   routes/holders.routes.ts            holder records
   routes/credentials.routes.ts        credential issuance (pending), preview, list (q, sort, counts), get, revoke, reissue, reissue preview, events
@@ -72,7 +72,7 @@ src/
   routes/dashboard.routes.ts          issuer dashboard summary (officer/admin, own issuer, no-store)
   routes/status.routes.ts             PUBLIC credential status (open CORS, rate limit, no-store)
   routes/issuer-status.routes.ts      PUBLIC signed batch status for wallets (POST <issuer>/status)
-  routes/verifications.routes.ts      verification sessions (planned)
+  routes/verifications.routes.ts      PUBLIC side of verification sessions: request_uri, response_uri (Decision 041)
   services/issuer-keys.service.ts  key generation, rotation, JWKS publication
   services/holders.service.ts      holder records (schema-validated, issuer-scoped)
   services/credentials.service.ts  pending credentials, expiry rules, signCredential (SD-JWT),
@@ -89,9 +89,11 @@ src/
   services/organisation-staff.service.ts  the staff of one organisation in one portal
   routes/verifier-metadata.routes.ts  PUBLIC identity of verifiers, platform keys (Decision 039)
   services/verifier-profile.service.ts    how a verifier presents itself; the re-verification rule; setVerification()
+  services/templates.service.ts           which verification templates an organisation uses; assertTemplateEnabled() (Decision 040)
   services/verifier-keys.service.ts       ES256 keys of verifiers and the platform
   services/verifier-metadata.service.ts   what the platform says about a verifier, plain and signed
-  services/request-object.ts              signRequestObject() (no endpoint yet)
+  services/request-object.ts              signRequestObject() with the platform's attestation
+  services/verification-sessions.service.ts  verification sessions and their request objects (Decision 041)
   services/dashboard.service.ts    dashboard counts (one aggregate query) and recent activity
   db/schema.ts           Drizzle table definitions and relations
   db/client.ts           database connection (embedded PGlite or PostgreSQL server)
@@ -129,6 +131,13 @@ OpenID4VCI (own body parsers, OAuth errors) → JSON body (size-limited) → `/a
 | GET    | `/verifier/profile/history`                                                                                                    | Verifier login   | ✅ Implemented                                                                                                  |
 | GET    | `/verifier/keys`                                                                                                               | Verifier login   | ✅ Implemented                                                                                                  |
 | POST   | `/verifier/keys`                                                                                                               | Verifier admin   | ✅ Implemented                                                                                                  |
+| GET    | `/verifier/templates`                                                                                                          | Verifier login   | ✅ Implemented                                                                                                  |
+| PATCH  | `/verifier/templates/:templateId`                                                                                              | Verifier admin   | ✅ Implemented                                                                                                  |
+| POST   | `/verifier/sessions`                                                                                                           | Verifier login   | ✅ Implemented                                                                                                  |
+| GET    | `/verifier/sessions/:sessionId`                                                                                                | Verifier login   | ✅ Implemented                                                                                                  |
+| POST   | `/verifier/sessions/:sessionId/cancel`                                                                                         | Verifier login   | ✅ Implemented                                                                                                  |
+| GET    | `/verifications/:handle/request`                                                                                               | Public           | ✅ Implemented (rate-limited)                                                                                   |
+| POST   | `/verifications/:handle/response`                                                                                              | Public           | 501 – next task (checks that the session is open)                                                               |
 | GET    | `/.well-known/univault-verifier/api/v1/verifiers/:id` (no prefix)                                                              | Public           | ✅ Implemented (JSON, or signed)                                                                                |
 | GET    | `/.well-known/univault-platform` (no prefix)                                                                                   | Public           | ✅ Implemented                                                                                                  |
 | GET    | `/issuers`                                                                                                                     | Public           | ✅ Implemented                                                                                                  |
@@ -157,10 +166,6 @@ OpenID4VCI (own body parsers, OAuth errors) → JSON body (size-limited) → `/a
 | GET    | `/status/:credentialId`                                                                                                        | Public           | ✅ Implemented (any origin, rate limited, `no-store`)                                                           |
 | POST   | `/issuers/:issuerId/status`                                                                                                    | Public           | ✅ Implemented (nonce, 1–50 ids, signed `application/jwt`, rate limited, `no-store`)                            |
 | WS     | `/issuers/:issuerId/events`                                                                                                    | Holder key       | ✅ Implemented (subscribe with a proof per credential; `status-changed` + id only)                              |
-| POST   | `/verifications`                                                                                                               | Public           | 501 – Sprint 3                                                                                                  |
-| GET    | `/verifications/:verificationId/request`                                                                                       | Public           | 501 – Sprint 3                                                                                                  |
-| POST   | `/verifications/:verificationId/response`                                                                                      | Public           | 501 – Sprint 3                                                                                                  |
-| GET    | `/verifications/:verificationId/result`                                                                                        | Public           | 501 – Sprint 3                                                                                                  |
 | POST   | `/dev/credentials/:credentialId/simulate-redemption`                                                                           | Admin (own)      | **Dev only**, mounted only if `DEV_SIMULATE_REDEMPTION=true`                                                    |
 | POST   | `/dev/credentials/:credentialId/simulate-expiry`                                                                               | Admin (own)      | **Dev only**, same flag (temporary, removed once the wallet flow is verified on a phone)                        |
 

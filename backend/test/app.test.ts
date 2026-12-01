@@ -27,16 +27,6 @@ describe('server and routing', () => {
   });
 
   it.each([
-    ['POST', '/api/v1/verifications'],
-    ['GET', `/api/v1/verifications/${UUID}/result`],
-  ])('public route %s %s is routed (501 until its sprint)', async (method, path) => {
-    const res = await request(app)[method === 'GET' ? 'get' : 'post'](path);
-    expect(res.status).toBe(501);
-    expect(res.body.error.code).toBe('NOT_IMPLEMENTED');
-    expect(res.body.error.message).toMatch(/planned for Sprint \d/);
-  });
-
-  it.each([
     ['GET', '/api/v1/holders'],
     ['POST', '/api/v1/holders'],
     ['POST', '/api/v1/credentials'],

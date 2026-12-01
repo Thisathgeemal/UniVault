@@ -1,0 +1,343 @@
+/**
+ * The built-in verification templates (Decision 040, docs/verification/templates.md): what a verifier may
+ * ask a holder for, why, and the DCQL query that asks for it (OpenID4VP 1.0, section 6).
+ *
+ * Templates are code. A change of one is a NEW VERSION (append it, keep the old one), and a new version of an
+ * id may only ask for the same or less: organisations enabled the id, so asking for more needs a new id that
+ * somebody enables again. test/templates.test.ts holds the released versions against both rules.
+ *
+ * Browser-safe: nothing is imported at runtime. Labels are not here but in the schema files
+ * (x-univault.display); a claim path that a schema does not have is a problem of checkTemplate().
+ *
+ * Sinhala texts need native-speaker review (every `si` in this file, 1 Dec 2026).
+ */
+import type { CredentialTypeName } from './index.js';
+
+export interface TemplateText {
+  en: string;
+  si: string;
+}
+
+export interface TemplateAttribute {
+  /** Claims path pointer (OpenID4VP 1.0, section 7) of the claim in the credential. */
+  path: readonly [string, ...string[]];
+  required: boolean;
+  /** Why it is asked for. */
+  reason: TemplateText;
+}
+
+export interface VerificationTemplate {
+  id: string;
+  version: number;
+  name: TemplateText;
+  /** What the verifier uses the answer for. */
+  purpose: TemplateText;
+  /** The credential types that answer it: vct values (a test compares them with the schema files). */
+  credentialTypes: readonly string[];
+  attributes: readonly TemplateAttribute[];
+  /** Issuer ids, or any issuer that UniVault knows. Checked by the verifier: DCQL cannot say it here. */
+  acceptedIssuers: 'any' | readonly string[];
+  /** Set when the issuer itself is part of the answer: what it is called (it is no claim). */
+  issuerLabel?: TemplateText;
+}
+
+const EMPLOYMENT_VCT = 'urn:univault:vct:EmploymentCredential:1';
+const KYC_VCT = 'urn:univault:vct:KYCCredential:1';
+
+/** Every released version, oldest first. Never edit a released one. */
+export const VERIFICATION_TEMPLATES: readonly VerificationTemplate[] = [
+  {
+    id: 'employment-verification',
+    version: 1,
+    name: { en: 'Employment verification', si: 'රැකියා සත්‍යාපනය' },
+    purpose: {
+      en: 'To check where a person works and in which position.',
+      si: 'පුද්ගලයෙකු සේවය කරන ස්ථානය සහ තනතුර පරීක්ෂා කිරීමට.',
+    },
+    credentialTypes: [EMPLOYMENT_VCT],
+    attributes: [
+      {
+        path: ['full_name'],
+        required: true,
+        reason: {
+          en: 'To know whose employment it is.',
+          si: 'රැකියාව අයත් පුද්ගලයා කවුදැයි දැන ගැනීමට.',
+        },
+      },
+      {
+        path: ['employee_id'],
+        required: true,
+        reason: {
+          en: 'To name the employment without doubt if the employer has to be asked.',
+          si: 'සේවා යෝජකයාගෙන් විමසීමට සිදු වුවහොත් රැකියාව නිවැරදිව හඳුනා ගැනීමට.',
+        },
+      },
+      {
+        path: ['designation'],
+        required: true,
+        reason: {
+          en: 'To compare the position with the one that was stated.',
+          si: 'ප්‍රකාශ කළ තනතුර සමඟ සැසඳීමට.',
+        },
+      },
+    ],
+    acceptedIssuers: 'any',
+    issuerLabel: { en: 'Employer', si: 'සේවා යෝජකයා' },
+  },
+  {
+    id: 'kyc-verification',
+    version: 1,
+    name: { en: 'KYC verification', si: 'KYC සත්‍යාපනය' },
+    purpose: {
+      en: 'To identify a new customer (customer due diligence).',
+      si: 'නව පාරිභෝගිකයෙකු හඳුනා ගැනීමට (පාරිභෝගික නිසි විමසුම).',
+    },
+    credentialTypes: [KYC_VCT],
+    attributes: [
+      {
+        path: ['full_name'],
+        required: true,
+        reason: { en: 'To identify the customer.', si: 'පාරිභෝගිකයා හඳුනා ගැනීමට.' },
+      },
+      {
+        path: ['id_document_type'],
+        required: true,
+        reason: {
+          en: 'To know which document the number belongs to.',
+          si: 'අංකය අයත් ලේඛනය කුමක්දැයි දැන ගැනීමට.',
+        },
+      },
+      {
+        path: ['id_document_number'],
+        required: true,
+        reason: {
+          en: 'To identify the customer uniquely.',
+          si: 'පාරිභෝගිකයා අනන්‍යව හඳුනා ගැනීමට.',
+        },
+      },
+      {
+        path: ['date_of_birth'],
+        required: true,
+        reason: {
+          en: 'To tell people of the same name apart.',
+          si: 'එකම නම ඇති පුද්ගලයන් වෙන් කර හඳුනා ගැනීමට.',
+        },
+      },
+      {
+        path: ['nationality'],
+        required: true,
+        reason: {
+          en: 'Required for customer due diligence.',
+          si: 'පාරිභෝගික නිසි විමසුම සඳහා අවශ්‍ය වේ.',
+        },
+      },
+      {
+        path: ['permanent_address'],
+        required: true,
+        reason: {
+          en: 'To record the address, as customer due diligence requires.',
+          si: 'පාරිභෝගික නිසි විමසුමට අවශ්‍ය පරිදි ලිපිනය සටහන් කිරීමට.',
+        },
+      },
+    ],
+    acceptedIssuers: 'any',
+  },
+  {
+    id: 'age-verification',
+    version: 1,
+    name: { en: 'Age verification (18+)', si: 'වයස සත්‍යාපනය (18+)' },
+    purpose: {
+      en: 'To check that a person is 18 or older, without the date of birth.',
+      si: 'උපන් දිනය නොමැතිව, පුද්ගලයෙකු වයස අවුරුදු 18 හෝ ඊට වැඩි දැයි පරීක්ෂා කිරීමට.',
+    },
+    credentialTypes: [KYC_VCT],
+    attributes: [
+      {
+        path: ['age_over_18'],
+        required: true,
+        reason: {
+          en: 'The only thing that has to be known: 18 or older, yes or no.',
+          si: 'දැනගත යුතු එකම දේ: වයස අවුරුදු 18 හෝ ඊට වැඩිද යන්න.',
+        },
+      },
+    ],
+    acceptedIssuers: 'any',
+  },
+];
+
+/** The newest version of every template. */
+export function currentTemplates(
+  all: readonly VerificationTemplate[] = VERIFICATION_TEMPLATES,
+): VerificationTemplate[] {
+  return [...new Map(all.map((template) => [template.id, template])).values()];
+}
+
+/** A template by id: the newest version, or the given one. */
+export function findTemplate(
+  id: string,
+  version?: number,
+  all: readonly VerificationTemplate[] = VERIFICATION_TEMPLATES,
+): VerificationTemplate | undefined {
+  return all.filter((t) => t.id === id && (version === undefined || t.version === version)).at(-1);
+}
+
+// ---------------------------------------------------------------------------
+// DCQL (OpenID4VP 1.0, section 6)
+
+export interface DcqlClaimsQuery {
+  /** Only with claim_sets (section 6.3: required then, optional otherwise). */
+  id?: string;
+  path: string[];
+}
+export interface DcqlCredentialQuery {
+  id: string;
+  format: 'dc+sd-jwt';
+  meta: { vct_values: string[] };
+  claims: DcqlClaimsQuery[];
+  claim_sets?: string[][];
+}
+export interface DcqlQuery {
+  credentials: DcqlCredentialQuery[];
+}
+
+/** Every optional attribute doubles the number of claim sets. */
+export const MAX_OPTIONAL_ATTRIBUTES = 4;
+
+const claimId = (path: readonly string[]) => path.join('-');
+
+/**
+ * The query of a template: one credential of one of its types, with its claims. Holder binding is required,
+ * which is the default (section 6.1). acceptedIssuers is not in it: the trusted_authorities types (section
+ * 6.1.1) need X.509, trusted lists or OpenID Federation, and a verifier has to check the issuer anyway.
+ *
+ * Optional attributes become claim_sets: every set has all required claims. The set with most claims comes
+ * first, because a wallet should return the first one it can satisfy (section 6.4.1): the other way round an
+ * optional claim would never be returned. So "optional" means "wanted, can do without"; claim_sets offer the
+ * holder no choice.
+ */
+export function toDcqlQuery(template: VerificationTemplate): DcqlQuery {
+  const required = template.attributes.filter((a) => a.required);
+  const optional = template.attributes.filter((a) => !a.required);
+  if (required.length === 0) throw new Error('no required attribute');
+  if (optional.length > MAX_OPTIONAL_ATTRIBUTES)
+    throw new Error(`more than ${MAX_OPTIONAL_ATTRIBUTES} optional attributes`);
+  const claimSets = optional
+    .reduce<TemplateAttribute[][]>(
+      (sets, attribute) => sets.flatMap((set) => [[...set, attribute], set]),
+      [[]],
+    )
+    .sort((a, b) => b.length - a.length)
+    .map((set) =>
+      template.attributes
+        .filter((a) => a.required || set.includes(a))
+        .map(({ path }) => claimId(path)),
+    );
+  return {
+    credentials: [
+      {
+        id: template.id,
+        format: 'dc+sd-jwt',
+        meta: { vct_values: [...template.credentialTypes] },
+        claims: template.attributes.map(({ path }) => ({
+          ...(optional.length > 0 ? { id: claimId(path) } : {}),
+          path: [...path],
+        })),
+        ...(optional.length > 0 ? { claim_sets: claimSets } : {}),
+      },
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Templates and schema files
+
+/** What a template needs to know of a schema file. */
+export interface TemplateSchema {
+  vct: string;
+  claims: readonly string[];
+  selectivelyDisclosable: readonly string[];
+  display: {
+    name: Record<string, string>;
+    claims: Record<string, Record<string, string> | undefined>;
+  };
+}
+export type TemplateSchemas = Record<CredentialTypeName, TemplateSchema>;
+
+/** Of a schema file as read from docs/schemas. */
+export function templateSchemaOf(file: Record<string, unknown>): TemplateSchema {
+  const meta = file['x-univault'] as Omit<TemplateSchema, 'claims'>;
+  return {
+    vct: meta.vct,
+    claims: Object.keys(file.properties as Record<string, unknown>),
+    selectivelyDisclosable: meta.selectivelyDisclosable,
+    display: meta.display,
+  };
+}
+
+const schemaOf = (vct: string, schemas: TemplateSchemas) =>
+  Object.values(schemas).find((schema) => schema.vct === vct);
+
+/** What is wrong with a template ([] = nothing). Run by the tests and by the backend when it starts. */
+export function checkTemplate(template: VerificationTemplate, schemas: TemplateSchemas): string[] {
+  const problems: string[] = [];
+  if (!/^[a-z][a-z0-9-]{2,59}$/.test(template.id)) problems.push('the id is not accepted');
+  if (template.credentialTypes.length === 0) problems.push('no credential type');
+  const paths = template.attributes.map(({ path }) => claimId(path));
+  // OpenID4VP 1.0, section 6.1: the same claim must not be pointed to more than once
+  if (new Set(paths).size !== paths.length) problems.push('a claim is asked for twice');
+  for (const vct of template.credentialTypes) {
+    const schema = schemaOf(vct, schemas);
+    if (!schema) {
+      problems.push(`${vct}: no schema has this type`);
+      continue;
+    }
+    for (const { path } of template.attributes) {
+      const [claim] = path;
+      const where = `${vct}: ${path.join('.')}`;
+      // A claim is disclosed as a whole (an address too): a path below it would ask for less than is shown
+      if (path.length > 1) problems.push(`${where} is not disclosed on its own`);
+      if (!schema.claims.includes(claim)) problems.push(`${where} is not in the schema`);
+      else if (!schema.selectivelyDisclosable.includes(claim))
+        problems.push(`${where} is not selectively disclosable`);
+      const label = schema.display.claims[claim];
+      if (!label?.en || !label.si) problems.push(`${where} has no label in both languages`);
+    }
+  }
+  try {
+    toDcqlQuery(template);
+  } catch (error) {
+    problems.push((error as Error).message);
+  }
+  return problems;
+}
+
+export interface DescribedTemplate extends Omit<
+  VerificationTemplate,
+  'credentialTypes' | 'attributes'
+> {
+  credentialTypes: { vct: string; name: TemplateText }[];
+  attributes: (TemplateAttribute & { label: TemplateText })[];
+  dcql: DcqlQuery;
+}
+
+const bothLanguages = (text: Record<string, string>): TemplateText => ({
+  en: text.en!,
+  si: text.si!,
+});
+
+/** A template with the names of the schema files. Only for one that checkTemplate() finds no problem in. */
+export function describeTemplate(
+  template: VerificationTemplate,
+  schemas: TemplateSchemas,
+): DescribedTemplate {
+  const types = template.credentialTypes.map((vct) => schemaOf(vct, schemas)!);
+  return {
+    ...template,
+    credentialTypes: types.map(({ vct, display }) => ({ vct, name: bothLanguages(display.name) })),
+    attributes: template.attributes.map((attribute) => ({
+      ...attribute,
+      label: bothLanguages(types[0]!.display.claims[attribute.path[0]]!),
+    })),
+    dcql: toDcqlQuery(template),
+  };
+}

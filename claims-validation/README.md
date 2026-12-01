@@ -7,7 +7,8 @@ Schemas in [`docs/schemas`](../docs/schemas/credential-schemas.md) (Decision 018
   `x-univault` keyword);
 - the error mapping: each Ajv error becomes `{ path, code, message }` (the backend's friendly
   English messages plus a stable `code` the issuer portal translates);
-- the holder reference rule (`checkExternalRef`, `CUSTOMER_REF_PATTERN`).
+- the holder reference rule (`checkExternalRef`, `CUSTOMER_REF_PATTERN`);
+- the built-in verification templates and their DCQL queries ([templates.md](../docs/verification/templates.md), Decision 040).
 
 It is built like `@univault/portal-ui` and `@univault/crypto-core`: compiled with `tsc` to
 `dist/`, linked through `file:../claims-validation`, and built by the `build:deps` scripts of
@@ -22,11 +23,12 @@ the backend and the issuer portal.
 
 ## Entries
 
-| Import                                | Runs in        | Contents                                                                                                                   |
-| ------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `@univault/claims-validation`         | browser + Node | Types, `SCHEMA_FILES`, `AJV_OPTIONS`, `toClaimIssues()`, `checkExternalRef()`, `CUSTOMER_REF_PATTERN` (no runtime imports) |
-| `@univault/claims-validation/node`    | Node           | `readCredentialSchemas(dir)`, `createClaimsAjv()`, `standaloneValidatorsModule(schemas)`                                   |
-| `@univault/claims-validation/runtime` | browser + Node | The helpers the generated code imports: ajv-formats' format functions, Ajv's Unicode string length                         |
+| Import                                  | Runs in        | Contents                                                                                                                   |
+| --------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `@univault/claims-validation`           | browser + Node | Types, `SCHEMA_FILES`, `AJV_OPTIONS`, `toClaimIssues()`, `checkExternalRef()`, `CUSTOMER_REF_PATTERN` (no runtime imports) |
+| `@univault/claims-validation/node`      | Node           | `readCredentialSchemas(dir)`, `createClaimsAjv()`, `standaloneValidatorsModule(schemas)`                                   |
+| `@univault/claims-validation/runtime`   | browser + Node | The helpers the generated code imports: ajv-formats' format functions, Ajv's Unicode string length                         |
+| `@univault/claims-validation/templates` | browser + Node | `VERIFICATION_TEMPLATES`, `findTemplate()`, `toDcqlQuery()`, `checkTemplate()`, `describeTemplate()` (no runtime imports)  |
 
 ## Rule
 

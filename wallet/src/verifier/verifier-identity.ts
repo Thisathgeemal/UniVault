@@ -20,6 +20,8 @@ export const VERIFIER_METADATA_TYP = 'univault-verifier+jwt';
 export const REQUEST_OBJECT_TYP = 'oauth-authz-req+jwt';
 /** `aud` of a request object (OpenID4VP 1.0 §5.8, static discovery). */
 export const SELF_ISSUED_AUDIENCE = 'https://self-issued.me/v2';
+/** Client identifier prefix of a request (OpenID4VP 1.0 §5.9.3, Decision 041). */
+const CLIENT_ID_PREFIX = 'verifier_attestation:';
 const API_PATH = '/api/v1';
 const TOLERANCE_SECONDS = CLOCK_TOLERANCE_MS / 1000;
 /** A statement for longer than this is not one of the platform's. */
@@ -216,7 +218,8 @@ export function verifyRequestObject(
   }
   const parsed = requestSchema.safeParse(jwt.payload);
   if (!parsed.success) return { ok: false, problem: 'malformed' };
-  if (parsed.data.client_id !== identity.verifierId) return { ok: false, problem: 'wrong-client' };
+  if (parsed.data.client_id !== `${CLIENT_ID_PREFIX}${identity.verifierId}`)
+    return { ok: false, problem: 'wrong-client' };
   const at = now() / 1000;
   if (parsed.data.exp < at - TOLERANCE_SECONDS || parsed.data.iat > at + TOLERANCE_SECONDS)
     return { ok: false, problem: 'expired' };

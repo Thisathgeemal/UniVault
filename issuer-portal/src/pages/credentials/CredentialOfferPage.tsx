@@ -33,7 +33,14 @@ import {
   QrCode,
   Skeleton,
 } from '@univault/portal-ui';
-import { ApiError, apiErrorMessage, formatColomboTime, PageHeader } from '@univault/portal-core';
+import {
+  ApiError,
+  apiErrorMessage,
+  formatColomboTime,
+  PageHeader,
+  useNow,
+  type Timed,
+} from '@univault/portal-core';
 import { useAuth } from '../../portal.js';
 import { CircleCheck, Maximize2, QrCode as QrIcon, RefreshCw, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -50,10 +57,8 @@ import {
   offerView,
   type CreatedOffer,
   type OfferView,
-  type Timed,
 } from '../../api/offers.js';
 import { LAST_MINUTE_SECONDS, OFFER_POLL_INTERVAL_MS } from '../../offers/offer-config.js';
-import { useNow } from '../../offers/use-now.js';
 
 type Session =
   | { kind: 'none' }

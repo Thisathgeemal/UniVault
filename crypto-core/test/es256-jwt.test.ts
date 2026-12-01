@@ -145,3 +145,19 @@ describe('createEs256Jwt and verifyEs256Jwt', () => {
     );
   });
 });
+
+describe('a JWT in the header (createEs256Jwt)', () => {
+  it('is part of what is signed, and only there when it was given', () => {
+    const token = createEs256Jwt({ a: 1 }, TYP, signer(pair), { jwt: 'x.y.z' });
+    expect(verifyEs256Jwt(token, [pair.publicJwk], TYP)).toEqual({
+      valid: true,
+      header: { alg: 'ES256', typ: TYP, kid: pair.kid, jwt: 'x.y.z' },
+      payload: { a: 1 },
+    });
+    const [, body, signature] = token.split('.');
+    const swapped = `${b64({ alg: 'ES256', typ: TYP, kid: pair.kid, jwt: 'q.q.q' })}.${body}.${signature}`;
+    expect(verifyEs256Jwt(swapped, [pair.publicJwk], TYP).valid).toBe(false);
+    const plain = verifyEs256Jwt(createEs256Jwt({}, TYP, signer(pair)), [pair.publicJwk], TYP);
+    expect(plain.valid && Object.keys(plain.header)).toEqual(['alg', 'typ', 'kid']);
+  });
+});

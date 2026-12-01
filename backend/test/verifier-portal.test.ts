@@ -222,6 +222,11 @@ describe('a token works in its own portal only', () => {
     ['get', '/verifier/profile'],
     ['patch', '/verifier/profile'],
     ['get', '/verifier/staff'],
+    ['get', '/verifier/templates'],
+    ['patch', '/verifier/templates/age-verification'],
+    ['post', '/verifier/sessions'],
+    ['get', '/verifier/sessions/00000000-0000-4000-8000-000000000000'],
+    ['post', '/verifier/sessions/00000000-0000-4000-8000-000000000000/cancel'],
   ] as const;
 
   // The dual-role admin: the account may use both portals, the token only its own

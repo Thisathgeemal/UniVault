@@ -58,10 +58,43 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Evidence:** `backend/test/verifier-identity.test.ts`, `wallet-verifier.test.ts`, `org-verify-cli.test.ts`, `wallet/test/verifier-identity.test.tsx`, `verifier-portal/test/profile.test.tsx`, `verifier-portal/e2e/profile.spec.ts`;
   [s3-verifier-profile-guide.md](evidence/s3-verifier-profile-guide.md) (pictures to be taken).
 
+### Tue 1 Dec (verification request templates)
+
+- **Done:** **Decision 040** (after reading OpenID4VP 1.0 sections 6, 7, 15, B.3 and Appendix D, and HAIP 1.0 sections 5 to 7). **Templates** in `claims-validation/src/templates.ts` (employment, KYC, age 18+, en and si): claims and labels checked against the schema files by
+  tests and at the backend's start; released versions pinned. **DCQL:** `toDcqlQuery()`, tested against the specification's rules and examples. **Migration 0015**, `GET` / `PATCH /verifier/templates`, `assertTemplateEnabled()`, seed (shop: age; agency: employment; bank: all).
+  **Portal:** Request templates page (reasons, badges, DCQL, switch for administrators). claims-validation 23 → **56** (99.29 / 93.75 / 100 / 99.18), backend 1114 → **1153** (35 files; 93.38 / 90.16 / 96.57 / 93.59), verifier portal 51 → **63** (100 / 100 / 100 / 100), e2e 7 → **9**.
+- **Decided with the developer:** nothing is optional in the KYC template. The optional claims of the draft of 17 Nov (credential-schemas.md §7) are in no template.
+- **Found on the way:** the Employment credential has no `age_over_18`; only the KYC credential can answer an age check. Optional claims in DCQL are usually shared whenever they exist (§6.4.1).
+- **Next:** Verification requests with `assertTemplateEnabled()` and `signRequestObject()`; screenshots; native-speaker review of the new texts.
+- **Blockers:** None.
+- **Evidence:** `claims-validation/test/templates.test.ts`, `backend/test/verifier-templates.test.ts`, `verifier-portal/test/templates.test.tsx`, `verifier-portal/e2e/templates.spec.ts`; [s3-templates-guide.md](evidence/s3-templates-guide.md) (pictures to be taken).
+
+### Tue 1 Dec (follow-up: nationality and the history of templates)
+
+- **Done:** `nationality` (required: customer due diligence) in `kyc-verification` v1, which was not in use yet; `department`, `portrait`, `mobile_number` and `occupation` in no template (tested). **Migration 0016:** append-only `organisation_template_events`, written with
+  the state in one transaction, filled with the last change of the existing rows; `history` in the API (the five newest) and under the switches of the portal. Disabling what was never enabled stores nothing any more.
+  claims-validation 56 → **59**, backend 1153 → **1164** (93.4 / 90.21 / 96.57 / 93.61), verifier portal 63 → **67** (100 / 100 / 100 / 100), e2e 9.
+- **Next:** Verification requests; the KYC and test pictures taken before this change have to be taken again.
+- **Blockers:** None.
+- **Evidence:** as above, and `backend/test/db/schema.test.ts` (migration 0016).
+
+### Tue 1 Dec (verification sessions and request QR codes, part 1)
+
+- **Done:** **Decision 041** (after reading OpenID4VP 1.0 sections 5, 5.7 to 5.11, 8.2, 12 and 14, RFC 9101 and HAIP 1.0): request by reference, signed by the verifier, client identifier prefix `verifier_attestation`, `direct_post`. **Migration 0017** (`verification_sessions`, no holder data).
+  **API:** `POST` / `GET /verifier/sessions`, cancel, the public `request_uri` (three fetches, each with a new nonce) and `response_uri` (501). `signRequestObject()` puts the platform's attestation of the key into the header. **Portal:** New verification (templates, QR code, countdown on the
+  server's clock, live status, cancel, new code, full screen). The clock helpers of the offer screen moved to portal-core. **Wallet:** accepts the new `client_id`; the attestation is checked in part 2. `s3-verification-request.ps1`: all sections as expected.
+  crypto-core 822 → **823**, backend 1164 → **1212** (36 files; 93.66 / 90.39 / 96.73 / 93.87), verifier portal 67 → **95** (100 / 100 / 100 / 100), e2e 9 → **10**, portal-core 63 → **66** (98.64 / 94.71 / 98.31 / 99.46), issuer portal 529 and 19 e2e, wallet 1963 → **1964**.
+- **Found on the way:** the general "route not found" error quoted the path, and the log with it: a mistyped request address would have put its secret part into the log. The router answers itself now. Express runs the GET handler for `HEAD`, which would have used up a fetch: refused.
+- **Next:** Part 2: the answer (`response_uri`), checking the presentation, the wallet's disclosure screen; screenshots; native-speaker review.
+- **Blockers:** None.
+- **Evidence:** `backend/test/verification-sessions.test.ts`, `verifier-portal/test/verify.test.tsx`, `verifier-portal/e2e/verify.spec.ts`, `scripts/evidence/s3-verification-request.ps1`; [s3-verification-request-guide.md](evidence/s3-verification-request-guide.md) (pictures to be taken).
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
 - **Verifier identity (Decision 039):** pin the platform key in the wallet's build; send the signed metadata with the request (`verifier_info` or `verifier_attestation`), so that the platform does not learn who asks whom.
+- **Verification requests (Decision 041):** encrypted answers (`direct_post.jwt`), `request_uri_method=post` with `wallet_nonce`, deleting old sessions, same-device flow.
+- **Templates (Decision 040):** custom templates with review, approval per organisation, the wallet's own check of what a request asks for.
 - **Staff administration** for both portals (see the Sprint 2 backlog): roles per portal.
 - **Withdrawing the issuing capability** of an organisation whose credentials are in wallets (Decision 037, consequences).
 - **Lockout and account existence:** 423 tells that an account exists (Decision 009, as before).

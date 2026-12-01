@@ -47,7 +47,7 @@ flowchart LR
     W4 -->|no| X
 ```
 
-1. The wallet takes the verifier's identifier (later: `client_id` of a request). It must be exactly `<its platform>/api/v1/verifiers/<id>`.
+1. The wallet takes the verifier's identifier (`client_id` of a request without its prefix). It must be exactly `<its platform>/api/v1/verifiers/<id>`.
 2. It fetches the platform's keys from the fixed address, then the signed metadata (`Accept: application/jwt`), both with `safeFetch()`.
 3. It checks the platform's signature, `typ`, `iss`, `sub` and `verifier_id`, the time (phone's clock ± 10 minutes, at most an hour long) and every member.
 4. It checks the request object with the keys of that statement: `typ`, kid, signature, `client_id`, `aud`, time.
@@ -113,9 +113,9 @@ the first `keys:init` with verifiers. A key in a retired state verifies nothing:
 - `Cache-Control: public, max-age=60`, `Vary: Accept`. 404 `VERIFIER_NOT_FOUND` for an organisation that does not verify. No staff, contact email or registration number.
 - **Why the platform signs, not the verifier:** a verifier can sign any name with its own key. What the holder needs is somebody else's word for it, and the verifier's keys bound to that word.
 
-**Request objects** (`signRequestObject()`, no endpoint yet): `typ` `oauth-authz-req+jwt` (OpenID4VP 1.0 §5), kid, `client_id` = the verifier identifier, `aud` `https://self-issued.me/v2` (§5.8), `iat`, `exp`. The helper
-sets these itself and refuses a payload that does. The identifier starts with none of the prefixes of §5.9.3, so it is a **pre-registered client** (§5.9.2), whose metadata the wallet gets by other means: section 5. Keys in
-`client_metadata` must not verify a request (§5.1), and are not looked at. No `iss` (§5: wallets ignore it).
+**Request objects** (`signRequestObject()`, Decision 041, [verification-sessions-api.md](../api/verification-sessions-api.md) section 3): `typ` `oauth-authz-req+jwt` (OpenID4VP 1.0 §5), kid, `client_id` = `verifier_attestation:` + the verifier identifier, `aud`
+`https://self-issued.me/v2` (§5.8), `iat`, `exp`. The helper sets these itself and refuses a payload that does. In the `jwt` header: the platform's **attestation** (`typ` `verifier-attestation+jwt`, §12) with the key that signed (`cnf`), the one address for the answer
+(`redirect_uris`) and the profile above. Keys in `client_metadata` must not verify a request (§5.1), and are not looked at. No `iss` (§5: wallets ignore it).
 
 ## 6. Limitations
 
@@ -123,8 +123,8 @@ sets these itself and refuses a payload that does. The identifier starts with no
   [comparison-notes.md](../thesis/comparison-notes.md) §2.16.
 - **The wallet gets the platform's key over TLS** from the address in its build. Whoever controls that address can replace the key: the signature does not protect against a compromised platform, only against everybody else (and makes the statement checkable wherever it comes from). Pinning the
   key in the wallet's build would be stronger, and needs a way to rotate it.
-- Every request makes the wallet ask the platform about that verifier: **the platform learns which verifier a wallet is dealing with, and when** (not the holder, no credential, no request). Delivering the signed metadata with the request (`verifier_info`, §5.11, or a verifier attestation, §12) would avoid it.
-- UniVault's own types (`univault-verifier+jwt`, the well-known names) are not registered, and other wallets do not know them. The `verifier_attestation` prefix (§5.9.3, §12) is the standard way to say nearly the same.
+- Every request makes the wallet ask the platform about that verifier: **the platform learns which verifier a wallet is dealing with, and when** (not the holder, no credential, no request). Since Decision 041 the request carries a verifier attestation (§12); the wallet still asks until it checks that instead (next task).
+- UniVault's own types (`univault-verifier+jwt`, the well-known names) are not registered, and other wallets do not know them. The `verifier_attestation` prefix (§5.9.3, §12), the standard way to say nearly the same, is used for requests (Decision 041).
 - The registration number is not checked against anything by software, and may change without a new verification.
 - The operator's name in the events is what was typed; access to the server is what counts.
 - A profile has no version: two administrators who save at once do not notice.

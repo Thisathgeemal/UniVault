@@ -3,14 +3,13 @@
 **Sprint:** S3 · **Requirements:** FR-VER-01, NFR-06, NFR-08 · **Decision:**
 [037](../dev-log/decisions.md#decision-037-one-organisations-table-with-capabilities-and-a-role-per-portal)
 **Code:** `backend/src/routes/verifier.routes.ts`, `backend/src/services/verifier-profile.service.ts`,
-`backend/src/services/organisation-staff.service.ts` · **Migrations:** `0013_verifier_organisations.sql`, `0014_verifier_identity.sql`
-**Tests:** `backend/test/verifier-portal.test.ts`, `verifier-identity.test.ts`
+`backend/src/services/organisation-staff.service.ts`, `backend/src/services/templates.service.ts` · **Migrations:** `0013_verifier_organisations.sql`, `0014_verifier_identity.sql`, `0015_organisation_templates.sql`, `0016_organisation_template_events.sql`
+**Tests:** `backend/test/verifier-portal.test.ts`, `verifier-identity.test.ts`, `verifier-templates.test.ts`
 
 ## 1. Purpose
 
-What the verifier portal needs before it can ask for credentials: who the organisation is (its profile) and
-who may act for it (its staff). Verification sessions (`/api/v1/verifications`) are not built yet and answer
-`501`.
+What the verifier portal needs before it can ask for credentials: who the organisation is (its profile), who may act
+for it (its staff) and what it may ask for (its request templates). Verification sessions: [verification-sessions-api.md](verification-sessions-api.md).
 
 ## 2. Access
 
@@ -22,14 +21,18 @@ who may act for it (its staff). Verification sessions (`/api/v1/verifications`) 
 | Organisation | **Always the signed-in staff member's own.** No path, query or body names one; an `organisationId` in a body is an unknown field (`400`) |
 | Caching      | `Cache-Control: no-store`                                                                                                                |
 
-| Endpoint                        | verifier_officer | verifier_admin |
-| ------------------------------- | ---------------- | -------------- |
-| `GET /verifier/profile`         | ✅               | ✅             |
-| `GET /verifier/profile/history` | ✅               | ✅             |
-| `GET /verifier/keys`            | ✅               | ✅             |
-| `PATCH /verifier/profile`       | ❌ (403)         | ✅             |
-| `POST /verifier/keys`           | ❌ (403)         | ✅             |
-| `GET /verifier/staff`           | ❌ (403)         | ✅             |
+| Endpoint                                      | verifier_officer | verifier_admin |
+| --------------------------------------------- | ---------------- | -------------- |
+| `GET /verifier/profile`                       | ✅               | ✅             |
+| `GET /verifier/profile/history`               | ✅               | ✅             |
+| `GET /verifier/keys`                          | ✅               | ✅             |
+| `PATCH /verifier/profile`                     | ❌ (403)         | ✅             |
+| `POST /verifier/keys`                         | ❌ (403)         | ✅             |
+| `GET /verifier/staff`                         | ❌ (403)         | ✅             |
+| `GET /verifier/templates`                     | ✅               | ✅             |
+| `PATCH /verifier/templates/:id`               | ❌ (403)         | ✅             |
+| `POST /verifier/sessions`                     | ✅               | ✅             |
+| `GET /verifier/sessions/:id`, `POST …/cancel` | ✅               | ✅             |
 
 What wallets read (no login) is in [verifier-identity.md](../security/verifier-identity.md) §5.
 
@@ -136,18 +139,84 @@ In an organisation that issues and verifies, `GET /staff` (issuer portal) and th
 people, each with the role of that portal. `lastLoginAt` and `lockedUntil` belong to the account, so they
 are the same in both. `lockedUntil` is set only while the account is locked.
 
-## 6. Errors
+## 6. Request templates (Decision 040)
 
-| Situation                                                                                                 | Status | Code               |
-| --------------------------------------------------------------------------------------------------------- | ------ | ------------------ |
-| No token                                                                                                  | 401    | `UNAUTHENTICATED`  |
-| Token of the issuer portal, or forged; account disabled; verifier role or `verifies` capability withdrawn | 401    | `INVALID_TOKEN`    |
-| Token expired                                                                                             | 401    | `TOKEN_EXPIRED`    |
-| Officer on an administrator's endpoint                                                                    | 403    | `FORBIDDEN`        |
-| Body refused                                                                                              | 400    | `VALIDATION_ERROR` |
-| No database connected                                                                                     | 503    | `AUTH_UNAVAILABLE` |
+What they are: [templates.md](../verification/templates.md). They are code: only `enabled` can be changed.
 
-## 7. Limitations
+### 6.1 `GET /api/v1/verifier/templates`
+
+Every built-in template in its newest version, also those that are not enabled.
+
+```json
+{
+  "templates": [
+    {
+      "id": "age-verification",
+      "version": 1,
+      "name": { "en": "Age verification (18+)", "si": "…" },
+      "purpose": {
+        "en": "To check that a person is 18 or older, without the date of birth.",
+        "si": "…"
+      },
+      "credentialTypes": [
+        { "vct": "urn:univault:vct:KYCCredential:1", "name": { "en": "KYC credential", "si": "…" } }
+      ],
+      "attributes": [
+        {
+          "path": ["age_over_18"],
+          "label": { "en": "Over 18", "si": "…" },
+          "required": true,
+          "reason": {
+            "en": "The only thing that has to be known: 18 or older, yes or no.",
+            "si": "…"
+          }
+        }
+      ],
+      "acceptedIssuers": "any",
+      "dcql": {
+        "credentials": [
+          {
+            "id": "age-verification",
+            "format": "dc+sd-jwt",
+            "meta": { "vct_values": ["urn:univault:vct:KYCCredential:1"] },
+            "claims": [{ "path": ["age_over_18"] }]
+          }
+        ]
+      },
+      "enabled": true,
+      "updatedAt": "2026-12-01T09:00:00.000Z",
+      "history": [{ "enabled": true, "staffName": null, "at": "2026-12-01T09:00:00.000Z" }]
+    }
+  ]
+}
+```
+
+- `label` and the type's `name` come from the schema files. `issuerLabel` is there only where the issuer is part of the answer.
+- `history`: the five newest changes, newest first; `staffName` is `null` for the seed. Never an email address.
+- `updatedAt` is `null` until somebody has decided. No row = not enabled.
+
+### 6.2 `PATCH /api/v1/verifier/templates/:templateId`
+
+`{ "enabled": true }` (administrators; nothing else in the body). Answer `200 { "template": { … } }`. Saying it again, or disabling what was never enabled, changes nothing and is no history entry; who decided first stays. The state and its entry (`organisation_template_events`) are stored in one transaction. Logged: organisation id, staff id, template id and version, `enabled`.
+
+### 6.3 For the verification request
+
+`assertTemplateEnabled(organisationId, templateId)` (`templates.service.ts`) returns the newest version, or throws `404 TEMPLATE_NOT_FOUND` / `403 TEMPLATE_NOT_ENABLED` (also when the organisation may not verify any more).
+
+## 7. Errors
+
+| Situation                                                                                                 | Status | Code                   |
+| --------------------------------------------------------------------------------------------------------- | ------ | ---------------------- |
+| No token                                                                                                  | 401    | `UNAUTHENTICATED`      |
+| Token of the issuer portal, or forged; account disabled; verifier role or `verifies` capability withdrawn | 401    | `INVALID_TOKEN`        |
+| Token expired                                                                                             | 401    | `TOKEN_EXPIRED`        |
+| Officer on an administrator's endpoint                                                                    | 403    | `FORBIDDEN`            |
+| Body refused                                                                                              | 400    | `VALIDATION_ERROR`     |
+| Unknown template                                                                                          | 404    | `TEMPLATE_NOT_FOUND`   |
+| Template not enabled (verification requests)                                                              | 403    | `TEMPLATE_NOT_ENABLED` |
+| No database connected                                                                                     | 503    | `AUTH_UNAVAILABLE`     |
+
+## 8. Limitations
 
 - **Last write wins:** a profile has no version (unlike a holder record, Decision 035). Two administrators who
   save at the same time do not notice.
@@ -155,3 +224,4 @@ are the same in both. `lockedUntil` is set only while the account is locked.
 - No logo yet: whether a wallet loads one from the verifier's server (which would tell the verifier about the
   holder) or gets it embedded must be decided first.
 - Software does not check that the website belongs to the organisation, or the registration number: the operator who verifies does.
+- UniVault does not approve which templates an organisation enables.

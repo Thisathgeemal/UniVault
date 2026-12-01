@@ -21,6 +21,12 @@ erDiagram
     ORGANISATIONS ||--o{ ORGANISATION_STAFF : employs
     ORGANISATIONS ||--o| VERIFIER_PROFILES : "presents itself with"
     ORGANISATIONS ||--o{ VERIFIER_KEYS : "signs requests with"
+    ORGANISATIONS ||--o{ ORGANISATION_TEMPLATES : "may ask with"
+    ORGANISATION_STAFF |o--o{ ORGANISATION_TEMPLATES : "changed last"
+    ORGANISATIONS ||--o{ VERIFICATION_SESSIONS : "asks"
+    ORGANISATION_STAFF ||--o{ VERIFICATION_SESSIONS : "started"
+    ORGANISATIONS ||--o{ ORGANISATION_TEMPLATE_EVENTS : "template history"
+    ORGANISATION_STAFF |o--o{ ORGANISATION_TEMPLATE_EVENTS : "enabled / disabled"
     ORGANISATIONS ||--o{ VERIFIER_PROFILE_CHANGE_EVENTS : "profile changes (names only)"
     ORGANISATIONS ||--o{ VERIFIER_VERIFICATION_EVENTS : "verified / unverified"
     ORGANISATION_STAFF ||--o{ VERIFIER_PROFILE_CHANGE_EVENTS : "changed"
@@ -89,6 +95,36 @@ erDiagram
         text cause "cli | profile_changed | seed"
         text operator "set exactly for cli"
         timestamptz created_at
+    }
+    ORGANISATION_TEMPLATES {
+        text organisation_id PK,FK "0015"
+        text template_id PK "of a template in code"
+        boolean enabled "no row = not enabled"
+        uuid updated_by FK "NULL: the seed"
+        timestamptz updated_at
+    }
+    ORGANISATION_TEMPLATE_EVENTS {
+        uuid id PK "0016, append-only"
+        text organisation_id FK
+        text template_id
+        boolean enabled
+        uuid staff_id FK "NULL: the seed"
+        timestamptz created_at
+    }
+    VERIFICATION_SESSIONS {
+        uuid id PK "0017; no holder data"
+        text organisation_id FK
+        uuid staff_id FK
+        text template_id
+        integer template_version
+        text request_handle_hash UK "SHA-256"
+        text nonce_hash UK "SHA-256, of the newest request"
+        text state UK
+        verification_session_status status "expired is computed"
+        smallint fetches "0 to 3"
+        timestamptz expires_at
+        timestamptz fetched_at "first fetch"
+        timestamptz completed_at
     }
     ISSUER_KEYS {
         text kid PK "RFC 7638 thumbprint"
@@ -201,6 +237,9 @@ reference `organisations (id)`: the organisation in its role as issuer.
 | `verifier_profile_change_events` | Who changed which fields of a profile                                                                   | Only the known field names (CHECK), so no value can be stored; append-only (trigger)                                                                                                                                                                                                                                                                                                                                      |
 | `verifier_verification_events`   | Every change of the verification status                                                                 | `operator` exactly for `cli`; an edit can only take it away; append-only                                                                                                                                                                                                                                                                                                                                                  |
 | `verifier_keys`, `platform_keys` | PUBLIC ES256 keys of verifiers and of the platform                                                      | P-256 JWK with the row's kid and no `d`; one active per verifier / at all (partial unique index); `retired_at` exactly when retired                                                                                                                                                                                                                                                                                       |
+| `organisation_templates`         | Which verification templates an organisation uses (migration 0015, Decision 040)                        | One row per organisation and template; only an organisation with `can_verify` (trigger); an id only (CHECK), never what is asked for                                                                                                                                                                                                                                                                                      |
+| `organisation_template_events`   | Every time a template was enabled or disabled (migration 0016)                                          | Append-only (trigger); only an organisation with `can_verify` (trigger); an id only (CHECK)                                                                                                                                                                                                                                                                                                                               |
+| `verification_sessions`          | Presentation requests of verifiers (migration 0017, Decision 041). **No holder data**                   | Hashes of handle and nonce; `nonce_hash`, `fetched_at` and `fetches > 0` together; `completed_at` exactly for verified, rejected, cancelled; at most 3 fetches; only an organisation with `can_verify` (trigger)                                                                                                                                                                                                          |
 | `issuer_keys`                    | RS256 **public** keys (private keys stay encrypted on disk)                                             | `kid` is a 43-character thumbprint and must equal the JWK's `kid`; **only one active key per issuer** (partial unique index); a retired key must record `retired_at`                                                                                                                                                                                                                                                      |
 | `organisation_staff`             | Portal users (table `issuer_staff` until migration 0013)                                                | Email unique regardless of case; only scrypt hashes accepted (no plain-text passwords); `failed_login_attempts` counts consecutive failures (never negative) and `locked_until` holds a temporary lockout (migration 0002); `issuer_role` and `verifier_role`, at least one set, only where the organisation has the capability (trigger)                                                                                 |
 | `holders`                        | An issuer's employee or customer record                                                                 | `external_ref` unique per issuer; the same person at two issuers is two rows; `claims` must be a JSON object; `created_by_staff_id` records which staff member created the record (migration 0003, set to NULL if that staff member is deleted); `version` (integer, from 1, up by one with every change: optimistic concurrency, migration 0012)                                                                         |
@@ -341,6 +380,7 @@ only, and the reason CHECK lists it (still `NOT VALID`).
 - **3 issuers**, one of them (`bank-a`) also verifies
 - **2 organisations that only verify:** `agency-a` (recruitment agency), `phone-shop-a` (mobile phone shop)
 - **11 staff logins:** one admin and one officer per organisation, and `verifier-officer@bank-a.example`; `admin@bank-a.example` has a role in both portals
+- **Templates:** the phone shop uses the age template, the agency the employment template, the bank all three (Decision 040)
 - **100 holders:** 50 employees across the two employers, 50 bank customers
 
 Credential records and offers are not seeded. Credential records are created
@@ -381,6 +421,9 @@ never be edited; changes go in a new file.
 | `0012_holder_edit.sql`                  | `holders.version`; `UNIQUE (id, issuer_id)` on `holders`; table `holder_change_events` (names only, append-only; Decision 035)                                                                                                                                                                                                                                                                                                                                                                     |
 | `0013_verifier_organisations.sql`       | Renames `issuers` to `organisations` (`can_issue`, `can_verify`, `issuer_type` nullable) and `issuer_staff` to `organisation_staff` (`organisation_id`, `issuer_role`, `verifier_role`); view `issuers`; enums `issuer_portal_role` and `verifier_portal_role` instead of `staff_role`; table `verifier_profiles`; capability triggers (Decision 037)                                                                                                                                              |
 | `0014_verifier_identity.sql`            | `verifier_profiles`: `description` renamed to `purpose`, new fields, `verification_status` (`unverified` for every existing profile), legal name backfilled with the organisation's name; `verifier_profile_change_events`, `verifier_verification_events`, `verifier_keys`, `platform_keys` (Decision 039)                                                                                                                                                                                        |
+| `0015_organisation_templates.sql`       | Table `organisation_templates` (Decision 040)                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `0016_organisation_template_events.sql` | Table `organisation_template_events`, filled with the last change of every row of `organisation_templates` (Decision 040)                                                                                                                                                                                                                                                                                                                                                                          |
+| `0017_verification_sessions.sql`        | Enum `verification_session_status`, table `verification_sessions` (Decision 041)                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 `backend/src/db/schema.ts` (Drizzle) must match; `backend/test/db/schema.test.ts`
 checks the two agree.

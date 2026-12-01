@@ -60,6 +60,8 @@ export { PortalRoot } from './layout/PortalRoot.js';
 export { apiErrorMessage, type ApiErrorMessage } from './lib/api-errors.js';
 export * from './lib/format.js';
 export { loginErrorMessage, type LoginErrorMessage } from './lib/login-errors.js';
+export { measureClockOffset, timed, type Timed } from './lib/server-clock.js';
+export { useNow } from './lib/use-now.js';
 export { LoginPage, type LoginPageProps } from './pages/LoginPage.js';
 export { StaffPage } from './pages/StaffPage.js';
 export { NotFoundPage, NotPermittedPage, RouteErrorPage } from './pages/StatusPages.js';

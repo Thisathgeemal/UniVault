@@ -10,6 +10,8 @@ import type { CredentialsService } from '../services/credentials.service.js';
 import type { DashboardService } from '../services/dashboard.service.js';
 import type { HoldersService } from '../services/holders.service.js';
 import type { IssuerKeysService } from '../services/issuer-keys.service.js';
+import type { VerificationSessionsService } from '../services/verification-sessions.service.js';
+import type { TemplatesService } from '../services/templates.service.js';
 import type { VerifierKeysService } from '../services/verifier-keys.service.js';
 import type { VerifierProfileService } from '../services/verifier-profile.service.js';
 import { authRouter } from './auth.routes.js';
@@ -23,7 +25,6 @@ import { holdersRouter } from './holders.routes.js';
 import { issuersRouter } from './issuers.routes.js';
 import { staffRouter } from './staff.routes.js';
 import { statusRouter } from './status.routes.js';
-import { verificationsRouter } from './verifications.routes.js';
 import { verifierRouter } from './verifier.routes.js';
 
 export interface ApiRouterDeps {
@@ -40,6 +41,8 @@ export interface ApiRouterDeps {
   dashboard?: DashboardService;
   verifierProfiles?: VerifierProfileService;
   verifierKeys?: VerifierKeysService;
+  templates?: TemplatesService;
+  verificationSessions?: VerificationSessionsService;
   publicBaseUrl: string;
   auth: PortalAuthMiddleware;
   loginRateLimit: { max: number; windowMinutes: number };
@@ -96,8 +99,9 @@ export function apiRouter(deps: ApiRouterDeps): Router {
       publicBaseUrl: deps.publicBaseUrl,
       ...(deps.verifierKeys ? { keys: deps.verifierKeys } : {}),
       ...(deps.verifierProfiles ? { profiles: deps.verifierProfiles } : {}),
+      ...(deps.templates ? { templates: deps.templates } : {}),
+      ...(deps.verificationSessions ? { sessions: deps.verificationSessions } : {}),
     }),
   );
-  router.use('/verifications', verificationsRouter());
   return router;
 }

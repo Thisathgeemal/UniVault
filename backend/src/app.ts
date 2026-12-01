@@ -33,6 +33,7 @@ import {
 import { verifierMetadataRouter } from './routes/verifier-metadata.routes.js';
 import { isWalletEndpoint, openId4VciRouter } from './routes/openid4vci.routes.js';
 import { STATUS_ROUTE_TEMPLATE } from './routes/status.routes.js';
+import { verificationRouteTemplate, verificationsRouter } from './routes/verifications.routes.js';
 import { loadCredentialSchemas } from './services/credential-schemas.js';
 import { createCredentialOffersService } from './services/credential-offers.service.js';
 import { createCredentialStatusService } from './services/credential-status.js';
@@ -42,7 +43,10 @@ import { createHoldersService } from './services/holders.service.js';
 import { createIssuerKeysService } from './services/issuer-keys.service.js';
 import { createOpenId4VciMetadataService } from './services/openid4vci-metadata.service.js';
 import { createOpenId4VciService } from './services/openid4vci.service.js';
+import { createRequestObjectSigner } from './services/request-object.js';
 import { createStatusResponseService } from './services/status-response.js';
+import { createTemplatesService } from './services/templates.service.js';
+import { createVerificationSessionsService } from './services/verification-sessions.service.js';
 import { createVerifierKeysService } from './services/verifier-keys.service.js';
 import { createVerifierMetadataService } from './services/verifier-metadata.service.js';
 import { createVerifierProfileService } from './services/verifier-profile.service.js';
@@ -76,6 +80,8 @@ function loggedUrl(url: string): string {
   const path = url.split('?')[0]!;
   if (isStatusPath(path)) return STATUS_ROUTE_TEMPLATE;
   if (isIssuerStatusPath(path)) return ISSUER_STATUS_ROUTE_TEMPLATE;
+  const verification = verificationRouteTemplate(path);
+  if (verification) return verification;
   return isWalletEndpoint(path) ? path : url;
 }
 
@@ -220,6 +226,9 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
         now,
       })
     : undefined;
+  const templates = deps.database
+    ? createTemplatesService(deps.database.db, schemas, { now })
+    : undefined;
   const verifierKeys =
     deps.database && keyStore
       ? createVerifierKeysService(deps.database.db, { keyStore })
@@ -230,6 +239,22 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
           keys: verifierKeys,
           keyStore,
           publicBaseUrl: config.PUBLIC_BASE_URL,
+          now,
+        })
+      : undefined;
+  const verificationSessions =
+    deps.database && keyStore && templates && verifierMetadata
+      ? createVerificationSessionsService(deps.database.db, {
+          templates,
+          signer: createRequestObjectSigner(deps.database.db, {
+            keyStore,
+            metadata: verifierMetadata,
+            publicBaseUrl: config.PUBLIC_BASE_URL,
+            now,
+          }),
+          keyStore,
+          publicBaseUrl: config.PUBLIC_BASE_URL,
+          ttlSeconds: config.VERIFICATION_SESSION_TTL_SECONDS,
           now,
         })
       : undefined;
@@ -290,6 +315,15 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
     }),
   );
   app.use(verifierMetadataRouter(verifierMetadata ? { metadata: verifierMetadata } : {}));
+  app.use(
+    verificationsRouter({
+      rateLimit: {
+        max: config.VERIFICATION_RATE_LIMIT_MAX,
+        windowMinutes: config.VERIFICATION_RATE_LIMIT_WINDOW_MINUTES,
+      },
+      ...(verificationSessions ? { sessions: verificationSessions } : {}),
+    }),
+  );
   app.use(express.json({ limit: config.REQUEST_BODY_LIMIT }));
   app.use(
     API_PREFIX,
@@ -315,6 +349,8 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       publicBaseUrl: config.PUBLIC_BASE_URL,
       ...(verifierKeys ? { verifierKeys } : {}),
       ...(verifierProfiles ? { verifierProfiles } : {}),
+      ...(templates ? { templates } : {}),
+      ...(verificationSessions ? { verificationSessions } : {}),
       statusRateLimit: {
         max: config.STATUS_RATE_LIMIT_MAX,
         windowMinutes: config.STATUS_RATE_LIMIT_WINDOW_MINUTES,

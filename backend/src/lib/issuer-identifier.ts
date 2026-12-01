@@ -28,11 +28,28 @@ export function issuerJwksUri(publicBaseUrl: string, issuerId: string): string {
 
 /**
  * The identifier of a verifier organisation (Decision 039): <PUBLIC_BASE_URL>/api/v1/verifiers/<id>. It is the
- * `verifier_id` of its metadata and the `client_id` of its requests (OpenID4VP 1.0 §5.9.2: no client
- * identifier prefix of §5.9.3, so a pre-registered client). Never build it anywhere else.
+ * `verifier_id` of its metadata and the `sub` of its attestation; with a prefix it is the `client_id` of its requests
+ * (verifierClientId). Never build it anywhere else.
  */
 export function verifierIdentifier(publicBaseUrl: string, organisationId: string): string {
   return `${publicBaseUrl.replace(/\/+$/, '')}/api/v1/verifiers/${organisationId}`;
+}
+
+/**
+ * The `client_id` of a verifier's requests (Decision 041): the client identifier prefix `verifier_attestation`
+ * (OpenID4VP 1.0 §5.9.3) and the identifier. Always the full string, also as the `aud` of key-binding JWTs (§14.8).
+ */
+export function verifierClientId(publicBaseUrl: string, organisationId: string): string {
+  return `verifier_attestation:${verifierIdentifier(publicBaseUrl, organisationId)}`;
+}
+
+/** Where a wallet fetches a verification request (request_uri) and sends its answer (response_uri). */
+export function verificationUri(
+  publicBaseUrl: string,
+  handle: string,
+  part: 'request' | 'response',
+): string {
+  return `${publicBaseUrl.replace(/\/+$/, '')}/api/v1/verifications/${handle}/${part}`;
 }
 
 /** Where a verifier's metadata is: the well-known path goes between host and path, as for issuers. */

@@ -1,19 +1,22 @@
 /**
  * Loads the synthetic seed data (backend/seed-data, from scripts/generate-synthetic-data.mjs)
  * into the database: issuers, one admin and one officer per issuer, and holder records; and the
- * organisations that verify (Decision 037), with a profile, an admin and an officer each.
+ * organisations that verify (Decision 037), with a profile, the templates they use (Decision 040), an admin and
+ * an officer each.
  *
  * Safe to run repeatedly: existing rows (same organisation ID / staff email /
  * issuer + external reference) are left unchanged, with ONE exception: an issuer that is also in
  * verifiers.json gets the verifies capability, and its admin the verifier_admin role if it has none
  * (so that a database seeded before migration 0013 gets its dual-role organisation). And a seeded profile that
  * nobody has edited is completed and verified (so that one seeded before migration 0014 is, too).
+ * A template that somebody has enabled or disabled stays as it is.
  * Credential records and offers are NOT seeded – they are created through the
  * issuance API, which signs them with the issuer's real key.
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findTemplate } from '@univault/claims-validation/templates';
 import { and, eq, inArray, isNull, notExists } from 'drizzle-orm';
 import { hashPassword } from '../lib/passwords.js';
 import type { Db } from './client.js';
@@ -21,6 +24,8 @@ import {
   holders,
   organisations,
   organisationStaff,
+  organisationTemplateEvents,
+  organisationTemplates,
   verifierProfileChangeEvents,
   verifierProfiles,
   verifierVerificationEvents,
@@ -51,6 +56,8 @@ interface SeedVerifier {
     purpose: string;
     contact_email: string;
   };
+  /** The verification templates it uses (ids; newest version). */
+  templates: string[];
 }
 interface SeedRecord {
   _synthetic: true;
@@ -93,6 +100,10 @@ export async function seedDatabase(
   const customers = await readJson<{ records: SeedRecord[] }>(dir, 'customers.json');
   if (issuerFile._synthetic !== true || verifierFile._synthetic !== true)
     throw new Error('Refusing to seed: data is not marked _synthetic');
+  for (const { organisation_key, templates } of verifierFile.verifiers)
+    for (const id of templates)
+      if (!findTemplate(id))
+        throw new Error(`Refusing to seed: ${organisation_key} uses an unknown template (${id})`);
 
   const passwordHash = await hashPassword(options.staffPassword ?? DEFAULT_SEED_PASSWORD);
 
@@ -217,6 +228,27 @@ export async function seedDatabase(
           .values({ organisationId, toStatus: 'verified', cause: 'seed' });
       }
     }
+
+    const insertedTemplates = await tx
+      .insert(organisationTemplates)
+      .values(
+        verifiers.flatMap((v) =>
+          v.templates.map((templateId) => ({
+            organisationId: v.organisation_key,
+            templateId,
+            enabled: true,
+          })),
+        ),
+      )
+      .onConflictDoNothing()
+      .returning({
+        organisationId: organisationTemplates.organisationId,
+        templateId: organisationTemplates.templateId,
+        enabled: organisationTemplates.enabled,
+        createdAt: organisationTemplates.updatedAt,
+      });
+    if (insertedTemplates.length > 0)
+      await tx.insert(organisationTemplateEvents).values(insertedTemplates);
 
     const verifierRows = verifiers.flatMap((v) => [
       // The admin of an issuer that also verifies is ONE account with a role in both portals

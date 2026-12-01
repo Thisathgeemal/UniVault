@@ -153,15 +153,17 @@ These stay in the bank's own CDD records. The credential carries only **reusable
 
 ## 7. Verifier request templates
 
-These templates use the schemas above. The verifier asks only for what it needs (FR-VER-03).
+These templates use the schemas above. The verifier asks only for what it needs (FR-VER-03). **Definitions: [templates.md](../verification/templates.md)** (Decision 040, 1 Dec 2026).
 
-| Template              | Credential | Requested claims (required)                                                                                | Optional                      |
-| --------------------- | ---------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| Employee verification | Employment | `full_name`, `employee_id`, `designation`                                                                  | `department`, `portrait`      |
-| KYC onboarding        | KYC        | `full_name`, `id_document_type`, `id_document_number`, `date_of_birth`, `nationality`, `permanent_address` | `mobile_number`, `occupation` |
-| Age check (18+)       | KYC        | `age_over_18`                                                                                              | –                             |
+| Template                | Credential | Requested claims (required)                                                                                | Optional |
+| ----------------------- | ---------- | ---------------------------------------------------------------------------------------------------------- | -------- |
+| Employment verification | Employment | `full_name`, `employee_id`, `designation`                                                                  | –        |
+| KYC verification        | KYC        | `full_name`, `id_document_type`, `id_document_number`, `date_of_birth`, `nationality`, `permanent_address` | –        |
+| Age verification (18+)  | KYC        | `age_over_18`                                                                                              | –        |
 
 `issuer_name` and the other envelope claims are always included, so the verifier can always see who issued the credential.
+
+The draft of 17 Nov also had optional claims (`department`, `portrait`, `mobile_number`, `occupation`); Decision 040 left them out of all templates (data minimisation). `nationality` stays required: customer due diligence asks for it.
 
 ## 8. Privacy notes (for the evaluation and LESP chapters)
 

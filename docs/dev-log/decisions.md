@@ -54,6 +54,8 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [037](#decision-037-one-organisations-table-with-capabilities-and-a-role-per-portal)                                                                                | One organisations table with capabilities and a role per portal                                                                                   | Tue 1 Dec 2026  | S3                       | Accepted | FR-VER-01, FR-ISS-01, NFR-06, NFR-08                          |
 | [038](#decision-038-portal-core-the-shared-foundation-of-the-portals)                                                                                               | portal-core: the shared foundation of the portals                                                                                                 | Tue 1 Dec 2026  | S3                       | Accepted | FR-VER-01, NFR-02, NFR-05, NFR-08                             |
 | [039](#decision-039-verifier-identity-platform-verified-profiles-verifier-signing-keys-and-signed-request-objects)                                                  | Verifier identity: platform-verified profiles, verifier signing keys and signed request objects                                                   | Tue 1 Dec 2026  | S3                       | Accepted | FR-VER-01, NFR-01, NFR-06, NFR-08                             |
+| [040](#decision-040-built-in-versioned-verification-templates-that-compile-to-dcql-per-organisation-enablement)                                                     | Built-in, versioned verification templates that compile to DCQL; per-organisation enablement                                                      | Tue 1 Dec 2026  | S3                       | Accepted | FR-VER-01, FR-VER-03, NFR-08                                  |
+| [041](#decision-041-verification-requests-by-reference-signed-with-a-verifier-attestation)                                                                          | Verification requests by reference, signed, with a verifier attestation                                                                           | Tue 1 Dec 2026  | S3                       | Accepted | FR-VER-01, FR-VER-02, NFR-01, NFR-06, NFR-08                  |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -3197,7 +3199,7 @@ For the metadata: signed by the verifier's key (it can sign any name: worthless)
 - **Profiles** with a `verification_status`. Only an operator verifies (`npm run org:verify`), recorded with name and time. There is no API for it.
 - **Re-verification rule:** a change of display name (en, si), legal name or website sets `unverified` in the same transaction. The audit has field names, staff and time, never values.
 - **Keys:** ES256 per verifier and one for the platform, in the key store (owners `verifier:<id>`, `platform:univault`), start-up checks and bundle as for issuers. Only the **active** key is published.
-- **Identifier:** `<PUBLIC_BASE_URL>/api/v1/verifiers/<id>` = `verifier_id` = later `client_id` (pre-registered client, §5.9.2).
+- **Identifier:** `<PUBLIC_BASE_URL>/api/v1/verifiers/<id>` = `verifier_id` = later `client_id` (pre-registered client, §5.9.2; replaced by Decision 041: with the prefix `verifier_attestation:`).
 - **Metadata:** `/.well-known/univault-verifier/api/v1/verifiers/<id>`, the well-known part between host and path as for issuers. JSON, or with `Accept: application/jwt` signed by the **platform** key (`typ`
   `univault-verifier+jwt`, `iss`, `sub`, 15 minutes), the content negotiation that OpenID4VCI 1.0 §12.2 uses for signed issuer metadata. Platform keys: `/.well-known/univault-platform`.
 - **Request objects:** `signRequestObject()` sets `client_id`, `aud`, `iat`, `exp` itself.
@@ -3222,3 +3224,106 @@ For the metadata: signed by the verifier's key (it can sign any name: worthless)
 - The platform learns which verifier a wallet deals with. Sending the statement with the request (`verifier_info` §5.11, or the `verifier_attestation` prefix, §12) is future work, and would also be the standard form.
 - The wallet's configured address and the backend's `PUBLIC_BASE_URL` must be the same (also on the LAN), or no identity is valid.
 - A rotation ends open requests: they are made again.
+
+## Decision 040: Built-in, versioned verification templates that compile to DCQL; per-organisation enablement
+
+- **Date:** Tue 1 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (1 Dec 2026)
+- **Requirements:** FR-VER-01, FR-VER-03, NFR-08
+- **Related:** Decision 004 (data minimisation; the employer is the issuer), 005 (`age_over_18`), 018 (claims-validation), 037 (organisations), 039 (who asks); [templates.md](../verification/templates.md)
+- **Evidence:** `claims-validation/test/templates.test.ts`, `backend/test/verifier-templates.test.ts`, `verifier-portal/test/templates.test.tsx`, `verifier-portal/e2e/templates.spec.ts`
+
+### Context
+
+A verifier has to say which claims it wants. Decision 039 tells the holder who asks, not whether the question is reasonable: a shop that checks an age could ask for the ID number and the address, and many holders would agree. The Personal Data
+Protection Act (No. 9 of 2022) asks for purpose limitation and data minimisation (NFR-08). OpenID4VP 1.0 (Final, 9 July 2025) asks with DCQL (section 6), says that a verifier should request only the minimal set of claims (§15.4.2) for a purpose that
+is specific and communicated (§15.3), and HAIP 1.0 (Final, 24 December 2025) §5 requires DCQL.
+
+### Options considered
+
+1. **Free-form queries of the verifier.** Most flexible; nothing limits what is asked for, and no reason has to exist.
+2. **Built-in templates (chosen).** Few purposes; each claim has a reason that was written down and reviewed as code.
+3. **Custom templates with a review by UniVault.** The right answer for many sectors; needs reviewers, criteria, an approval process and a history, and somebody who decides. Future work: the table and the versions allow it.
+
+Where: in the database (editable rows, no tests), in the backend only, **in `claims-validation` (chosen: `@univault/claims-validation/templates`)** or in a package of its own. claims-validation knows the schema files and types, is browser-safe and is linked already.
+
+### Decision
+
+- **Templates are code:** id, version, name, purpose, `vct` values, claims with required / optional and a reason (en, si), accepted issuers. Labels come from the schema files. v1: `employment-verification` (`full_name`, `employee_id`, `designation`; the
+  employer is shown as the issuer), `kyc-verification` (`full_name`, `id_document_type`, `id_document_number`, `date_of_birth`, `nationality`, `permanent_address`), `age-verification` (`age_over_18`; KYC credential only, the Employment credential does not have it).
+- **Nothing is optional in v1** (decided with the developer). This replaces the optional claims of the draft of 17 Nov in credential-schemas.md §7 (`department`, `portrait`, `mobile_number`, `occupation`: in no template). `nationality` was added to KYC v1 the same day, before it was used: customer due diligence requires it.
+- **`toDcqlQuery()`** is the only way from a template to a query. Optional claims would become `claim_sets`, the fullest first (§6.4.1).
+- **Versions:** a released version is not edited; a new one asks for the same or less. More = a new id, because organisations enabled the old one for what it asked.
+- **Enablement:** `organisation_templates` (no row = not enabled), changed by a verifier_admin; `assertTemplateEnabled()` before every request. Every change is an entry of the append-only `organisation_template_events`, in the same transaction.
+
+### Reason
+
+- **Over-collection is prevented where it is cheapest:** what cannot be asked for cannot be shared by mistake.
+- **Purpose limitation:** purpose and reason are part of the template, shown to the staff now and usable on the consent screen.
+- **Interoperability:** DCQL is the query language of OpenID4VP 1.0; a wallet needs to know nothing about templates.
+- **Off by default:** an organisation uses what it decided to use.
+- **Nothing optional:** a wallet should return the first set that it can satisfy, so an optional claim is usually collected whenever it exists.
+
+### Consequences
+
+- Migrations 0015 and 0016 (the history; it starts with the last change of every existing row). A verifier that needs something else cannot get it until a template is written and released.
+- `acceptedIssuers` is not in the query (the `trusted_authorities` types, §6.1.1, need X.509, trusted lists or federation): it must be enforced when a presentation is checked.
+- The verification request (next task) calls `assertTemplateEnabled()` and stores id and version.
+- The wallet must check for itself what a request asks for: templates bind only verifiers that use UniVault's backend.
+- A KYC verifier does not get a current address that differs from the permanent one.
+
+## Decision 041: Verification requests by reference, signed, with a verifier attestation
+
+- **Date:** Tue 1 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (1 Dec 2026)
+- **Requirements:** FR-VER-01, FR-VER-02, NFR-01, NFR-06, NFR-08
+- **Related:** Decision 039 (verifier identity; its `client_id` is replaced here), 040 (templates), 013 (computed expiry), 021 (QR screen), 032 (bounded repetition); [verification-sessions-api.md](../api/verification-sessions-api.md)
+- **Evidence:** `backend/test/verification-sessions.test.ts`, `verifier-portal/test/verify.test.tsx`, `verifier-portal/e2e/verify.spec.ts`, `scripts/evidence/s3-verification-request.ps1`
+
+### Context
+
+The verifier's screen and the holder's phone are two devices. OpenID4VP 1.0 (Final, 9 July 2025) recommends `direct_post` with `request_uri` there (§5.7). A request can be signed (RFC 9101, §5), and the client identifier prefix says how the wallet finds the key (§5.9).
+
+### Options considered
+
+**Request:** by value in the QR code (too large, unsigned or a huge code), or **by reference with a signed request object (chosen)**.
+
+**Client identifier:**
+
+1. `redirect_uri:` cannot be signed (§5.9.3). `decentralized_identifier:`, `openid_federation:`: UniVault has neither DIDs nor a federation.
+2. **Pre-registered** (Decision 039): an identifier without a known prefix. It starts with `https:`, so a wallet may also refuse it (§5.9.2), and the wallet has to ask the platform about the verifier each time.
+3. **`verifier_attestation:` (chosen).** A JWT by a party that the wallet trusts, bound to the verifier's key (§12). It is what Decision 039 does with its own types, in the standard form.
+4. `x509_hash:` is what HAIP 1.0 §5 requires. It needs certificates and a CA: UniVault has none (Decision 039).
+
+**Answer:** `direct_post` **(now)**, `direct_post.jwt` (encrypted; HAIP 1.0 §5.1 requires it; future work).
+
+**Nonce:** stored in clear or inside a stored request; derived from a server secret; **made at the fetch and stored as a hash (chosen)**.
+
+### Decision
+
+- **Request object** by `GET request_uri`, `typ` `oauth-authz-req+jwt`, ES256 with the verifier's active key, `aud` `https://self-issued.me/v2` (§5.8), `response_mode` `direct_post`, a `response_uri` per session, `dcql_query` of the template. `request_uri_method` is left out (GET).
+- **`client_id` = `verifier_attestation:` + the verifier identifier.** §5.9.3: the part after the prefix equals the attestation's `sub`. (§12 says that `sub` is the client_id; the special rule of §5.9.3 is followed.) The attestation is in the `jwt` header, `typ`
+  `verifier-attestation+jwt`, made by the platform for every request: `cnf` with the signing key, `exp` of the request, `redirect_uris` with this `response_uri` only, and the verified profile.
+- **Sessions:** 5 minutes (`VERIFICATION_SESSION_TTL_SECONDS`), no holder data, `expired` computed. The addresses have a 256-bit handle of their own, stored as a hash.
+- **Fetching:** at most three times, each time with a new nonce; only the newest counts.
+- **Template at the fetch:** enabled then, in the version of the session.
+
+### Reason
+
+- **By reference:** a small QR code (about 230 characters) and a signature that covers everything.
+- **Attestation:** the wallet can check who asks without asking the platform, so the platform need not learn which verifier a wallet deals with (a limitation of Decision 039). `redirect_uris` binds the address of the answer: a request of the verifier cannot send the data elsewhere.
+- **A short attestation per request:** a stolen verifier key is worth nothing without one, and old ones end within minutes.
+- **The nonce only in the request:** somebody who reads the database cannot make an answer fit.
+- **Three fetches:** RFC 9101 prefers one-time use; a lost answer must not end a verification, and older nonces are worthless.
+
+### Consequences
+
+- Migration 0017. `signRequestObject()` needs the platform key as well; `keys:init` makes it.
+- **The wallet** accepts the new `client_id` (one line); it checks the verifier through the platform's metadata until the next task lets it check the attestation.
+- A rotation of the verifier key: what is fetched afterwards is signed with the new key.
+- The wallet's `aud` of the key-binding JWT is the whole `client_id` with its prefix (§5.9.1, §14.1.2).
+- **HAIP gaps:** `x509_hash`, `x5c`, encrypted answers, RS256 issuers.
+- Relay of a QR code (§14.2) is not detected: no cross-device flow with `direct_post` can.
+- The 501 routes under `/api/v1/verifications` (create, result) are gone: staff use `/api/v1/verifier/sessions`.

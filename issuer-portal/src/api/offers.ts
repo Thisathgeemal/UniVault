@@ -9,7 +9,7 @@
  * (fetchOffer) and cancelOffer() never contain the code, so they may be cached briefly.
  */
 import { z } from 'zod';
-import type { ApiClient } from '@univault/portal-core';
+import { timed, type ApiClient, type Timed } from '@univault/portal-core';
 
 const credentialType = z.enum(['EmploymentCredential', 'KYCCredential']);
 const holder = z.object({ id: z.string(), fullName: z.string(), externalRef: z.string() });
@@ -55,26 +55,6 @@ export const offerDetailSchema = z.object({
   serverTime: z.string(),
 });
 export type OfferDetail = z.infer<typeof offerDetailSchema>;
-
-/**
- * The difference between the server's clock and this browser's (ms; add it to Date.now()).
- * The server time is compared with the middle of the request, so network delay counts half.
- */
-export function measureClockOffset(serverTime: string, sentAt: number, receivedAt: number): number {
-  return Date.parse(serverTime) - (sentAt + receivedAt) / 2;
-}
-
-/** A value from the server and the clock offset measured with it. */
-export interface Timed<T> {
-  value: T;
-  offsetMs: number;
-}
-
-async function timed<T>(call: () => Promise<T & { serverTime: string }>): Promise<Timed<T>> {
-  const sentAt = Date.now();
-  const value = await call();
-  return { value, offsetMs: measureClockOffset(value.serverTime, sentAt, Date.now()) };
-}
 
 /** POST /credential-offers. Holds the one-time code: keep the result in memory only. */
 export function createOffer(api: ApiClient, credentialId: string): Promise<Timed<CreatedOffer>> {

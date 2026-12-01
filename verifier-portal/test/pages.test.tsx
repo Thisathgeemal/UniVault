@@ -74,9 +74,7 @@ describe('the frame', () => {
 describe('pages that are not built yet', () => {
   it.each([
     ['/', ADMIN.organisation.name, en.comingSoon.dashboard.title],
-    ['/verify', 'New verification', en.comingSoon.newVerification.title],
     ['/verifications', 'Verification log', en.comingSoon.verificationLog.title],
-    ['/templates', 'Request templates', en.comingSoon.requestTemplates.title],
   ])('%s says "Coming soon", with a heading and nothing to press', async (path, heading, title) => {
     renderApp(path, { signedInAs: OFFICER });
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();

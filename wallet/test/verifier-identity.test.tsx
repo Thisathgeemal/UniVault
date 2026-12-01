@@ -287,7 +287,7 @@ describe('fetchVerifierIdentity', () => {
 
 describe('verifyRequestObject', () => {
   const payload = (changes: object = {}) => ({
-    client_id: ID,
+    client_id: `verifier_attestation:${ID}`,
     aud: SELF_ISSUED_AUDIENCE,
     iat: NOW,
     exp: NOW + 300,
@@ -324,9 +324,13 @@ describe('verifyRequestObject', () => {
     ['no JWS', () => 'x', 'malformed'],
     [
       'another client',
-      () => requestBy(agencyKey, { client_id: `${PLATFORM}/api/v1/verifiers/shop-a` }),
+      () =>
+        requestBy(agencyKey, {
+          client_id: `verifier_attestation:${PLATFORM}/api/v1/verifiers/shop-a`,
+        }),
       'wrong-client',
     ],
+    ['a client without the prefix', () => requestBy(agencyKey, { client_id: ID }), 'wrong-client'],
     ['another audience', () => requestBy(agencyKey, { aud: 'https://x.example' }), 'malformed'],
     ['no client', () => requestBy(agencyKey, { client_id: undefined }), 'malformed'],
     ['an old one', () => requestBy(agencyKey, { iat: NOW - 2000, exp: NOW - 1700 }), 'expired'],

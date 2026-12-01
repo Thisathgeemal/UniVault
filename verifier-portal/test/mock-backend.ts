@@ -3,6 +3,7 @@ import { DEFAULT_API_BASE_URL } from '@univault/portal-core';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import type { HistoryEntry, VerifierProfile } from '../src/api/profile.js';
+import type { RequestTemplate } from '../src/api/templates.js';
 import type { Staff } from '../src/portal.js';
 
 export const API = DEFAULT_API_BASE_URL;
@@ -71,6 +72,96 @@ let keys = [key(KID, 'active')];
 export const setKeys = (list: typeof keys) => {
   keys = list;
 };
+
+const KYC = {
+  vct: 'urn:univault:vct:KYCCredential:1',
+  name: { en: 'KYC credential', si: 'KYC අක්තපත්‍රය' },
+};
+const EMPLOYMENT = {
+  vct: 'urn:univault:vct:EmploymentCredential:1',
+  name: { en: 'Employment credential', si: 'රැකියා අක්තපත්‍රය' },
+};
+/** As the backend sends them, shortened; the optional attribute is made up (no template has one yet). */
+export const TEMPLATES: RequestTemplate[] = [
+  {
+    id: 'employment-verification',
+    version: 1,
+    name: { en: 'Employment verification', si: 'රැකියා සත්‍යාපනය' },
+    purpose: { en: 'To check where a person works.', si: 'සේවය කරන ස්ථානය පරීක්ෂා කිරීමට.' },
+    credentialTypes: [EMPLOYMENT],
+    attributes: [
+      {
+        path: ['full_name'],
+        label: { en: 'Full name', si: 'සම්පූර්ණ නම' },
+        required: true,
+        reason: { en: 'To know whose employment it is.', si: 'පුද්ගලයා කවුදැයි දැන ගැනීමට.' },
+      },
+      {
+        path: ['work_location'],
+        label: { en: 'Work location', si: 'සේවා ස්ථානය' },
+        required: false,
+        reason: { en: 'To know the branch.', si: 'ශාඛාව දැන ගැනීමට.' },
+      },
+    ],
+    acceptedIssuers: 'any',
+    issuerLabel: { en: 'Employer', si: 'සේවා යෝජකයා' },
+    dcql: { credentials: [{ id: 'employment-verification', format: 'dc+sd-jwt' }] },
+    enabled: true,
+    history: [
+      { enabled: true, staffName: ADMIN.displayName, at: '2026-12-01T10:00:00.000Z' },
+      { enabled: false, staffName: 'Nimali Admin', at: '2026-11-30T10:00:00.000Z' },
+      { enabled: true, staffName: null, at: 'not a date' },
+    ],
+  },
+  {
+    id: 'age-verification',
+    version: 1,
+    name: { en: 'Age verification (18+)', si: 'වයස සත්‍යාපනය (18+)' },
+    purpose: { en: 'To check the age.', si: 'වයස පරීක්ෂා කිරීමට.' },
+    credentialTypes: [KYC, EMPLOYMENT],
+    attributes: [
+      {
+        path: ['age_over_18'],
+        label: { en: 'Over 18', si: 'වයස අවුරුදු 18ට වැඩි' },
+        required: true,
+        reason: { en: 'The only thing that has to be known.', si: 'දැනගත යුතු එකම දේ.' },
+      },
+    ],
+    acceptedIssuers: ['bank-a', 'bank-b'],
+    dcql: { credentials: [{ id: 'age-verification', format: 'dc+sd-jwt' }] },
+    enabled: false,
+    history: [],
+  },
+];
+let templates = TEMPLATES;
+export const setTemplates = (list: RequestTemplate[]) => {
+  templates = list;
+};
+
+/** Verification sessions, with a server clock of their own (a wrong PC clock must not matter). */
+export const SESSION_TTL_SECONDS = 300;
+export interface MockSession {
+  sessionId: string;
+  templateId: string;
+  status: string;
+  expiresAt: string;
+  qrContent: string;
+}
+export const sessions: MockSession[] = [];
+let serverOffsetMs = 0;
+export const setServerOffset = (ms: number) => {
+  serverOffsetMs = ms;
+};
+const serverNow = () => Date.now() + serverOffsetMs;
+const shownSession = ({ qrContent: _once, ...session }: MockSession) => ({
+  ...session,
+  status:
+    ['pending', 'request_fetched'].includes(session.status) &&
+    serverNow() >= Date.parse(session.expiresAt)
+      ? 'expired'
+      : session.status,
+  serverTime: new Date(serverNow()).toISOString(),
+});
 
 export const errorBody = (code: string, message: string, details?: unknown) => ({
   error: {
@@ -186,6 +277,62 @@ export const server = setupServer(
       { status: 201 },
     );
   }),
+  http.get(`${API}/verifier/templates`, async ({ request }) => {
+    await record(request);
+    if (sessionOf(request)?.portal !== 'verifier') return invalidToken();
+    return HttpResponse.json({ templates });
+  }),
+  http.patch(`${API}/verifier/templates/:id`, async ({ request, params }) => {
+    await record(request);
+    if (sessionOf(request)?.role !== 'verifier_admin')
+      return HttpResponse.json(errorBody('FORBIDDEN', 'No'), { status: 403 });
+    const body = (await request.json()) as { enabled: boolean };
+    const change = { ...body, staffName: ADMIN.displayName, at: '2026-12-01T11:00:00.000Z' };
+    templates = templates.map((x) =>
+      x.id === params.id ? { ...x, ...body, history: [change, ...x.history] } : x,
+    );
+    return HttpResponse.json({ template: templates.find((x) => x.id === params.id) });
+  }),
+  http.post(`${API}/verifier/sessions`, async ({ request }) => {
+    await record(request);
+    if (sessionOf(request)?.portal !== 'verifier') return invalidToken();
+    const { templateId } = (await request.json()) as { templateId: string };
+    const n = sessions.length + 1;
+    const clientId = encodeURIComponent(
+      'verifier_attestation:https://u.example/api/v1/verifiers/agency-a',
+    );
+    const requestUri = encodeURIComponent(
+      `https://u.example/api/v1/verifications/${String(n).repeat(43)}/request`,
+    );
+    const session: MockSession = {
+      sessionId: `00000000-0000-4000-8000-00000000000${n}`,
+      templateId,
+      status: 'pending',
+      expiresAt: new Date(serverNow() + SESSION_TTL_SECONDS * 1000).toISOString(),
+      qrContent: `openid4vp://?client_id=${clientId}&request_uri=${requestUri}`,
+    };
+    sessions.push(session);
+    return HttpResponse.json(
+      { ...shownSession(session), qrContent: session.qrContent },
+      { status: 201 },
+    );
+  }),
+  http.get(`${API}/verifier/sessions/:id`, async ({ request, params }) => {
+    await record(request);
+    const session = sessions.find((s) => s.sessionId === params.id);
+    return HttpResponse.json(shownSession(session!));
+  }),
+  http.post(`${API}/verifier/sessions/:id/cancel`, async ({ request, params }) => {
+    await record(request);
+    const session = sessions.find((s) => s.sessionId === params.id)!;
+    const { status } = shownSession(session);
+    if (!['pending', 'request_fetched'].includes(status))
+      return HttpResponse.json(errorBody('VERIFICATION_SESSION_NOT_ACTIVE', 'x', { status }), {
+        status: 409,
+      });
+    session.status = 'cancelled';
+    return HttpResponse.json(shownSession(session));
+  }),
   http.get(`${API}/verifier/staff`, async ({ request }) => {
     await record(request);
     const staff = sessionOf(request);
@@ -208,5 +355,8 @@ export function resetMockBackend() {
   requests.length = 0;
   profile = PROFILE;
   history = HISTORY;
+  templates = TEMPLATES;
+  sessions.length = 0;
+  serverOffsetMs = 0;
   keys = [key(KID, 'active')];
 }

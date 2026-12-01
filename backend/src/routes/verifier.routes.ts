@@ -6,9 +6,12 @@ import type { Db } from '../db/client.js';
 import { AppError } from '../lib/errors.js';
 import { getValidated, validate } from '../middleware/validate.js';
 import { listPortalStaff } from '../services/organisation-staff.service.js';
+import type { VerificationSessionsService } from '../services/verification-sessions.service.js';
+import type { TemplatesService } from '../services/templates.service.js';
 import type { VerifierKeysService } from '../services/verifier-keys.service.js';
 import type { VerifierProfileService } from '../services/verifier-profile.service.js';
 import { verifierIdentifier, verifierMetadataUri } from '../lib/issuer-identifier.js';
+import { verificationSessionParams } from './schemas.js';
 
 /**
  * Holders are shown these texts when they decide whether to share data, so nothing that changes how
@@ -72,6 +75,10 @@ export const verifierProfileBody = z
     message: 'must change at least one field',
   });
 
+export const templateParams = z.object({ templateId: z.string().max(60) });
+export const templateBody = z.strictObject({ enabled: z.boolean() });
+export const sessionBody = z.strictObject({ templateId: z.string().min(1).max(60) });
+
 /**
  * /api/v1/verifier – the verifier portal (Decision 037, docs/api/verifier-api.md). The organisation
  * is always the signed-in staff member's own: no path, query or body names one.
@@ -81,6 +88,11 @@ export const verifierProfileBody = z
  *   GET   /profile/history  any verifier role   field names, staff and time; verifications
  *   GET   /keys     any verifier role   signing keys: ids, status, dates
  *   POST  /keys     verifier_admin      a new signing key; the active one is retired
+ *   GET   /templates      any verifier role   every built-in template, and whether it is enabled (Decision 040)
+ *   PATCH /templates/:id  verifier_admin      { enabled }
+ *   POST  /sessions           any verifier role   { templateId } → a verification session with its QR code (Decision 041)
+ *   GET   /sessions/:id       any verifier role   its status, for polling
+ *   POST  /sessions/:id/cancel
  *   GET   /staff    verifier_admin      staff with a role in the verifier portal; read-only
  */
 export function verifierRouter(deps: {
@@ -89,6 +101,8 @@ export function verifierRouter(deps: {
   db?: Db;
   profiles?: VerifierProfileService;
   keys?: VerifierKeysService;
+  templates?: TemplatesService;
+  sessions?: VerificationSessionsService;
   publicBaseUrl: string;
 }): Router {
   const router = Router();
@@ -97,9 +111,15 @@ export function verifierRouter(deps: {
     next();
   });
   const service = () => {
-    if (!deps.profiles || !deps.db || !deps.keys)
+    if (!deps.profiles || !deps.db || !deps.keys || !deps.templates || !deps.sessions)
       throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Verifier service is not available');
-    return { profiles: deps.profiles, db: deps.db, keys: deps.keys };
+    return {
+      profiles: deps.profiles,
+      db: deps.db,
+      keys: deps.keys,
+      templates: deps.templates,
+      sessions: deps.sessions,
+    };
   };
   const staffOf = (req: { verifier?: VerifierSession }) => {
     if (!req.verifier) throw new AppError(401, 'UNAUTHENTICATED', 'Authentication required');
@@ -158,6 +178,86 @@ export function verifierRouter(deps: {
     );
     res.status(201).json(key);
   });
+
+  router.get('/templates', async (req, res) => {
+    res.json({ templates: await service().templates.list(staffOf(req)) });
+  });
+
+  router.patch(
+    '/templates/:templateId',
+    deps.auth.requireRole('verifier_admin'),
+    validate({ params: templateParams, body: templateBody }),
+    async (req, res) => {
+      const staff = staffOf(req);
+      const { params, body } = getValidated<{
+        params: z.infer<typeof templateParams>;
+        body: z.infer<typeof templateBody>;
+      }>(res);
+      const { template, changed } = await service().templates.setEnabled(
+        staff,
+        params.templateId,
+        body.enabled,
+      );
+      if (changed)
+        req.log?.info(
+          {
+            organisationId: staff.organisation.id,
+            staffId: staff.id,
+            templateId: template.id,
+            version: template.version,
+            enabled: body.enabled,
+          },
+          'Verification template enabled or disabled',
+        );
+      res.json({ template });
+    },
+  );
+
+  const sessionOf = (res: Parameters<typeof getValidated>[0]) =>
+    getValidated<{ params: z.infer<typeof verificationSessionParams> }>(res).params.sessionId;
+
+  router.post('/sessions', validate({ body: sessionBody }), async (req, res) => {
+    const staff = staffOf(req);
+    const { body } = getValidated<{ body: z.infer<typeof sessionBody> }>(res);
+    const session = await service().sessions.create(staff, body.templateId);
+    req.log?.info(
+      {
+        organisationId: staff.organisation.id,
+        staffId: staff.id,
+        sessionId: session.sessionId,
+        templateId: session.templateId,
+        version: session.templateVersion,
+      },
+      'Verification session created',
+    );
+    res.status(201).json(session);
+  });
+
+  router.get(
+    '/sessions/:sessionId',
+    validate({ params: verificationSessionParams }),
+    async (req, res) => {
+      res.json(await service().sessions.get(staffOf(req), sessionOf(res)));
+    },
+  );
+
+  router.post(
+    '/sessions/:sessionId/cancel',
+    validate({ params: verificationSessionParams }),
+    async (req, res) => {
+      const staff = staffOf(req);
+      const session = await service().sessions.cancel(staff, sessionOf(res));
+      req.log?.info(
+        {
+          organisationId: staff.organisation.id,
+          staffId: staff.id,
+          sessionId: session.sessionId,
+        },
+        'Verification session cancelled',
+      );
+      res.json(session);
+    },
+  );
 
   router.get('/staff', deps.auth.requireRole('verifier_admin'), async (req, res) => {
     const { id } = staffOf(req).organisation;

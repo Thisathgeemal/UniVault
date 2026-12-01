@@ -1,0 +1,505 @@
+/**
+ * The built-in verification templates (Decision 040): against the schema files, and their DCQL against
+ * OpenID4VP 1.0 (sections 6, 6.1, 6.3, 6.4.1, 7 and B.3.5; examples of 7.4 and Appendix D).
+ */
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { readCredentialSchemas } from '../src/node.js';
+import {
+  checkTemplate,
+  currentTemplates,
+  describeTemplate,
+  findTemplate,
+  MAX_OPTIONAL_ATTRIBUTES,
+  templateSchemaOf,
+  toDcqlQuery,
+  VERIFICATION_TEMPLATES,
+  type TemplateAttribute,
+  type TemplateSchemas,
+  type VerificationTemplate,
+} from '../src/templates.js';
+
+const files = readCredentialSchemas(fileURLToPath(new URL('../../docs/schemas/', import.meta.url)));
+const schemas: TemplateSchemas = {
+  EmploymentCredential: templateSchemaOf(files.EmploymentCredential),
+  KYCCredential: templateSchemaOf(files.KYCCredential),
+};
+const EMPLOYMENT = 'urn:univault:vct:EmploymentCredential:1';
+const KYC = 'urn:univault:vct:KYCCredential:1';
+
+const attribute = (path: string[], required = true): TemplateAttribute => ({
+  path: path as [string, ...string[]],
+  required,
+  reason: { en: 'r', si: 'r' },
+});
+const template = (changes: Partial<VerificationTemplate> = {}): VerificationTemplate => ({
+  id: 'test-template',
+  version: 1,
+  name: { en: 'n', si: 'n' },
+  purpose: { en: 'p', si: 'p' },
+  credentialTypes: [KYC],
+  attributes: [attribute(['full_name'])],
+  acceptedIssuers: 'any',
+  ...changes,
+});
+const pathsOf = (t: VerificationTemplate) => t.attributes.map((a) => a.path.join('.'));
+
+// ---------------------------------------------------------------------------
+describe('the built-in templates', () => {
+  /** What each released version asks for. Released = never changed: add a line, do not edit one. */
+  const RELEASED: Record<string, { types: string[]; required: string[]; optional: string[] }> = {
+    'employment-verification@1': {
+      types: [EMPLOYMENT],
+      required: ['full_name', 'employee_id', 'designation'],
+      optional: [],
+    },
+    'kyc-verification@1': {
+      types: [KYC],
+      required: [
+        'full_name',
+        'id_document_type',
+        'id_document_number',
+        'date_of_birth',
+        'nationality',
+        'permanent_address',
+      ],
+      optional: [],
+    },
+    'age-verification@1': { types: [KYC], required: ['age_over_18'], optional: [] },
+  };
+
+  it('ask for exactly what was released: a change is a new version', () => {
+    expect(
+      Object.fromEntries(
+        VERIFICATION_TEMPLATES.map((t) => [
+          `${t.id}@${t.version}`,
+          {
+            types: [...t.credentialTypes],
+            required: pathsOf({ ...t, attributes: t.attributes.filter((a) => a.required) }),
+            optional: pathsOf({ ...t, attributes: t.attributes.filter((a) => !a.required) }),
+          },
+        ]),
+      ),
+    ).toEqual(RELEASED);
+  });
+
+  /** Versions of an id count 1, 2, 3 and never ask for more: an organisation enabled the id. */
+  const versionProblems = (all: readonly VerificationTemplate[]) =>
+    all.flatMap((t, index) => {
+      const before = all.slice(0, index).filter((other) => other.id === t.id);
+      const problems = t.version === before.length + 1 ? [] : [`${t.id}: version`];
+      for (const path of pathsOf(t))
+        if (before.length > 0 && !pathsOf(before.at(-1)!).includes(path))
+          problems.push(`${t.id}: ${path}`);
+      return problems;
+    });
+
+  it('a new version never asks for more than the one before', () => {
+    expect(versionProblems(VERIFICATION_TEMPLATES)).toEqual([]);
+    // and the rule finds it
+    const v1 = template();
+    const more = template({
+      version: 2,
+      attributes: [attribute(['full_name']), attribute(['email'])],
+    });
+    expect(versionProblems([v1, more])).toEqual(['test-template: email']);
+    expect(versionProblems([v1, template()])).toEqual(['test-template: version']);
+  });
+
+  it.each(VERIFICATION_TEMPLATES.map((t) => [`${t.id} v${t.version}`, t] as const))(
+    '%s: every claim exists, is selectively disclosable and has a label',
+    (_name, t) => {
+      expect(checkTemplate(t, schemas)).toEqual([]);
+    },
+  );
+
+  it.each(VERIFICATION_TEMPLATES.map((t) => [`${t.id} v${t.version}`, t] as const))(
+    '%s: every credential of its types has the required claims',
+    (_name, t) => {
+      for (const vct of t.credentialTypes) {
+        const [file] = Object.values(files).filter((f) => templateSchemaOf(f).vct === vct);
+        for (const a of t.attributes.filter((x) => x.required))
+          expect(file!.required, `${vct} ${a.path.join('.')}`).toContain(a.path[0]);
+      }
+    },
+  );
+
+  it('age verification accepts every type that has age_over_18, and no other', () => {
+    const having = Object.values(schemas).filter((s) => s.claims.includes('age_over_18'));
+    expect(findTemplate('age-verification')!.credentialTypes).toEqual(having.map((s) => s.vct));
+    // the Employment credential has neither the claim nor a date of birth
+    expect(schemas.EmploymentCredential.claims).not.toContain('age_over_18');
+    expect(schemas.EmploymentCredential.claims).not.toContain('date_of_birth');
+  });
+
+  it('no template asks for department, portrait, mobile_number or occupation (data minimisation)', () => {
+    for (const t of VERIFICATION_TEMPLATES)
+      for (const claim of ['department', 'portrait', 'mobile_number', 'occupation'])
+        expect(pathsOf(t), t.id).not.toContain(claim);
+  });
+
+  it('KYC asks for the nationality, which is selectively disclosable and in every KYC credential', () => {
+    const asked = findTemplate('kyc-verification')!.attributes.find(
+      (a) => a.path[0] === 'nationality',
+    );
+    expect(asked).toMatchObject({
+      required: true,
+      reason: { en: 'Required for customer due diligence.' },
+    });
+    expect(schemas.KYCCredential.selectivelyDisclosable).toContain('nationality');
+    expect(files.KYCCredential.required).toContain('nationality');
+  });
+
+  it('the employer is the issuer, not a claim', () => {
+    expect(findTemplate('employment-verification')!.issuerLabel!.en).toBe('Employer');
+    expect(schemas.EmploymentCredential.claims.filter((c) => /employer/.test(c))).toEqual([]);
+  });
+
+  it('texts are there in English and in Sinhala script', () => {
+    for (const t of VERIFICATION_TEMPLATES) {
+      const texts = [t.name, t.purpose, ...t.attributes.map((a) => a.reason)];
+      if (t.issuerLabel) texts.push(t.issuerLabel);
+      for (const { en, si } of texts) {
+        expect(en).toMatch(/^[\x20-\x7e]+$/);
+        expect(si).toMatch(/[඀-෿]/);
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('checkTemplate', () => {
+  it.each<[string, Partial<VerificationTemplate>, string]>([
+    [
+      'a claim that does not exist',
+      { attributes: [attribute(['shoe_size'])] },
+      `${KYC}: shoe_size is not in the schema`,
+    ],
+    [
+      'a claim that one of the types does not have',
+      { credentialTypes: [KYC, EMPLOYMENT], attributes: [attribute(['age_over_18'])] },
+      `${EMPLOYMENT}: age_over_18 is not in the schema`,
+    ],
+    [
+      'a part of a claim that is disclosed as a whole',
+      { attributes: [attribute(['permanent_address', 'city'])] },
+      `${KYC}: permanent_address.city is not disclosed on its own`,
+    ],
+    ['an unknown type', { credentialTypes: ['urn:x'] }, 'urn:x: no schema has this type'],
+    ['no type', { credentialTypes: [] }, 'no credential type'],
+    [
+      'the same claim twice',
+      { attributes: [attribute(['full_name']), attribute(['full_name'])] },
+      'a claim is asked for twice',
+    ],
+    ['an id that DCQL refuses', { id: 'age.18' }, 'the id is not accepted'],
+    [
+      'nothing required',
+      { attributes: [attribute(['full_name'], false)] },
+      'no required attribute',
+    ],
+    [
+      'too many optional attributes',
+      {
+        attributes: [
+          attribute(['full_name']),
+          ...['email', 'occupation', 'employer_name', 'nationality', 'portrait'].map((c) =>
+            attribute([c], false),
+          ),
+        ],
+      },
+      `more than ${MAX_OPTIONAL_ATTRIBUTES} optional attributes`,
+    ],
+  ])('finds %s', (_label, changes, problem) => {
+    expect(checkTemplate(template(changes), schemas)).toContain(problem);
+  });
+
+  it('finds a claim that is not selectively disclosable, or has no label in a language', () => {
+    const changed = (kyc: Partial<(typeof schemas)['KYCCredential']>) =>
+      checkTemplate(template(), {
+        ...schemas,
+        KYCCredential: { ...schemas.KYCCredential, ...kyc },
+      });
+    expect(changed({ selectivelyDisclosable: ['email'] })).toEqual([
+      `${KYC}: full_name is not selectively disclosable`,
+    ]);
+    const { display } = schemas.KYCCredential;
+    expect(
+      changed({ display: { ...display, claims: { full_name: { en: 'Full name' } } } }),
+    ).toEqual([`${KYC}: full_name has no label in both languages`]);
+  });
+});
+
+describe('describeTemplate', () => {
+  it('takes the labels and the type names from the schema files', () => {
+    const described = describeTemplate(findTemplate('kyc-verification')!, schemas);
+    expect(described.credentialTypes).toEqual([
+      { vct: KYC, name: { en: 'KYC credential', si: 'KYC අක්තපත්‍රය' } },
+    ]);
+    expect(described.attributes.map((a) => a.label.en)).toEqual([
+      'Full name',
+      'ID document type',
+      'ID document number',
+      'Date of birth',
+      'Nationality',
+      'Permanent address',
+    ]);
+    expect(described.attributes[5]!.label.si).toBe('ස්ථිර ලිපිනය');
+    expect(described.dcql).toEqual(toDcqlQuery(findTemplate('kyc-verification')!));
+  });
+});
+
+describe('versions', () => {
+  it('the newest version is used, an older one can be named', () => {
+    const all = [template({ version: 1 }), template({ id: 'other' }), template({ version: 2 })];
+    expect(currentTemplates(all).map((t) => [t.id, t.version])).toEqual([
+      ['test-template', 2],
+      ['other', 1],
+    ]);
+    expect(findTemplate('test-template', undefined, all)!.version).toBe(2);
+    expect(findTemplate('test-template', 1, all)!.version).toBe(1);
+    expect(findTemplate('test-template', 3, all)).toBeUndefined();
+    expect(findTemplate('nothing')).toBeUndefined();
+    expect(currentTemplates()).toHaveLength(3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+/** The MUSTs of the specification that concern what a verifier writes. [] = conforms. */
+function dcqlProblems(query: unknown): string[] {
+  const problems: string[] = [];
+  const must = (rule: boolean, text: string) => void (rule || problems.push(text));
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? (value as unknown[]) : []);
+  const isId = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value);
+  const unique = (values: unknown[]) => new Set(values.map((v) => JSON.stringify(v))).size;
+  const credentials = list((query as Record<string, unknown>).credentials) as Record<
+    string,
+    unknown
+  >[];
+  must(credentials.length > 0, '6: credentials is a non-empty array');
+  must(unique(credentials.map((c) => c.id)) === credentials.length, '6.1: id is unique');
+  for (const c of credentials) {
+    must(isId(c.id), '6.1: id');
+    must(c.format === 'dc+sd-jwt', 'B.3.1: format');
+    const types = list((c.meta as Record<string, unknown> | undefined)?.vct_values);
+    must(types.length > 0 && types.every((v) => typeof v === 'string'), 'B.3.5: vct_values');
+    const claims = list(c.claims) as Record<string, unknown>[];
+    if ('claims' in c) must(claims.length > 0, '6.1: claims is a non-empty array');
+    must(unique(claims.map((x) => x.path)) === claims.length, '6.1: the same claim twice');
+    for (const claim of claims) {
+      const path = list(claim.path);
+      must(
+        path.length > 0 &&
+          path.every(
+            (p) =>
+              typeof p === 'string' || p === null || (Number.isInteger(p) && (p as number) >= 0),
+          ),
+        '7: path',
+      );
+      if ('id' in claim) must(isId(claim.id), '6.3: id');
+      if ('values' in claim) must(list(claim.values).length > 0, '6.3: values');
+      if ('claim_sets' in c) must('id' in claim, '6.3: id is required with claim_sets');
+    }
+    const ids = claims.filter((x) => 'id' in x).map((x) => x.id);
+    must(unique(ids) === ids.length, '6.3: id is unique');
+    if ('claim_sets' in c) {
+      must('claims' in c, '6.4.1: claim_sets without claims');
+      const sets = list(c.claim_sets).map(list);
+      must(sets.length > 0 && sets.every((s) => s.length > 0), '6.1: claim_sets');
+      must(
+        sets.flat().every((id) => ids.includes(id)),
+        '6.1: claim_sets name claims',
+      );
+    }
+  }
+  return problems;
+}
+
+/** Copied from the specification (OpenID4VP 1.0, non-normative examples). */
+const SPEC_7_4 = {
+  credentials: [
+    {
+      id: 'my_credential',
+      format: 'dc+sd-jwt',
+      meta: { vct_values: ['https://credentials.example.com/identity_credential'] },
+      claims: [
+        { path: ['last_name'] },
+        { path: ['first_name'] },
+        { path: ['address', 'street_address'] },
+      ],
+    },
+  ],
+};
+const SPEC_D_CLAIM_SETS = {
+  credentials: [
+    {
+      id: 'pid',
+      format: 'dc+sd-jwt',
+      meta: { vct_values: ['https://credentials.example.com/identity_credential'] },
+      claims: [
+        { id: 'a', path: ['last_name'] },
+        { id: 'b', path: ['postal_code'] },
+        { id: 'c', path: ['locality'] },
+        { id: 'd', path: ['region'] },
+        { id: 'e', path: ['date_of_birth'] },
+      ],
+      claim_sets: [
+        ['a', 'c', 'd', 'e'],
+        ['a', 'b', 'e'],
+      ],
+    },
+  ],
+};
+const SPEC_D_VALUES = {
+  credentials: [
+    {
+      id: 'my_credential',
+      format: 'dc+sd-jwt',
+      meta: { vct_values: ['https://credentials.example.com/identity_credential'] },
+      claims: [
+        { path: ['last_name'], values: ['Doe'] },
+        { path: ['first_name'] },
+        { path: ['address', 'street_address'] },
+        { path: ['postal_code'], values: ['90210', '90211'] },
+      ],
+    },
+  ],
+};
+
+describe('toDcqlQuery', () => {
+  it('the check accepts the examples of the specification, and refuses broken queries', () => {
+    for (const example of [SPEC_7_4, SPEC_D_CLAIM_SETS, SPEC_D_VALUES])
+      expect(dcqlProblems(example)).toEqual([]);
+    const broken = (changes: object) =>
+      dcqlProblems({ credentials: [{ ...SPEC_D_CLAIM_SETS.credentials[0], ...changes }] });
+    expect(dcqlProblems({ credentials: [] })).toEqual(['6: credentials is a non-empty array']);
+    expect(broken({ id: 'a.b' })).toEqual(['6.1: id']);
+    expect(broken({ format: 'vc+sd-jwt' })).toEqual(['B.3.1: format']);
+    expect(broken({ meta: {} })).toEqual(['B.3.5: vct_values']);
+    expect(broken({ claims: SPEC_7_4.credentials[0]!.claims })).toContain(
+      '6.3: id is required with claim_sets',
+    );
+    expect(broken({ claim_sets: [['z']] })).toEqual(['6.1: claim_sets name claims']);
+  });
+
+  it.each(VERIFICATION_TEMPLATES.map((t) => [`${t.id} v${t.version}`, t] as const))(
+    '%s conforms, and asks for its claims and nothing else',
+    (_name, t) => {
+      const query = toDcqlQuery(t);
+      expect(dcqlProblems(query)).toEqual([]);
+      expect(query).toEqual({
+        credentials: [
+          {
+            id: t.id,
+            format: 'dc+sd-jwt',
+            meta: { vct_values: [...t.credentialTypes] },
+            claims: t.attributes.map((a) => ({ path: [...a.path] })),
+          },
+        ],
+      });
+    },
+  );
+
+  it('age verification, written out', () => {
+    expect(toDcqlQuery(findTemplate('age-verification')!)).toEqual({
+      credentials: [
+        {
+          id: 'age-verification',
+          format: 'dc+sd-jwt',
+          meta: { vct_values: ['urn:univault:vct:KYCCredential:1'] },
+          claims: [{ path: ['age_over_18'] }],
+        },
+      ],
+    });
+  });
+
+  it('KYC verification, written out', () => {
+    expect(toDcqlQuery(findTemplate('kyc-verification')!)).toEqual({
+      credentials: [
+        {
+          id: 'kyc-verification',
+          format: 'dc+sd-jwt',
+          meta: { vct_values: ['urn:univault:vct:KYCCredential:1'] },
+          claims: [
+            { path: ['full_name'] },
+            { path: ['id_document_type'] },
+            { path: ['id_document_number'] },
+            { path: ['date_of_birth'] },
+            { path: ['nationality'] },
+            { path: ['permanent_address'] },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('gives the example of section 7.4', () => {
+    expect(
+      toDcqlQuery(
+        template({
+          id: 'my_credential',
+          credentialTypes: ['https://credentials.example.com/identity_credential'],
+          attributes: [
+            attribute(['last_name']),
+            attribute(['first_name']),
+            attribute(['address', 'street_address']),
+          ],
+        }),
+      ),
+    ).toEqual(SPEC_7_4);
+  });
+
+  it('several types are alternatives of one credential query', () => {
+    const query = toDcqlQuery(template({ credentialTypes: [KYC, EMPLOYMENT] }));
+    expect(query.credentials).toHaveLength(1);
+    expect(query.credentials[0]!.meta.vct_values).toEqual([KYC, EMPLOYMENT]);
+    expect(dcqlProblems(query)).toEqual([]);
+  });
+
+  it('optional claims: claim_sets with all required claims in each, the fullest first', () => {
+    const query = toDcqlQuery(
+      template({
+        attributes: [
+          attribute(['email'], false),
+          attribute(['full_name']),
+          attribute(['occupation'], false),
+        ],
+      }),
+    );
+    expect(dcqlProblems(query)).toEqual([]);
+    expect(query.credentials[0]).toMatchObject({
+      claims: [
+        { id: 'email', path: ['email'] },
+        { id: 'full_name', path: ['full_name'] },
+        { id: 'occupation', path: ['occupation'] },
+      ],
+      claim_sets: [
+        ['email', 'full_name', 'occupation'],
+        ['email', 'full_name'],
+        ['full_name', 'occupation'],
+        ['full_name'],
+      ],
+    });
+  });
+
+  it('does not hand out the template itself', () => {
+    const query = toDcqlQuery(findTemplate('age-verification')!);
+    query.credentials[0]!.meta.vct_values.push('urn:more');
+    query.credentials[0]!.claims[0]!.path.push('more');
+    expect(checkTemplate(findTemplate('age-verification')!, schemas)).toEqual([]);
+  });
+
+  it('refuses a template without a required claim, and one with too many optional ones', () => {
+    expect(() => toDcqlQuery(template({ attributes: [] }))).toThrow('no required attribute');
+    expect(() =>
+      toDcqlQuery(
+        template({
+          attributes: [
+            attribute(['full_name']),
+            ...['a', 'b', 'c', 'd', 'e'].map((name) => attribute([name], false)),
+          ],
+        }),
+      ),
+    ).toThrow('more than 4 optional attributes');
+  });
+});

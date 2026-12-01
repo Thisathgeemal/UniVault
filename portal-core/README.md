@@ -49,7 +49,7 @@ export const useAuth = () => usePortalAuth<Staff>();
 ## Scripts
 
 ```
-npm run build | typecheck | test | test:coverage     # 63 tests; thresholds 98 / 94 / 98 / 99
+npm run build | typecheck | test | test:coverage     # 66 tests; thresholds 98 / 94 / 98 / 99
 ```
 
 Run the tests from PowerShell or cmd, not Git Bash (Sprint 1 Issue 6).

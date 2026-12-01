@@ -29,17 +29,27 @@ export function createJwt(
   return `${input}.${createSign('RSA-SHA256').update(input).sign(privateKey).toString('base64url')}`;
 }
 
-/** A compact JWS over `payload`, ES256 (raw r || s, RFC 7518 §3.4). `typ` as in createJwt(). */
+/**
+ * A compact JWS over `payload`, ES256 (raw r || s, RFC 7518 §3.4). `typ` as in createJwt(). `header.jwt`: a JWT that
+ * is sent along in the header, e.g. a verifier attestation (OpenID4VP 1.0 §12).
+ */
 export function createEs256Jwt(
   payload: Record<string, unknown>,
   typ: string,
   key: { kid: string; privateKey: KeyObject | string },
+  header: { jwt?: string } = {},
 ): string {
   if (typ.length === 0 || typ === SD_JWT_VC_TYP || typ === KB_JWT_TYP) {
     throw new Error('A typ of its own is required (not a credential or key-binding type)');
   }
   const privateKey = toEcPrivateKeyObject(key.privateKey);
-  const input = `${encode({ alg: VERIFIER_KEY_ALG, typ, kid: key.kid })}.${encode(payload)}`;
+  const head = {
+    alg: VERIFIER_KEY_ALG,
+    typ,
+    kid: key.kid,
+    ...(header.jwt === undefined ? {} : { jwt: header.jwt }),
+  };
+  const input = `${encode(head)}.${encode(payload)}`;
   const signature = sign('sha256', Buffer.from(input), {
     key: privateKey,
     dsaEncoding: 'ieee-p1363',

@@ -163,16 +163,33 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **What we do:** an operator verifies an organisation's name, legal name and website; the platform signs its metadata with the verifier's keys inside; the verifier signs its requests; the wallet shows a name only from a valid statement (Decision 039).
 - **Why:** phishing with a QR code. A name that the asker chooses is worth nothing, and Sri Lanka has no register of verifiers or wallet trust framework to ask.
 - **Strengths:** signed requests (OpenID4VP 1.0 §5) instead of display names; the badge goes by itself when the name, legal name or website changes; field-name-only audit; an unverified verifier can take part, with a warning; a broken identity is an error and never a name.
-- **Limitations:** UniVault is the only trust anchor, without legal basis, published criteria or appeal; the platform key is trusted through TLS (not pinned); the platform learns which verifier a wallet asks about; own types instead of the standard `verifier_attestation`; nobody limits what a verified verifier may ask for.
+- **Limitations:** UniVault is the only trust anchor, without legal basis, published criteria or appeal; the platform key is trusted through TLS (not pinned); the platform learns which verifier a wallet asks about; own types for the metadata (requests use the standard `verifier_attestation`, 2.18); what a verifier may ask for is limited by the templates (2.17), not by its verification.
 - **Others:** EU trust lists and relying-party certificates: states keep them, with a legal basis (verify; add a source before using).
+
+### 2.17 What a verifier may ask for: built-in DCQL templates and purpose limitation
+
+- **What we do:** verifiers choose one of three built-in, versioned templates (employment, KYC, age 18+); each claim has a stated reason; the template compiles to a DCQL query (OpenID4VP 1.0, section 6). An organisation uses only the templates its administrator enabled; none by default; every change is in an append-only history (Decision 040).
+- **Why:** data minimisation and purpose limitation (PDPA, NFR-08). Selective disclosure alone does not stop a verifier from asking for everything.
+- **Strengths:** over-collection is not possible through UniVault's backend; "over 18" is asked for without a date of birth; the purpose and the reasons can be shown to the holder; a template cannot quietly ask for more (a new id is needed); a test ties every claim to the schema files; the query is standard DCQL.
+- **Limitations:** no custom templates; no approval per organisation or sector, and no check that data is used for the purpose; the wallet itself does not enforce templates yet (a verifier with its own software could ask for anything); accepted issuers are not part of the query; not conformant with HAIP 1.0 as a whole (no X.509, RS256 issuers); no current address in the KYC template.
+- **Found:** an optional claim in DCQL is hardly optional for the holder: a wallet should return the first claim set it can satisfy, and claim sets are not meant as choices (section 6.4.1). So v1 has none.
+
+### 2.18 Asking for a presentation: signed requests by reference
+
+- **What we do:** OpenID4VP 1.0 across devices: a QR code with `client_id` and `request_uri`; a request object signed with the verifier's ES256 key; in its header a verifier attestation (§12) by the platform that binds that key, the one address for the answer and the verified profile; `direct_post`; 5 minutes (Decision 041).
+- **Why:** nothing in a QR code can be believed; the request must prove who asks and where the data goes, without certificates that nobody here would issue.
+- **Strengths:** standard prefix instead of an own mechanism; the wallet can check the verifier without asking anybody; the answer's address is attested; the nonce is in clear only inside the request and renewed with every fetch; no holder data in a session; addresses that cannot be guessed (256 bits) and are in no log.
+- **Limitations:** answers are not encrypted beyond TLS (`direct_post.jwt` is future work); a relayed QR code (§14.2) is not detected; no `wallet_nonce`; three fetches where RFC 9101 prefers one; checking the answer is the next step.
+- **HAIP 1.0 gaps:** `x509_hash` client identifiers and `x5c` (§5, §6.1.1), encrypted answers (§5, §5.1), same-device flow (§5.1), RS256 issuers (§7). Reason: no PKI for verifiers in the prototype, and Decision 007.
+- **Found:** a test that searches the log showed that the general "route not found" message quoted the path, and with it the secret part of an address that was mistyped.
 
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
-- Automated tests across all packages (backend 1114, issuer portal 529 plus 19 end-to-end, verifier portal 51 plus 7, their shared foundation 63, wallet 1963, crypto library 822, of which 259 are published RSA vectors, UI library 102 as of 1 Dec).
+- Automated tests across all packages (backend 1212, issuer portal 529 plus 19 end-to-end, verifier portal 95 plus 10, their shared foundation 66, wallet 1964, crypto library 823, of which 259 are published RSA vectors, UI library 102 as of 1 Dec).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
-- 39 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
+- 41 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 
 ---
 
@@ -196,6 +213,7 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - [Biometric Update – Sri Lanka targets year-end digital ID pilot (Sep 2026)](https://www.biometricupdate.com/202609/sri-lanka-targets-year-end-digital-id-pilot-as-funding-talks-with-india-continue)
 - [IETF datatracker – Token Status List](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list/)
 - [OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)
-- [OpenID4VC High Assurance Interoperability Profile 1.0 (Final, 24 Dec 2025)](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html) (section 4, DPoP)
+- [OpenID4VP 1.0 (Final, 9 July 2025)](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html) (sections 6, 7, 15 and B.3: DCQL)
+- [OpenID4VC High Assurance Interoperability Profile 1.0 (Final, 24 Dec 2025)](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html) (section 4, DPoP; section 5, DCQL)
 - [RFC 9449, OAuth 2.0 Demonstrating Proof of Possession](https://www.rfc-editor.org/rfc/rfc9449)
 - UniVault MPR (survey figures in 2.1 and 2.7)

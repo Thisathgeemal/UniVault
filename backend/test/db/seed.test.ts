@@ -1,3 +1,6 @@
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
@@ -9,9 +12,11 @@ import {
   holders,
   organisations,
   organisationStaff,
+  organisationTemplateEvents,
+  organisationTemplates,
   verifierProfiles,
 } from '../../src/db/schema.js';
-import { seedDatabase } from '../../src/db/seed.js';
+import { SEED_DATA_DIR, seedDatabase } from '../../src/db/seed.js';
 import { verifyPassword } from '../../src/lib/passwords.js';
 import { testConfig } from '../helpers.js';
 import { freshDatabase } from './helpers.js';
@@ -163,6 +168,60 @@ describe('seeding sample records', () => {
       ['phone-shop-a', 'unverified'],
     ]);
     await old.close();
+  });
+
+  it('enables the templates each verifier needs; what somebody decided since stays', async () => {
+    const enabled = async () =>
+      (
+        await database.db
+          .select()
+          .from(organisationTemplates)
+          .orderBy(organisationTemplates.organisationId, organisationTemplates.templateId)
+      ).map((t) => [t.organisationId, t.templateId, t.enabled, t.updatedBy]);
+    const asSeeded = [
+      ['agency-a', 'employment-verification', true, null],
+      ['bank-a', 'age-verification', true, null],
+      ['bank-a', 'employment-verification', true, null],
+      ['bank-a', 'kyc-verification', true, null],
+      ['phone-shop-a', 'age-verification', true, null],
+    ];
+    expect(await enabled()).toEqual(asSeeded);
+    // each with ONE history entry, although the seed has run several times
+    const events = await database.db
+      .select()
+      .from(organisationTemplateEvents)
+      .orderBy(organisationTemplateEvents.organisationId, organisationTemplateEvents.templateId);
+    expect(events.map((e) => [e.organisationId, e.templateId, e.enabled, e.staffId])).toEqual(
+      asSeeded,
+    );
+    await database.db
+      .update(organisationTemplates)
+      .set({ enabled: false })
+      .where(eq(organisationTemplates.organisationId, 'phone-shop-a'));
+    await seedDatabase(database.db, { dataDir: FIXTURES, staffPassword: 'test-password-123' });
+    expect((await enabled()).at(-1)).toEqual(['phone-shop-a', 'age-verification', false, null]);
+  });
+
+  it('the seed data and the fixtures use the same templates; an unknown one is refused', async () => {
+    const templatesIn = async (dir: string) => {
+      const file = JSON.parse(await readFile(join(dir, 'verifiers.json'), 'utf8')) as {
+        verifiers: { organisation_key: string; templates: string[] }[];
+      };
+      return file.verifiers.map((v) => [v.organisation_key, v.templates]);
+    };
+    expect(await templatesIn(SEED_DATA_DIR)).toEqual(await templatesIn(FIXTURES));
+    const dir = await mkdtemp(join(tmpdir(), 'univault-seed-'));
+    try {
+      await cp(FIXTURES, dir, { recursive: true });
+      const path = join(dir, 'verifiers.json');
+      const text = await readFile(path, 'utf8');
+      await writeFile(path, text.replaceAll('kyc-verification', 'everything'));
+      await expect(seedDatabase(database.db, { dataDir: dir })).rejects.toThrow(
+        'bank-a uses an unknown template (everything)',
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('is safe to run again (no duplicates)', async () => {

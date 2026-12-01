@@ -21,15 +21,17 @@ import { ComingSoonPage } from './pages/ComingSoonPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { ProfilePage } from './pages/ProfilePage.js';
+import { TemplatesPage } from './pages/TemplatesPage.js';
+import { VerifyPage } from './pages/VerifyPage.js';
 import { PORTAL } from './portal.js';
 import { APP_ROUTES, type RouteId } from './routes/app-routes.js';
 
 /** The page of every menu route (the type makes sure that none is missing). */
 const PAGES: Record<RouteId, ReactNode> = {
   dashboard: <DashboardPage />,
-  newVerification: <ComingSoonPage page="newVerification" />,
+  newVerification: <VerifyPage />,
   verificationLog: <ComingSoonPage page="verificationLog" />,
-  requestTemplates: <ComingSoonPage page="requestTemplates" />,
+  requestTemplates: <TemplatesPage />,
   profile: <ProfilePage />,
   staff: <StaffPage />,
 };

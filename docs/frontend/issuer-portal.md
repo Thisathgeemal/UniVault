@@ -703,7 +703,7 @@ server answers `active` (with a later `serverTime`), the QR stays.
 
 Every offer response carries `serverTime`. The portal measures
 `offset = serverTime − (sentAt + receivedAt) / 2` (`measureClockOffset` in
-`src/api/offers.ts`) on creation and again on every poll, and counts down
+portal-core `src/lib/server-clock.ts`, shared with the verifier portal) on creation and again on every poll, and counts down
 `expiresAt − (Date.now() + offset)`, rounded **down** (never more time than the server
 allows). A PC clock hours fast or slow therefore still shows the full lifetime (05:00 with the
 default `CREDENTIAL_OFFER_TTL_SECONDS=300`) for a new offer (tested with

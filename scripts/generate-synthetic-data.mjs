@@ -216,6 +216,7 @@ const VERIFIERS = [
       purpose: 'To check where you work before a job interview.',
       contact_email: 'verify@lanka-talent-bridge.example',
     },
+    templates: ['employment-verification'],
   },
   {
     organisation_key: 'phone-shop-a',
@@ -231,6 +232,7 @@ const VERIFIERS = [
       purpose: 'To check that you are at least 18 for a mobile contract.',
       contact_email: 'verify@ceylon-mobile.example',
     },
+    templates: ['age-verification'],
   },
   {
     organisation_key: 'bank-a',
@@ -246,6 +248,7 @@ const VERIFIERS = [
       purpose: 'To check your employment for a loan application.',
       contact_email: 'verify@bank-a.example',
     },
+    templates: ['kyc-verification', 'employment-verification', 'age-verification'],
   },
 ];
 

@@ -1,6 +1,6 @@
 /**
  * Drizzle ORM table definitions – typed access to the tables created by
- * migrations/0001–0014. The SQL migrations are the source of truth for
+ * migrations/0001–0017. The SQL migrations are the source of truth for
  * structure and constraints; test/db/schema.test.ts checks the two match.
  */
 import { relations } from 'drizzle-orm';
@@ -11,6 +11,7 @@ import {
   pgEnum,
   pgTable,
   pgView,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -315,6 +316,71 @@ export const verifierKeys = pgTable('verifier_keys', {
   retiredAt: timestamp('retired_at', { withTimezone: true }),
 });
 
+/** The verification templates an organisation uses (migration 0015, Decision 040). No row = not enabled. */
+export const organisationTemplates = pgTable(
+  'organisation_templates',
+  {
+    organisationId: text('organisation_id')
+      .notNull()
+      .references(() => organisations.id),
+    /** Of a template in @univault/claims-validation/templates. */
+    templateId: text('template_id').notNull(),
+    enabled: boolean('enabled').notNull(),
+    /** Who changed it last; null = the seed. */
+    updatedBy: uuid('updated_by').references(() => organisationStaff.id),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.organisationId, table.templateId] })],
+);
+
+/** Every time a template was enabled or disabled (append-only; migration 0016). */
+export const organisationTemplateEvents = pgTable('organisation_template_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organisationId: text('organisation_id')
+    .notNull()
+    .references(() => organisations.id),
+  templateId: text('template_id').notNull(),
+  enabled: boolean('enabled').notNull(),
+  /** Null = the seed. */
+  staffId: uuid('staff_id').references(() => organisationStaff.id),
+  ...timestamps,
+});
+
+export const verificationSessionStatus = pgEnum('verification_session_status', [
+  'pending',
+  'request_fetched',
+  'response_received',
+  'verified',
+  'rejected',
+  'cancelled',
+]);
+
+/** A verifier's presentation requests (migration 0017, Decision 041). No holder data; `expired` is computed. */
+export const verificationSessions = pgTable('verification_sessions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organisationId: text('organisation_id')
+    .notNull()
+    .references(() => organisations.id),
+  staffId: uuid('staff_id')
+    .notNull()
+    .references(() => organisationStaff.id),
+  templateId: text('template_id').notNull(),
+  templateVersion: integer('template_version').notNull(),
+  /** Hash of the value in request_uri and response_uri. */
+  requestHandleHash: text('request_handle_hash').notNull(),
+  /** Hash of the nonce of the request that was handed out last. */
+  nonceHash: text('nonce_hash'),
+  state: text('state').notNull(),
+  status: verificationSessionStatus('status').notNull().default('pending'),
+  /** How often the request was handed out. */
+  fetches: smallint('fetches').notNull().default(0),
+  ...timestamps,
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  /** First time the request was handed out. */
+  fetchedAt: timestamp('fetched_at', { withTimezone: true }),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+});
+
 /** PUBLIC signing keys (ES256) of the platform: they sign the metadata of verifiers. */
 export const platformKeys = pgTable('platform_keys', {
   kid: text('kid').primaryKey(),
@@ -435,6 +501,7 @@ export const credentialOffersRelations = relations(credentialOffers, ({ one }) =
 
 export type Organisation = typeof organisations.$inferSelect;
 export type NewOrganisation = typeof organisations.$inferInsert;
+export type VerificationSession = typeof verificationSessions.$inferSelect;
 export type VerifierProfile = typeof verifierProfiles.$inferSelect;
 export type IssuerKey = typeof issuerKeys.$inferSelect;
 export type OrganisationStaffMember = typeof organisationStaff.$inferSelect;

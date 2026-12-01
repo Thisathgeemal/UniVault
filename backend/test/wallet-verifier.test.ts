@@ -16,6 +16,7 @@ import { createApp } from '../src/app.js';
 import { createKeyStore, type KeyStore } from '../src/keys/key-store.js';
 import { createRequestObjectSigner } from '../src/services/request-object.js';
 import { createVerifierKeysService } from '../src/services/verifier-keys.service.js';
+import { createVerifierMetadataService } from '../src/services/verifier-metadata.service.js';
 import { setVerification } from '../src/services/verifier-profile.service.js';
 import { authedTestApp, type AuthedTestApp } from './auth-helpers.js';
 import { captureLogger, testConfig } from './helpers.js';
@@ -60,10 +61,19 @@ describe.skipIf(!walletInstalled)(title, () => {
   const sign = (organisation: string) =>
     createRequestObjectSigner(t.database.db, {
       keyStore: store,
+      metadata: createVerifierMetadataService(t.database.db, {
+        keys,
+        keyStore: store,
+        publicBaseUrl: origin,
+        now: () => new Date(),
+      }),
       publicBaseUrl: origin,
-      lifetimeSeconds: 300,
       now: () => new Date(),
-    }).signRequestObject(organisation, { response_type: 'vp_token', nonce: 'n-1' });
+    }).signRequestObject(
+      organisation,
+      { response_type: 'vp_token', response_uri: `${origin}/answer`, nonce: 'n-1' },
+      new Date(Date.now() + 300_000),
+    );
 
   beforeAll(async () => {
     keysDir = await mkdtemp(join(tmpdir(), 'univault-wallet-verifier-'));
@@ -121,7 +131,7 @@ describe.skipIf(!walletInstalled)(title, () => {
     const accepted = wallet.verifyRequestObject(await sign('agency-a'), agency);
     expect(accepted).toMatchObject({
       ok: true,
-      payload: { client_id: idOf('agency-a'), nonce: 'n-1' },
+      payload: { client_id: `verifier_attestation:${idOf('agency-a')}`, nonce: 'n-1' },
     });
     expect(wallet.verifyRequestObject(await sign('phone-shop-a'), agency)).toEqual({
       ok: false,

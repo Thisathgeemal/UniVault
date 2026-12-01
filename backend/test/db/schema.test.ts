@@ -44,6 +44,9 @@ describe('migrations', () => {
       '0012_holder_edit.sql',
       '0013_verifier_organisations.sql',
       '0014_verifier_identity.sql',
+      '0015_organisation_templates.sql',
+      '0016_organisation_template_events.sql',
+      '0017_verification_sessions.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -62,9 +65,12 @@ describe('migrations', () => {
       'issuer_keys',
       'issuers', // a view (migration 0013)
       'organisation_staff',
+      'organisation_template_events',
+      'organisation_templates',
       'organisations',
       'platform_keys',
       'schema_migrations',
+      'verification_sessions',
       'verifier_keys',
       'verifier_profile_change_events',
       'verifier_profiles',
@@ -91,6 +97,9 @@ describe('migrations', () => {
         '0012_holder_edit.sql',
         '0013_verifier_organisations.sql',
         '0014_verifier_identity.sql',
+        '0015_organisation_templates.sql',
+        '0016_organisation_template_events.sql',
+        '0017_verification_sessions.sql',
       ],
     });
   });
@@ -804,6 +813,79 @@ describe('migration 0014 (verifier identity)', () => {
   });
 });
 
+describe('migration 0016 (template history)', () => {
+  let database: Database;
+  let oldDir: string;
+  const STAFF = '66666666-6666-4666-8666-666666666666';
+  const add = (organisation: string, template: string) =>
+    database.exec(`INSERT INTO organisation_template_events (organisation_id, template_id, enabled)
+                   VALUES ('${organisation}', '${template}', true)`);
+
+  beforeAll(async () => {
+    database = await createDatabase('pglite://memory');
+    oldDir = await mkdtemp(join(tmpdir(), 'univault-0016-'));
+    for (const file of (await readdir(MIGRATIONS_DIR)).filter((f) => f < '0016')) {
+      await copyFile(join(MIGRATIONS_DIR, file), join(oldDir, file));
+    }
+    await runMigrations(database, `${oldDir}/`);
+    await database.exec(`
+      INSERT INTO organisations (id, name, can_issue, can_verify) VALUES ('agency-a', 'Agency A', false, true);
+      INSERT INTO organisations (id, name, issuer_type) VALUES ('employer-a', 'Employer A', 'employer');
+      INSERT INTO organisation_staff (id, organisation_id, email, display_name, password_hash, verifier_role)
+        VALUES ('${STAFF}', 'agency-a', 'a@a.example', 'A', 'scrypt$x', 'verifier_admin');
+      INSERT INTO organisation_templates (organisation_id, template_id, enabled, updated_by, updated_at) VALUES
+        ('agency-a', 'age-verification', false, '${STAFF}', '2026-12-01T10:00:00Z'),
+        ('agency-a', 'employment-verification', true, NULL, '2026-12-01T09:00:00Z');
+    `);
+    await runMigrations(database);
+  });
+  afterAll(async () => {
+    await database.close();
+    await rm(oldDir, { recursive: true, force: true });
+  });
+
+  it('starts with the last change of every row that exists', async () => {
+    expect(
+      await rows<Record<string, unknown>>(
+        database,
+        sql`select organisation_id, template_id, enabled, staff_id, created_at
+            from organisation_template_events order by created_at`,
+      ),
+    ).toEqual([
+      {
+        organisation_id: 'agency-a',
+        template_id: 'employment-verification',
+        enabled: true,
+        staff_id: null,
+        created_at: '2026-12-01 09:00:00+00',
+      },
+      {
+        organisation_id: 'agency-a',
+        template_id: 'age-verification',
+        enabled: false,
+        staff_id: STAFF,
+        created_at: '2026-12-01 10:00:00+00',
+      },
+    ]);
+  });
+
+  it('is append-only, takes ids only, and only of an organisation that verifies', async () => {
+    const run = (statement: string) => dbError(database.exec(statement));
+    expect(await run('UPDATE organisation_template_events SET enabled = true')).toContain(
+      'append-only',
+    );
+    expect(await run('DELETE FROM organisation_template_events')).toContain('append-only');
+    expect(await run(`DELETE FROM organisation_staff WHERE id = '${STAFF}'`)).toMatch(
+      /foreign key/,
+    );
+    expect(await dbError(add('employer-a', 'age-verification'))).toContain(
+      'may not verify credentials',
+    );
+    expect(await dbError(add('agency-a', 'Age <b>'))).toMatch(/check constraint/);
+    await add('agency-a', 'kyc-verification');
+  });
+});
+
 describe('migration 0008 (offer invalidation reason)', () => {
   let database: Database;
   let oldDir: string;
@@ -916,6 +998,9 @@ describe('Drizzle definitions match the SQL migration', () => {
     schema.verifierProfileChangeEvents,
     schema.verifierVerificationEvents,
     schema.verifierKeys,
+    schema.organisationTemplates,
+    schema.organisationTemplateEvents,
+    schema.verificationSessions,
     schema.platformKeys,
     schema.issuerKeys,
     schema.organisationStaff,

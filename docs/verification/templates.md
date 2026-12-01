@@ -1,0 +1,148 @@
+# Verification request templates
+
+**Sprint:** S3 · **Requirements:** FR-VER-01, FR-VER-03, NFR-08 · **Decision:**
+[040](../dev-log/decisions.md#decision-040-built-in-versioned-verification-templates-that-compile-to-dcql-per-organisation-enablement)
+**Code:** `claims-validation/src/templates.ts` (definitions, DCQL, checks), `backend/src/services/templates.service.ts` (enablement), `verifier-portal/src/pages/TemplatesPage.tsx`
+**Tests:** `claims-validation/test/templates.test.ts`, `backend/test/verifier-templates.test.ts`, `verifier-portal/test/templates.test.tsx`, `verifier-portal/e2e/templates.spec.ts`
+
+## 1. What a template is
+
+A built-in, versioned list of claims for one purpose. Verifiers choose a template; they cannot write a query. Templates are code
+(`@univault/claims-validation/templates`, browser-safe); the database only records which ones an organisation has enabled.
+
+| Member            | Meaning                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------- |
+| `id`, `version`   | The id is enabled; the version says what exactly was asked for                                        |
+| `name`, `purpose` | English and Sinhala                                                                                   |
+| `credentialTypes` | `vct` values that can answer                                                                          |
+| `attributes`      | Claim path, required or optional, and the reason (English and Sinhala); the **label** is the schema's |
+| `acceptedIssuers` | `any` (any UniVault issuer of the type), or issuer ids                                                |
+| `issuerLabel`     | Only where the issuer is part of the answer ("Employer")                                              |
+
+## 2. The templates
+
+### 2.1 `employment-verification` v1
+
+Purpose: to check where a person works and in which position. Credential: `urn:univault:vct:EmploymentCredential:1`. Issuers: any.
+
+| Attribute   | Claim         | Required | Reason                                                               |
+| ----------- | ------------- | -------- | -------------------------------------------------------------------- |
+| Full name   | `full_name`   | Yes      | To know whose employment it is                                       |
+| Employee ID | `employee_id` | Yes      | To name the employment without doubt if the employer has to be asked |
+| Designation | `designation` | Yes      | To compare the position with the one that was stated                 |
+| Employer    | (no claim)    | –        | The issuer (`iss`, `issuer_name`), always visible: Decision 004      |
+
+### 2.2 `kyc-verification` v1
+
+Purpose: to identify a new customer (customer due diligence). Credential: `urn:univault:vct:KYCCredential:1`. Issuers: any.
+
+| Attribute          | Claim                | Required | Reason                                                    |
+| ------------------ | -------------------- | -------- | --------------------------------------------------------- |
+| Full name          | `full_name`          | Yes      | To identify the customer                                  |
+| ID document type   | `id_document_type`   | Yes      | To know which document the number belongs to              |
+| ID document number | `id_document_number` | Yes      | To identify the customer uniquely                         |
+| Date of birth      | `date_of_birth`      | Yes      | To tell people of the same name apart                     |
+| Nationality        | `nationality`        | Yes      | Required for customer due diligence                       |
+| Permanent address  | `permanent_address`  | Yes      | To record the address, as customer due diligence requires |
+
+**Nothing is optional (decided with the developer, 1 Dec).** All six claims are required by the schema and selectively disclosable, so every KYC credential can answer. An optional claim would usually be shared whenever it exists (section 3.2), so it would be
+collected by default. The price: a verifier does not see a different current address (`residential_address`). The address is disclosed as one claim, so no part of it can be asked for.
+
+### 2.3 `age-verification` v1
+
+Purpose: to check that a person is 18 or older, without the date of birth. Credential: `urn:univault:vct:KYCCredential:1`. Issuers: any.
+
+| Attribute | Claim         | Required | Reason                                                      |
+| --------- | ------------- | -------- | ----------------------------------------------------------- |
+| Over 18   | `age_over_18` | Yes      | The only thing that has to be known: 18 or older, yes or no |
+
+The **Employment credential has neither `age_over_18` nor a date of birth**, so only the KYC credential answers. A test fails when another schema gets the claim and is not listed. `age_over_18` can be `false`: the verifier reads the value.
+
+**Left out of all templates (data minimisation, tested):** `department`, `portrait`, `mobile_number`, `occupation`. Nationality was added on 1 Dec, before v1 was used; from the first use on, asking for more needs a new id (section 4).
+
+### 2.4 Who has enabled what (seed)
+
+| Organisation                    | Enabled                                                           |
+| ------------------------------- | ----------------------------------------------------------------- |
+| Phone shop (`phone-shop-a`)     | `age-verification`                                                |
+| Recruitment agency (`agency-a`) | `employment-verification`                                         |
+| Bank (`bank-a`)                 | `kyc-verification`, `employment-verification`, `age-verification` |
+
+Any other organisation: nothing, until an administrator enables it.
+
+## 3. DCQL
+
+`toDcqlQuery(template)` gives an OpenID4VP 1.0 query (Final, 9 July 2025):
+
+```json
+{
+  "credentials": [
+    {
+      "id": "kyc-verification",
+      "format": "dc+sd-jwt",
+      "meta": { "vct_values": ["urn:univault:vct:KYCCredential:1"] },
+      "claims": [
+        { "path": ["full_name"] },
+        { "path": ["id_document_type"] },
+        { "path": ["id_document_number"] },
+        { "path": ["date_of_birth"] },
+        { "path": ["nationality"] },
+        { "path": ["permanent_address"] }
+      ]
+    }
+  ]
+}
+```
+
+`employment-verification`: the same shape with `urn:univault:vct:EmploymentCredential:1` and `full_name`, `employee_id`, `designation`. `age-verification`: the KYC type and `age_over_18` only.
+
+### 3.1 Rules used
+
+| Rule                                                                                   | Section           |
+| -------------------------------------------------------------------------------------- | ----------------- |
+| `credentials` non-empty; `id` of letters, digits, `_` and `-`, unique                  | 6, 6.1            |
+| `format` is `dc+sd-jwt`                                                                | B.3.1; HAIP 5.3.2 |
+| `meta.vct_values` required, non-empty; several types are alternatives                  | B.3.5             |
+| `claims[].path` is a claims path pointer; a claim only once                            | 6.1, 6.3, 7       |
+| `claims` without `claim_sets`: all of them are requested                               | 6.4.1             |
+| `claims` must be there: without it no selectively disclosable claim is requested       | 6.4.1             |
+| Holder binding: `require_cryptographic_holder_binding` is true when left out           | 6.1, B.3          |
+| Only the minimal claims for the purpose; the purpose told before the data is collected | 15.4.2, 15.3      |
+
+### 3.2 Optional claims
+
+No template has one. For a template that does, every combination of the optional claims becomes a `claim_sets` entry (at most 4 optional claims), each with all required claims, **the fullest first**: a wallet should return the first set it can satisfy
+(6.4.1), so with the smallest first the optional claims would never come. For alternatives that give the same answer, the specification recommends the least information first; optional claims are no alternatives. `claim_sets` are not
+choices for the holder (6.4.1). That is why optional claims should stay rare.
+
+### 3.3 Issuers are not in the query
+
+`trusted_authorities` (6.1.1) knows X.509 key identifiers (`aki`), ETSI trusted lists and OpenID Federation; UniVault uses none of them, and a verifier has to check the issuer of what it gets anyway. `acceptedIssuers` is applied when a presentation is checked
+(next task).
+
+### 3.4 HAIP 1.0
+
+HAIP 1.0 (Final, 24 December 2025) §5 requires DCQL as in OpenID4VP section 6 and `dc+sd-jwt` (§5.3.2): both hold. UniVault is **not HAIP-conformant** elsewhere, among other things: no `x5c` in credentials (§6.1.1), no `x509_hash` client identifier prefix and no `aki` trusted authorities (§5);
+the issuers' RS256 is not in its minimum set of algorithms (§7: ES256; an ecosystem may add others).
+
+## 4. Versions
+
+- A released version is never edited; a change is a **new version** of the id. A test pins what each version asks for.
+- A new version asks for the same or less (tested). Asking for **more needs a new id**: organisations enabled the old one for what it asked then.
+- Enabling concerns the id; requests use the newest version and must store id and version (next task).
+- The backend checks every template against the schema files when it starts, and does not start with a claim that a schema does not have, that is not selectively disclosable, or that has no label in both languages.
+
+## 5. Enabling
+
+Table `organisation_templates` (migration 0015); [verifier-api.md](../api/verifier-api.md) section 6. **No row means not enabled.** `assertTemplateEnabled(organisationId, templateId)` is the one check before a request: unknown → `404 TEMPLATE_NOT_FOUND`; not
+enabled, or the organisation may not verify any more → `403 TEMPLATE_NOT_ENABLED`.
+
+**History:** every change is also a row of `organisation_template_events` (migration 0016: organisation, template, on or off, staff member or the seed, time), written in the same transaction and append-only like the other audit tables. Saying the same
+again, and disabling what was never enabled, is no change and no entry. The API gives the five newest to both roles (staff names, no addresses); the portal shows them under the switch.
+
+## 6. Limitations
+
+- The purpose is the template's; whether a verifier really uses the data for it, nobody can check.
+- An administrator can enable any template for the organisation: UniVault does not approve it per organisation or sector.
+- The history has no version, and for the time before migration 0016 only the last change.
+- No custom templates. The Sinhala texts need native-speaker review.

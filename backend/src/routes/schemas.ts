@@ -35,8 +35,13 @@ export const credentialIdsBody = z.object({
     ),
 });
 
-export const verificationIdParams = z.object({
-  verificationId: z.uuid('must be a UUID'),
+/** Of a verification session, for the verifier's staff. */
+export const verificationSessionParams = z.object({
+  sessionId: z.uuid('must be a UUID'),
+});
+/** In request_uri and response_uri: 32 bytes. */
+export const verificationHandleParams = z.object({
+  handle: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'is not a verification address'),
 });
 
 export const credentialTypeSchema = z.enum(['EmploymentCredential', 'KYCCredential']);
