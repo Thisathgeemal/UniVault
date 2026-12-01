@@ -834,7 +834,29 @@ Review record and the actions taken: [sprint-1-review-2026-11-29.md](../reviews/
 - **Evidence:** `backend/test/status-notifications.test.ts`, `status-events.test.ts`, `issuer-portal/test/credential-actions.test.tsx`, `offer.test.tsx`, `issuer-admin.test.tsx`,
   `scripts/evidence/s2-portal-notifications.ps1`; [s2-portal-notifications-guide.md](evidence/s2-portal-notifications-guide.md).
 
+### Tue 1 Dec (device testing campaign prepared)
+
+- **Done:** [device-test-report.md](../testing/device-test-report.md): 111 cases in 14 areas with requirements, steps, expected result and empty result columns for Android and iOS, how-to per phone,
+  environment, issue log, summary and benchmark appendix; [device-test-checklist.md](../testing/device-test-checklist.md) (one page). Every case is marked for iOS in Expo Go (78 the same, 21 different, 12 not
+  possible), from the code and the documents; not tried on an iPhone. Wallet README: how an iOS development build could be made (not done). **About** shows the build info (commit with "-dirty", commit
+  date, SDK, React Native, system, Expo Go or standalone, mode) with **Copy build info**; the app config's `extra` holds only the commit. Sinhala texts marked for review.
+  Wallet 1872 → **1894** (45 files; 99.48 / 97.53 / 99.29 / 99.95), expo-doctor 20/20.
+- **Next:** Run the campaign on the phones (moved to the end of Sprint 4, next entry). Nothing has been run on a phone by this task.
+- **Blockers:** None. The store's Expo Go must support SDK 58 on both phones.
+- **Evidence:** `wallet/test/build-info.test.tsx`; pictures: [s2-device-testing-guide.md](evidence/s2-device-testing-guide.md).
+
+### Tue 1 Dec (end-to-end issuance test cases prepared; device testing moved)
+
+- **Done:** [e2e-issuance-test-cases.md](../testing/e2e-issuance-test-cases.md): 51 cases (43, then 8 more the same day) for the issuance flow on an Android phone (25 positive, 17 negative by hand, 9 automated with the exact evidence script sections and test
+  names), test data and reset commands, traceability, empty summary and issue list; [one-page checklist](../testing/e2e-issuance-checklist.md); [Jira bug template](../testing/jira-bug-template.md). Documents only, no code.
+- **Planning:** the **device testing task moved to the end of Sprint 4; its plan is to be prepared then.** The draft written earlier today ([device-test-report.md](../testing/device-test-report.md)) is kept as its starting point.
+- **Next:** Execute the end-to-end cases and record results and Jira keys. Nothing has been executed by this task.
+- **Blockers:** None.
+- **Evidence:** [s2-e2e-testing-guide.md](evidence/s2-e2e-testing-guide.md) (pictures to be taken).
+
 ## Backlog
+
+- **Device testing on real phones (Android, iOS): end of Sprint 4.** Review and finish the plan first (draft: [device-test-report.md](../testing/device-test-report.md)): Sprint 3 and 4 features are not in it.
 
 - **Staff administration** in the issuer portal (create, edit, disable, reset password): needs invitations and password setting.
 - **Announce a page change** to screen readers in the portals (focus on navigation): try it with a real screen reader.
@@ -911,7 +933,8 @@ Record the tests that show the sprint goal is met, with links to output in `evid
 
 | Test / check                                | Type (unit / integration / manual)                                   | Result         | Evidence                                                                                                                       |
 | ------------------------------------------- | -------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Wallet unit and component tests             | unit / component (Jest + RNTL)                                       | 1872 passed    |
+| Wallet on real phones (111 cases)           | manual (Expo Go, Android and iOS)                                    | not run yet    | [device-test-report.md](../testing/device-test-report.md)                                                                      |
+| Wallet unit and component tests             | unit / component (Jest + RNTL)                                       | 1894 passed    |
 | Shared PIN check flow                       | component (all PIN entry points)                                     | 16 passed      | `wallet/test/pin-check.test.tsx`                                                                                               |
 | Status colours only for status              | unit (source scan, wallet and portals)                               | passed         | `wallet/test/status-colours.test.ts`, `portal-ui/test/tokens.test.ts`                                                          |
 | Holder keys (generation, storage, setup)    | unit / component (Node crypto as the verifier)                       | 74 passed      | `wallet/test/keys.test.ts`, `keys-flow.test.tsx`                                                                               |

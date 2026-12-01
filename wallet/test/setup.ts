@@ -232,6 +232,11 @@ jest.mock('expo-constants', () => {
   };
 });
 
+// git is asked on the computer that bundles, not here (build-info.test.tsx tests it)
+jest.mock('../build-info', () => ({
+  readCommitInfo: () => jest.requireActual('./test-build').TEST_BUILD,
+}));
+
 /** Known, documented third-party console output that cannot be avoided (none today). */
 export const CONSOLE_ALLOW_LIST: readonly { pattern: RegExp; reason: string }[] = [];
 

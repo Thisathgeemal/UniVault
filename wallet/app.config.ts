@@ -6,11 +6,14 @@
  * - Colours come from the shared design tokens, never copied. Imported by relative path: Expo
  *   loads this file itself, without the @univault/portal-ui/tokens mapping that Metro,
  *   TypeScript and Jest use (see metro.config.js). It is the source file: no build needed.
+ * - `extra.build` is the git commit of the bundle (build-info.ts), for Settings → About; public, and the only
+ *   member of `extra`.
  * - Permission texts: iOS shows these strings in its permission dialogs. Android's dialogs use
  *   the system's own wording; the app explains each permission on screen before asking
  *   (from Sprint 2, when the camera and biometric unlock are used).
  */
 import { darkColors, lightColors } from '../portal-ui/src/tokens.ts';
+import { readCommitInfo } from './build-info.ts';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 /** Reverse-DNS application id for Android and iOS (`lk` = Sri Lanka). */
@@ -83,4 +86,5 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   experiments: {
     typedRoutes: false,
   },
+  extra: { build: readCommitInfo() },
 });

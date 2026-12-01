@@ -235,6 +235,31 @@ Biometric unlock stores a secret the phone releases only after its own fingerpri
 - **Lockout:** five wrong PINs lock PIN entry for 30 s (then 1 min, 5 min, 15 min, 1 h); closing
   the app does not end the lock. Diagnostics → Reset onboarding clears it.
 
+### iOS development build (for Face ID; not done yet)
+
+Face ID and Touch ID unlock need an app with UniVault's own `NSFaceIDUsageDescription` (it is in `app.config.ts`), so not Expo Go. **Nothing of this has been set up or tried**;
+check each step against Expo's documentation for SDK 58 (verify). `expo-dev-client` is a new native dependency and a development build is a decision of its own (Decision 022):
+do it on a branch, pin the version exactly, run `npm run doctor`, and never commit `ios/` or `android/`.
+
+|                 | A. Mac with Xcode                                                                                                                               | B. EAS Build (no Mac)                                                                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Needs           | A Mac, Xcode, CocoaPods, an Apple ID. A free Apple ID can sign for the own iPhone for 7 days (verify)                                           | An Expo account and a **paid Apple Developer Program** membership (a device build must be signed for registered iPhones)                                                         |
+| Prepare         | `npx expo install expo-dev-client` (then pin it)                                                                                                | the same, and `npx eas-cli login`, `npx eas-cli build:configure` (a `development` profile with `developmentClient: true`, `distribution: internal`), `npx eas-cli device:create` |
+| Build           | `npm run build:deps`, then `npx expo run:ios --device` (prebuild makes `ios/`)                                                                  | `npx eas-cli build --profile development --platform ios`                                                                                                                         |
+| This repository | `../crypto-core` is a linked package and `../portal-ui/src/tokens.ts` is read by path: both exist on the Mac after cloning the whole repository | The whole repository must be uploaded, and crypto-core built on the server (an EAS hook such as `eas-build-post-install`) (verify). Without `.git` there, About says "unknown"   |
+| On the iPhone   | Settings → Privacy & Security → Developer Mode on; trust the certificate (free Apple ID)                                                        | Developer Mode on; install from the link EAS shows                                                                                                                               |
+| Run             | `npx expo start --dev-client`, the same Wi-Fi, allow Local Network                                                                              | the same                                                                                                                                                                         |
+
+Then check: `http` to the PC's LAN address may be refused by App Transport Security in an own build (verify; a tunnel with https is the way round); biometric cases D of
+[device-test-report.md](../docs/testing/device-test-report.md); `s2-wallet-keys-guide.md` step 11 (uninstall and reinstall). A simulator (Mac only) can imitate Face ID, but is no evidence for the
+Secure Enclave and the Keychain.
+
+## Device testing
+
+The campaign on real phones: [device-test-report.md](../docs/testing/device-test-report.md) (cases, how-to per phone, results), [device-test-checklist.md](../docs/testing/device-test-checklist.md) (one page).
+Settings → About → **Copy build info** gives what the report asks for. The commit in it is read by `build-info.ts` when Expo reads `app.config.ts`; "-dirty" means that tracked files differed
+from it. Restart Metro after a commit.
+
 ## Design system
 
 All UI follows [docs/design/design-system.md](../docs/design/design-system.md); every colour,

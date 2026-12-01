@@ -155,7 +155,7 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
-- Automated tests across all packages (backend 934, issuer portal 541 plus 19 end-to-end, wallet 1872, crypto library 811, of which 259 are published RSA vectors, UI library 101 as of 1 Dec).
+- Automated tests across all packages (backend 934, issuer portal 541 plus 19 end-to-end, wallet 1894, crypto library 811, of which 259 are published RSA vectors, UI library 101 as of 1 Dec).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
 - 36 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 

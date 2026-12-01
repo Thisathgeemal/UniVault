@@ -111,8 +111,9 @@ describe('app config', () => {
     expect(JSON.stringify(config.plugins)).toContain(darkColors.bg);
   });
 
-  it('holds no secrets and no extra runtime values', () => {
-    expect(config.extra).toBeUndefined();
+  it('holds no secrets and no extra runtime values but the commit', () => {
+    expect(Object.keys(config.extra!)).toEqual(['build']);
+    expect(Object.keys(config.extra!.build as object)).toEqual(['commit', 'committedAt']);
     expect(JSON.stringify(config)).not.toMatch(/secret|password|token|PRIVATE KEY/i);
   });
 });

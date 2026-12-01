@@ -1,5 +1,5 @@
 /**
- * The clipboard. Written only by a tap on a Copy button (a credential ID, nothing else). It is READ ONLY BECAUSE THE HOLDER TAPPED PASTE: once for the
+ * The clipboard. Written only by a tap on a Copy button (a credential ID, or the build info in About; nothing personal). It is READ ONLY BECAUSE THE HOLDER TAPPED PASTE: once for the
  * text, and once more after that text turned out to be a valid offer, to remove it (it holds a one-time
  * code). Text typed or inserted by the keyboard is never compared with the clipboard.
  */

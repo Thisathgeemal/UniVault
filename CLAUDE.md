@@ -123,7 +123,8 @@ portal-ui/        @univault/portal-ui: shared, app-agnostic layout (AppShell, Si
 verifier-portal/  React (Vite) – Sprint 3
 wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/frontend/mobile-wallet.md)
   index.ts          entry: src/lib/crypto-setup FIRST (Hermes polyfills), then expo-router/entry
-  app.config.ts     name, version, scheme univault, lk.univault.wallet, permission texts, splash
+  app.config.ts     name, version, scheme univault, lk.univault.wallet, permission texts, splash; extra.build = the
+                    git commit (build-info.ts, runs on the PC; shown in About by src/config/build-info.ts)
   metro.config.js   crypto-core symlink (watchFolders, nodeModulesPaths), tokens → portal-ui/src/tokens.ts, guards
   jest.config.js    jest-expo + .mjs transform + tokens mapping + thresholds
   app/              routes: _layout (providers; saved language, appearance and setup state restored
@@ -177,7 +178,9 @@ ai-service/                        Python Flask + scikit-learn – Sprint 4
 docs/
   design/           design-system.md: THE design rules ("Navy and azure"; values in portal-ui/src/tokens.ts)
   schemas/          credential JSON Schemas (single source of truth) + credential-schemas.md
-  api/, security/, database/, testing/   design docs per feature
+  api/, security/, database/, testing/   design docs per feature; testing/ = manual results too:
+                    e2e-issuance-test-cases.md (portal → backend → wallet, with checklist and
+                    jira-bug-template.md), device-test-report.md (tests on REAL PHONES, end of Sprint 4)
   dev-log/          sprint logs, decisions.md, evidence/ screenshots
   spikes/sd-jwt/    SD-JWT library compatibility spike
 scripts/          check-secrets.js, generate-synthetic-data.mjs
@@ -267,7 +270,7 @@ cd crypto-core && npm test                  # crypto-core tests (811) + coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation (23 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (101 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1872 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1894 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd wallet && npm run check:benchmark-bundle   # two real exports: nothing of the benchmark in a normal bundle (PowerShell)
 cd crypto-core && npm run bench | bench:interpreter [-- --runs 100]   # PC baseline of the crypto benchmark
@@ -582,8 +585,8 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     (dynamic type).
   - **`EXPO_PUBLIC_*` is public** (compiled into the app). Read it as
     `process.env.EXPO_PUBLIC_NAME` in full (eslint-plugin-expo). `EXPO_PUBLIC_API_BASE_URL`
-    includes `/api/v1` and must be the PC's LAN IP or a tunnel, never localhost. No secrets or
-    `extra` in `app.config.ts`.
+    includes `/api/v1` and must be the PC's LAN IP or a tunnel, never localhost. No secrets in `app.config.ts`; `extra`
+    holds only `build` (commit and date; public).
   - **Diagnostics is dev-only** (`diagnosticsEnabled()` = `__DEV__`); its RS256 check
     (`src/lib/rs256-check.ts`, published vectors) and fixture: the fixture is synthetic
     and keyless (regenerate with `npm run fixture:diagnostics`). Never show or log claim values,
@@ -1101,15 +1104,15 @@ secrets or personal data may appear in responses or logs.
 
 ## Done so far (Sprint 1, and Sprint 2 from 27 Nov)
 
-Test totals (backend and issuer-portal 1 Dec 2026, crypto-core and wallet 30 Nov, claims-validation 29 Nov; portal-ui as on 28 Nov): **crypto-core 811 tests** (14 files; 99.53%
+Test totals (backend, issuer-portal and wallet 1 Dec 2026, crypto-core 30 Nov, claims-validation 29 Nov; portal-ui as on 28 Nov): **crypto-core 811 tests** (14 files; 99.53%
 statements, 97.95% branches, 100% functions, 99.73% lines), **backend
 934 tests** (30 files in two Vitest projects; 93.4% statements, 90.31% branches, 95.53% functions,
 93.81% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 541 tests** (22
 files; 97.94% statements, 92.97% branches, 98.38% functions, 98.82% lines;
 thresholds 96 / 91 / 97 / 98) plus **19 Playwright e2e tests**, **portal-ui 101
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 1872 tests** (44 files, Jest + RNTL; 99.48% statements,
-97.56% branches, 99.29% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 1894 tests** (45 files, Jest + RNTL; 99.48% statements,
+97.53% branches, 99.29% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 23 tests** (1 file; 98.63%
 statements, 90.47% branches, 100% functions, 98.57% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1341,4 +1344,8 @@ replaces }`.
   no placeholder pages left, Sinhala dates in Chromium, tab titles.
 - **Portal actions and wallet notifications, end to end** (1 Dec, Decision 036, `docs/api/status-events-api.md` §7 and §11, `docs/frontend/issuer-portal.md` §12.3.1): triggers confirmed, failures
   cannot touch the action, neutral result messages (en, si for review), admin-only totals, `e2e/status-delivery.spec.ts`, `scripts/evidence/s2-portal-notifications.ps1`.
+- **End-to-end issuance test cases prepared** (1 Dec): `docs/testing/e2e-issuance-test-cases.md` (51: 25 positive, 17 negative, 9 automated with the exact scripts and tests; data reset, traceability), checklist,
+  Jira bug template. **Not executed yet.** Manual results and Jira keys go into that document, pictures `s2-e2e-TC-E2E-NN.png`; keep the named script sections and test titles in it up to date when they change.
+- **Device test campaign** (draft plan 1 Dec; **moved to the end of Sprint 4**, plan to be finished then): `docs/testing/device-test-report.md` (111 cases, iOS in Expo Go marked per case), one-page checklist, build info with Copy in About. **Not run yet.** Results of
+  phones go into that report (issues: its section 6), pictures `s2-device-<android|ios>-<TC id>.png`; never write that something was tested on a phone unless it is there.
 - **Planned routes (return `501` until built):** verifications.

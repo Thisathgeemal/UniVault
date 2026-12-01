@@ -4,6 +4,7 @@
  */
 import { Platform } from 'react-native';
 import { getAppInfo, isExpoGo } from '../config/app-info';
+import { reactNativeVersion } from '../config/build-info';
 
 interface HermesGlobal {
   HermesInternal?: { getRuntimeProperties?: () => Record<string, unknown> };
@@ -31,11 +32,6 @@ export function deviceModel(): string {
   const constants = Platform.constants as unknown as Record<string, unknown>;
   if (Platform.OS !== 'android') return 'Apple device (add the model by hand)';
   return texts(constants.Manufacturer, constants.Model) || 'Android device (add the model by hand)';
-}
-
-export function reactNativeVersion(): string {
-  const { major, minor, patch } = Platform.constants.reactNativeVersion;
-  return `${major}.${minor}.${patch}`;
 }
 
 /** Milliseconds, monotonic where the engine has performance.now() (React Native installs it). */

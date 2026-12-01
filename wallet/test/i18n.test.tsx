@@ -64,6 +64,7 @@ describe('translations', () => {
       'language.en',
       'diagnostics.sdkVersion',
       'about.sdkVersion',
+      'about.environment.expoGo', // the app's name
       'history.changeSubtitle',
       'history.entrySubtitle', // only placeholders and a separator
       'uiKit.disclosureVerifier', // an invented organisation name
