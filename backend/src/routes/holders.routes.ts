@@ -12,6 +12,14 @@ export const createHolderBody = z.object({
   claims: z.record(z.string(), z.unknown()),
 });
 
+// Only the claims to change (null removes one); the version the edit was made from.
+// externalRef is accepted only to be refused with its own code when it differs.
+export const updateHolderBody = z.object({
+  version: z.number().int().min(1),
+  externalRef: z.string().trim().max(100).optional(),
+  claims: z.record(z.string(), z.unknown()),
+});
+
 export const listHoldersQuery = z.object({
   search: z.string().trim().min(1).max(100).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -25,7 +33,8 @@ export const holderIdParams = z.object({ holderId: z.uuid('must be a UUID') });
  * /api/v1/holders – the issuer's employee / customer records (issuer portal). Requires login.
  *   POST /             create a holder record (claims validated against the credential schema)
  *   GET  /             list (search, paging) – summaries only, no personal claims
- *   GET  /:holderId    one record with its full claims
+ *   GET  /:holderId    one record with its full claims, version and change history
+ *   PATCH /:holderId   change claims (officer or admin); the version must be the current one
  */
 export function holdersRouter(auth: AuthMiddleware, holders?: HoldersService): Router {
   const router = Router();
@@ -54,6 +63,28 @@ export function holdersRouter(auth: AuthMiddleware, holders?: HoldersService): R
   router.get('/:holderId', validate({ params: holderIdParams }), async (req, res) => {
     res.json(await service().get(req.auth!, String(req.params.holderId)));
   });
+
+  router.patch(
+    '/:holderId',
+    validate({ params: holderIdParams, body: updateHolderBody }),
+    async (req, res) => {
+      const { body } = getValidated<{ body: z.infer<typeof updateHolderBody> }>(res);
+      const holderId = String(req.params.holderId);
+      const { holder, changedFields } = await service().update(req.auth!, holderId, body);
+      // Field NAMES are in the audit trail; the log has only how many
+      req.log?.info(
+        {
+          holderId,
+          issuerId: holder.issuerId,
+          staffId: req.auth?.id,
+          version: holder.version,
+          changed: changedFields.length,
+        },
+        'Holder record changed',
+      );
+      res.json(holder);
+    },
+  );
 
   return router;
 }

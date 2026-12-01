@@ -1,6 +1,6 @@
 # UniVault Database Design (v1)
 
-**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0011` (section 8)
+**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0012` (section 8)
 **Requirements supported:** FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08
 
 ## 1. Technology decision
@@ -22,6 +22,8 @@ erDiagram
     ISSUERS ||--o{ HOLDERS : "keeps records of"
     ISSUERS ||--o{ CREDENTIAL_RECORDS : issues
     HOLDERS ||--o{ CREDENTIAL_RECORDS : "receives"
+    HOLDERS ||--o{ HOLDER_CHANGE_EVENTS : "changes (names only)"
+    ISSUER_STAFF ||--o{ HOLDER_CHANGE_EVENTS : "changed"
     ISSUER_KEYS |o--o{ CREDENTIAL_RECORDS : "signed"
     CREDENTIAL_RECORDS |o--o| CREDENTIAL_RECORDS : "replaces (reissue)"
     CREDENTIAL_RECORDS ||--o{ CREDENTIAL_OFFERS : "offered via"
@@ -145,7 +147,8 @@ erDiagram
 | `issuers`                  | Employers and banks                                                           | ID format `^[a-z0-9-]{3,40}$`; type is an enum                                                                                                                                                                                                                                                                                                                                                                            |
 | `issuer_keys`              | RS256 **public** keys (private keys stay encrypted on disk)                   | `kid` is a 43-character thumbprint and must equal the JWK's `kid`; **only one active key per issuer** (partial unique index); a retired key must record `retired_at`                                                                                                                                                                                                                                                      |
 | `issuer_staff`             | Issuer portal users                                                           | Email unique regardless of case; only scrypt hashes accepted (no plain-text passwords); `failed_login_attempts` counts consecutive failures (never negative) and `locked_until` holds a temporary lockout (migration 0002)                                                                                                                                                                                                |
-| `holders`                  | An issuer's employee or customer record                                       | `external_ref` unique per issuer; the same person at two issuers is two rows; `claims` must be a JSON object; `created_by_staff_id` records which staff member created the record (migration 0003, set to NULL if that staff member is deleted)                                                                                                                                                                           |
+| `holders`                  | An issuer's employee or customer record                                       | `external_ref` unique per issuer; the same person at two issuers is two rows; `claims` must be a JSON object; `created_by_staff_id` records which staff member created the record (migration 0003, set to NULL if that staff member is deleted); `version` (integer, from 1, up by one with every change: optimistic concurrency, migration 0012)                                                                         |
+| `holder_change_events`     | Who changed which fields of a holder record (migration 0012, Decision 035)    | `changed_fields` text[]: 1 to 50 claim **names** (a CHECK refuses anything that is not a name); staff member and time; belongs to the holder's own issuer (composite foreign key); append-only (trigger)                                                                                                                                                                                                                  |
 | `credential_records`       | One row per credential (`id` = `jti`)                                         | See section 4                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `credential_offers`        | Pre-authorised offers behind the QR code                                      | Only a SHA-256 hash of the code is stored, unique; it cannot be created already expired; redemption time and wallet key are recorded together; `invalidated_at` is set when a newer offer replaces it or the credential is revoked or reissued, and an offer can never be both redeemed and invalidated (migration 0004); `invalidation_reason` says why, set exactly when `invalidated_at` is (migration 0008)           |
 | `credential_status_events` | Append-only status history of every credential (migration 0005, Decision 012) | A trigger refuses UPDATE and DELETE; composite FK `(credential_id, issuer_id)` → `credential_records (id, issuer_id)`, so an event's issuer is always its credential's issuer; `from_status` is NULL exactly for creation (`→ pending`) and differs from `to_status`; `note` ≤ 500 characters; `staff_id` is `ON DELETE RESTRICT` (a staff member with history cannot be deleted); index on `(credential_id, created_at)` |
@@ -261,7 +264,8 @@ only, and the reason CHECK lists it (still `NOT VALID`).
 - **Notes are personal data.** Revocation and reissue notes live only in
   `credential_status_events.note` (≤ 500 characters), are returned only to the
   credential's own issuer, and are never logged.
-- **The audit trail cannot be rewritten.** `credential_status_events` is
+- **No old or new values in the audit of holder changes:** `holder_change_events` has field names only, enforced by a CHECK.
+- **The audit trail cannot be rewritten.** `credential_status_events` and `holder_change_events` are
   append-only (trigger), and a staff member who appears in it cannot be deleted.
 
 ## 6. Sample data
@@ -307,6 +311,7 @@ never be edited; changes go in a new file.
 | `0009_openid4vci_tokens.sql`            | `credential_offers.code_redeemed_at` (timestamptz, NULL = code not used; backfilled from `redeemed_at`); tables `issuance_access_tokens` and `issuance_nonces` (hashes only). Decision 029                                                                                                                                                                                                                                                                                                         |
 | `0010_dpop.sql`                         | `issuance_access_tokens.dpop_jkt` (thumbprint of the DPoP key; NULL = made before, never accepted); tables `issuance_dpop_nonces` and `issuance_dpop_proofs` (hashes only; Decision 031)                                                                                                                                                                                                                                                                                                           |
 | `0011_credential_redelivery.sql`        | `issuance_access_tokens.deliveries` (smallint 0–3, 0 exactly while `used_at` is NULL; tokens used before: 3); reason `redelivered` added to `credential_status_events_reason_value` (`NOT VALID`) and to the `valid → valid` exception; `credential_status_events_redelivered`: that reason only for `valid → valid` without a staff member. Decision 032                                                                                                                                          |
+| `0012_holder_edit.sql`                  | `holders.version`; `UNIQUE (id, issuer_id)` on `holders`; table `holder_change_events` (names only, append-only; Decision 035)                                                                                                                                                                                                                                                                                                                                                                     |
 
 `backend/src/db/schema.ts` (Drizzle) must match; `backend/test/db/schema.test.ts`
 checks the two agree.

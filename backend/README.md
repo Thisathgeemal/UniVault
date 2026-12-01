@@ -17,7 +17,7 @@ npm run dev                 # http://localhost:4000/api/v1/health
 | `npm run dev`           | Start with auto-restart on file changes (tsx)                                                                                                                                                                                                                                               |
 | `npm run build`         | Compile TypeScript to `dist/`                                                                                                                                                                                                                                                               |
 | `npm start`             | Run the compiled server (`dist/server.js`)                                                                                                                                                                                                                                                  |
-| `npm test`              | Unit, HTTP, database and server-process tests (Vitest; 880 tests, 28 files). Two projects: `fast` (parallel), then `heavy` (one file at a time)                                                                                                                                             |
+| `npm test`              | Unit, HTTP, database and server-process tests (Vitest; 934 tests, 30 files). Two projects: `fast` (parallel), then `heavy` (one file at a time)                                                                                                                                             |
 | `npm run test:fast`     | Only the fast, in-process tests (parallel)                                                                                                                                                                                                                                                  |
 | `npm run test:heavy`    | Only the heavy tests: real processes and on-disk PGlite (one file at a time)                                                                                                                                                                                                                |
 | `npm run test:coverage` | Tests with a coverage report; fails below 90 / 86 / 93 / 90 % (stmts / branches / funcs / lines)                                                                                                                                                                                            |
@@ -115,9 +115,11 @@ OpenID4VCI (own body parsers, OAuth errors) → JSON body (size-limited) → `/a
 | GET    | `/staff`                                                                                                                       | Admin            | ✅ Implemented                                                                                                  |
 | GET    | `/issuers`                                                                                                                     | Public           | ✅ Implemented                                                                                                  |
 | GET    | `/issuers/:issuerId/keys`                                                                                                      | Public           | ✅ Implemented                                                                                                  |
+| GET    | `/issuers/:issuerId/signing-keys`                                                                                              | Admin (own)      | ✅ Implemented                                                                                                  |
 | POST   | `/issuers/:issuerId/keys`                                                                                                      | Admin (own)      | ✅ Implemented                                                                                                  |
 | GET    | `/holders`, `/holders/:holderId`                                                                                               | Login            | ✅ Implemented                                                                                                  |
 | POST   | `/holders`                                                                                                                     | Login            | ✅ Implemented                                                                                                  |
+| PATCH  | `/holders/:holderId`                                                                                                           | Login            | ✅ Implemented                                                                                                  |
 | POST   | `/credentials`                                                                                                                 | Officer or admin | ✅ Implemented (creates **pending**; optional `validUntil`)                                                     |
 | POST   | `/credentials/preview`                                                                                                         | Officer or admin | ✅ Implemented (same path as issuance, writes nothing)                                                          |
 | GET    | `/credential-schemas`                                                                                                          | Officer or admin | ✅ Implemented (the issuer type's schema, from the files)                                                       |
@@ -158,16 +160,17 @@ credential with the public `GET /status/:credentialId` (Decision 013), wallets t
 **Dashboard** (`GET /dashboard/summary`, `docs/api/dashboard-api.md`): counts for the token's
 issuer from one aggregate query, with the same expiry rule as `effectiveStatus()`:
 
-| Count            | Definition                                                  |
-| ---------------- | ----------------------------------------------------------- |
-| `issued`         | signed (`issued_at IS NOT NULL`)                            |
-| `active`         | issued and effective status `valid` (`now < expires_at`)    |
-| `revoked`        | issued and status `revoked`                                 |
-| `superseded`     | issued and status `superseded`                              |
-| `expired`        | issued and effective status `expired` (`expires_at <= now`) |
-| `awaitingWallet` | status `pending`                                            |
-| `expiringSoon`   | active and `expires_at < now + 30 days`                     |
-| `holders`        | holder records of the issuer                                |
+| Count                  | Definition                                                  |
+| ---------------------- | ----------------------------------------------------------- |
+| `issued`               | signed (`issued_at IS NOT NULL`)                            |
+| `active`               | issued and effective status `valid` (`now < expires_at`)    |
+| `revoked`              | issued and status `revoked`                                 |
+| `superseded`           | issued and status `superseded`                              |
+| `expired`              | issued and effective status `expired` (`expires_at <= now`) |
+| `awaitingWallet`       | status `pending`                                            |
+| `expiringSoon`         | active and `expires_at < now + 30 days`                     |
+| `holders`              | holder records of the issuer                                |
+| `holder_change_events` | who changed which fields of a holder record (names only)    |
 
 A credential revoked while pending is in none of the issued counts. Invariant:
 `issued = active + revoked + superseded + expired`. Plus the last 10 status events (reason

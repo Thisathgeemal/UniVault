@@ -186,6 +186,7 @@ describe('no hex colour outside tokens.ts and the generated theme.css', () => {
     'portal-ui/src/ui/input.tsx': ['revoked'],
     'portal-ui/src/ui/select.tsx': ['revoked'],
     'issuer-portal/src/credentials/RevokeDialog.tsx': ['revoked'],
+    'issuer-portal/src/holders/PortraitField.tsx': ['revoked'],
     'issuer-portal/src/pages/LoginPage.tsx': ['revoked'],
     'issuer-portal/src/pages/credentials/IssueCredentialPage.tsx': ['revoked'],
     'issuer-portal/src/pages/credentials/ReissueCredentialPage.tsx': ['revoked'],

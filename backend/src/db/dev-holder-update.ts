@@ -1,6 +1,7 @@
 /**
  * DEVELOPMENT ONLY: change ONE text claim of a holder record, so a reissue has a real
- * difference to show (there is no holder edit endpoint or page yet; see the backlog).
+ * difference to show without starting the portal (the portal's Edit details, PATCH /holders/:id, is the normal way;
+ * this writes no change event).
  *
  *   npm run db:holder:set -- <externalRef> <claim> <value>
  *   e.g. npm run db:holder:set -- STC-00003 designation "Senior HR Executive"
@@ -11,7 +12,7 @@
  * validation as POST /holders). full_name also updates the holders.full_name column. Prints
  * the holder id and the claim NAME only, never values.
  */
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { CredentialSchemas } from '../services/credential-schemas.js';
 import type { Db } from './client.js';
 import { holders } from './schema.js';
@@ -67,6 +68,7 @@ export async function devUpdateHolderClaim(
     .set({
       claims,
       ...(update.claim === 'full_name' ? { fullName: update.value } : {}),
+      version: sql`${holders.version} + 1`, // an edit open in the portal must notice it
       updatedAt: new Date(),
     })
     .where(eq(holders.id, holder.id));

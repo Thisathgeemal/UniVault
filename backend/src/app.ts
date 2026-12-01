@@ -18,6 +18,8 @@ import { createAuthMiddleware } from './auth/middleware.js';
 import { createTokenService } from './auth/tokens.js';
 import type { AppConfig } from './config/env.js';
 import type { Database } from './db/client.js';
+import { createNotificationStats, type NotificationStats } from './events/notification-stats.js';
+import { createStatusAnnouncer } from './events/status-announcer.js';
 import type { StatusEventPublisher } from './events/status-events.js';
 import { keyStoreFromConfig, type KeyStore } from './keys/key-store.js';
 import { AppError } from './lib/errors.js';
@@ -56,6 +58,8 @@ export interface AppDependencies {
   keyStore?: KeyStore;
   /** Told of status changes; server.ts passes the one its WebSocket channel listens to. */
   statusEvents?: StatusEventPublisher;
+  /** What staff may know about notifications (Decision 036); a test may pass its own. */
+  notificationStats?: NotificationStats;
 }
 
 /** Paths of the public status route, which has its own CORS policy. */
@@ -173,15 +177,24 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       : undefined;
   // Credential schemas are loaded at start-up: a missing or broken schema stops the server early
   const schemas = loadCredentialSchemas(config.CREDENTIAL_SCHEMAS_DIR);
-  const holders = deps.database ? createHoldersService(deps.database.db, schemas) : undefined;
   const now = deps.now ?? (() => new Date());
+  const holders = deps.database ? createHoldersService(deps.database.db, schemas, now) : undefined;
+  const notificationStats = deps.notificationStats ?? createNotificationStats();
   const credentials =
     deps.database && keyStore
       ? createCredentialsService(deps.database.db, schemas, {
           keyStore,
           publicBaseUrl: config.PUBLIC_BASE_URL,
           now,
-          ...(deps.statusEvents ? { events: deps.statusEvents } : {}),
+          ...(deps.statusEvents
+            ? {
+                events: createStatusAnnouncer({
+                  publisher: deps.statusEvents,
+                  stats: notificationStats,
+                  logger: logger.child({ component: 'status-events' }),
+                }),
+              }
+            : {}),
         })
       : undefined;
   const credentialStatus = deps.database
@@ -257,6 +270,8 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
   app.use(
     API_PREFIX,
     apiRouter({
+      now,
+      notificationStats,
       version: APP_VERSION,
       environment: config.NODE_ENV,
       auth,

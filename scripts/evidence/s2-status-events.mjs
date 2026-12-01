@@ -4,15 +4,15 @@
  * keys and changes their statuses through the staff API.
  * Codes, tokens, proofs and SD-JWTs are never printed; a challenge nonce is replaced by its length.
  */
-import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import { computeEcJwkThumbprint, verifyJwt } from '../../crypto-core/dist/node/index.js';
+import { createTestClient, printable as shown } from './wallet-client.mjs';
 
 const ORIGIN = process.env.UNIVAULT_EVIDENCE_ORIGIN;
 const PASSWORD = process.env.SEED_STAFF_PASSWORD;
 const ISSUER_ID = 'employer-a';
 const ISSUER = `${ORIGIN}/api/v1/issuers/${ISSUER_ID}`;
-const PRE_AUTH = 'urn:ietf:params:oauth:grant-type:pre-authorized_code';
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
 
 let unexpected = 0;
@@ -29,135 +29,21 @@ const check = (ok, what) => {
   console.log(`  [${ok ? 'OK' : 'UNEXPECTED'}] ${what}`);
 };
 
-async function http(method, url, { token, scheme = 'Bearer', dpop, json, form } = {}) {
-  const headers = {};
-  if (token) headers.Authorization = `${scheme} ${token}`;
-  if (dpop) headers.DPoP = dpop;
-  if (json) headers['Content-Type'] = 'application/json';
-  const body = json ? JSON.stringify(json) : form ? new URLSearchParams(form) : undefined;
-  const target = url.startsWith('http') ? url : `${ORIGIN}/api/v1${url}`;
-  const res = await fetch(target, { method, headers, body });
-  const text = await res.text();
-  const isJson = /json/.test(res.headers.get('content-type') ?? '');
-  return { status: res.status, headers: res.headers, text, body: isJson ? JSON.parse(text) : null };
-}
+const client = createTestClient({
+  origin: ORIGIN,
+  password: PASSWORD,
+  seedFile: process.env.UNIVAULT_EVIDENCE_SEED,
+  issuerId: ISSUER_ID,
+  keep,
+});
+const { http, connect, entry } = client;
+const officer = await client.loginAs('officer');
+const admin = await client.loginAs('admin');
+const pending = () => client.pending(officer);
 
-// --- Staff and a wallet: the real issuance flow -------------------------------------------------
-const loginAs = async (who) =>
-  keep(
-    (
-      await http('POST', '/auth/login', {
-        json: { email: `${who}@serendib-trading.example`, password: PASSWORD },
-      })
-    ).body.accessToken,
-  );
-const officer = await loginAs('officer');
-const admin = await loginAs('admin');
-const seed = JSON.parse(readFileSync(process.env.UNIVAULT_EVIDENCE_SEED, 'utf8')).records.find(
-  (record) => record.issuer_key === ISSUER_ID,
-);
-let number = 10_000 + (Date.now() % 80_000);
-async function pending() {
-  number += 1;
-  const holder = await http('POST', '/holders', {
-    token: officer,
-    json: { claims: { ...seed.claims, employee_id: `EVS-${number}` } },
-  });
-  const made = await http('POST', '/credentials', {
-    token: officer,
-    json: { holderId: holder.body.id },
-  });
-  return made.body.id;
-}
-const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-function jws(header, payload, privateKey) {
-  const input = `${encode(header)}.${encode(payload)}`;
-  const key = { key: privateKey, dsaEncoding: 'ieee-p1363' };
-  return keep(`${input}.${sign('sha256', Buffer.from(input), key).toString('base64url')}`);
-}
-/** Offer → token (DPoP) → nonce → credential, as a wallet does it. */
-async function collect(credentialId) {
-  const offer = await http('POST', '/credential-offers', {
-    token: officer,
-    json: { credentialId },
-  });
-  const code = keep(offer.body.credentialOffer.grants[PRE_AUTH]['pre-authorized_code']);
-  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const jwk = publicKey.export({ format: 'jwk' });
-  const iat = () => Math.floor(Date.now() / 1000);
-  const dpop = (url, nonce, token) =>
-    jws(
-      { typ: 'dpop+jwt', alg: 'ES256', jwk },
-      {
-        jti: randomUUID(),
-        htm: 'POST',
-        htu: url,
-        iat: iat(),
-        ...(nonce ? { nonce } : {}),
-        ...(token ? { ath: createHash('sha256').update(token).digest('base64url') } : {}),
-      },
-      privateKey,
-    );
-  const form = { grant_type: PRE_AUTH, 'pre-authorized_code': code };
-  const url = `${ISSUER}/token`;
-  const challenged = await http('POST', url, { form, dpop: dpop(url) });
-  const first = keep(challenged.headers.get('dpop-nonce'));
-  const token = keep((await http('POST', url, { form, dpop: dpop(url, first) })).body.access_token);
-  const nonce = await http('POST', `${ISSUER}/nonce`);
-  const second = keep(nonce.headers.get('dpop-nonce'));
-  const proof = jws(
-    { typ: 'openid4vci-proof+jwt', alg: 'ES256', jwk },
-    { aud: ISSUER, iat: iat(), nonce: keep(nonce.body.c_nonce) },
-    privateKey,
-  );
-  const target = `${ISSUER}/credential`;
-  const res = await http('POST', target, {
-    token,
-    scheme: 'DPoP',
-    dpop: dpop(target, second, token),
-    json: { credential_configuration_id: 'EmploymentCredential', proofs: { jwt: [proof] } },
-  });
-  if (res.status !== 200) throw new Error(`the credential was not issued (HTTP ${res.status})`);
-  keep(res.body.credentials[0].credential);
-  return { id: credentialId, jwk, privateKey };
-}
-
-const first = await collect(await pending());
-const second = await collect(await pending());
-
-// --- The test client ----------------------------------------------------------------------------
-const meta = (
-  await http('GET', `${ORIGIN}/.well-known/openid-credential-issuer/api/v1/issuers/${ISSUER_ID}`)
-).body;
-const shown = (text) =>
-  text.replace(/"nonce":"([^"]+)"/, (_all, nonce) => `"nonce":"(${nonce.length} characters)"`);
-
-/** A connection; `messages` holds every message as it arrived. */
-async function connect() {
-  const ws = new WebSocket(meta.univault_events_endpoint);
-  const messages = [];
-  const closed = new Promise((resolve) => ws.addEventListener('close', resolve));
-  ws.addEventListener('message', ({ data }) => messages.push(data));
-  /** Message number n (from 1), waiting up to 5 seconds for it. */
-  const message = async (n) => {
-    for (let i = 0; i < 100 && messages.length < n; i += 1)
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    if (messages.length < n) throw new Error(`message ${n} did not arrive`);
-    return messages[n - 1];
-  };
-  const nonce = keep(JSON.parse(await message(1)).nonce);
-  const subscribe = (subscriptions) =>
-    ws.send(JSON.stringify({ type: 'subscribe', subscriptions }));
-  return { ws, messages, message, nonce, subscribe, closed };
-}
-/** The proof that the wallet holds the key of this credential. */
-const proof = ({ id, jwk, privateKey }, nonce) =>
-  jws(
-    { typ: 'univault-subscribe+jwt', alg: 'ES256', jwk },
-    { aud: ISSUER, credential_id: id, nonce, iat: Math.floor(Date.now() / 1000) },
-    privateKey,
-  );
-const entry = (of, nonce) => ({ credentialId: of.id, proof: proof(of, nonce) });
+const first = await client.collect(await pending(), officer);
+const second = await client.collect(await pending(), officer);
+const meta = await client.metadata();
 
 section('SUBSCRIBED (accepted 2)');
 field('univault_events_endpoint', meta.univault_events_endpoint);
@@ -172,8 +58,7 @@ field('answer', answer);
 check(answer === '{"type":"subscribed","accepted":2,"rejected":0}', 'both accepted');
 
 section('WRONG KEY (rejected)');
-const key = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-const stranger = { jwk: key.publicKey.export({ format: 'jwk' }), privateKey: key.privateKey };
+const stranger = client.newKey();
 const answers = [];
 for (const [what, target] of [
   ["another wallet's credential", first.id],
@@ -245,7 +130,7 @@ await new Promise((resolve) => setTimeout(resolve, 500)); // nothing more may co
 wallet.messages.forEach((text, i) => field(`message ${i + 1}`, shown(text)));
 const everything = wallet.messages.join(' ');
 const forbidden = [
-  ...Object.values(seed.claims).filter((v) => typeof v === 'string' && v.length > 3),
+  ...Object.values(client.claims).filter((v) => typeof v === 'string' && v.length > 3),
   'employment_ended',
   'details_changed',
   'revoked',

@@ -21,18 +21,10 @@ one in this folder under the file name given.
    covers expiring-soon, replaced, expired, revoked and pending credentials. To start again:
    `npm run db:seed:demo -- --reset`, then `npm run db:seed:demo`.
 
-2. **Change one holder record for the reissue difference.** There is no holder edit page yet
-   (backlog), so use the development-only command. It refuses production, changes one existing
-   text claim, re-validates the record against its schema, and prints the claim **name** only:
-
-   ```powershell
-   npm run db:holder:set -- STC-00003 designation "Senior HR Executive"
-   ```
-
-   Run it while the backend is **stopped**: the embedded PGlite database allows one process at a
-   time. Malith Wijesinghe (`STC-00003`) was "HR Executive" when the demo credential was
-   created, so the reissue preview will highlight **Designation**. To undo it later:
-   `npm run db:holder:set -- STC-00003 designation "HR Executive"`.
+2. **Change one holder record for the reissue difference, in the portal** (30 Nov: the edit page replaced the development command
+   `db:holder:set`). When both servers run (step 3) and you are signed in (step 4): **Holders** → `STC-00003` (Malith Wijesinghe) → **Edit
+   details** → Designation "Senior HR Executive" → **Save changes**. He was "HR Executive" when the demo credential was created, so the reissue
+   preview will highlight **Designation**. Undo it the same way.
 
 3. Two PowerShell terminals:
    - `cd backend; npm run dev`: API on http://localhost:4000;

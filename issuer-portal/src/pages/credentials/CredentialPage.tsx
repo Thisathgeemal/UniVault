@@ -16,9 +16,9 @@ import {
   CardTitle,
   CopyButton,
   ErrorFallback,
-  PageHeader,
   Skeleton,
 } from '@univault/portal-ui';
+import { PageHeader } from '../../components/PageHeader.js';
 import { CircleCheck, QrCode } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';

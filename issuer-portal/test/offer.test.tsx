@@ -105,6 +105,43 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('a replacement (reissue)', () => {
+  const NOTE =
+    "The previous credential will show as replaced in the holder's wallet. Give the holder this new QR code.";
+  const replacement = () =>
+    addPendingCredential(undefined, 'pending', {
+      replacesCredentialId: 'e0000000-0000-4000-8000-000000000777',
+    });
+
+  it('says what becomes of the previous one, beside the QR code', async () => {
+    await openWithQr(replacement());
+    expect(screen.getByRole('note')).toHaveTextContent(NOTE);
+    await act(() => i18n.changeLanguage('si'));
+    expect(screen.getByRole('note')).toHaveTextContent(si.offer.replacementNote);
+  });
+
+  it('not for a first credential', async () => {
+    await openWithQr();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+
+  it('not without a QR code on the screen: it would speak of one', async () => {
+    const id = replacement();
+    mockCreateOffer(id); // opened again: the code is not shown twice
+    await openOffer(id);
+    expect(await screen.findByText(/can't be shown again/)).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+
+  it('gone when the holder has it', async () => {
+    const { offer } = await openWithQr(replacement());
+    mockRedeemOffer(offer.offerId);
+    await advance(5000);
+    expect(await screen.findByText("Accepted by the holder's wallet")).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+});
+
 describe('opening the screen', () => {
   it('creates one offer; the QR code decodes to exactly the backend URI; the details beside it', async () => {
     const { offer } = await openWithQr();

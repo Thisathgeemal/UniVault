@@ -3,7 +3,8 @@
  * words, a note (required for "Other", at most NOTE_MAX_LENGTH characters), the warning (plus
  * "The wallet offer will stop working." for a pending credential), and a confirm button named
  * after the holder, disabled until a reason is chosen and while the request runs.
- * A refused request is explained in plain words and the data is refreshed.
+ * A refused request is explained in plain words and the data is refreshed. Success says what the holder will see:
+ * the server's answer tells whether a wallet ever had the credential (`issuedAt`).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Dialog, FormField, Select, useToast } from '@univault/portal-ui';
@@ -58,9 +59,15 @@ export function RevokeDialog({
         reason: input.reason,
         ...(input.note ? { note: input.note } : {}),
       }),
-    onSuccess: async () => {
+    onSuccess: async (revoked) => {
+      // The server's answer, not the status on this screen: a wallet may have collected it meanwhile.
+      // Never anything about whether a wallet is there (Decision 036)
       toast.show({
-        message: t('credentials.revoke.success', { name: credential!.holder.fullName }),
+        message: t(
+          revoked.issuedAt === null
+            ? 'credentials.revoke.successPending'
+            : 'credentials.revoke.success',
+        ),
       });
       await invalidateAfterCredentialChange(queryClient);
       onClose();

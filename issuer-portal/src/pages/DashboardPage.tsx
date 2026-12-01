@@ -14,12 +14,12 @@ import {
   CardTitle,
   cn,
   EmptyState,
-  PageHeader,
   Skeleton,
   StackedBar,
   StatCard,
   type StackedBarSegment,
 } from '@univault/portal-ui';
+import { PageHeader } from '../components/PageHeader.js';
 import {
   CalendarClock,
   CalendarX,

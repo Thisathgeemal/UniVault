@@ -16,7 +16,7 @@ import type { Db } from '../db/client.js';
 import type { KeyStore } from '../keys/key-store.js';
 import { issuerKeys, issuers } from '../db/schema.js';
 import { AppError } from '../lib/errors.js';
-import { issuerJwksUri } from '../lib/issuer-identifier.js';
+import { issuerJwksUri, issuerJwtVcMetadataUri } from '../lib/issuer-identifier.js';
 
 /** Only these members are ever published (RFC 7517) – never private key material. */
 const PUBLIC_JWK_MEMBERS = ['kty', 'kid', 'use', 'alg', 'n', 'e'] as const;
@@ -34,6 +34,23 @@ export interface GeneratedKeyInfo {
   retiredKid: string | null;
 }
 
+/** A signing key as the issuer's administrators see it: no key material, not even the public part. */
+export interface SigningKeyInfo {
+  kid: string;
+  alg: string;
+  status: 'active' | 'retired';
+  createdAt: string;
+  retiredAt: string | null;
+}
+
+export interface SigningKeyList {
+  issuerId: string;
+  /** The published key set: every key below, the retired ones too. */
+  jwksUri: string;
+  metadataUri: string;
+  keys: SigningKeyInfo[];
+}
+
 export interface IssuerSummary {
   id: string;
   name: string;
@@ -44,6 +61,8 @@ export interface IssuerSummary {
 export interface IssuerKeysService {
   listIssuers(): Promise<IssuerSummary[]>;
   getPublicJwks(issuerId: string): Promise<PublicJwks>;
+  /** Active key first, then retired keys, newest first; empty before the first key. */
+  listSigningKeys(issuerId: string): Promise<SigningKeyList>;
   generateKey(issuerId: string): Promise<GeneratedKeyInfo>;
   /** Issuers that have no active signing key yet. */
   issuersWithoutActiveKey(): Promise<string[]>;
@@ -70,6 +89,17 @@ export function createIssuerKeysService(
   const issuerExists = async (issuerId: string) =>
     (await db.select({ id: issuers.id }).from(issuers).where(eq(issuers.id, issuerId))).length > 0;
 
+  // Active key first, then retired keys newest first (still needed for older credentials)
+  const keysOf = (issuerId: string) =>
+    db
+      .select()
+      .from(issuerKeys)
+      .where(eq(issuerKeys.issuerId, issuerId))
+      .orderBy(
+        sql`case when ${issuerKeys.status} = 'active' then 0 else 1 end`,
+        desc(issuerKeys.createdAt),
+      );
+
   return {
     async listIssuers() {
       const rows = await db.select().from(issuers).orderBy(asc(issuers.id));
@@ -83,15 +113,7 @@ export function createIssuerKeysService(
 
     async getPublicJwks(issuerId) {
       if (!(await issuerExists(issuerId))) throw issuerNotFound(issuerId);
-      // Active key first, then retired keys newest first (still needed for older credentials)
-      const rows = await db
-        .select()
-        .from(issuerKeys)
-        .where(eq(issuerKeys.issuerId, issuerId))
-        .orderBy(
-          sql`case when ${issuerKeys.status} = 'active' then 0 else 1 end`,
-          desc(issuerKeys.createdAt),
-        );
+      const rows = await keysOf(issuerId);
       if (rows.length === 0) {
         throw new AppError(
           404,
@@ -100,6 +122,23 @@ export function createIssuerKeysService(
         );
       }
       return { keys: rows.map((r) => toPublicJwk(r.publicJwk)) };
+    },
+
+    async listSigningKeys(issuerId) {
+      if (!(await issuerExists(issuerId))) throw issuerNotFound(issuerId);
+      const rows = await keysOf(issuerId);
+      return {
+        issuerId,
+        jwksUri: issuerJwksUri(options.publicBaseUrl, issuerId),
+        metadataUri: issuerJwtVcMetadataUri(options.publicBaseUrl, issuerId),
+        keys: rows.map((r) => ({
+          kid: r.kid,
+          alg: r.alg,
+          status: r.status,
+          createdAt: r.createdAt.toISOString(),
+          retiredAt: r.retiredAt?.toISOString() ?? null,
+        })),
+      };
     },
 
     async generateKey(issuerId) {

@@ -25,7 +25,7 @@ The issuer portal now has:
 - **holder management** (section 9): list with search and paging, registration form generated
   from the credential schema (validated with the backend's rules), and the holder's detail page;
 - the protected application frame (header, role-filtered sidebar, content);
-- placeholder pages for the features of the next sprints;
+- **issuer keys and staff** for administrators (section 14);
 - English and Sinhala.
 
 The shared, app-agnostic layout lives in **`@univault/portal-ui`**, which the verifier portal
@@ -40,14 +40,14 @@ will reuse in Sprint 3.
 | `/holders`                 | Holder list (search, paging, sorting)   | admin, officer | Section 9; state in the URL                       |
 | `/holders/new`             | Register a holder                       | admin, officer | Form for the issuer type (section 9.1)            |
 | `/holders/:holderId`       | One holder and its credentials          | admin, officer | Another issuer's holder → "Holder not found"      |
+| `/holders/:holderId/edit`  | Change a holder record                  | admin, officer | Section 9.7                                       |
 | `/credentials`             | Credentials table (tabs, search, sort)  | admin, officer | Section 12; state in the URL                      |
 | `/credentials/new`         | Issue a credential (4 steps)            | admin, officer | `?holderId=&step=&validUntil=` (section 10)       |
 | `/credentials/:id`         | One credential, timeline, actions       | admin, officer | Section 12.4; success page with `?issued=1`       |
 | `/credentials/:id/reissue` | Reissue / renew (server preview)        | admin, officer | Section 12.3; valid or expired credentials only   |
 | `/credentials/:id/offer`   | Wallet offer (QR code)                  | admin, officer | Section 11; pending credentials only              |
-| `/credential-offers`       | Credential offers (Coming soon)         | admin, officer | Planned for Sprint 2                              |
-| `/issuer-keys`             | Issuer keys (Coming soon)               | **admin**      | Planned for Sprint 4. Officer → "Not permitted"   |
-| `/staff`                   | Staff (Coming soon)                     | **admin**      | Planned for Sprint 4. Officer → "Not permitted"   |
+| `/issuer-keys`             | Signing keys, rotation                  | **admin**      | Section 14.1. Officer → "Not permitted"           |
+| `/staff`                   | Staff list (read-only)                  | **admin**      | Section 14.2. Officer → "Not permitted"           |
 | anything else              | 404 (inside the layout)                 | signed in      | Signed out → `/login?returnTo=…` first            |
 
 **One source of truth:** `src/routes/app-routes.tsx` lists the protected pages with their
@@ -258,8 +258,15 @@ deployed portal origin.
 | `test/holders-validation.test.ts`          | Portal validator = backend validator on every seed record and 28 invalid claims; every schema claim in the form or omitted on purpose; input types, if/then rules, conditional fields, `toClaims`; server issues mapped; messages; English text for every field and option                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `test/holders-register.test.tsx`           | Employee form for an employer, customer form for a bank; required errors with the summary (focus, links); blur validation; employee ID and customer-number patterns; NIC vs passport; residential address; P.O. Box; success → detail + toast; server field errors; 409 link; other failures; no double submit; unsaved-changes prompt; Sinhala                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `test/holders-list.test.tsx`               | Columns, masked ID, bank column label, row click, debounced search with `search=`, URL `q`, sorting (`aria-sort`, URL, request), paging and page size (offset, limit), Back keeps the state, both empty states, loading, error + retry                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `test/holders-edit.test.tsx`               | Pre-filled form, read-only reference, only what changed with the version, validation, conflict and Reload, unsaved changes, notice and reissue with the reason chosen, change history                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `test/portrait.test.tsx`                   | Size and quality steps, schema limit, files by content, no metadata, the field (preview, Remove, problems, keyboard)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `e2e/holder-edit.spec.ts` (Playwright)     | Edit → notice → reissue difference → Replaced; conflict in two windows; a photo with EXIF in Chromium                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `test/holders-detail.test.tsx`             | Grouped fields, full ID number, option labels, Over 18, added by, credential summary and list, Issue credential starts the flow, 404 page, load errors, nothing in the console, Sinhala                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `test/csp.test.ts`, `query-client.test.ts` | CSP directives; retry policy                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `test/issuer-admin.test.tsx`               | Role gating (menu, route, no request), key list and links, rotation (confirm, success, 409 guidance, 503, busy once), no key material; staff states                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `test/defects.test.tsx`                    | No sprint wording, Sinhala dates without the browser's data, tab titles, photo in the reissue comparison                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `e2e/issuer-admin.spec.ts` (Playwright)    | Rotation and the JWKS with both keys, staff list, officer refused, Sinhala dates in Chromium                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `e2e/status-delivery.spec.ts` (Playwright) | Click in the portal → a test wallet (OpenID4VCI, subscribed with its holder key) is told within 5 s and pulls `revoked` / `superseded`; result messages; no presence in the answers; notification numbers. Alone: `npm run test:e2e:delivery`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `e2e/login.spec.ts` (Playwright)           | Real backend on a throwaway database. The steps:<br>1. `/holders` → login.<br>2. Wrong password shows the error.<br>3. Admin signs in → `/holders` with the admin menu.<br>4. Dashboard: every card equals the backend's `/dashboard/summary` (demo data seeded).<br>5. Logout.<br>6. Officer signs in without admin items.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `e2e/holders.spec.ts` (Playwright)         | Employer admin registers an employee (validation error first, then fixed), finds them by search, opens the detail page; bank admin registers a customer with a passport; a duplicate reference shows the 409 message and its link                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `test/issuance.test.tsx`                   | Employer sees only Employment, bank only KYC; the picker (direct and from `/credentials`); values come from the preview response, not the holder record, and the requests carry no claims; read-only details; validity range, out-of-range input, debounced re-preview, every cap message; card sections and badges match the schemas response; derived label; confirmation required; no double submit; result page; every error; refused date; Back / forward; leave prompt; Sinhala                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -371,22 +378,22 @@ instead of a staff name.
 (Sprint 3). Like the rest of portal-ui they take every label already translated, plus a
 pluggable link component; they contain no text, routes or API calls.
 
-### 8.6 Known limitation
+### 8.6 Sinhala dates
 
-Chromium has no Sinhala data for `Intl.RelativeTimeFormat` or month names, so in Sinhala the
-relative times ("2 hours ago") and the month in dates stay English. The existing lockout time
-on the sign-in page has the same limitation. Bundling locale data is future work.
+Chromium has no Sinhala data for month names and relative times and silently writes English. `src/lib/format.ts` therefore has its own (the words of the
+Unicode CLDR): "2026 නොවැම්බර් 24, ප.ව. 3.30", "මිනිත්තු 30කට පෙර". English uses `Intl`.
 
 ## 9. Holders
 
 **Routes** (admin and officer; the guards reuse the Holders route's roles from
 `app-routes.tsx`):
 
-| Path                 | Page                    | Code                                       |
-| -------------------- | ----------------------- | ------------------------------------------ |
-| `/holders`           | List, search, paging    | `src/pages/holders/HoldersListPage.tsx`    |
-| `/holders/new`       | Register a holder       | `src/pages/holders/HolderRegisterPage.tsx` |
-| `/holders/:holderId` | One holder, credentials | `src/pages/holders/HolderDetailPage.tsx`   |
+| Path                      | Page                                    | Code                                       |
+| ------------------------- | --------------------------------------- | ------------------------------------------ |
+| `/holders`                | List, search, paging                    | `src/pages/holders/HoldersListPage.tsx`    |
+| `/holders/new`            | Register a holder                       | `src/pages/holders/HolderRegisterPage.tsx` |
+| `/holders/:holderId`      | One holder, credentials, change history | `src/pages/holders/HolderDetailPage.tsx`   |
+| `/holders/:holderId/edit` | Change a record                         | `src/pages/holders/HolderEditPage.tsx`     |
 
 **Data:** `GET /holders`, `POST /holders`, `GET /holders/:holderId`
 ([holders-api.md](../api/holders-api.md)) and `GET /credentials?holderId=` for the credential
@@ -408,11 +415,11 @@ credential). `src/holders/form-model.ts` builds it from the credential JSON Sche
 | Conditional fields (shown only while the schema requires them)                     | Which object claim is an optional section (residential address) |
 | Constants (address `country` = `LK`, filled in, never typed)                       | Labels, hints and messages: i18n keys (`holders.fields.*`)      |
 
-- **Groups:** employee: Personal details, Employment details, Contact details. Customer:
+- **Groups:** employee: Personal details, Employment details, Contact details, Photograph. Customer:
   Account details (customer number), Personal details, Identity document, Contact details,
   Permanent address, Residential address (switched on by a checkbox).
-- **Not in the form:** `age_over_18` (calculated by the server, Decision 005) and `portrait`
-  (no photo upload yet). A test fails if a schema property is neither in the form nor in this
+- **Not in the form:** `age_over_18` (calculated by the server, Decision 005) and, for customers, `portrait`
+  (photo upload for employees only so far). A test fails if a schema property is neither in the form nor in this
   list (`OMITTED_CLAIMS`).
 - **KYC rules, live:** with **NIC** the expiry date is hidden; **passport** or **driving
   licence** shows it as required, and the ID-number hint and error text change to that
@@ -501,7 +508,8 @@ backend validator and expects identical issues.
 - Date added and the staff member who added the record.
 - **Credentials:** counts by effective status (badges) and a list (type, status badge, signed,
   expires). Links to each credential come with the credentials page.
-- **Issue credential:** opens `/credentials/new?holderId=<id>` (section 10).
+- **Issue credential:** opens `/credentials/new?holderId=<id>` (section 10). **Edit details:** section 9.7.
+- **Photograph**, and **Change history**: the changed fields by their labels, who and when (Asia/Colombo), newest first.
 
 ### 9.5 Privacy
 
@@ -515,6 +523,36 @@ cache, which is cleared on sign-out.
 (debounced), `FormField`, `ErrorSummary`, `StatusBadge`, `ToastProvider` / `useToast`,
 `ConfirmDialog`, `Tooltip` and `Select`. All labels are passed in, so the verifier portal can
 reuse them.
+
+### 9.7 Editing a record (Decision 035)
+
+`src/holders/HolderForm.tsx` is the one form: the registration page and the edit page give it the starting values, the texts and what to do with the claims.
+
+- **Pre-filled** from the record (`formStateOf()`); the reference (employee ID or customer number) is read-only and says why.
+- **Only what differs is sent** (`changedClaims()`: changed claims, `null` for an emptied one, never a claim the form does not have), with the version the form
+  was filled from. Nothing changed: nothing is sent.
+- **The version is the one the form shows:** the page has a query of its own that never refetches behind the form.
+- **409 `HOLDER_CHANGED`:** "Someone else changed this record. Reload to see the latest version." The typed text stays until **Reload**, which fills the form
+  with the latest version.
+- **After saving:** the holder page with a toast. If the holder has an active credential, a notice: in the wallet → **Reissue credential**
+  (`/credentials/:id/reissue?reason=details_changed`: the reason is chosen, the preview shows the difference); still waiting for the wallet → an
+  administrator must revoke it, link to the credential. The notice comes from the navigation state, so it is there after a reload, not on a later visit.
+- Unsaved changes, error summary, double submit: as at registration. "Wrong details?" in the issuing flow leads here.
+
+### 9.8 Photograph (employees; Decision 020)
+
+`src/holders/portrait.ts` (no React) and `PortraitField.tsx`.
+
+1. **JPEG or PNG by content** (first bytes), not by name; at most 20 MB.
+2. Decoded with `createImageBitmap` (turned as the camera meant it); no object URL, so the CSP stays as it is.
+3. Drawn on a white canvas, longest side 480, 400, 320 or 240 pixels, JPEG quality 0.9 to 0.4: the first result within the **schema's** `maxLength`. None: "could
+   not be made smaller than 40 KB".
+4. **No metadata:** a canvas writes no EXIF, and every APP1–APP15 and comment segment is removed from the result as well. (Found in Chromium by the e2e test: it adds
+   a colour profile of its own.) The original file is never sent.
+5. The data URI is the `portrait` claim: the shared validator checks it in the browser and on the server.
+
+The field is a labelled native file input (keyboard, screen reader), with a status line, a preview, **Remove photograph** (focus goes back to the input) and problems
+as alerts linked to the input. While a photo is prepared the form cannot be sent.
 
 ## 10. Issuing a credential
 
@@ -793,7 +831,7 @@ busy):
   credential as revoked.", plus "The wallet offer will stop working." for a pending credential;
 - the confirm button reads "Revoke <holder name>'s credential". It is disabled until a reason is
   chosen and while the request runs (no double submit);
-- success shows a toast and closes the dialog.
+- success shows a toast (12.3.1) and closes the dialog.
 
 **Reissue / Renew** (a page, `/credentials/:id/reissue`):
 
@@ -806,10 +844,24 @@ busy):
    says "No details changed…": the reissue is still allowed (lost wallet, validity extension).
    Then the expiry row and "Expiry moves from … to …".
 3. The issuance confirmation checkbox is required. On success: a toast, the invalidations below,
-   then `/credentials/<newId>/offer` (the replacement's wallet offer).
+   then `/credentials/<newId>/offer` (the replacement's wallet offer), with the note of 12.3.1.
 
 Claims are never assembled in the portal (Decision 019): both sides come from the preview
 response.
+
+#### 12.3.1 What the result says (Decision 036, 1 Dec 2026)
+
+| Action                             | Message                                                                                                                                 |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Revoke, a wallet had it            | Toast: "Credential revoked. The holder's wallet will show this immediately if it's open, or the next time it's opened."                 |
+| Revoke, no wallet ever had it      | Toast: "Credential revoked. It was never added to a wallet, so its QR code has been cancelled."                                         |
+| Reissue / renew                    | Note on the new offer screen: "The previous credential will show as replaced in the holder's wallet. Give the holder this new QR code." |
+| Refused, or the server not reached | The existing messages (12.5; "Cannot reach the UniVault server…"), in the dialog, which stays open. **Never a success message**         |
+
+- Which of the two revoke messages is shown follows the **server's answer** (`issuedAt`), not the status on the screen: a wallet may have collected the credential while the dialog was open.
+- The note is shown while a QR code of a replacement (`replacesCredentialId`) is on the screen, so not after a reload or when the holder has it.
+- **Never whether a wallet is open, connected or was told**, not even a hint: the same words in every case. The server does not say it, and the schemas drop anything it might send.
+  Tests search for such wording in English; the Sinhala texts were checked for the words used for "online" and are **marked for native-speaker review**.
 
 ### 12.4 Credential page
 
@@ -906,3 +958,51 @@ its status set (a segment is a status, never a decorative series).
 The holder page (`holders.statuses`) and the dashboard use the same words. Errors (form errors,
 the error summary, error toasts and alerts) use the revoked colours; success toasts the valid
 colours; info banners `brand-soft`. Status colours are used for nothing else.
+
+## 14. Administration and the defects sweep (30 Nov 2026)
+
+### 14.1 Issuer keys (`/issuer-keys`, `src/pages/IssuerKeysPage.tsx`)
+
+- **List** (`GET /issuers/:id/signing-keys`): key id shortened (the whole one in the title and on the clipboard), Active or Retired **in words** (a key's status is not a
+  credential's: no status colours), algorithm, created, retired.
+- **Published documents:** links to the public key set (JWKS) and the `jwt-vc-issuer` metadata, as the backend names them.
+- **Generate new key:** a confirmation explains the rotation: new credentials and status answers are signed with the new key; the old one is retired but stays published, so issued
+  credentials stay valid; verifiers may cache the old set for five minutes. (Checked: `GET /issuers/:id/keys` returns every key, retired ones too;
+  `backend/test/issuer-keys.test.ts`, e2e.) The first key has its own text.
+- **Problems:** `409 KEY_ROTATION_UNSUPPORTED_IN_ENV_MODE` shows the **backend's own guidance**; `503 KEY_PASSPHRASE_NOT_CONFIGURED` and `ISSUER_KEY_UNAVAILABLE` a plain message with the
+  request's reference. The list is read again after a failure as well: a key that could not be loaded back is published all the same.
+- **No key material, not even the public part:** the response has none, and the schema drops anything else.
+
+- **Notifications** (card, 1 Dec 2026; `src/components/NotificationsCard.tsx`, `GET /issuers/:id/notifications/stats`, [status-events-api.md](../api/status-events-api.md) §11): status changes
+  published and not published, numbers only, with the note that they start at zero when the server restarts. Nothing that depends on a wallet: no deliveries, no connections (Decision 036); the
+  schema drops anything else. Read once per visit. The page is for administrators only, so officers never ask for them.
+
+### 14.2 Staff (`/staff`, `src/pages/StaffPage.tsx`)
+
+Read-only: name ("(you)"), email, role, account (Active, Disabled, "Locked until …" in Colombo time; Disabled wins), last sign-in or "Never signed in". The backend sends `lockedUntil` only while the
+lock lasts, and never the number of failed attempts. Creating and changing staff is backlog.
+
+### 14.3 Defects sweep
+
+Open issues and backlog items of Sprints 1 and 2 that affect the portal:
+
+| #   | Item (source)                                                                             | Outcome                                                                                                                        |
+| --- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | "Coming soon" pages with sprint wording: Issuer keys, Staff (issuer-portal.md §2)         | **Fixed:** both are real pages                                                                                                 |
+| 2   | "Coming soon … Sprint 2": Credential offers (§2)                                          | **Fixed:** menu entry and page removed; offers belong to a credential (§11). A test finds no sprint wording in either language |
+| 3   | Sinhala dates and relative times were English in Chromium (§8.6)                          | **Fixed:** own month names and relative times (CLDR words), same in every browser; checked in Chromium by e2e                  |
+| 4   | The dashboard and holder list tests' own 5 s waits (Sprint 1, Issues 31 and 36)           | **Fixed:** one `asyncUtilTimeout` in `test/setup.ts`; the fixed ones are gone. It is a limit, not a wait                       |
+| 5   | Every page had the same browser tab title (accessibility, WCAG 2.4.2; found in the sweep) | **Fixed:** title per page, in the portal's language                                                                            |
+| 6   | A changed photo could not be seen in the reissue comparison (found in part 1)             | **Fixed:** the photo itself on both sides; only a JPEG data URI is ever an image source                                        |
+| 7   | Field lists in the change history used the browser's Sinhala (found in part 1)            | **Fixed** with 3                                                                                                               |
+| 8   | Holder update endpoint and form; portrait upload (Sprint 1 and 2 backlog)                 | **Done** in part 1                                                                                                             |
+| 9   | OpenID4VCI issuer metadata (Sprint 1 backlog)                                             | **Already done** in Sprint 2 (Decision 029); entry removed                                                                     |
+| 10  | Native-speaker review of the portal's Sinhala                                             | **Left:** needs a native speaker; this task adds strings to review                                                             |
+| 11  | `tx_code` for offers (Decision 021)                                                       | **Left:** needs an SMS or e-mail channel to the holder                                                                         |
+| 12  | Sinhala organisation names                                                                | **Left:** the issuer record has one name: database, seed and metadata change                                                   |
+| 13  | Photograph for customers (KYC)                                                            | **Left:** the field is ready; the bank form and its evidence are a task of their own                                           |
+| 14  | Create, edit, disable staff                                                               | **Left:** not in this sprint (task); needs invitations and password setting                                                    |
+| 15  | Announcing a page change to screen readers                                                | **Left:** focus handling on navigation must be tried with a real screen reader first; the tab title helps meanwhile            |
+| 16  | Dev simulate routes, `demo:sdjwt` (backend)                                               | **Left:** removed when the wallet flow is verified on a phone; not portal code                                                 |
+| 17  | `frame-ancestors` and other headers at the host                                           | **Left:** part of the deployment (issuer-portal.md §6)                                                                         |
+| 18  | Jira field list                                                                           | **Left:** outside the repository                                                                                               |

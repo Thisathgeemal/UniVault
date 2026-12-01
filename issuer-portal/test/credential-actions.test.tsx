@@ -17,6 +17,7 @@ import { credentialActionItems } from '../src/credentials/action-items.js';
 import { credentialActions } from '../src/credentials/actions.js';
 import { actionErrorMessage, isConflict } from '../src/credentials/conflicts.js';
 import { i18n } from '../src/i18n/index.js';
+import { en } from '../src/i18n/locales/en.js';
 import { si } from '../src/i18n/locales/si.js';
 import { formatColomboDateTime } from '../src/lib/format.js';
 import {
@@ -177,6 +178,14 @@ describe('the table menu', () => {
 });
 
 // ---------------------------------------------------------------------------
+const REVOKED =
+  "Credential revoked. The holder's wallet will show this immediately if it's open, or the next time it's opened.";
+const REVOKED_PENDING =
+  'Credential revoked. It was never added to a wallet, so its QR code has been cancelled.';
+/** Nothing on the page may say whether a wallet is there or got anything (Decision 036). */
+const PRESENCE =
+  /online|offline|connected|delivered|notified|notification|reached|received|active now|last seen|wallets?\s+(is|was|are|were)\b/i;
+
 describe('revoke dialog', () => {
   it('needs a reason, a note for "Other"; success revokes, toasts and updates the badge', async () => {
     const id = addPendingCredential(HOLDER_IDS.lahiru, 'valid');
@@ -227,7 +236,7 @@ describe('revoke dialog', () => {
 
     await user.type(within(dialog).getByRole('textbox', { name: /Note/ }), '  Left the company  ');
     await user.click(confirm);
-    expect(await screen.findByText("Lahiru Silva's credential was revoked.")).toBeInTheDocument();
+    expect(await screen.findByText(REVOKED)).toBeInTheDocument();
     expect(revokeRequests()).toHaveLength(1);
     expect(revokeRequests()[0]!.body).toEqual({ reason: 'other', note: 'Left the company' });
     expect(issuedStore.get(id)!.status).toBe('revoked');
@@ -266,7 +275,7 @@ describe('revoke dialog', () => {
     await user.click(confirm);
     expect(within(dialog).getByRole('button', { name: 'Revoking…' })).toBeDisabled();
     await user.click(within(dialog).getByRole('button', { name: 'Revoking…' }));
-    expect(await screen.findByText("Lahiru Silva's credential was revoked.")).toBeInTheDocument();
+    expect(await screen.findByText(REVOKED)).toBeInTheDocument();
     expect(revokeRequests()).toHaveLength(1);
 
     await openMenu(user, 'Lahiru Silva'); // now view only
@@ -281,6 +290,123 @@ describe('revoke dialog', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(revokeRequests()).toHaveLength(0);
+  });
+});
+
+describe('what the result says (Decision 036)', () => {
+  async function revokeAs(effective: EffectiveStatus, language: 'en' | 'si' = 'en') {
+    const id = addPendingCredential(HOLDER_IDS.lahiru, effective);
+    const view = renderApp(`/credentials/${id}`, { signedInAs: ADMIN });
+    await i18n.changeLanguage(language);
+    const { user } = view;
+    const words = language === 'en' ? en : si;
+    await user.click(await screen.findByRole('button', { name: words.credentials.actions.revoke }));
+    const dialog = screen.getByRole('dialog');
+    await user.selectOptions(within(dialog).getByRole('combobox'), 'issued_in_error');
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: words.credentials.revoke.confirm.replace('{{name}}', 'Lahiru Silva'),
+      }),
+    );
+    return { ...view, id };
+  }
+  const toast = () => screen.getByTestId('toast-region');
+
+  it.each<[EffectiveStatus, string]>([
+    ['valid', REVOKED],
+    ['expired', REVOKED],
+    ['pending', REVOKED_PENDING],
+  ])('%s', async (status, message) => {
+    await revokeAs(status);
+    await waitFor(() => expect(toast()).toHaveTextContent(message));
+    expect(toast().querySelectorAll('p')).toHaveLength(1);
+    expect(toast()).not.toHaveTextContent(PRESENCE);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(document.body).not.toHaveTextContent(/online|offline|notified|delivered to/i);
+  });
+
+  it('collected by a wallet while the dialog was open: what the server says counts', async () => {
+    server.use(
+      http.post(`${API}/credentials/:id/revoke`, ({ params }) => {
+        const credential = issuedStore.get(String(params.id))!;
+        issuedStore.set(String(params.id), {
+          ...credential,
+          status: 'valid',
+          effectiveStatus: 'valid',
+          issuedAt: '2026-11-26T04:29:00.000Z',
+        });
+        return undefined; // the normal answer, for the credential as it is now
+      }),
+    );
+    await revokeAs('pending');
+    await waitFor(() => expect(toast()).toHaveTextContent(REVOKED));
+    expect(toast()).not.toHaveTextContent('never added');
+  });
+
+  it('extra members in the answer are not shown', async () => {
+    const id = addPendingCredential(HOLDER_IDS.nimesha, 'revoked');
+    server.use(
+      http.post(`${API}/credentials/:id/revoke`, () =>
+        HttpResponse.json({ ...issuedStore.get(id)!, delivered: 1, walletOnline: true }),
+      ),
+    );
+    await revokeAs('valid');
+    await waitFor(() => expect(toast()).toHaveTextContent(REVOKED));
+    expect(document.body).not.toHaveTextContent(/online|offline|notified/i);
+  });
+
+  it('a network error: the retry message, no success; the retry succeeds', async () => {
+    server.use(
+      http.post(`${API}/credentials/:id/revoke`, () => HttpResponse.error(), { once: true }),
+    );
+    const { user, id } = await revokeAs('valid');
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Cannot reach the UniVault server. Check your connection and try again.',
+    );
+    expect(toast()).toBeEmptyDOMElement();
+    expect(document.body).not.toHaveTextContent(/Credential revoked/);
+    expect(issuedStore.get(id)!.status).toBe('valid');
+    await user.click(
+      within(dialog).getByRole('button', { name: "Revoke Lahiru Silva's credential" }),
+    );
+    await waitFor(() => expect(toast()).toHaveTextContent(REVOKED));
+  });
+
+  it.each([
+    [500, 'INTERNAL_ERROR'],
+    [409, 'CREDENTIAL_ALREADY_REVOKED'],
+  ])('refused (%i %s): no success', async (status, code) => {
+    server.use(
+      http.post(`${API}/credentials/:id/revoke`, () =>
+        HttpResponse.json(errorBody(code, 'x'), { status }),
+      ),
+    );
+    await revokeAs('valid');
+    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toBeInTheDocument();
+    expect(toast()).toBeEmptyDOMElement();
+  });
+
+  it('Sinhala', async () => {
+    const { unmount } = await revokeAs('valid', 'si');
+    await waitFor(() => expect(toast()).toHaveTextContent(si.credentials.revoke.success));
+    unmount();
+    await revokeAs('pending', 'si');
+    await waitFor(() => expect(toast()).toHaveTextContent(si.credentials.revoke.successPending));
+  });
+
+  it('no result text speaks about presence, in either language', () => {
+    for (const { credentials, offer } of [en, si]) {
+      for (const text of [
+        credentials.revoke.success,
+        credentials.revoke.successPending,
+        credentials.reissue.success,
+        offer.replacementNote,
+      ]) {
+        expect(text).not.toMatch(PRESENCE);
+        expect(text).not.toMatch(/මාර්ගගත|සබැඳි|නොබැඳි|{{/); // "online", "connected", no numbers
+      }
+    }
   });
 });
 
@@ -420,6 +546,10 @@ describe('reissue page', () => {
     expect(
       await screen.findByText('Replacement created. Show the holder the new wallet offer.'),
     ).toBeInTheDocument();
+    expect(await screen.findByRole('note')).toHaveTextContent(
+      "The previous credential will show as replaced in the holder's wallet. Give the holder this new QR code.",
+    );
+    expect(document.body).not.toHaveTextContent(/online|offline|notified/i);
   });
 
   it('"No details changed" for a lost wallet; still allowed', async () => {

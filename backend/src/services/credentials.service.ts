@@ -66,8 +66,9 @@ import {
   type Holder,
   type NewCredentialStatusEvent,
 } from '../db/schema.js';
-import type { StatusEventPublisher } from '../events/status-events.js';
+import type { StatusAnnouncer } from '../events/status-announcer.js';
 import type { KeyStore } from '../keys/key-store.js';
+import { changedClaimNames } from '../lib/claims-diff.js';
 import { AppError } from '../lib/errors.js';
 import { issuerIdentifier } from '../lib/issuer-identifier.js';
 import type {
@@ -399,8 +400,8 @@ export interface CredentialsServiceOptions {
   keyStore: KeyStore;
   publicBaseUrl: string;
   now?: () => Date;
-  /** Told of every revoked and superseded credential, after the commit (Decision 034). */
-  events?: StatusEventPublisher;
+  /** Told of every revoked and superseded credential that a wallet can hold, after the commit (Decision 034). */
+  events?: StatusAnnouncer;
 }
 
 export const credentialNotFound = () =>
@@ -1219,9 +1220,22 @@ export function createCredentialsService(
           staffId: staff.id,
           createdAt: at,
         });
-        return { id: credential.id, invalidatedOfferIds };
+        // the status locked by this transaction: a wallet may have collected it a moment ago
+        return {
+          id: credential.id,
+          issuerId: credential.issuerId,
+          held: credential.status === 'valid',
+          invalidatedOfferIds,
+        };
       });
-      options.events?.publish(result.id); // committed
+      // committed. No wallet holds a credential that was still pending: nobody to tell
+      if (result.held) {
+        options.events?.announce({
+          issuerId: result.issuerId,
+          credentialId: result.id,
+          route: 'POST /api/v1/credentials/:credentialId/revoke',
+        });
+      }
 
       return {
         credential: (await loadMetadata(eq(credentialRecords.id, result.id)))!,
@@ -1276,9 +1290,14 @@ export function createCredentialsService(
           staffId: staff.id,
           createdAt: issuedOn,
         });
-        return { newId, oldId: old.id, invalidatedOfferIds };
+        return { newId, oldId: old.id, issuerId: old.issuerId, invalidatedOfferIds };
       });
-      options.events?.publish(result.oldId); // committed; nobody holds the replacement yet
+      // committed; nobody holds the replacement yet
+      options.events?.announce({
+        issuerId: result.issuerId,
+        credentialId: result.oldId,
+        route: 'POST /api/v1/credentials/:credentialId/reissue',
+      });
 
       return {
         credential: (await loadMetadata(eq(credentialRecords.id, result.newId)))!,
@@ -1537,28 +1556,6 @@ function listSearchCondition(q: string): SQL {
     ilike(holders.externalRef, `%${escaped}%`),
     sql`${credentialRecords.id}::text ilike ${`${escaped.toLowerCase()}%`}`,
   )!;
-}
-
-/** JSON with object keys sorted, so equal claims compare equal whatever their key order. */
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
-  if (value && typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-      a < b ? -1 : a > b ? 1 : 0,
-    );
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(',')}}`;
-  }
-  return JSON.stringify(value) ?? 'undefined';
-}
-
-/** Claim names (top level, sorted) whose value differs, including added or removed claims. */
-export function changedClaimNames(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
-): string[] {
-  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
-    .filter((name) => stableJson(before[name]) !== stableJson(after[name]))
-    .sort();
 }
 
 /** Related rows loaded with every credential's metadata. */

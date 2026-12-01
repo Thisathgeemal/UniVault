@@ -18,12 +18,12 @@ public keys, credential status) or one-time pre-authorised codes.
 
 ## 2. Endpoints
 
-| Method | Path                  | Auth          | Purpose                                                                          |
-| ------ | --------------------- | ------------- | -------------------------------------------------------------------------------- |
-| POST   | `/api/v1/auth/login`  | –             | `{ email, password }` → `{ accessToken, tokenType: "Bearer", expiresIn, staff }` |
-| GET    | `/api/v1/auth/me`     | Token         | Current staff member and their issuer                                            |
-| POST   | `/api/v1/auth/logout` | Token         | `204`; the portal discards its token                                             |
-| GET    | `/api/v1/staff`       | Token + admin | Staff of the admin's own issuer                                                  |
+| Method | Path                  | Auth          | Purpose                                                                                                                                  |
+| ------ | --------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/auth/login`  | –             | `{ email, password }` → `{ accessToken, tokenType: "Bearer", expiresIn, staff }`                                                         |
+| GET    | `/api/v1/auth/me`     | Token         | Current staff member and their issuer                                                                                                    |
+| POST   | `/api/v1/auth/logout` | Token         | `204`; the portal discards its token                                                                                                     |
+| GET    | `/api/v1/staff`       | Token + admin | Staff of the admin's own issuer: name, email, role, active, last login, `lockedUntil` while locked (never the number of failed attempts) |
 
 `staff` (login) and `GET /auth/me` both return
 `{ id, email, displayName, role, issuer: { id, name, type } }`. `issuer.type` (`employer` or

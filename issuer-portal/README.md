@@ -80,15 +80,16 @@ visitor downloads. Never put a secret (API key, JWT secret, password, private ke
 
 ## Scripts
 
-| Script                  | Purpose                                                                                        |
-| ----------------------- | ---------------------------------------------------------------------------------------------- |
-| `npm run dev`           | Vite dev server on http://localhost:5173 (builds portal-ui first)                              |
-| `npm run build`         | Type-check, then production build to `dist/` (with the CSP `<meta>` tag)                       |
-| `npm run preview`       | Serve the production build on http://localhost:4173                                            |
-| `npm run typecheck`     | `tsc --noEmit`                                                                                 |
-| `npm test`              | Vitest + React Testing Library + MSW (jsdom)                                                   |
-| `npm run test:coverage` | Tests with coverage; fails below 95 / 89 / 96 / 97 % (stmts / branches / funcs / lines)        |
-| `npm run test:e2e`      | Playwright (Chromium) against the real backend on a throwaway database. Not part of `npm test` |
+| Script                      | Purpose                                                                                                                 |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`               | Vite dev server on http://localhost:5173 (builds portal-ui first)                                                       |
+| `npm run build`             | Type-check, then production build to `dist/` (with the CSP `<meta>` tag)                                                |
+| `npm run preview`           | Serve the production build on http://localhost:4173                                                                     |
+| `npm run typecheck`         | `tsc --noEmit`                                                                                                          |
+| `npm test`                  | Vitest + React Testing Library + MSW (jsdom)                                                                            |
+| `npm run test:coverage`     | Tests with coverage; fails below 95 / 89 / 96 / 97 % (stmts / branches / funcs / lines)                                 |
+| `npm run test:e2e`          | Playwright (Chromium) against the real backend on a throwaway database. Not part of `npm test`                          |
+| `npm run test:e2e:delivery` | Only `e2e/status-delivery.spec.ts`: a click in the portal reaches a test wallet (about 30 s). Needs Node.js 22 or later |
 
 Every script except `preview` builds `@univault/portal-ui` first through a `pre…` hook. Run
 Vitest from PowerShell or cmd, not Git Bash (CLAUDE.md, Sprint 1 Issue 6).

@@ -200,6 +200,14 @@ export const handlers = [
 // Holder records and their credentials (in memory, reset after each test)
 
 const holderId = (n: number) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, '0')}`;
+/** A record that was never changed, without an active credential. */
+const UNCHANGED = {
+  version: 1,
+  hasActiveCredential: false,
+  activeCredentialId: null,
+  activeCredentialStatus: null,
+  changes: [] as HolderDetail['changes'],
+};
 const employee = (
   n: number,
   fullName: string,
@@ -221,6 +229,7 @@ const employee = (
     date_of_joining: '2019-07-03',
     ...extra,
   },
+  ...UNCHANGED,
   createdBy: { id: OFFICER.id, displayName: OFFICER.displayName },
   createdAt,
   updatedAt: createdAt,
@@ -256,6 +265,7 @@ export function seedHolders(): HolderDetail[] {
         },
         mobile_number: '+94771234567',
       },
+      ...UNCHANGED,
       createdBy: null,
       createdAt: '2026-11-20T04:30:00.000Z',
       updatedAt: '2026-11-20T04:30:00.000Z',
@@ -326,6 +336,88 @@ const record = (request: Request, path: string, body: unknown = null) =>
     authorization: request.headers.get('Authorization'),
     body,
   });
+
+/** The employer's signing keys and the staff of each organisation (reset after each test). */
+const FIRST_KEY = {
+  kid: 'kFirst0000000000000000000000000000000000AAAA',
+  alg: 'RS256',
+  status: 'active' as 'active' | 'retired',
+  createdAt: '2026-11-20T04:30:00.000Z',
+  retiredAt: null as string | null,
+};
+export const keyStore: (typeof FIRST_KEY)[] = [{ ...FIRST_KEY }];
+/** The employer's notification numbers; another organisation's are zero. */
+const FIRST_NUMBERS = {
+  eventsPublished: 1204,
+  publishFailures: 0,
+};
+export const notificationNumbers = { ...FIRST_NUMBERS };
+const staffMember = (s: Staff) => ({
+  id: s.id,
+  email: s.email,
+  displayName: s.displayName,
+  role: s.role,
+  isActive: true,
+  lastLoginAt: '2026-11-30T03:15:00.000Z' as string | null,
+  lockedUntil: null as string | null,
+});
+const seedStaff = () => STAFF.map((s) => ({ ...staffMember(s), issuerId: s.issuer.id }));
+export const staffStore = seedStaff();
+export function resetAdminData() {
+  keyStore.splice(0, keyStore.length, { ...FIRST_KEY });
+  Object.assign(notificationNumbers, FIRST_NUMBERS);
+  staffStore.splice(0, staffStore.length, ...seedStaff());
+}
+
+const forbidden = () =>
+  HttpResponse.json(errorBody('FORBIDDEN', 'Your role does not allow this action'), {
+    status: 403,
+  });
+export const adminHandlers = [
+  http.get(`${API}/issuers/:issuerId/notifications/stats`, ({ request, params }) => {
+    record(request, `/issuers/${String(params.issuerId)}/notifications/stats`);
+    const staff = staffFor(request);
+    if (!staff) return unauthenticated();
+    if (staff.role !== 'admin' || staff.issuer.id !== params.issuerId) return forbidden();
+    const zero = Object.fromEntries(Object.keys(FIRST_NUMBERS).map((name) => [name, 0]));
+    return HttpResponse.json(staff.issuer.id === 'employer-a' ? notificationNumbers : zero);
+  }),
+  http.get(`${API}/issuers/:issuerId/signing-keys`, ({ request, params }) => {
+    record(request, `/issuers/${String(params.issuerId)}/signing-keys`);
+    const staff = staffFor(request);
+    if (!staff) return unauthenticated();
+    if (staff.role !== 'admin' || staff.issuer.id !== params.issuerId) return forbidden();
+    return HttpResponse.json({
+      issuerId: staff.issuer.id,
+      jwksUri: `https://issuer.example/api/v1/issuers/${staff.issuer.id}/keys`,
+      metadataUri: `https://issuer.example/.well-known/jwt-vc-issuer/api/v1/issuers/${staff.issuer.id}`,
+      keys: staff.issuer.id === 'employer-a' ? keyStore : [],
+    });
+  }),
+  http.post(`${API}/issuers/:issuerId/keys`, ({ request, params }) => {
+    record(request, `/issuers/${String(params.issuerId)}/keys`);
+    const staff = staffFor(request);
+    if (!staff) return unauthenticated();
+    if (staff.role !== 'admin' || staff.issuer.id !== params.issuerId) return forbidden();
+    const retired = keyStore.find((k) => k.status === 'active');
+    if (retired)
+      Object.assign(retired, { status: 'retired', retiredAt: '2026-12-01T05:00:00.000Z' });
+    const kid = `kNew${String(keyStore.length)}`.padEnd(39, '0') + 'ZZZZ';
+    keyStore.unshift({ ...FIRST_KEY, kid, createdAt: '2026-12-01T05:00:00.000Z' });
+    return HttpResponse.json({ kid, retiredKid: retired?.kid ?? null }, { status: 201 });
+  }),
+  http.get(`${API}/staff`, ({ request }) => {
+    record(request, '/staff');
+    const staff = staffFor(request);
+    if (!staff) return unauthenticated();
+    if (staff.role !== 'admin') return forbidden();
+    return HttpResponse.json({
+      staff: staffStore
+        .filter((s) => s.issuerId === staff.issuer.id)
+        .map(({ issuerId: _issuerId, ...member }) => member),
+    });
+  }),
+];
 
 export const holderHandlers = [
   http.get(`${API}/holders`, ({ request }) => {
@@ -398,12 +490,53 @@ export const holderHandlers = [
       externalRef,
       fullName: String(body.claims.full_name),
       claims: customer ? { ...body.claims, age_over_18: true } : body.claims,
+      ...UNCHANGED,
       createdBy: { id: staff.id, displayName: staff.displayName },
       createdAt: now,
       updatedAt: now,
     };
     holderStore.push(created);
     return HttpResponse.json(created, { status: 201 });
+  }),
+  http.patch(`${API}/holders/:holderId`, async ({ request, params }) => {
+    const body = (await request.json()) as { version: number; claims: Record<string, unknown> };
+    record(request, `/holders/${String(params.holderId)}`, body);
+    const staff = staffFor(request);
+    if (!staff) return unauthenticated();
+    const index = holderStore.findIndex((h) => h.id === params.holderId);
+    const holder = holderStore[index];
+    if (!holder || holder.issuerId !== staff.issuer.id) {
+      return HttpResponse.json(errorBody('HOLDER_NOT_FOUND', 'Holder record not found'), {
+        status: 404,
+      });
+    }
+    if (holder.version !== body.version) {
+      return HttpResponse.json(
+        errorBody('HOLDER_CHANGED', 'This holder record was changed by someone else', {
+          currentVersion: holder.version,
+        }),
+        { status: 409 },
+      );
+    }
+    const claims = Object.fromEntries(
+      Object.entries({ ...holder.claims, ...body.claims }).filter(([, value]) => value !== null),
+    );
+    const changed: HolderDetail = {
+      ...holder,
+      claims,
+      fullName: String(claims.full_name),
+      version: holder.version + 1,
+      changes: [
+        {
+          changedFields: Object.keys(body.claims).sort(),
+          staff: { id: staff.id, displayName: staff.displayName },
+          createdAt: '2026-12-01T18:45:00.000Z',
+        },
+        ...holder.changes,
+      ],
+    };
+    holderStore[index] = changed;
+    return HttpResponse.json(changed);
   }),
   http.get(`${API}/credentials`, ({ request }) => {
     const url = new URL(request.url);
@@ -532,7 +665,7 @@ export interface MockCredential extends CredentialMetadata {
   revocationReason?: string | null;
   revokedBy?: { id: string; displayName: string } | null;
   supersededAt?: string | null;
-  replacesCredentialId?: string | null;
+  replacesCredentialId?: string | null | undefined;
   replacedByCredentialId?: string | null;
   createdBy?: { id: string; displayName: string } | null;
   /** The claims the credential was created with (reissue preview "current"). */
@@ -1195,6 +1328,7 @@ export const credentialActionHandlers = [
 
 export const server = setupServer(
   ...handlers,
+  ...adminHandlers,
   ...holderHandlers,
   ...issuanceHandlers,
   ...offerHandlers,
@@ -1202,6 +1336,7 @@ export const server = setupServer(
 );
 
 export function resetMockBackend() {
+  resetAdminData();
   tokens.clear();
   requests.length = 0;
   holderStore.splice(0, holderStore.length, ...seedHolders());

@@ -36,6 +36,19 @@ export const holderDetailSchema = z.object({
   externalRef: z.string(),
   fullName: z.string(),
   claims: z.record(z.string(), z.unknown()),
+  /** Sent back with an edit: somebody else's change in between is refused (409 HOLDER_CHANGED). */
+  version: z.number().int().min(1),
+  hasActiveCredential: z.boolean(),
+  activeCredentialId: z.string().nullable(),
+  activeCredentialStatus: z.enum(['valid', 'pending']).nullable(),
+  /** Newest first: field names, never values. */
+  changes: z.array(
+    z.object({
+      changedFields: z.array(z.string()),
+      staff: z.object({ id: z.string(), displayName: z.string() }),
+      createdAt: z.string(),
+    }),
+  ),
   createdBy: z.object({ id: z.string(), displayName: z.string() }).nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -89,5 +102,23 @@ export async function createHolder(
   input: CreateHolderInput,
 ): Promise<HolderDetail> {
   const body = await api.request<unknown>('/holders', { method: 'POST', body: input });
+  return holderDetailSchema.parse(body);
+}
+
+export interface UpdateHolderInput {
+  version: number;
+  /** The claims to change; null removes one. */
+  claims: Record<string, unknown>;
+}
+
+export async function updateHolder(
+  api: ApiClient,
+  holderId: string,
+  input: UpdateHolderInput,
+): Promise<HolderDetail> {
+  const body = await api.request<unknown>(`/holders/${encodeURIComponent(holderId)}`, {
+    method: 'PATCH',
+    body: input,
+  });
   return holderDetailSchema.parse(body);
 }

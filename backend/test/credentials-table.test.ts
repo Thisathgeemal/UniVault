@@ -31,6 +31,7 @@ import {
   issuerStaff,
 } from '../src/db/schema.js';
 import { createKeyStore } from '../src/keys/key-store.js';
+import { changedClaimNames } from '../src/lib/claims-diff.js';
 import { createErrorHandler } from '../src/middleware/error-handler.js';
 import { credentialOffersRouter } from '../src/routes/credential-offers.routes.js';
 import { credentialSchemasRouter } from '../src/routes/credential-schemas.routes.js';
@@ -39,7 +40,6 @@ import { holdersRouter } from '../src/routes/holders.routes.js';
 import { statusRouter } from '../src/routes/status.routes.js';
 import { loadCredentialSchemas } from '../src/services/credential-schemas.js';
 import {
-  changedClaimNames,
   createCredentialsService,
   eighteenthBirthday,
   type CredentialsService,

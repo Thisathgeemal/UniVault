@@ -169,6 +169,19 @@ export function attachStatusEvents(
     shouldUpgradeCallback: (request: IncomingMessage) => eventsIssuer(request) !== undefined,
   });
 
+  // --- Totals ------------------------------------------------------------------------------------
+  // Of the whole server, for its operator, in the debug log only and never with an id or an issuer. Nothing outside
+  // this function can read them: staff must not (Decision 036)
+  const totals = { deliveriesAttempted: 0, deliveryFailures: 0 };
+  let logged = '';
+  function logTotals(): void {
+    const current = { ...totals, connections: wss.clients.size };
+    const text = JSON.stringify(current);
+    if (text === logged) return;
+    logged = text;
+    logger.debug(current, 'Status channel totals');
+  }
+
   // --- One connection ----------------------------------------------------------------------------
   const missedPongs = new WeakMap<WebSocket, number>();
 
@@ -194,8 +207,12 @@ export function attachStatusEvents(
     });
 
     const changed = (credentialId: string) => {
-      ws.send(JSON.stringify({ type: 'status-changed', credentialId }));
-      logger.debug({ issuerId, credentialId }, 'Status event sent');
+      totals.deliveriesAttempted += 1;
+      // a connection that is closing, or breaks while it is written to, reports it here
+      ws.send(JSON.stringify({ type: 'status-changed', credentialId }), (err) => {
+        if (err) totals.deliveryFailures += 1;
+        else logger.debug({ issuerId, credentialId }, 'Status event sent');
+      });
     };
 
     async function subscribe(data: RawData, isBinary: boolean): Promise<void> {
@@ -288,6 +305,7 @@ export function attachStatusEvents(
 
   // --- Heartbeat and shutdown --------------------------------------------------------------------
   const heartbeat = setInterval(() => {
+    logTotals();
     for (const ws of wss.clients) {
       const missed = missedPongs.get(ws) ?? 0;
       if (missed >= MISSED_PONGS) {

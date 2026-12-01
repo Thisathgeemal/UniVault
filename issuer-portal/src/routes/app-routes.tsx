@@ -6,7 +6,6 @@ import {
   FileBadge,
   KeyRound,
   LayoutDashboard,
-  QrCode,
   UserCog,
   Users,
   type LucideIcon,
@@ -21,8 +20,6 @@ export interface AppRoute {
   icon: LucideIcon;
   /** Roles allowed to open the page and see it in the menu. */
   roles: readonly Role[];
-  /** Placeholder pages: the sprint the real page is planned for. */
-  comingInSprint?: number;
 }
 
 const EVERYONE: readonly Role[] = ['admin', 'officer'];
@@ -45,20 +42,11 @@ export const APP_ROUTES: readonly AppRoute[] = [
     roles: EVERYONE,
   },
   {
-    id: 'credential-offers',
-    path: '/credential-offers',
-    labelKey: 'nav.credentialOffers',
-    icon: QrCode,
-    roles: EVERYONE,
-    comingInSprint: 2,
-  },
-  {
     id: 'issuer-keys',
     path: '/issuer-keys',
     labelKey: 'nav.issuerKeys',
     icon: KeyRound,
     roles: ADMIN_ONLY,
-    comingInSprint: 4,
   },
   {
     id: 'staff',
@@ -66,7 +54,6 @@ export const APP_ROUTES: readonly AppRoute[] = [
     labelKey: 'nav.staff',
     icon: UserCog,
     roles: ADMIN_ONLY,
-    comingInSprint: 4,
   },
 ];
 

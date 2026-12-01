@@ -49,6 +49,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [032](#decision-032-signed-at-delivery-with-bounded-re-delivery-to-the-same-key)                                                                                    | Signed-at-delivery with bounded re-delivery to the same key                                                                                       | Mon 30 Nov 2026 | S2                       | Accepted | FR-ISS-02, FR-WAL-03, NFR-01, NFR-08                          |
 | [033](#decision-033-per-issuer-signed-batch-status-pull-via-post)                                                                                                   | Per-issuer signed batch status pull via POST                                                                                                      | Mon 30 Nov 2026 | S2                       | Accepted | FR-BAK-01, FR-WAL-03, NFR-01, NFR-08                          |
 | [034](#decision-034-status-notifications-authenticated-websocket-channel-while-the-wallet-is-open--signed-status-pull-expo-push-as-future-work)                     | Status notifications: authenticated WebSocket channel while the wallet is open + signed status pull; Expo Push as future work                     | Mon 30 Nov 2026 | S2                       | Accepted | FR-BAK-01, FR-WAL-03, NFR-01, NFR-08                          |
+| [035](#decision-035-holder-edits-version-in-the-request-audit-of-field-names-only)                                                                                  | Holder edits: version in the request, audit of field names only                                                                                   | Mon 30 Nov 2026 | S2                       | Accepted | FR-ISS-01, FR-ISS-03, NFR-06, NFR-08                          |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -2942,3 +2943,105 @@ Not considered further: server-sent events (React Native has no built-in client;
 - **A subscription proof may be dated 10 minutes off** (60 s at first): the nonce of the connection proves freshness, as for status answers.
 - **A heartbeat of the application** (`ping` / `pong`, 30 s / 10 s) besides the server's WebSocket pings: an app cannot see those, so only this lets the wallet notice a connection that died
   without a word.
+
+## Decision 035: Holder edits: version in the request, audit of field names only
+
+- **Date:** Mon 30 Nov 2026
+- **Sprint:** S2
+- **Status:** Accepted (30 Nov 2026)
+- **Requirements:** FR-ISS-01, FR-ISS-03, NFR-06, NFR-08
+- **Related:** Decision 005 (derived age), 012 (reissue), 018 (shared validation), 020 (portrait); [holders-api.md](../api/holders-api.md),
+  [issuer-portal.md](../frontend/issuer-portal.md) §9.7 and §9.8
+- **Evidence:** `backend/test/holder-edit.test.ts`, `issuer-portal/test/holders-edit.test.tsx`, `portrait.test.tsx`, `issuer-portal/e2e/holder-edit.spec.ts`
+
+### Context
+
+Reissue with reason `details_changed` builds the replacement from the holder's current record (Decision 012), but a record could not be changed. Two staff members
+may edit one record at the same time, and a change of personal data must be accountable without becoming a second copy of that data.
+
+### Options considered
+
+1. **Detecting a change in between:** last write wins; a lock while somebody edits; `If-Match` with an ETag; **a version in the request body (chosen)**; `updated_at` as the version.
+2. **The audit trail:** old and new values; hashes of them; **field names only (chosen)**; nothing.
+3. **After an edit:** reissue by itself; **ask the staff member (chosen)**.
+4. **The photograph:** upload and resize on the server; **resize in the browser (chosen)**.
+
+### Decision
+
+- `holders.version` (integer) goes up with every change. `PATCH /holders/:id` must name the version it was made from; another one is `409 HOLDER_CHANGED`. The row is
+  locked while it is compared.
+- `holder_change_events`: holder, issuer, staff member, time, changed claim names. Append-only; a CHECK accepts names only.
+- The reference (employee ID, customer number) never changes.
+- The portal asks to reissue when the holder has an active credential; nothing is reissued by itself.
+- Photos are reduced in the browser to the schema's limit, encoded again, and every metadata segment is removed. The server checks the result like any claim.
+
+### Reason
+
+- **The body, not `If-Match`:** the version is validated with the rest of the request (zod), needs no extra CORS header, is in the object the form already has, and cannot
+  be dropped by a proxy. `updated_at` can be equal for two changes and is a time shown to people. A lock would outlive a closed browser.
+- **Names only (PDPA, data minimisation):** who changed what kind of detail, and when, is enough to ask the right person. Old values would keep data that was corrected because
+  it was wrong, or that the person no longer wants kept, in a table that cannot be deleted from. A hash of a short value (a NIC number) can be guessed.
+- **Ask:** a reissue replaces the credential in the wallet at once (Decision 012); a spelling correction or several edits in a row should not do that each time.
+- **In the browser:** the original photo with its position and time never leaves the staff member's computer, and the server needs no image library.
+
+### Consequences
+
+- The old value of a changed field cannot be shown or restored.
+- A client that forgets the version gets 400, never a silent overwrite.
+- An edit that only repeats the current values writes nothing.
+- A pending credential keeps the old details and cannot be reissued: the portal says that an admin must revoke it.
+- The browser must be able to decode and encode images; what it cannot read is refused.
+- The database command `db:holder:set` (development) raises the version too and writes no event; the portal is the way for evidence now.
+- Photos for customers (KYC) use the same code when they are offered.
+
+## Decision 036: Issuers are not told whether a holder's wallet is online
+
+- **Date:** Tue 1 Dec 2026
+- **Sprint:** S2 (follow-up)
+- **Status:** Accepted (1 Dec 2026)
+- **Requirements:** FR-ISS-03, FR-BAK-01, NFR-01, NFR-08
+- **Related:** Decision 012 (revoke, reissue), 033 (signed pull), 034 (live channel); [status-events-api.md](../api/status-events-api.md) §7 and §11,
+  [issuer-portal.md](../frontend/issuer-portal.md) §12.3.1
+- **Evidence:** `backend/test/status-notifications.test.ts`, `status-events.test.ts`, `issuer-portal/test/credential-actions.test.tsx`, `e2e/status-delivery.spec.ts`,
+  `scripts/evidence/s2-portal-notifications.ps1`
+
+### Context
+
+Revoking or reissuing in the portal tells the holder's wallet at once when it is open (Decision 034). The server knows at that moment whether a connection was subscribed to the
+credential. The portal could show that to the staff member who acted.
+
+### Options considered
+
+1. **Show the delivery of each action** ("1 wallet notified").
+2. **Show nothing** about the wallet.
+3. **Show a neutral message** that is the same whether a wallet is open or not (chosen).
+
+### Decision
+
+- **Option 3.** "The holder's wallet will show this immediately if it's open, or the next time it's opened." The answer to a staff action, the status history and the portal carry no delivery
+  count, connection or time of contact.
+- The message does tell whether the credential was **ever** collected ("It was never added to a wallet"): the issuer knows that from the issuance it signed (`issuedAt`); it is not presence.
+- **Publishing cannot affect the action:** after the commit, never waited for, a failure logged (warn: route template and error class) and counted.
+- **The rule for totals:** Delivery and connection counts are not shown to issuer staff: at low traffic, comparing totals before and after a single action would reveal whether a particular holder's wallet was online. Staff see only counts independent of wallet presence (events published, publish failures). Administrators of the own issuer, in memory, without ids.
+- Delivery and connection totals exist only as debug lines of the server log, server-wide and without ids. They are kept inside the channel, where no route can reach them.
+
+### Reason
+
+- **Presence tracking:** "notified" after a revocation means "this person has the wallet open now". An employer or a bank could learn when somebody uses the wallet, and revoke-and-reissue would be a way to
+  ask. The channel exists for the holder, not to watch them.
+- **PDPA / NFR-08, data minimisation:** the staff member needs to know that the revocation counts (it does, from the commit, for every verifier), not when the holder sees it.
+- **It would also mislead:** a message written to a connection is no proof that anybody read it, and "0 wallets notified" looks like a failure when the next pull brings the status.
+- **Totals can be subtracted:** exact totals are not anonymous when little happens. Whoever reads them, acts once and reads them again has the result for that one holder: `deliveriesAttempted` + 1
+  means "online". An open-connection count can be watched in the same way. Rounding or delaying only makes it take longer; a number that does not depend on the wallet reveals nothing at any traffic.
+- **Not nothing:** staff ask "does the holder know?". The neutral sentence answers what is true in every case.
+
+### Consequences
+
+- Delivery is verified by tests (backend, e2e from the click to the signed pull, evidence script) , not per action and not by staff; the operator of the server has debug-level totals.
+- A staff member cannot confirm to a holder on the phone that their wallet was told; the holder can look.
+- A failed notification is invisible to the staff member who acted; it shows in `publishFailures` and the log, and the wallet's next pull brings the status.
+- **What is left:** who runs the server can always observe connections (debug log, network), as Decision 034 says. This decision is about staff, through the API and the portal.
+- A staff member cannot see that delivery is broken for wallets (only that publishing is); that is the operator's to watch.
+- Never add a number that depends on a wallet to the staff endpoint (a test requires exactly the two members and the same change with and without a connected wallet).
+- The counters start at zero with the server and are per process; with several processes a broker or a metrics service would sum them.
+- No acknowledgement is added to the channel: it would be a read receipt.

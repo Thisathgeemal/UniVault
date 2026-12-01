@@ -15,11 +15,14 @@ format (RFC 7517), so any verifier can fetch them without logging in.
 
 ## 2. Endpoints
 
-| Method | Path                             | Access               | Purpose                                              |
-| ------ | -------------------------------- | -------------------- | ---------------------------------------------------- |
-| GET    | `/api/v1/issuers`                | Public               | List issuers and their key-set URLs                  |
-| GET    | `/api/v1/issuers/:issuerId/keys` | Public               | The issuer's public keys (JWKS)                      |
-| POST   | `/api/v1/issuers/:issuerId/keys` | Admin of that issuer | Generate a new signing key (rotates the current one) |
+| Method | Path                                     | Access               | Purpose                                               |
+| ------ | ---------------------------------------- | -------------------- | ----------------------------------------------------- |
+| GET    | `/api/v1/issuers`                        | Public               | List issuers and their key-set URLs                   |
+| GET    | `/api/v1/issuers/:issuerId/keys`         | Public               | The issuer's public keys (JWKS)                       |
+| GET    | `/api/v1/issuers/:issuerId/signing-keys` | Admin of that issuer | The keys with status and dates, for the issuer portal |
+| POST   | `/api/v1/issuers/:issuerId/keys`         | Admin of that issuer | Generate a new signing key (rotates the current one)  |
+
+`GET /api/v1/issuers/:issuerId/notifications/stats` (admin; same page in the portal; exactly `eventsPublished` and `publishFailures`, never deliveries or connections, Decision 036) is described in [status-events-api.md](status-events-api.md) §11.
 
 ### GET `/api/v1/issuers/:issuerId/keys`
 
@@ -77,6 +80,25 @@ format (RFC 7517), so any verifier can fetch them without logging in.
   ]
 }
 ```
+
+### GET `/api/v1/issuers/:issuerId/signing-keys` (admin)
+
+`Cache-Control: no-store`. Active key first, then retired keys, newest first; `[]` before the first key. **No key material, not even the public part:** that is in
+the JWKS. Both links are public documents.
+
+```json
+{
+  "issuerId": "employer-a",
+  "jwksUri": "http://localhost:4000/api/v1/issuers/employer-a/keys",
+  "metadataUri": "http://localhost:4000/.well-known/jwt-vc-issuer/api/v1/issuers/employer-a",
+  "keys": [
+    { "kid": "…", "alg": "RS256", "status": "active", "createdAt": "…", "retiredAt": null },
+    { "kid": "…", "alg": "RS256", "status": "retired", "createdAt": "…", "retiredAt": "…" }
+  ]
+}
+```
+
+401 without login; 403 for an officer or another issuer's admin.
 
 ### POST `/api/v1/issuers/:issuerId/keys` (admin)
 

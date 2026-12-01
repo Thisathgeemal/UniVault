@@ -19,15 +19,16 @@ import {
   ErrorFallback,
   FormField,
   Input,
-  PageHeader,
   Select,
   Skeleton,
   useToast,
 } from '@univault/portal-ui';
+import { PageHeader } from '../../components/PageHeader.js';
+import { JPEG_DATA_URI_PREFIX } from '@univault/claims-validation';
 import type { TFunction } from 'i18next';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   credentialQueryKey,
   CREDENTIALS_QUERY_KEY,
@@ -87,7 +88,11 @@ export function ReissueCredentialPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [reason, setReason] = useState<ReissueReason | ''>('');
+  // ?reason=details_changed: from the holder page, after the record was changed
+  const [searchParams] = useSearchParams();
+  const [reason, setReason] = useState<ReissueReason | ''>(
+    () => REISSUE_REASONS.find((r) => r === searchParams.get('reason')) ?? '',
+  );
   const [note, setNote] = useState('');
   const [untilText, setUntilText] = useState('');
   const [validUntil, setValidUntil] = useState<string | undefined>(undefined);
@@ -208,9 +213,17 @@ export function ReissueCredentialPage() {
       : null;
   const exists = (key: string) => i18n.exists(key);
   const value = (name: string, v: unknown) =>
-    v === undefined
-      ? '—'
-      : formatClaimValue(t, credential.credentialType, name, v, language, exists);
+    v === undefined ? (
+      '—'
+    ) : name === 'portrait' && typeof v === 'string' && v.startsWith(JPEG_DATA_URI_PREFIX) ? (
+      <img
+        src={v}
+        alt={t('issuance.details.photo')}
+        className="max-h-24 max-w-24 rounded-md border border-border"
+      />
+    ) : (
+      formatClaimValue(t, credential.credentialType, name, v, language, exists)
+    );
   const rangeText = range
     ? { min: formatCalendarDate(range.min, language), max: formatCalendarDate(range.max, language) }
     : null;

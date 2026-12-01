@@ -11,7 +11,7 @@ import { ADMIN, OFFICER } from './mock-backend.js';
 import { renderApp } from './render-app.js';
 
 const ADMIN_ONLY = ['Issuer keys', 'Staff'];
-const EVERYONE = ['Dashboard', 'Holders', 'Credentials', 'Credential offers'];
+const EVERYONE = ['Dashboard', 'Holders', 'Credentials'];
 const menu = async () => within(await screen.findByRole('navigation', { name: 'Main navigation' }));
 
 describe('role-based navigation and guards', () => {
@@ -39,7 +39,7 @@ describe('role-based navigation and guards', () => {
     },
   );
 
-  it('an admin sees and opens the admin pages (placeholders with their sprint)', async () => {
+  it('an admin sees and opens the admin pages', async () => {
     const { user } = renderApp('/', { signedInAs: ADMIN });
     const nav = await menu();
     for (const name of [...EVERYONE, ...ADMIN_ONLY])
@@ -48,7 +48,6 @@ describe('role-based navigation and guards', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Issuer keys' }),
     ).toBeInTheDocument();
-    expect(screen.getByText('This page is planned for Sprint 4.')).toBeInTheDocument();
     expect(nav.getByRole('link', { name: 'Issuer keys' })).toHaveAttribute('aria-current', 'page');
     await user.click(nav.getByRole('link', { name: 'Staff' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Staff' })).toBeInTheDocument();
@@ -60,15 +59,6 @@ describe('role-based navigation and guards', () => {
       expect(canAccess(route, 'officer')).toBe(!['issuer-keys', 'staff'].includes(route.id));
       expect(canAccess(route, undefined)).toBe(false);
     }
-  });
-
-  it('shows placeholder pages with the sprint they arrive in', async () => {
-    renderApp('/credential-offers', { signedInAs: OFFICER });
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'Credential offers' }),
-    ).toBeInTheDocument();
-    expect(screen.getByText('Coming soon')).toBeInTheDocument();
-    expect(screen.getByText('This page is planned for Sprint 2.')).toBeInTheDocument();
   });
 });
 

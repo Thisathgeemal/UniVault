@@ -10,6 +10,7 @@ export const en = {
     roleTag: 'Issuer portal',
   },
   common: {
+    newTab: '(opens in a new tab)',
     loading: 'Loading…',
     tryAgain: 'Try again',
     backToDashboard: 'Back to the dashboard',
@@ -83,7 +84,6 @@ export const en = {
     dashboard: 'Dashboard',
     holders: 'Holders',
     credentials: 'Credentials',
-    credentialOffers: 'Credential offers',
     issuerKeys: 'Issuer keys',
     staff: 'Staff',
   },
@@ -237,6 +237,7 @@ export const en = {
         identity: 'Identity document',
         permanentAddress: 'Permanent address',
         residentialAddress: 'Residential address',
+        photo: 'Photograph',
       },
       residentialToggle: 'The residential address is different from the permanent address',
       countryNote: 'Addresses must be in Sri Lanka.',
@@ -249,6 +250,31 @@ export const en = {
         message: 'The details you entered will be lost.',
         confirm: 'Leave page',
         stay: 'Stay on this page',
+      },
+    },
+    edit: {
+      title: 'Edit details of {{name}}',
+      submit: 'Save changes',
+      submitting: 'Saving…',
+      failed: 'The changes could not be saved.',
+      success: 'The details of {{name}} were saved.',
+      noChanges: 'Nothing was changed.',
+      referenceReadOnly: 'The reference of a record cannot be changed.',
+      conflict: 'Someone else changed this record. Reload to see the latest version.',
+      reload: 'Reload',
+    },
+    photo: {
+      none: 'No photograph.',
+      working: 'Preparing the photograph…',
+      ready: 'Photograph ready: {{kilobytes}} KB.',
+      previewAlt: 'The chosen photograph',
+      remove: 'Remove photograph',
+      problems: {
+        type: 'Choose a JPEG or PNG image.',
+        source: 'This file is too large. Choose an image under 20 MB.',
+        unreadable: 'This image could not be read. Choose another one.',
+        tooLarge:
+          'This image could not be made smaller than {{kilobytes}} KB. Choose a simpler or smaller one.',
       },
     },
     detail: {
@@ -271,6 +297,21 @@ export const en = {
       unknownStaff: 'Not recorded',
       notProvided: 'Not provided',
       issueCredential: 'Issue credential',
+      edit: 'Edit details',
+      photoAlt: 'Photograph of {{name}}',
+      oldDetails: {
+        valid:
+          'This holder has an active credential with the old details. Reissue it to update their wallet.',
+        pending:
+          'A credential with the old details is waiting for the wallet. An administrator must revoke it before one with the new details can be issued.',
+        reissue: 'Reissue credential',
+        open: 'Open the credential',
+      },
+      history: {
+        title: 'Change history',
+        none: 'No changes since the record was added.',
+        by: 'Changed by {{name}}',
+      },
       credentials: {
         title: 'Credentials',
         none: 'No credentials have been issued to this holder yet.',
@@ -377,7 +418,10 @@ export const en = {
         hint: 'The document you checked for the residential address.',
       },
       age_over_18: { label: 'Over 18' },
-      portrait: { label: 'Photograph' },
+      portrait: {
+        label: 'Photograph',
+        hint: 'JPEG or PNG. It is made smaller here; place and camera details are removed.',
+      },
     },
     options: {
       employment_type: {
@@ -698,7 +742,10 @@ export const en = {
       confirm: "Revoke {{name}}'s credential",
       revoking: 'Revoking…',
       cancel: 'Cancel',
-      success: "{{name}}'s credential was revoked.",
+      success:
+        "Credential revoked. The holder's wallet will show this immediately if it's open, or the next time it's opened.",
+      successPending:
+        'Credential revoked. It was never added to a wallet, so its QR code has been cancelled.',
     },
     reissue: {
       title: 'Reissue credential',
@@ -787,6 +834,8 @@ export const en = {
   offer: {
     title: 'Wallet offer',
     description: 'The holder scans this QR code with the UniVault wallet to accept the credential.',
+    replacementNote:
+      "The previous credential will show as replaced in the holder's wallet. Give the holder this new QR code.",
     qrAlt: 'QR code to add this credential to a UniVault wallet',
     details: 'Offer details',
     holder: 'Holder',
@@ -862,9 +911,74 @@ export const en = {
     EmploymentCredential: 'Employment credential',
     KYCCredential: 'KYC credential',
   },
-  comingSoon: {
-    badge: 'Coming soon',
-    description: 'This page is planned for Sprint {{sprint}}.',
+  issuerKeys: {
+    description:
+      'Credentials and status answers are signed with the active key. Private keys stay on the server and are never shown.',
+    generate: 'Generate new key',
+    generating: 'Generating…',
+    success: 'A new signing key is active.',
+    failed: 'The new key could not be generated.',
+    loadFailed: 'The keys could not be loaded.',
+    none: 'Your organisation has no signing key yet. Generate one before issuing credentials.',
+    tableCaption: 'Signing keys',
+    copy: 'Copy key ID {{kid}}',
+    copied: 'Copied',
+    columns: {
+      kid: 'Key ID',
+      status: 'Status',
+      alg: 'Algorithm',
+      createdAt: 'Created',
+      retiredAt: 'Retired',
+    },
+    statuses: { active: 'Active', retired: 'Retired' },
+    published: {
+      title: 'Published documents',
+      description:
+        'Anyone can read these. Verifiers use them to check your credentials. Retired keys stay in the key set.',
+      jwks: 'Public key set (JWKS)',
+      metadata: 'Issuer metadata (jwt-vc-issuer)',
+    },
+    confirm: {
+      title: 'Generate a new signing key?',
+      message:
+        'New credentials and status answers will be signed with the new key. The current key is retired but stays published, so credentials that were already issued stay valid. Verifiers see the new key within about five minutes.',
+      firstKey: 'Your credentials and status answers will be signed with this key.',
+      cancel: 'Cancel',
+    },
+    problems: {
+      notConfigured:
+        'The server is not set up to create keys. Ask the server administrator to configure the key passphrase.',
+      unavailable:
+        'A signing key is not available on the server. Credentials cannot be signed until the server administrator has fixed it.',
+    },
+  },
+  notifications: {
+    title: 'Notifications',
+    loadFailed: 'The notification numbers could not be loaded.',
+    counts: {
+      eventsPublished: 'Status changes published',
+      publishFailures: 'Status changes not published',
+    },
+    note: 'Totals for your organisation. They start again at zero when the server restarts. Wallets also ask for the signed status themselves, so a change that was not published still reaches them.',
+  },
+  staff: {
+    description: 'Everyone who may sign in for your organisation.',
+    loadFailed: 'The staff list could not be loaded.',
+    tableCaption: 'Staff',
+    you: '(you)',
+    neverSignedIn: 'Never signed in',
+    columns: {
+      name: 'Name',
+      email: 'Email',
+      role: 'Role',
+      status: 'Account',
+      lastLogin: 'Last sign-in',
+    },
+    statuses: {
+      active: 'Active',
+      disabled: 'Disabled',
+      lockedUntil: 'Locked until {{time}}',
+    },
   },
 };
 

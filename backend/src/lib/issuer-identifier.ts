@@ -15,6 +15,12 @@ export function issuerEventsUrl(publicBaseUrl: string, issuerId: string): string
   return `${issuerIdentifier(publicBaseUrl, issuerId).replace(/^http/i, 'ws')}/events`;
 }
 
+/** The issuer's SD-JWT VC metadata (which names the key set): the well-known path goes between host and path. */
+export function issuerJwtVcMetadataUri(publicBaseUrl: string, issuerId: string): string {
+  const { origin, pathname } = new URL(issuerIdentifier(publicBaseUrl, issuerId));
+  return `${origin}/.well-known/jwt-vc-issuer${pathname}`;
+}
+
 /** An issuer's published key set (the existing JWKS route). */
 export function issuerJwksUri(publicBaseUrl: string, issuerId: string): string {
   return `${issuerIdentifier(publicBaseUrl, issuerId)}/keys`;

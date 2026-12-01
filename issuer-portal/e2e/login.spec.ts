@@ -10,7 +10,7 @@ const PASSWORD = process.env.UNIVAULT_E2E_PASSWORD ?? '';
 const ADMIN = 'admin@serendib-trading.example';
 const OFFICER = 'officer@serendib-trading.example';
 const ADMIN_ITEMS = ['Issuer keys', 'Staff'];
-const SHARED_ITEMS = ['Dashboard', 'Holders', 'Credentials', 'Credential offers'];
+const SHARED_ITEMS = ['Dashboard', 'Holders', 'Credentials'];
 /** The e2e backend (playwright.config.ts starts it on port 4100). */
 const API = process.env.E2E_API_BASE_URL ?? 'http://localhost:4100/api/v1';
 const ORG = 'Serendib Trading Company (Demo)';

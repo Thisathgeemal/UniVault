@@ -220,6 +220,66 @@ describe('key rotation', () => {
     expect(rows.find((r) => r.kid === newKid)).toMatchObject({ status: 'active', retiredAt: null });
   });
 
+  it('GET signing-keys (admin): status and dates of every key, the public links, no key material', async () => {
+    const get = (token?: string, issuerId = 'employer-a') => {
+      const req = request(t.app).get(`/api/v1/issuers/${issuerId}/signing-keys`);
+      return token ? req.set('Authorization', `Bearer ${token}`) : req;
+    };
+    const res = await get(admin);
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body).toEqual({
+      issuerId: 'employer-a',
+      jwksUri: 'http://localhost:4000/api/v1/issuers/employer-a/keys',
+      metadataUri: 'http://localhost:4000/.well-known/jwt-vc-issuer/api/v1/issuers/employer-a',
+      keys: [
+        {
+          kid: newKid,
+          alg: 'RS256',
+          status: 'active',
+          createdAt: expect.any(String),
+          retiredAt: null,
+        },
+        {
+          kid: oldKid,
+          alg: 'RS256',
+          status: 'retired',
+          createdAt: expect.any(String),
+          retiredAt: expect.any(String),
+        },
+      ],
+    });
+    // both links lead to published documents: the retired key is still in the key set
+    const path = (uri: string) => new URL(uri).pathname;
+    const metadata = await request(t.app).get(path(res.body.metadataUri));
+    expect(metadata.body.jwks_uri).toBe(res.body.jwksUri);
+    const published = JSON.parse((await request(t.app).get(path(res.body.jwksUri))).text) as {
+      keys: { kid: string }[];
+    };
+    expect(published.keys.map((k) => k.kid)).toEqual([newKid, oldKid]);
+
+    expect((await get()).status).toBe(401);
+    expect((await get(await t.tokenFor(STAFF.employerOfficer))).status).toBe(403);
+    expect((await get(await t.tokenFor(STAFF.bankAdmin))).status).toBe(403);
+    const none = await get(await t.tokenFor(STAFF.bankAdmin), 'bank-a');
+    expect(none.status).toBe(200);
+    expect(none.body.issuerId).toBe('bank-a');
+  });
+
+  it('an unknown issuer has no signing keys (service)', async () => {
+    const service = createIssuerKeysService(t.database.db, {
+      keyStore: {} as never,
+      publicBaseUrl: 'https://issuer.example/base/',
+    });
+    await expect(service.listSigningKeys('nobody')).rejects.toMatchObject({
+      code: 'ISSUER_NOT_FOUND',
+    });
+    const { metadataUri } = await service.listSigningKeys('employer-a');
+    expect(metadataUri).toBe(
+      'https://issuer.example/.well-known/jwt-vc-issuer/base/api/v1/issuers/employer-a',
+    );
+  });
+
   it('publishes both keys, active first', async () => {
     const { keys } = JSON.parse((await jwks('employer-a')).text) as { keys: IssuerPublicJwk[] };
     expect(keys.map((k) => k.kid)).toEqual([newKid, oldKid]);

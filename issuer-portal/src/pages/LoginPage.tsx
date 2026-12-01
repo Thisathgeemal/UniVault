@@ -17,6 +17,7 @@ import {
 } from '@univault/portal-ui';
 import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { useId, useRef, useState, type FormEvent } from 'react';
+import { usePageTitle } from '../components/page-title.js';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useSearchParams } from 'react-router';
 import { login, loginSchema, type LoginInput } from '../api/auth.js';
@@ -30,6 +31,7 @@ type FieldErrors = { email?: FieldErrorKey; password?: FieldErrorKey };
 
 export function LoginPage() {
   const { t, i18n } = useTranslation();
+  usePageTitle(t('login.title'));
   const auth = useAuth();
   const [searchParams] = useSearchParams();
   const returnTo = safeReturnTo(searchParams.get('returnTo'));

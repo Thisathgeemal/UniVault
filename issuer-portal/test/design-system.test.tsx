@@ -89,7 +89,10 @@ describe('one primary (azure) action per page', () => {
     ['/holders?q=zzz', true],
     ['/holders/new', true],
     [`/holders/${HOLDER_IDS.lahiru}`, true],
+    [`/holders/${HOLDER_IDS.lahiru}/edit`, true],
     ['/credentials', true],
+    ['/issuer-keys', true],
+    ['/staff', true],
     [`/credentials/new?holderId=${HOLDER_IDS.lahiru}`, true],
   ] as const)('%s has at most one primary button', async (path, signedIn) => {
     renderApp(path, signedIn ? { signedInAs: ADMIN } : {});

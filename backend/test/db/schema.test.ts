@@ -40,6 +40,7 @@ describe('migrations', () => {
       '0009_openid4vci_tokens.sql',
       '0010_dpop.sql',
       '0011_credential_redelivery.sql',
+      '0012_holder_edit.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -49,6 +50,7 @@ describe('migrations', () => {
       'credential_offers',
       'credential_records',
       'credential_status_events',
+      'holder_change_events',
       'holders',
       'issuance_access_tokens',
       'issuance_dpop_nonces',
@@ -77,6 +79,7 @@ describe('migrations', () => {
         '0009_openid4vci_tokens.sql',
         '0010_dpop.sql',
         '0011_credential_redelivery.sql',
+        '0012_holder_edit.sql',
       ],
     });
   });

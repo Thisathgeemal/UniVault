@@ -675,19 +675,10 @@ ISSUER_KEY_UNAVAILABLE` with a generic message; the code goes to the log with is
 
 ## Backlog
 
-- **Holder update endpoint and edit form** (needed for reissue with reason `details_changed`):
-  reissue builds the replacement from the holder's **current** record (Decision 012), but there
-  is no way yet to change a holder record. Needs `PATCH /holders/:holderId` (same schema
-  validation and shared rules, audit of who changed what without logging claims) and an edit
-  form reusing the registration form (`src/holders/form-model.ts`).
-- **Portrait upload** (optional `portrait` claim, JPEG data URI ≤ 40 KB, Decision 020) is not in the
-  registration form yet (`OMITTED_CLAIMS`).
+- Done on 30 Nov (Sprint 2, Decision 035): holder update endpoint and edit form; portrait upload for employees.
 - **`tx_code` (transaction PIN) for offers** once an SMS or e-mail channel to the holder
   exists: OpenID4VCI's optional PIN, sent out of band, so a photographed QR code alone cannot
   be redeemed. Deferred in Decision 021; a backend test checks it is absent today.
-- **OpenID4VCI issuer metadata** (`/.well-known/openid-credential-issuer` with
-  `credential_configurations_supported`) for Sprint 2: `credential_configuration_ids`
-  (`EmploymentCredential`, `KYCCredential`) must be its keys.
 - **Jira field list** for the issuance story: update it to the schema field names
   (`docs/schemas/credential-schemas.md` §11).
 

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { AuthService } from '../auth/auth-service.js';
 import type { AuthMiddleware } from '../auth/middleware.js';
 import type { Database } from '../db/client.js';
+import type { NotificationStats } from '../events/notification-stats.js';
 import type { KeyStore } from '../keys/key-store.js';
 import type { CredentialOffersService } from '../services/credential-offers.service.js';
 import type { CredentialStatusService } from '../services/credential-status.js';
@@ -37,6 +38,8 @@ export interface ApiRouterDeps {
   auth: AuthMiddleware;
   loginRateLimit: { max: number; windowMinutes: number };
   statusRateLimit: { max: number; windowMinutes: number };
+  now: () => Date;
+  notificationStats: NotificationStats;
   /** Mount the development-only /dev routes (never true in production; see loadConfig). */
   devSimulateRedemption?: boolean;
 }
@@ -55,9 +58,13 @@ export function apiRouter(deps: ApiRouterDeps): Router {
   );
   router.use(
     '/staff',
-    staffRouter({ auth: deps.auth, ...(deps.database ? { db: deps.database.db } : {}) }),
+    staffRouter({
+      auth: deps.auth,
+      now: deps.now,
+      ...(deps.database ? { db: deps.database.db } : {}),
+    }),
   );
-  router.use('/issuers', issuersRouter(deps.auth, deps.issuerKeys));
+  router.use('/issuers', issuersRouter(deps.auth, deps.notificationStats, deps.issuerKeys));
   router.use('/holders', holdersRouter(deps.auth, deps.holders));
   router.use('/credentials', credentialsRouter(deps.auth, deps.credentials));
   router.use('/credential-schemas', credentialSchemasRouter(deps.auth, deps.credentials));

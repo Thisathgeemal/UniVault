@@ -23,12 +23,12 @@ import {
   CredentialCardPreview,
   FormField,
   Input,
-  PageHeader,
   Skeleton,
   Stepper,
   Tooltip,
   type CredentialCardItem,
 } from '@univault/portal-ui';
+import { PageHeader } from '../../components/PageHeader.js';
 import { Info } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -508,7 +508,7 @@ function DetailsStep({
             </section>
           ))}
           <Link
-            to={`/holders/${holderId}`}
+            to={`/holders/${holderId}/edit`}
             className="text-body-sm font-medium text-accent-text hover:underline"
           >
             {t('issuance.details.wrongDetails')}

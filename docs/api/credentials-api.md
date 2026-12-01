@@ -6,7 +6,8 @@
 `0005_revocation_and_status_events.sql` (revoke/supersede columns, `credential_status_events`),
 `0006_reason_value_checks.sql` (reason values limited to the API enums)
 **Tests:** `backend/test/credentials.test.ts`, `backend/test/credential-revocation.test.ts`,
-`crypto-core/test/jwk-thumbprint.test.ts` · **Decisions:** 010, 012
+`backend/test/status-notifications.test.ts` (what is published),
+`crypto-core/test/jwk-thumbprint.test.ts` · **Decisions:** 010, 012, 036
 **Evidence script:** `scripts/evidence/s1-revocation.ps1`
 
 ## 1. Purpose
@@ -421,6 +422,11 @@ plus an optional earlier `validUntil` (section 6.2).
    be redeemed.
 4. Writes the event `pending|valid → revoked` with reason, note and staff member.
 
+**After the commit**, if the credential was signed (`valid` under the lock), the live status channel is told
+([status-events-api.md](status-events-api.md) §3.4, §7). Nothing is published for a credential that was still
+pending. A failure there changes neither the result nor the answer. **The answer never says whether a wallet
+was connected or told** (Decision 036); `issuedAt: null` in it means that no wallet ever had the credential.
+
 **Response:** `200 OK` with the updated credential, the same object as
 `GET /credentials/:id`:
 
@@ -488,6 +494,9 @@ replaced does not count).
 5. Invalidates the old credential's open offers.
 6. Writes events: `valid → superseded` (old, with reason and note) and
    `null → pending` (new).
+
+After the commit the live status channel is told the **old** credential's id, under the same rules as for a
+revocation (6.1): never part of the answer, and a failure changes nothing (Decision 036).
 
 No offer is created: the portal calls `POST /credential-offers` for the new
 credential next. Until the holder redeems it, they have no valid credential of
@@ -681,6 +690,7 @@ Signing errors are listed in section 4.
 | No personal data in logs                  | Logs carry `credentialId`, `holderId`, `issuerId`, `staffId`, `action`, `reason` only; notes never (`note` paths are also in `REDACT_PATHS`) |
 | Audit trail                               | `credential_status_events` is append-only (a trigger refuses UPDATE and DELETE); staff with events cannot be deleted                         |
 | Revoked/superseded never redeemable       | Open offers invalidated in the same transaction; `findOfferByCode` also reports an offer whose credential is not `pending` as `invalidated`  |
+| No presence information                   | Answers and history are the same with and without a connected wallet (Decision 036)                                                          |
 | No key material in responses              | Metadata only; private keys stay encrypted in `ISSUER_KEYS_DIR`                                                                              |
 | Holder key is public only                 | A JWK with `d` is refused, so a wallet can't leak its private key into a credential                                                          |
 | Single use                                | `UPDATE … WHERE status = 'pending'`                                                                                                          |

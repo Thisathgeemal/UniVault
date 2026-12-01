@@ -10,11 +10,11 @@ import {
   buttonVariants,
   DataTable,
   EmptyState,
-  PageHeader,
   Pagination,
   SearchInput,
   type DataTableColumn,
 } from '@univault/portal-ui';
+import { PageHeader } from '../../components/PageHeader.js';
 import { SearchX, UserPlus, Users } from 'lucide-react';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';

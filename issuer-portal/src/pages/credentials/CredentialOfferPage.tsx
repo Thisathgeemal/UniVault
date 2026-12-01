@@ -30,10 +30,10 @@ import {
   Countdown,
   ErrorFallback,
   FullscreenOverlay,
-  PageHeader,
   QrCode,
   Skeleton,
 } from '@univault/portal-ui';
+import { PageHeader } from '../../components/PageHeader.js';
 import { CircleCheck, Maximize2, QrCode as QrIcon, RefreshCw, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -286,6 +286,10 @@ export function CredentialOfferPage() {
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <OfferFacts credential={credential} />
+            {/* about the QR code on this screen, so only while there is one */}
+            {credential.replacesCredentialId && view === 'active' ? (
+              <Alert role="note">{t('offer.replacementNote')}</Alert>
+            ) : null}
             {offer && view === 'active' ? (
               <>
                 {expiresTime ? (

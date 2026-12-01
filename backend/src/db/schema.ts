@@ -1,6 +1,6 @@
 /**
  * Drizzle ORM table definitions – typed access to the tables created by
- * migrations/0001–0009. The SQL migrations are the source of truth for
+ * migrations/0001–0012. The SQL migrations are the source of truth for
  * structure and constraints; test/db/schema.test.ts checks the two match.
  */
 import { relations } from 'drizzle-orm';
@@ -80,6 +80,8 @@ export const holders = pgTable('holders', {
   externalRef: text('external_ref').notNull(),
   fullName: text('full_name').notNull(),
   claims: jsonb('claims').$type<Record<string, unknown>>().notNull(),
+  /** Up by one with every change (optimistic concurrency, migration 0012). */
+  version: integer('version').notNull().default(1),
   subjectRef: text('subject_ref'),
   createdByStaffId: uuid('created_by_staff_id').references(() => issuerStaff.id),
   ...timestamps,
@@ -205,6 +207,22 @@ export const credentialStatusEvents = pgTable('credential_status_events', {
   ...timestamps,
 });
 
+/** Who changed which fields of a holder record (names only, append-only; migration 0012). */
+export const holderChangeEvents = pgTable('holder_change_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  holderId: uuid('holder_id')
+    .notNull()
+    .references(() => holders.id),
+  issuerId: text('issuer_id')
+    .notNull()
+    .references(() => issuers.id),
+  staffId: uuid('staff_id')
+    .notNull()
+    .references(() => issuerStaff.id),
+  changedFields: text('changed_fields').array().notNull(),
+  ...timestamps,
+});
+
 // ---------------------------------------------------------------------------
 // Relations (for typed joins with db.query.*.findMany({ with: … }))
 // ---------------------------------------------------------------------------
@@ -227,6 +245,12 @@ export const holdersRelations = relations(holders, ({ one, many }) => ({
   issuer: one(issuers, { fields: [holders.issuerId], references: [issuers.id] }),
   createdBy: one(issuerStaff, { fields: [holders.createdByStaffId], references: [issuerStaff.id] }),
   credentials: many(credentialRecords),
+  changes: many(holderChangeEvents),
+}));
+
+export const holderChangeEventsRelations = relations(holderChangeEvents, ({ one }) => ({
+  holder: one(holders, { fields: [holderChangeEvents.holderId], references: [holders.id] }),
+  staff: one(issuerStaff, { fields: [holderChangeEvents.staffId], references: [issuerStaff.id] }),
 }));
 
 export const credentialRecordsRelations = relations(credentialRecords, ({ one, many }) => ({

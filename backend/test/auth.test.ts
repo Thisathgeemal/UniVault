@@ -366,6 +366,45 @@ describe('AC5 – issuer role restrictions are enforced', () => {
     expect(JSON.stringify(res.body)).not.toMatch(/scrypt|passwordHash/);
   });
 
+  it('the staff list: role, status, last login, and a lockout only while it lasts', async () => {
+    const now = new Date();
+    const update = (email: string, values: Partial<typeof issuerStaff.$inferInsert>) =>
+      t.database.db.update(issuerStaff).set(values).where(eq(issuerStaff.email, email));
+    const list = async () => {
+      const res = await request(t.app).get('/api/v1/staff').set(bearer(bankAdmin));
+      expect(res.headers['cache-control']).toBe('no-store');
+      return res.body.staff as Record<string, unknown>[];
+    };
+    const until = new Date(now.getTime() + 600_000);
+    await update(STAFF.bankOfficer, {
+      lockedUntil: until,
+      failedLoginAttempts: 5,
+      isActive: false,
+      lastLoginAt: null,
+    });
+    const [admin, officer] = await list();
+    expect(Object.keys(officer!).sort()).toEqual([
+      'displayName',
+      'email',
+      'id',
+      'isActive',
+      'lastLoginAt',
+      'lockedUntil',
+      'role',
+    ]);
+    expect(officer).toMatchObject({
+      role: 'officer',
+      isActive: false,
+      lastLoginAt: null,
+      lockedUntil: until.toISOString(),
+    });
+    expect(admin).toMatchObject({ role: 'admin', isActive: true, lockedUntil: null });
+    expect(admin!.lastLoginAt).toEqual(expect.any(String));
+    await update(STAFF.bankOfficer, { lockedUntil: new Date(now.getTime() - 1000) });
+    expect((await list())[1]).toMatchObject({ lockedUntil: null });
+    await update(STAFF.bankOfficer, { lockedUntil: null, failedLoginAttempts: 0, isActive: true });
+  });
+
   it('admins can manage keys for their own issuer only', async () => {
     // Own issuer: passes auth and reaches key generation (no passphrase in this test app → 503)
     const own = await request(t.app).post('/api/v1/issuers/employer-a/keys').set(bearer(admin));

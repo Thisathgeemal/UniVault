@@ -20,6 +20,7 @@ import {
   type StatusEventsServer,
   type StatusEventsServerOptions,
 } from '../src/events/events-server.js';
+import { createNotificationStats } from '../src/events/notification-stats.js';
 import { createInProcessStatusEvents, type StatusEvents } from '../src/events/status-events.js';
 import { createKeyStore } from '../src/keys/key-store.js';
 import { loadCredentialSchemas } from '../src/services/credential-schemas.js';
@@ -69,6 +70,7 @@ let events: StatusEvents;
 let signer: CredentialsService;
 let logs: () => Record<string, unknown>[];
 let logger: ReturnType<typeof captureLogger>['logger'];
+const stats = createNotificationStats();
 const tokens: Record<string, string> = {};
 /** Nonces and proofs of this file, for the log search. */
 const secrets: string[] = [];
@@ -236,7 +238,7 @@ beforeAll(async () => {
   t = await authedTestApp(
     { ISSUER_KEYS_DIR: keysDir, ISSUER_KEY_PASSPHRASE: PASSPHRASE, PUBLIC_BASE_URL: BASE_URL },
     captured.logger,
-    { statusEvents: { publish: (id) => events.publish(id) } },
+    { statusEvents: { publish: (id) => events.publish(id) }, notificationStats: stats },
   );
   tokens.officer = await t.tokenFor(STAFF.employerOfficer);
   tokens.admin = await t.tokenFor(STAFF.employerAdmin);
@@ -643,6 +645,17 @@ describe('events', () => {
     await client.next('status-changed');
   });
 
+  it('a credential revoked while pending: no event, not even for who subscribes to others', async () => {
+    const { port } = await listen();
+    const client = await subscribed(port, [await held()]);
+    const publish = vi.spyOn(events, 'publish');
+    expect((await revoke(await pending(), { reason: 'issued_in_error' })).status).toBe(200);
+    await client.settled();
+    expect(publish).not.toHaveBeenCalled();
+    expect(client.events).toEqual([]);
+    publish.mockRestore();
+  });
+
   it('a closed connection is forgotten; the change itself succeeds', async () => {
     const { port, channel } = await listen();
     const a = await held();
@@ -652,6 +665,120 @@ describe('events', () => {
     await vi.waitFor(() => expect(channel.connections()).toBe(0));
     expect((await revoke(a.id)).status).toBe(200);
     expect(client.events).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('what staff learn (Decision 036)', () => {
+  const statsNow = async () =>
+    (await staff('get', '/issuers/employer-a/notifications/stats', 'admin')).body as Record<
+      string,
+      number
+    >;
+
+  const PUBLIC = ['eventsPublished', 'publishFailures'];
+
+  it('the totals rise by the same for one action, however many wallets are connected', async () => {
+    const { port } = await listen();
+    const [a, b, c, d] = [await held(), await held(), await held(), await held()];
+    await subscribed(port, [a]);
+    await subscribed(port, [a]);
+    await subscribed(port, [b]);
+    const start = await statsNow();
+    /** What an administrator sees who reads the totals directly before and after one action. */
+    const seenAround = async (action: () => PromiseLike<{ status: number }>) => {
+      const before = await statsNow();
+      expect((await action()).status).toBeLessThan(300);
+      const after = await statsNow();
+      expect([Object.keys(before), Object.keys(after)]).toEqual([PUBLIC, PUBLIC]);
+      return PUBLIC.map((name) => after[name]! - before[name]!);
+    };
+    const two = await seenAround(() => revoke(a.id));
+    const one = await seenAround(() => reissue(b.id));
+    const none = [await seenAround(() => revoke(c.id)), await seenAround(() => reissue(d.id))];
+    expect([two, one, ...none]).toEqual(Array(4).fill([1, 0]));
+    // nor do connections that come and go change them
+    const now = await statsNow();
+    const other = await subscribed(port, [await held()]);
+    expect(await statsNow()).toEqual(now);
+    other.ws.terminate();
+    await other.closed;
+    expect(await statsNow()).toEqual({ ...start, eventsPublished: start.eventsPublished! + 4 });
+    expect(stats.snapshot('bank-a')).toEqual({ eventsPublished: 0, publishFailures: 0 });
+  });
+
+  it('a message that cannot be written changes neither the action nor the totals', async () => {
+    const { port } = await listen();
+    const a = await held();
+    await subscribed(port, [a]);
+    const before = await statsNow();
+    const write = vi
+      .spyOn(WebSocket.prototype, 'send')
+      .mockImplementationOnce(((_data: unknown, done: (err?: Error) => void) =>
+        done(new Error('broken pipe'))) as never);
+    expect((await revoke(a.id)).status).toBe(200);
+    expect(write).toHaveBeenCalledTimes(1);
+    write.mockRestore();
+    expect(await statsNow()).toEqual({ ...before, eventsPublished: before.eventsPublished! + 1 });
+  });
+
+  it('deliveries and connections: server-wide, in the debug log only, without ids, when they changed', async () => {
+    const from = logs().length;
+    const lines = () =>
+      logs()
+        .slice(from)
+        .filter((l) => l.msg === 'Status channel totals');
+    const { port } = await listen({ timings: { pingMs: 50 } });
+    const [a, b] = [await held(), await held()];
+    const wallet = await subscribed(port, [a, b]);
+    const write = vi.spyOn(WebSocket.prototype, 'send');
+    write.mockImplementationOnce(((_data: unknown, done: (err?: Error) => void) =>
+      done(new Error('broken pipe'))) as never);
+    await revoke(a.id);
+    write.mockRestore();
+    await revoke(b.id);
+    await wallet.next('status-changed');
+    const expected = { deliveriesAttempted: 2, deliveryFailures: 1, connections: 1 };
+    await vi.waitFor(() => expect(lines().at(-1)).toMatchObject(expected), 5000);
+    const said = lines().length;
+    await new Promise((resolve) => setTimeout(resolve, 200)); // several rounds
+    expect(lines()).toHaveLength(said);
+    for (const line of lines()) {
+      expect(line.level).toBe(20);
+      expect(Object.keys(line).sort()).toEqual(
+        [...Object.keys(expected), 'component', 'env', 'level', 'msg', 'service', 'time'].sort(),
+      );
+    }
+    wallet.ws.terminate();
+    await vi.waitFor(() => expect(lines().at(-1)).toMatchObject({ connections: 0 }), 5000);
+  });
+
+  it('the answer to an action is the same with and without a connected wallet', async () => {
+    const { port } = await listen();
+    const [a, b, c, d] = [await held(), await held(), await held(), await held()];
+    await subscribed(port, [a, b]);
+    /** Everything but the ids, names, references and times of the record. */
+    const shape = (value: unknown): unknown =>
+      value !== null && typeof value === 'object'
+        ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shape(v)]))
+        : value === null
+          ? null
+          : typeof value;
+    for (const [connected, alone] of [
+      [await revoke(a.id), await revoke(c.id)],
+      [await reissue(b.id), await reissue(d.id)],
+    ] as const) {
+      expect(connected.status).toBe(alone.status);
+      expect(shape(connected.body)).toEqual(shape(alone.body));
+      expect(Object.keys(connected.headers).sort()).toEqual(Object.keys(alone.headers).sort());
+      for (const { text } of [connected, alone]) {
+        expect(text).not.toMatch(/online|offline|deliver|notif|subscri|connect|push/i);
+      }
+    }
+    // nor does the history: the same members, whoever was connected
+    const history = async (id: string) =>
+      (await staff('get', `/credentials/${id}/events`)).body.events as object[];
+    expect((await history(a.id)).map(shape)).toEqual((await history(c.id)).map(shape));
   });
 });
 

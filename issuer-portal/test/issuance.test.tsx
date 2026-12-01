@@ -138,7 +138,7 @@ describe('step 2 – details from the preview, read-only', () => {
     expect(within(scope).queryAllByRole('textbox')).toHaveLength(0);
     expect(
       within(scope).getByRole('link', { name: 'Wrong details? Update the holder record' }),
-    ).toHaveAttribute('href', `/holders/${HOLDER_IDS.nimesha}`);
+    ).toHaveAttribute('href', `/holders/${HOLDER_IDS.nimesha}/edit`);
     // The preview request sends the holder and the type only: never claims
     expect(previewRequests()[0]!.body).toEqual({
       holderId: HOLDER_IDS.nimesha,

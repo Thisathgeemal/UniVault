@@ -12,13 +12,13 @@ import { schemas } from 'virtual:claims-validators';
 /** The form's path for the holder reference (outside the claims). */
 export const EXTERNAL_REF = 'externalRef';
 
-export type InputKind = 'text' | 'date' | 'select' | 'email' | 'tel';
+export type InputKind = 'text' | 'date' | 'select' | 'email' | 'tel' | 'photo';
 
 export interface FieldUi {
   /** Dotted claim path (e.g. "permanent_address.line1"), or EXTERNAL_REF. */
   path: string;
-  /** Only where the schema can't tell (it says "string" for phone numbers). */
-  input?: 'tel';
+  /** Only where the schema can't tell (it says "string" for phone numbers and photos). */
+  input?: 'tel' | 'photo';
   autoComplete?: string;
   /** Shown only while the schema requires it (allOf if/then), e.g. the ID document expiry. */
   conditional?: boolean;
@@ -61,6 +61,7 @@ export const FORM_UI: Record<CredentialTypeName, readonly GroupUi[]> = {
       id: 'contact',
       fields: [{ path: 'work_email' }, { path: 'work_phone', input: 'tel' }],
     },
+    { id: 'photo', fields: [{ path: 'portrait', input: 'photo' }] },
   ],
   KYCCredential: [
     { id: 'account', fields: [{ path: EXTERNAL_REF }] },
@@ -102,16 +103,22 @@ export const FORM_UI: Record<CredentialTypeName, readonly GroupUi[]> = {
 /**
  * Schema properties deliberately NOT in the form (a test checks every property is either in
  * FORM_UI or here): age_over_18 is calculated by the server (Decision 005); the portrait (a
- * JPEG upload) is not offered yet.
+ * photo upload) is offered for employees only so far.
  */
 export const OMITTED_CLAIMS: Record<CredentialTypeName, readonly string[]> = {
-  EmploymentCredential: ['portrait'],
+  EmploymentCredential: [],
   KYCCredential: ['age_over_18', 'portrait'],
 };
 
 /** Constant values the user never types (schema `const`), e.g. address country "LK". */
 const constOf = (schema: JsonSchema | undefined): string | undefined =>
   typeof schema?.const === 'string' ? schema.const : undefined;
+
+/** Where a record's reference is in the form: it can be given once, and never changes. */
+export const REFERENCE_FIELD: Record<RecordType, string> = {
+  employee: 'employee_id',
+  customer: EXTERNAL_REF,
+};
 
 export const RECORD_TYPE_OF: Record<CredentialTypeName, RecordType> = {
   EmploymentCredential: 'employee',
@@ -267,6 +274,63 @@ export function toClaims(type: CredentialTypeName, state: FormState): Record<str
     }
   }
   return claims;
+}
+
+/** The form of an existing record. */
+export function formStateOf(
+  type: CredentialTypeName,
+  claims: Record<string, unknown>,
+  externalRef: string,
+): FormState {
+  const values: FormValues = {};
+  const objects: Record<string, boolean> = {};
+  for (const group of FORM_UI[type]) {
+    if (group.optionalObject) {
+      objects[group.optionalObject] = claims[group.optionalObject] !== undefined;
+    }
+    for (const field of group.fields) {
+      const value = field.path === EXTERNAL_REF ? externalRef : claimAt(claims, field.path);
+      values[field.path] = value === undefined || value === null ? '' : String(value);
+    }
+  }
+  return { values, objects };
+}
+
+/** The value at a dotted claim path. */
+export const claimAt = (claims: Record<string, unknown>, path: string): unknown =>
+  path
+    .split('.')
+    .reduce<unknown>(
+      (node, part) =>
+        node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined,
+      claims,
+    );
+
+/** Key order does not matter (the database stores objects in its own). */
+const comparable = (value: unknown): string =>
+  value && typeof value === 'object'
+    ? JSON.stringify(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+    : (JSON.stringify(value) ?? '');
+
+/**
+ * What PATCH /holders sends: the claims of the form that differ from the record, null for one that is gone. Claims that
+ * the form does not have (the server's, an employee's reference) are never in it.
+ */
+export function changedClaims(
+  type: CredentialTypeName,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): Record<string, unknown> {
+  const reference = REFERENCE_FIELD[RECORD_TYPE_OF[type]];
+  const names = new Set(
+    FORM_UI[type].flatMap((group) => group.fields.map((f) => f.path.split('.')[0]!)),
+  );
+  const changes: Record<string, unknown> = {};
+  for (const name of names) {
+    if (name === EXTERNAL_REF || name === reference) continue;
+    if (comparable(before[name]) !== comparable(after[name])) changes[name] = after[name] ?? null;
+  }
+  return changes;
 }
 
 export const toExternalRef = (state: FormState): string | undefined =>

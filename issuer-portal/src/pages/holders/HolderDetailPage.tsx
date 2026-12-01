@@ -1,7 +1,7 @@
 /**
  * One holder (/holders/:holderId): every registered field grouped like the form, the full ID
- * number (only here), the server-computed "over 18", who added the record and when, and the
- * holder's credentials by status. Another issuer's holder is a 404 from the backend → not found.
+ * number (only here), the photo, the server-computed "over 18", who added the record and when, who changed
+ * which fields, the holder's credentials by status, and after an edit the way to reissue an active credential. Another issuer's holder is a 404 from the backend → not found.
  */
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -13,42 +13,47 @@ import {
   CardHeader,
   CardTitle,
   DataTable,
-  ErrorFallback,
-  PageHeader,
   Skeleton,
   StatusBadge,
 } from '@univault/portal-ui';
-import { ArrowLeft, FilePlus } from 'lucide-react';
+import { PageHeader } from '../../components/PageHeader.js';
+import { ArrowLeft, FilePlus, Pencil } from 'lucide-react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams } from 'react-router';
+import { Link, useLocation, useParams } from 'react-router';
 import {
   EFFECTIVE_STATUSES,
   fetchHolderCredentials,
   type CredentialItem,
 } from '../../api/credentials.js';
-import { ApiError } from '../../api/errors.js';
 import { fetchHolder, HOLDERS_QUERY_KEY, type HolderDetail } from '../../api/holders.js';
 import { useAuth } from '../../auth/auth-context.js';
 import { CredentialStatusBadge } from '../../credentials/CredentialStatusBadge.js';
 import { STATUS_PRESENTATION } from '../../credentials/status.js';
 import { optionLabel } from '../../holders/display.js';
-import { EXTERNAL_REF, FORM_UI, inputKind } from '../../holders/form-model.js';
+import { claimAt, EXTERNAL_REF, FORM_UI, inputKind } from '../../holders/form-model.js';
 import { fieldLabel, tKey } from '../../holders/validation.js';
 import { shortId } from '../../lib/activity.js';
-import { apiErrorMessage } from '../../lib/api-errors.js';
-import { formatCalendarDate, formatColomboDate, formatColomboDateTime } from '../../lib/format.js';
+import {
+  formatCalendarDate,
+  formatColomboDate,
+  formatColomboDateTime,
+  formatList,
+} from '../../lib/format.js';
+import { claimLabel } from '../../issuance/claim-display.js';
+import { HolderLoadError, HolderLoading } from './HolderLoadState.js';
 
-const valueAt = (claims: Record<string, unknown>, path: string): unknown =>
-  path
-    .split('.')
-    .reduce<unknown>(
-      (node, part) =>
-        node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined,
-      claims,
-    );
+/** A field that is not in the schema any more is shown by its name. */
+function changedFieldLabel(
+  t: TFunction,
+  i18n: { exists: (key: string) => boolean },
+  name: string,
+): string {
+  const known = i18n.exists(`holders.fields.${name}.label`) || name.endsWith('_address');
+  return known ? claimLabel(t, name) : name;
+}
 
 export function HolderDetailPage() {
-  const { t } = useTranslation();
   const { holderId = '' } = useParams();
   const { api } = useAuth();
   const holder = useQuery({
@@ -57,51 +62,9 @@ export function HolderDetailPage() {
   });
 
   if (holder.isError) {
-    const notFound =
-      holder.error instanceof ApiError &&
-      (holder.error.status === 404 || holder.error.code === 'VALIDATION_ERROR');
-    if (notFound) {
-      return (
-        <ErrorFallback
-          title={t('holders.detail.notFound.title')}
-          message={t('holders.detail.notFound.message')}
-          action={
-            <Link to="/holders" className={buttonVariants({ variant: 'secondary' })}>
-              {t('holders.detail.notFound.back')}
-            </Link>
-          }
-        />
-      );
-    }
-    const error = apiErrorMessage(holder.error, t);
-    return (
-      <Alert
-        variant="destructive"
-        role="alert"
-        className="flex flex-wrap items-center justify-between gap-3"
-      >
-        <div className="flex flex-col gap-1">
-          <p className="font-medium">{t('holders.detail.loadFailed')}</p>
-          <p>{error.message}</p>
-          {error.reference ? <p className="font-mono text-caption">{error.reference}</p> : null}
-        </div>
-        <Button variant="secondary" onClick={() => void holder.refetch()}>
-          {t('common.tryAgain')}
-        </Button>
-      </Alert>
-    );
+    return <HolderLoadError error={holder.error} onRetry={() => void holder.refetch()} />;
   }
-  if (!holder.data) {
-    return (
-      <div aria-busy="true" className="flex flex-col gap-4">
-        <p role="status" className="sr-only">
-          {t('holders.detail.loading')}
-        </p>
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-48" />
-      </div>
-    );
-  }
+  if (!holder.data) return <HolderLoading />;
   return <HolderDetailView holder={holder.data} />;
 }
 
@@ -110,10 +73,12 @@ function HolderDetailView({ holder }: { holder: HolderDetail }) {
   const language = i18n.language;
   const exists = (key: string) => i18n.exists(key);
   const type = holder.credentialType;
+  const detailsChanged =
+    (useLocation().state as { detailsChanged?: unknown } | null)?.detailsChanged === true;
 
   const display = (path: string): string | null => {
     if (path === EXTERNAL_REF) return holder.externalRef;
-    const value = valueAt(holder.claims, path);
+    const value = claimAt(holder.claims, path);
     if (value === undefined || value === null || value === '') return null;
     const text = String(value);
     const kind = inputKind(type, { path });
@@ -137,22 +102,33 @@ function HolderDetailView({ holder }: { holder: HolderDetail }) {
         title={holder.fullName}
         description={t('holders.detail.reference', { ref: holder.externalRef })}
         actions={
-          <Link
-            to={`/credentials/new?holderId=${encodeURIComponent(holder.id)}`}
-            className={buttonVariants({ variant: 'primary' })}
-          >
-            <FilePlus aria-hidden="true" className="h-4 w-4" />
-            {t('holders.detail.issueCredential')}
-          </Link>
+          <>
+            <Link
+              to={`/holders/${encodeURIComponent(holder.id)}/edit`}
+              className={buttonVariants({ variant: 'secondary' })}
+            >
+              <Pencil aria-hidden="true" className="h-4 w-4" />
+              {t('holders.detail.edit')}
+            </Link>
+            <Link
+              to={`/credentials/new?holderId=${encodeURIComponent(holder.id)}`}
+              className={buttonVariants({ variant: 'primary' })}
+            >
+              <FilePlus aria-hidden="true" className="h-4 w-4" />
+              {t('holders.detail.issueCredential')}
+            </Link>
+          </>
         }
       />
+
+      {detailsChanged ? <ActiveCredentialNotice holder={holder} /> : null}
 
       <div className="grid items-start gap-6 lg:grid-cols-3">
         <div className="flex flex-col gap-6 lg:col-span-2">
           {FORM_UI[type].map((group) => {
             if (
               group.optionalObject &&
-              valueAt(holder.claims, group.optionalObject) === undefined
+              claimAt(holder.claims, group.optionalObject) === undefined
             ) {
               return null;
             }
@@ -170,7 +146,15 @@ function HolderDetailView({ holder }: { holder: HolderDetail }) {
                           {fieldLabel(t, field.path)}
                         </dt>
                         <dd className="font-medium break-words">
-                          {display(field.path) ?? notProvided}
+                          {field.input === 'photo' && display(field.path) ? (
+                            <img
+                              src={display(field.path)!}
+                              alt={t('holders.detail.photoAlt', { name: holder.fullName })}
+                              className="max-h-48 max-w-48 rounded-md border border-border"
+                            />
+                          ) : (
+                            (display(field.path) ?? notProvided)
+                          )}
                         </dd>
                       </div>
                     ))}
@@ -220,12 +204,74 @@ function HolderDetailView({ holder }: { holder: HolderDetail }) {
               </dl>
             </CardContent>
           </Card>
+          <ChangeHistory holder={holder} />
         </div>
       </div>
       <div className="mt-6">
         <HolderCredentials holderId={holder.id} />
       </div>
     </>
+  );
+}
+
+/** After an edit: the credential in the wallet still has the details it was issued with. */
+function ActiveCredentialNotice({ holder }: { holder: HolderDetail }) {
+  const { t } = useTranslation();
+  const { activeCredentialId: id, activeCredentialStatus: status } = holder;
+  if (!id || !status) return null;
+  return (
+    <Alert role="status" className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <p className="font-medium">{t(`holders.detail.oldDetails.${status}`)}</p>
+      <Link
+        to={
+          status === 'valid'
+            ? `/credentials/${encodeURIComponent(id)}/reissue?reason=details_changed`
+            : `/credentials/${encodeURIComponent(id)}`
+        }
+        className={buttonVariants({ variant: 'secondary' })}
+      >
+        {status === 'valid'
+          ? t('holders.detail.oldDetails.reissue')
+          : t('holders.detail.oldDetails.open')}
+      </Link>
+    </Alert>
+  );
+}
+
+/** Who changed which fields, and when. The backend keeps names only, never values. */
+function ChangeHistory({ holder }: { holder: HolderDetail }) {
+  const { t, i18n } = useTranslation();
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('holders.detail.history.title')}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {holder.changes.length === 0 ? (
+          <p className="text-body-sm text-text-muted">{t('holders.detail.history.none')}</p>
+        ) : (
+          <ol aria-label={t('holders.detail.history.title')} className="flex flex-col gap-3">
+            {holder.changes.map((change) => (
+              <li key={`${change.createdAt}:${change.changedFields.join()}`}>
+                <p className="font-medium break-words">
+                  {formatList(
+                    change.changedFields.map((name) => changedFieldLabel(t, i18n, name)),
+                    i18n.language,
+                  )}
+                </p>
+                <p className="text-body-sm text-text-muted">
+                  {t('holders.detail.history.by', { name: change.staff.displayName })}
+                  {' · '}
+                  <time dateTime={change.createdAt}>
+                    {formatColomboDateTime(change.createdAt, i18n.language) ?? change.createdAt}
+                  </time>
+                </p>
+              </li>
+            ))}
+          </ol>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
