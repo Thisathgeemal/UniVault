@@ -25,6 +25,8 @@ Attackers in scope: someone with read access to the repository, a log aggregator
 the hosting dashboard. Out of scope for the prototype: an attacker who controls the running
 server process.
 
+**Verifiers and the platform (Decision 039, 1 Dec 2026):** the same key store holds their ES256 keys (owners `verifier:<id>` and `platform:univault`); files, bundle, start-up check, health counts, errors and production rules below hold for them too. Public parts: `verifier_keys`, `platform_keys`. See [verifier-identity.md](verifier-identity.md).
+
 ## 2. Single owner of private keys
 
 **Rule: only `backend/src/keys/key-store.ts` touches private keys.** It is the only code that

@@ -1,6 +1,6 @@
 /**
  * Drizzle ORM table definitions – typed access to the tables created by
- * migrations/0001–0013. The SQL migrations are the source of truth for
+ * migrations/0001–0014. The SQL migrations are the source of truth for
  * structure and constraints; test/db/schema.test.ts checks the two match.
  */
 import { relations } from 'drizzle-orm';
@@ -29,6 +29,10 @@ export const issuerPortalRole = pgEnum('issuer_portal_role', ['issuer_admin', 'i
 export const verifierPortalRole = pgEnum('verifier_portal_role', [
   'verifier_admin',
   'verifier_officer',
+]);
+export const verifierVerificationStatus = pgEnum('verifier_verification_status', [
+  'unverified',
+  'verified',
 ]);
 export const holderRecordType = pgEnum('holder_record_type', ['employee', 'customer']);
 export const credentialType = pgEnum('credential_type', ['EmploymentCredential', 'KYCCredential']);
@@ -71,8 +75,20 @@ export const verifierProfiles = pgTable('verifier_profiles', {
     .primaryKey()
     .references(() => organisations.id),
   displayName: text('display_name').notNull(),
+  displayNameSi: text('display_name_si'),
+  legalName: text('legal_name').notNull(),
+  businessRegistrationNo: text('business_registration_no'),
   website: text('website'),
-  description: text('description'),
+  privacyPolicyUrl: text('privacy_policy_url'),
+  /** Why it asks for data; shown to holders. */
+  purpose: text('purpose'),
+  /** For UniVault, never published. */
+  contactEmail: text('contact_email'),
+  /** Whether UniVault has verified this identity (migration 0014); verifiedAt is set exactly then. */
+  verificationStatus: verifierVerificationStatus('verification_status')
+    .notNull()
+    .default('unverified'),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
   ...timestamps,
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -258,6 +274,55 @@ export const holderChangeEvents = pgTable('holder_change_events', {
     .references(() => organisationStaff.id),
   changedFields: text('changed_fields').array().notNull(),
   ...timestamps,
+});
+
+/** Who changed which fields of a verifier profile (names only, append-only; migration 0014). */
+export const verifierProfileChangeEvents = pgTable('verifier_profile_change_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organisationId: text('organisation_id')
+    .notNull()
+    .references(() => organisations.id),
+  staffId: uuid('staff_id')
+    .notNull()
+    .references(() => organisationStaff.id),
+  changedFields: text('changed_fields').array().notNull(),
+  ...timestamps,
+});
+
+/** Every change of a verifier's verification status (append-only; migration 0014). */
+export const verifierVerificationEvents = pgTable('verifier_verification_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organisationId: text('organisation_id')
+    .notNull()
+    .references(() => organisations.id),
+  toStatus: verifierVerificationStatus('to_status').notNull(),
+  cause: text('cause').$type<'cli' | 'profile_changed' | 'seed'>().notNull(),
+  /** Who ran the command; set exactly for 'cli'. Never returned by the API. */
+  operator: text('operator'),
+  ...timestamps,
+});
+
+/** PUBLIC signing keys (ES256) of verifiers (migration 0014, Decision 039). */
+export const verifierKeys = pgTable('verifier_keys', {
+  kid: text('kid').primaryKey(),
+  organisationId: text('organisation_id')
+    .notNull()
+    .references(() => organisations.id),
+  alg: text('alg').notNull().default('ES256'),
+  publicJwk: jsonb('public_jwk').$type<Record<string, unknown>>().notNull(),
+  status: issuerKeyStatus('status').notNull().default('active'),
+  ...timestamps,
+  retiredAt: timestamp('retired_at', { withTimezone: true }),
+});
+
+/** PUBLIC signing keys (ES256) of the platform: they sign the metadata of verifiers. */
+export const platformKeys = pgTable('platform_keys', {
+  kid: text('kid').primaryKey(),
+  alg: text('alg').notNull().default('ES256'),
+  publicJwk: jsonb('public_jwk').$type<Record<string, unknown>>().notNull(),
+  status: issuerKeyStatus('status').notNull().default('active'),
+  ...timestamps,
+  retiredAt: timestamp('retired_at', { withTimezone: true }),
 });
 
 // ---------------------------------------------------------------------------

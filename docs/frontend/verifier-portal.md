@@ -9,7 +9,7 @@
 ## 1. What exists
 
 - Staff sign-in, a restorable session and the protected frame, all from the shared foundation ([portal-core](../../portal-core/README.md));
-- the **organisation profile**, read-only, with the note "This is how holders will see your organisation.";
+- the **organisation profile** (section 4): editable for administrators with a live preview, signing key, change history;
 - the **staff list** for administrators, read-only;
 - four pages that say **"Coming soon"** and what they will be for;
 - English and Sinhala (every Sinhala text needs native-speaker review).
@@ -45,11 +45,21 @@ As in the issuer portal ([issuer-portal.md](issuer-portal.md) §3), with these v
 **A token of the issuer portal:** the backend refuses it on every verifier route. `GET /auth/me` answers for either portal, so the portal compares the
 session's `portal` with its own: another one ends the session before anything else is asked. The issuer portal does the same.
 
-## 4. Organisation profile
+## 4. Organisation profile (Decision 039)
 
-Display name, website and description as holders will see them, then the registered name of the organisation and the last change. The texts are
-the organisation's own claims and are shown as text. The website becomes a link only if it is `https` (checked by the portal too; anything else is
-"could not be loaded"), in a new tab with `rel="noopener noreferrer"`. No editing yet, although the API has `PATCH`.
+| Part                       | Administrators                                                              | Officers  |
+| -------------------------- | --------------------------------------------------------------------------- | --------- |
+| Profile (8 fields)         | Form: only what changed is sent; Save is disabled without a change; Discard | Read-only |
+| "How holders will see you" | Follows the form while typing                                               | As saved  |
+| Signing key                | Key ID, number of retired keys, **Create a new key** (asks first)           | Key ID    |
+| Change history             | Field labels, staff, time; verified / verification removed                  | The same  |
+
+- **Notice:** always above the form; a second one (announced, `role="status"`) as soon as a change would take the badge away. The preview then shows "Pending verification".
+- **Preview** (`src/profile/IdentityPreview.tsx`): the wallet's VerifierIdentityCard in the portal's tokens: `brand-soft` panel, English / Sinhala (toggle buttons), host, "Verified by UniVault" in the accent or "Pending verification" in the
+  expired colours, purpose, privacy link (text: a preview opens nothing). Without a Sinhala name it shows the English one and says so.
+- **Checks** (`form-model.ts`) say early what the backend would refuse; the backend decides. A refused value is marked on its field; the backend's own text is not shown.
+- Addresses from the API must be `https` (zod), or the profile "could not be loaded".
+- Leaving the page with unsaved changes does not ask.
 
 ## 5. Looks and texts
 
@@ -66,14 +76,16 @@ issuer portal (Decision 024). Placeholders use `ComingSoon`: a badge, a title an
 
 ## 7. Tests
 
-| Suite                                 | Covers                                                                                                                                                                             |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test/login.test.tsx`                 | Request and landing page, one message for wrong password / no role / unknown address, lockout time, redirect and back, storage rule, a token of the issuer portal                  |
-| `test/pages.test.tsx`                 | Menu and guards by role, staff list admin-only, role tag and icon, "Coming soon" pages, profile (values, never saved, unsafe website, text, retry, session end), both languages    |
-| `portal-core/test/`                   | The foundation, run for both portals                                                                                                                                               |
-| `e2e/login.spec.ts` (Playwright)      | Real backend: admin → profile, dashboard, staff, refresh, sign-out; officer without Staff; issuer-only staff refused (two kinds); an issuer token accepted neither by page nor API |
-| `scripts/check-production-bundle.mjs` | Run by `npm run build` (section 6)                                                                                                                                                 |
+| Suite                                 | Covers                                                                                                                                                                                                       |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `test/login.test.tsx`                 | Request and landing page, one message for wrong password / no role / unknown address, lockout time, redirect and back, storage rule, a token of the issuer portal                                            |
+| `test/pages.test.tsx`                 | Menu and guards by role, staff list admin-only, role tag and icon, "Coming soon" pages, both languages                                                                                                       |
+| `test/profile.test.tsx`               | Form (only changes, notice before and after, discard, checks, server refusals, once), preview (both languages, colours, text is text), officers, key rotation and its refusals, history, loading, form model |
+| `portal-core/test/`                   | The foundation, run for both portals                                                                                                                                                                         |
+| `e2e/login.spec.ts` (Playwright)      | Real backend: admin → profile, dashboard, staff, refresh, sign-out; officer without Staff; issuer-only staff refused (two kinds); an issuer token accepted neither by page nor API                           |
+| `e2e/profile.spec.ts` (Playwright)    | Real backend: purpose keeps the badge, a new name takes it, key rotation, history, the public metadata says the same; officer read-only                                                                      |
+| `scripts/check-production-bundle.mjs` | Run by `npm run build` (section 6)                                                                                                                                                                           |
 
 ## 8. Not done yet
 
-Verification requests, results and log; request templates; editing the profile; a logo; staff administration.
+Verification requests, results and log; request templates; a logo; staff administration; a warning when leaving unsaved changes.

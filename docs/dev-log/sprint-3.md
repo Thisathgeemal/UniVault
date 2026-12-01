@@ -44,9 +44,24 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `verifier-portal/test/pages.test.tsx`; Issue 1.
 
+### Tue 1 Dec (verifier organisation profile and verifiable identity)
+
+- **Done:** **Decision 039** (after reading OpenID4VP 1.0 Final, sections cited there): UniVault vouches for verifiers. **Migration 0014** (checked on a copy of the development database: organisations, staff, keys, holders and
+  credentials identical). **Profile** of eight fields, `verified` / `unverified`; a change of a name, the legal name or the website takes the verification away in the same transaction; audit of field names only;
+  `org:verify` / `org:unverify`. **Keys:** ES256 for verifiers and the platform in the key store (start-up check, bundle, rotation; only the active key is published). **Public metadata** at
+  `/.well-known/univault-verifier/api/v1/verifiers/<id>`, signed by the platform with `Accept: application/jwt`; platform keys at `/.well-known/univault-platform`. `signRequestObject()` (no endpoint yet). **Portal:** form with
+  live preview, notices, key rotation, history; officers read-only. **Wallet:** `fetchVerifierIdentity()`, `verifyRequestObject()`, `VerifierIdentityCard` in the UI kit; no disclosure flow. The wallet's code is tested against the real backend.
+  crypto-core 811 → **822** (99.54 / 98 / 100 / 99.74), backend 1040 → **1114** (34 files; 93.24 / 90 / 96.46 / 93.45), verifier portal 30 → **51** (100 / 100 / 100 / 100) and e2e 5 → **7**, wallet 1894 → **1963** (99.49 / 97.58 / 99.3 / 99.95).
+- **Found on the way:** the first version of migration 0014 failed on a profile with `<` in a text (a NOT VALID check still applies to the migration's own UPDATE): such characters are replaced by brackets now. Caught by its test.
+- **Next:** Verification requests (OpenID4VP) with `signRequestObject()`; the disclosure screen with the card; screenshots; native-speaker review of the new texts.
+- **Blockers:** None.
+- **Evidence:** `backend/test/verifier-identity.test.ts`, `wallet-verifier.test.ts`, `org-verify-cli.test.ts`, `wallet/test/verifier-identity.test.tsx`, `verifier-portal/test/profile.test.tsx`, `verifier-portal/e2e/profile.spec.ts`;
+  [s3-verifier-profile-guide.md](evidence/s3-verifier-profile-guide.md) (pictures to be taken).
+
 ## Backlog
 
-- **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, history of changes.
+- **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
+- **Verifier identity (Decision 039):** pin the platform key in the wallet's build; send the signed metadata with the request (`verifier_info` or `verifier_attestation`), so that the platform does not learn who asks whom.
 - **Staff administration** for both portals (see the Sprint 2 backlog): roles per portal.
 - **Withdrawing the issuing capability** of an organisation whose credentials are in wallets (Decision 037, consequences).
 - **Lockout and account existence:** 423 tells that an account exists (Decision 009, as before).
@@ -108,3 +123,9 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Problem:** in one of four full runs the first test of `login.test.tsx` exceeded 5 s.
 - **Cause:** not proven. It was the last of several suites run back to back and everything in that run was slow (90 s instead of 44 s); on its own the test takes 1.1 s.
 - **Resolution:** two more full runs passed (529 of 529, 44 s). No timeout was changed.
+
+### Issue 3: A wallet PIN test timed out while other tools ran (1 Dec 2026)
+
+- **Problem:** in one full wallet run `pin-check.test.tsx` exceeded 30 s (and the test after it failed with it).
+- **Cause:** probably load, not proven: type checks and formatters ran at the same time; the file hashes PINs with scrypt and takes 51 s on its own.
+- **Resolution:** alone 16 of 16; the whole suite with nothing else running 1963 of 1963. No timeout was changed.

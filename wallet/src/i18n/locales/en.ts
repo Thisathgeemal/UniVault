@@ -705,7 +705,7 @@ export const en = {
       states: 'Loading, empty and error states',
       feedback: 'Toast and confirmation',
       offline: 'Offline notice',
-      disclosure: 'Disclosure panel (later)',
+      disclosure: 'Verifier identity',
     },
     variants: {
       primary: 'Primary',
@@ -729,9 +729,6 @@ export const en = {
     inverseSample: 'Primary on navy – only on full-navy screens such as the lock screen',
     swipeHint: 'Swipe a toast left or right to dismiss it.',
     offlineSample: '2 hours ago',
-    disclosureVerifier: 'Sample Verifier (Demo)',
-    disclosurePurpose: 'Wants to check your employment details.',
-    disclosureLink: 'Why is this asked?',
     listTitle: 'List item title',
     listSubtitle: 'A subtitle that can wrap onto a second line at large text sizes',
     listValue: 'Value',
@@ -758,6 +755,22 @@ export const en = {
     confirmed: 'Confirmed (example)',
     cancelled: 'Cancelled (example)',
     pressed: 'Pressed (example)',
+  },
+  verifier: {
+    verified: 'Verified by UniVault',
+    unverified: 'This organisation hasn’t been verified by UniVault',
+    privacy: 'Privacy policy',
+    open: {
+      title: 'Open the privacy policy?',
+      message: 'This opens {{host}} in your browser, outside the wallet.',
+      confirm: 'Open',
+    },
+    error: {
+      title: 'We can’t confirm who is asking',
+      invalid: 'This organisation’s identity could not be confirmed. Don’t share anything with it.',
+      network:
+        'The organisation’s identity could not be checked. Check your connection and try again.',
+    },
   },
   toast: {
     dismiss: 'Dismiss message',

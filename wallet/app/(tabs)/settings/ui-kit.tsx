@@ -26,17 +26,16 @@ import {
   StaleMarker,
   StatusBadge,
   useToast,
+  VerifierIdentityCard,
 } from '../../../src/components';
 import { uiKitEnabled } from '../../../src/config/app-info';
 import { WALLET_STATUSES } from '../../../src/credentials/status';
 import { SAMPLE_CREDENTIALS, sampleStatus } from '../../../src/fixtures/sample-data';
-import { componentTokens } from '@univault/portal-ui/tokens';
+import { VERIFIER_SAMPLES } from '../../../src/fixtures/verifier-samples';
 import { BUTTON_VARIANTS, isNavyVariant, TONES } from '../../../src/theme';
 import { useTheme } from '../../../src/theme/use-theme';
 
 type DialogKind = 'confirm' | 'destructive' | null;
-
-const DISCLOSURE = componentTokens.disclosurePanel;
 
 /** One sample credential per wallet state (first match). */
 const CARD_SAMPLES = WALLET_STATUSES.flatMap((status) => {
@@ -228,30 +227,10 @@ export default function UiKitScreen() {
       </Section>
 
       <Section title={t('uiKit.sections.disclosure')}>
-        {/* The disclosure screen's verifier panel (later task): componentTokens.disclosurePanel */}
-        <View
-          testID="kit-disclosure-panel"
-          style={[
-            styles.panel,
-            {
-              backgroundColor: theme.colors[DISCLOSURE.bg],
-              borderColor: theme.colors[DISCLOSURE.border],
-              borderRadius: theme.radius.md,
-              padding: theme.space(4),
-              gap: theme.space(1),
-            },
-          ]}
-        >
-          <AppText variant="h3" style={{ color: theme.colors[DISCLOSURE.title] }}>
-            {t('uiKit.disclosureVerifier')}
-          </AppText>
-          <AppText variant="bodySm" style={{ color: theme.colors[DISCLOSURE.body] }}>
-            {t('uiKit.disclosurePurpose')}
-          </AppText>
-          <AppText accessibilityRole="link" style={{ color: theme.colors[DISCLOSURE.link] }}>
-            {t('uiKit.disclosureLink')}
-          </AppText>
-        </View>
+        {/* the panel of the disclosure screen (its tokens: componentTokens.disclosurePanel) */}
+        {VERIFIER_SAMPLES.map(({ id, result }) => (
+          <VerifierIdentityCard key={id} result={result} testID={`kit-verifier-${id}`} />
+        ))}
       </Section>
 
       <Section title={t('uiKit.sections.feedback')}>
@@ -308,5 +287,4 @@ export default function UiKitScreen() {
 
 const styles = StyleSheet.create({
   wrap: { flexDirection: 'row', flexWrap: 'wrap' },
-  panel: { borderWidth: 1 },
 });

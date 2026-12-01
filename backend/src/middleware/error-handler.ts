@@ -38,7 +38,7 @@ export function createErrorHandler(options: {
     let body: ErrorBody = { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' };
 
     if (err instanceof KeyStoreError) {
-      // Issuer key problems: a generic 503 for the client; the detailed code goes to the log
+      // Signing key problems (issuers, verifiers, the platform): a generic 503 for the client; the detailed code goes to the log
       // with the issuer id and kid only (Decision 014)
       status = 503;
       body = {

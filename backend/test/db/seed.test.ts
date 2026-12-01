@@ -84,6 +84,14 @@ describe('seeding sample records', () => {
       .from(verifierProfiles)
       .orderBy(verifierProfiles.organisationId);
     expect(profiles.map((p) => p.organisationId)).toEqual(['agency-a', 'bank-a', 'phone-shop-a']);
+    for (const profile of profiles) {
+      expect(profile).toMatchObject({
+        verificationStatus: 'verified',
+        verifiedAt: expect.any(Date),
+      });
+      expect(profile.displayNameSi).toMatch(/[\u0D80-\u0DFF]/);
+      expect(profile.privacyPolicyUrl).toMatch(/^https:\/\/[a-z-]+\.example\/privacy$/);
+    }
     for (const profile of profiles)
       expect(profile.website).toMatch(/^https:\/\/[a-z-]+\.example\/$/);
     const bankAdmin = await database.db.query.organisationStaff.findFirst({
@@ -131,6 +139,30 @@ describe('seeding sample records', () => {
       where: eq(organisationStaff.email, 'admin@bank-a.example'),
     });
     expect(again?.verifierRole).toBe('verifier_officer');
+  });
+
+  it('completes and verifies a profile seeded before migration 0014, never one that was edited or decided about', async () => {
+    const old = await freshDatabase();
+    await seedDatabase(old.db, { dataDir: FIXTURES, staffPassword: 'test-password-123' });
+    await old.exec(`DELETE FROM verifier_profiles`);
+    await old.exec(`
+      ALTER TABLE verifier_verification_events DISABLE TRIGGER verifier_verification_events_no_change;
+      DELETE FROM verifier_verification_events WHERE organisation_id <> 'phone-shop-a';
+      INSERT INTO verifier_profiles (organisation_id, display_name, legal_name, website) VALUES
+        ('agency-a', 'Lanka Talent Bridge (Demo)', 'X Y', 'https://lanka-talent-bridge.example/'),
+        ('bank-a', 'Another name', 'X Y', 'https://bank-a.example/'),
+        ('phone-shop-a', 'Ceylon Mobile House (Demo)', 'X Y', 'https://ceylon-mobile.example/');`);
+    await seedDatabase(old.db, { dataDir: FIXTURES, staffPassword: 'test-password-123' });
+    const status = async () =>
+      (await old.db.select().from(verifierProfiles).orderBy(verifierProfiles.organisationId)).map(
+        (p) => [p.organisationId, p.verificationStatus],
+      );
+    expect(await status()).toEqual([
+      ['agency-a', 'verified'],
+      ['bank-a', 'unverified'],
+      ['phone-shop-a', 'unverified'],
+    ]);
+    await old.close();
   });
 
   it('is safe to run again (no duplicates)', async () => {

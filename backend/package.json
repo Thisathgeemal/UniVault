@@ -33,7 +33,10 @@
     "db:reset": "tsx src/db/cli.ts reset",
     "prekeys:init": "npm run build:deps",
     "keys:init": "tsx src/db/cli.ts keys",
-    "keys:bundle": "tsx src/db/cli.ts bundle"
+    "keys:bundle": "tsx src/db/cli.ts bundle",
+    "keys:rotate-platform": "tsx src/db/cli.ts rotate-platform",
+    "org:verify": "tsx src/db/cli.ts org-verify",
+    "org:unverify": "tsx src/db/cli.ts org-unverify"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.17",

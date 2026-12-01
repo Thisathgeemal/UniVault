@@ -156,15 +156,23 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **What we do:** one organisation record with capabilities (issues, verifies); staff have a role per portal, one account and one lockout; tokens carry the portal as audience (Decision 037).
 - **Why:** a bank issues KYC credentials and verifies employment. Two records would mean two accounts for one person, and one of them forgotten when they leave.
 - **Strengths:** an organisation that only verifies cannot appear as an issuer (a database view, plus triggers); a token of one portal is useless in the other; a refused portal looks like a wrong password, also in the lockout count.
-- **Limitations:** no trust registry: the operator enters organisations and capabilities, and nobody checks a verifier's website or description. No accreditation of what a verifier may ask for. Withdrawing the issuing capability is not designed yet.
+- **Limitations:** no trust registry: the operator enters organisations and capabilities, and nobody checks a verifier's website or description by software (the operator does, §2.16). No accreditation of what a verifier may ask for. Withdrawing the issuing capability is not designed yet.
+
+### 2.16 Verifier identity: platform-vouched verifiers
+
+- **What we do:** an operator verifies an organisation's name, legal name and website; the platform signs its metadata with the verifier's keys inside; the verifier signs its requests; the wallet shows a name only from a valid statement (Decision 039).
+- **Why:** phishing with a QR code. A name that the asker chooses is worth nothing, and Sri Lanka has no register of verifiers or wallet trust framework to ask.
+- **Strengths:** signed requests (OpenID4VP 1.0 §5) instead of display names; the badge goes by itself when the name, legal name or website changes; field-name-only audit; an unverified verifier can take part, with a warning; a broken identity is an error and never a name.
+- **Limitations:** UniVault is the only trust anchor, without legal basis, published criteria or appeal; the platform key is trusted through TLS (not pinned); the platform learns which verifier a wallet asks about; own types instead of the standard `verifier_attestation`; nobody limits what a verified verifier may ask for.
+- **Others:** EU trust lists and relying-party certificates: states keep them, with a legal basis (verify; add a source before using).
 
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
-- Automated tests across all packages (backend 1040, issuer portal 529 plus 19 end-to-end, verifier portal 30 plus 5, their shared foundation 63, wallet 1894, crypto library 811, of which 259 are published RSA vectors, UI library 102 as of 1 Dec).
+- Automated tests across all packages (backend 1114, issuer portal 529 plus 19 end-to-end, verifier portal 51 plus 7, their shared foundation 63, wallet 1963, crypto library 822, of which 259 are published RSA vectors, UI library 102 as of 1 Dec).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
-- 38 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
+- 39 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 
 ---
 

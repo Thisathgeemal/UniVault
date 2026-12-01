@@ -35,6 +35,7 @@ export {
   UnreadableCredentialCard,
   type UnreadableCredentialCardProps,
 } from './UnreadableCredentialCard';
+export { VerifierIdentityCard, type VerifierIdentityCardProps } from './VerifierIdentityCard';
 export { Toggle, type ToggleProps } from './Toggle';
 export { Screen, SCREEN_CONTENT, type ScreenProps } from './Screen';
 export { Section, SectionHeader, type SectionHeaderProps } from './SectionHeader';

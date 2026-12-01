@@ -2,7 +2,7 @@
 import { DEFAULT_API_BASE_URL } from '@univault/portal-core';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import type { VerifierProfile } from '../src/api/profile.js';
+import type { HistoryEntry, VerifierProfile } from '../src/api/profile.js';
 import type { Staff } from '../src/portal.js';
 
 export const API = DEFAULT_API_BASE_URL;
@@ -29,14 +29,47 @@ export const ISSUER_ONLY_EMAIL = 'admin@serendib-trading.example';
 export const PROFILE: VerifierProfile = {
   organisation: AGENCY,
   displayName: 'Lanka Talent Bridge (Demo)',
+  displayNameSi: 'ලංකා ටැලන්ට් බ්‍රිජ් (ආදර්ශන)',
+  legalName: 'Lanka Talent Bridge Recruitment (Private) Limited (Demo)',
+  businessRegistrationNo: 'PV DEMO-0101',
   website: 'https://lanka-talent-bridge.example/',
   host: 'lanka-talent-bridge.example',
-  description: 'Recruitment agency. Checks where a candidate works before an interview.',
+  privacyPolicyUrl: 'https://lanka-talent-bridge.example/privacy',
+  purpose: 'To check where you work before a job interview.',
+  contactEmail: 'verify@lanka-talent-bridge.example',
+  verificationStatus: 'verified',
+  verifiedAt: '2026-11-24T10:00:00.000Z',
   updatedAt: '2026-11-24T10:00:00.000Z',
 };
-let profile: object = PROFILE;
+let profile: VerifierProfile = PROFILE;
 export const setProfile = (changes: object) => {
   profile = { ...PROFILE, ...changes };
+};
+export const HISTORY: HistoryEntry[] = [
+  { type: 'unverified', at: '2026-11-26T10:00:00.000Z' },
+  {
+    type: 'changed',
+    fields: ['displayName', 'contactEmail'],
+    staffName: 'Nimali Admin',
+    at: '2026-11-25T10:00:00.000Z',
+  },
+  { type: 'verified', at: '2026-11-24T10:00:00.000Z' },
+];
+let history = HISTORY;
+export const setHistory = (entries: HistoryEntry[]) => {
+  history = entries;
+};
+export const KID = 'K'.repeat(43);
+const key = (kid: string, status: 'active' | 'retired') => ({
+  kid,
+  alg: 'ES256',
+  status,
+  createdAt: '2026-11-24T10:00:00.000Z',
+  retiredAt: status === 'retired' ? '2026-11-25T10:00:00.000Z' : null,
+});
+let keys = [key(KID, 'active')];
+export const setKeys = (list: typeof keys) => {
+  keys = list;
 };
 
 export const errorBody = (code: string, message: string, details?: unknown) => ({
@@ -118,6 +151,41 @@ export const server = setupServer(
     if (sessionOf(request)?.portal !== 'verifier') return invalidToken();
     return HttpResponse.json({ profile });
   }),
+  http.patch(`${API}/verifier/profile`, async ({ request }) => {
+    await record(request);
+    const changes = (await request.json()) as Partial<VerifierProfile>;
+    const identity = ['displayName', 'displayNameSi', 'legalName', 'website'];
+    profile = { ...profile, ...changes };
+    if (Object.keys(changes).some((field) => identity.includes(field)))
+      profile = { ...profile, verificationStatus: 'unverified', verifiedAt: null };
+    history = [
+      {
+        type: 'changed',
+        fields: Object.keys(changes) as never,
+        staffName: ADMIN.displayName,
+        at: '2026-12-01T10:00:00.000Z',
+      },
+      ...history,
+    ];
+    return HttpResponse.json({ profile });
+  }),
+  http.get(`${API}/verifier/profile/history`, async ({ request }) => {
+    await record(request);
+    return HttpResponse.json({ history });
+  }),
+  http.get(`${API}/verifier/keys`, async ({ request }) => {
+    await record(request);
+    return HttpResponse.json({ verifierId: 'https://u.example/api/v1/verifiers/agency-a', keys });
+  }),
+  http.post(`${API}/verifier/keys`, async ({ request }) => {
+    await record(request);
+    const kid = 'N'.repeat(43);
+    keys = [key(kid, 'active'), ...keys.map((k) => key(k.kid, 'retired'))];
+    return HttpResponse.json(
+      { kid, alg: 'ES256', createdAt: '2026-12-01T10:00:00.000Z', retiredKid: KID },
+      { status: 201 },
+    );
+  }),
   http.get(`${API}/verifier/staff`, async ({ request }) => {
     await record(request);
     const staff = sessionOf(request);
@@ -139,4 +207,6 @@ export function resetMockBackend() {
   tokens.clear();
   requests.length = 0;
   profile = PROFILE;
+  history = HISTORY;
+  keys = [key(KID, 'active')];
 }

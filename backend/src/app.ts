@@ -30,6 +30,7 @@ import {
   ISSUER_STATUS_ROUTE_TEMPLATE,
   issuerStatusRouter,
 } from './routes/issuer-status.routes.js';
+import { verifierMetadataRouter } from './routes/verifier-metadata.routes.js';
 import { isWalletEndpoint, openId4VciRouter } from './routes/openid4vci.routes.js';
 import { STATUS_ROUTE_TEMPLATE } from './routes/status.routes.js';
 import { loadCredentialSchemas } from './services/credential-schemas.js';
@@ -42,6 +43,8 @@ import { createIssuerKeysService } from './services/issuer-keys.service.js';
 import { createOpenId4VciMetadataService } from './services/openid4vci-metadata.service.js';
 import { createOpenId4VciService } from './services/openid4vci.service.js';
 import { createStatusResponseService } from './services/status-response.js';
+import { createVerifierKeysService } from './services/verifier-keys.service.js';
+import { createVerifierMetadataService } from './services/verifier-metadata.service.js';
 import { createVerifierProfileService } from './services/verifier-profile.service.js';
 
 export const API_PREFIX = '/api/v1';
@@ -212,8 +215,24 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       : undefined;
   const dashboard = deps.database ? createDashboardService(deps.database.db, { now }) : undefined;
   const verifierProfiles = deps.database
-    ? createVerifierProfileService(deps.database.db)
+    ? createVerifierProfileService(deps.database.db, {
+        publicBaseUrl: config.PUBLIC_BASE_URL,
+        now,
+      })
     : undefined;
+  const verifierKeys =
+    deps.database && keyStore
+      ? createVerifierKeysService(deps.database.db, { keyStore })
+      : undefined;
+  const verifierMetadata =
+    deps.database && keyStore && verifierKeys
+      ? createVerifierMetadataService(deps.database.db, {
+          keys: verifierKeys,
+          keyStore,
+          publicBaseUrl: config.PUBLIC_BASE_URL,
+          now,
+        })
+      : undefined;
   const credentialOffers = deps.database
     ? createCredentialOffersService(deps.database.db, {
         ttlSeconds: config.CREDENTIAL_OFFER_TTL_SECONDS,
@@ -270,6 +289,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       ...(statusResponses ? { responses: statusResponses } : {}),
     }),
   );
+  app.use(verifierMetadataRouter(verifierMetadata ? { metadata: verifierMetadata } : {}));
   app.use(express.json({ limit: config.REQUEST_BODY_LIMIT }));
   app.use(
     API_PREFIX,
@@ -292,6 +312,8 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       ...(credentialOffers ? { credentialOffers } : {}),
       ...(credentialStatus ? { credentialStatus } : {}),
       ...(dashboard ? { dashboard } : {}),
+      publicBaseUrl: config.PUBLIC_BASE_URL,
+      ...(verifierKeys ? { verifierKeys } : {}),
       ...(verifierProfiles ? { verifierProfiles } : {}),
       statusRateLimit: {
         max: config.STATUS_RATE_LIMIT_MAX,

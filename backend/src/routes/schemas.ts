@@ -7,6 +7,9 @@ export const issuerIdParams = z.object({
     .regex(/^[a-z0-9-]{3,40}$/, 'must be 3–40 lowercase letters, digits or hyphens'),
 });
 
+/** A verifier is an organisation: the same ids. */
+export const verifierIdParams = z.object({ verifierId: issuerIdParams.shape.issuerId });
+
 export const credentialIdParams = z.object({
   credentialId: z.uuid('must be a UUID'),
 });

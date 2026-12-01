@@ -48,3 +48,17 @@ export interface IssuerPublicJwk {
   alg: typeof ISSUER_KEY_ALG;
   use: 'sig';
 }
+
+/** Signature algorithm of verifiers and of the platform (Decision 039). */
+export const VERIFIER_KEY_ALG = 'ES256' as const;
+
+/** EC P-256 public key in JWK form, as published for a verifier or the platform. */
+export interface EcPublicJwk {
+  kty: 'EC';
+  crv: 'P-256';
+  x: string;
+  y: string;
+  kid: string;
+  alg: typeof VERIFIER_KEY_ALG;
+  use: 'sig';
+}

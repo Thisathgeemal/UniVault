@@ -3,8 +3,8 @@
 **Sprint:** S3 · **Requirements:** FR-VER-01, NFR-06, NFR-08 · **Decision:**
 [037](../dev-log/decisions.md#decision-037-one-organisations-table-with-capabilities-and-a-role-per-portal)
 **Code:** `backend/src/routes/verifier.routes.ts`, `backend/src/services/verifier-profile.service.ts`,
-`backend/src/services/organisation-staff.service.ts` · **Migration:** `0013_verifier_organisations.sql`
-**Tests:** `backend/test/verifier-portal.test.ts`
+`backend/src/services/organisation-staff.service.ts` · **Migrations:** `0013_verifier_organisations.sql`, `0014_verifier_identity.sql`
+**Tests:** `backend/test/verifier-portal.test.ts`, `verifier-identity.test.ts`
 
 ## 1. Purpose
 
@@ -22,11 +22,16 @@ who may act for it (its staff). Verification sessions (`/api/v1/verifications`) 
 | Organisation | **Always the signed-in staff member's own.** No path, query or body names one; an `organisationId` in a body is an unknown field (`400`) |
 | Caching      | `Cache-Control: no-store`                                                                                                                |
 
-| Endpoint                  | verifier_officer | verifier_admin |
-| ------------------------- | ---------------- | -------------- |
-| `GET /verifier/profile`   | ✅               | ✅             |
-| `PATCH /verifier/profile` | ❌ (403)         | ✅             |
-| `GET /verifier/staff`     | ❌ (403)         | ✅             |
+| Endpoint                        | verifier_officer | verifier_admin |
+| ------------------------------- | ---------------- | -------------- |
+| `GET /verifier/profile`         | ✅               | ✅             |
+| `GET /verifier/profile/history` | ✅               | ✅             |
+| `GET /verifier/keys`            | ✅               | ✅             |
+| `PATCH /verifier/profile`       | ❌ (403)         | ✅             |
+| `POST /verifier/keys`           | ❌ (403)         | ✅             |
+| `GET /verifier/staff`           | ❌ (403)         | ✅             |
+
+What wallets read (no login) is in [verifier-identity.md](../security/verifier-identity.md) §5.
 
 ## 3. `GET /api/v1/verifier/profile`
 
@@ -34,43 +39,78 @@ who may act for it (its staff). Verification sessions (`/api/v1/verifications`) 
 {
   "profile": {
     "organisation": { "id": "agency-a", "name": "Lanka Talent Bridge Recruitment (Demo)" },
+    "verifierId": "http://localhost:4000/api/v1/verifiers/agency-a",
     "displayName": "Lanka Talent Bridge (Demo)",
+    "displayNameSi": "ලංකා ටැලන්ට් බ්‍රිජ් (ආදර්ශන)",
+    "legalName": "Lanka Talent Bridge Recruitment (Private) Limited (Demo)",
+    "businessRegistrationNo": "PV DEMO-0101",
     "website": "https://lanka-talent-bridge.example/",
     "host": "lanka-talent-bridge.example",
-    "description": "Recruitment agency. Checks where a candidate works before an interview.",
+    "privacyPolicyUrl": "https://lanka-talent-bridge.example/privacy",
+    "purpose": "To check where you work before a job interview.",
+    "contactEmail": "verify@lanka-talent-bridge.example",
+    "verificationStatus": "verified",
+    "verifiedAt": "2026-12-01T07:30:00.000Z",
     "updatedAt": "2026-12-01T07:30:00.000Z"
   }
 }
 ```
 
-- `displayName`, `website` and `description` are how the organisation presents itself to holders. They are
-  **not checked by anybody**: a wallet must not show them as a verified identity.
-- `host` is the host of `website` (both `null` without one).
-- Until somebody saves a profile, `displayName` is the organisation's name and `updatedAt` is `null`.
-- The profile is separate from the issuer side: `organisation.name` is what wallets read in the issuer
-  metadata, and `PATCH` cannot change it.
+- `businessRegistrationNo` and `contactEmail` are for UniVault: never published.
+- Until somebody saves a profile, `displayName` and `legalName` are the organisation's name and `updatedAt` is `null`.
+- `organisation.name` is what wallets read about the **issuer**; `PATCH` cannot change it.
 
-## 4. `PATCH /api/v1/verifier/profile`
+## 4. Changing it
 
-Administrators only. Only the fields given are changed; `null` removes a website or a description.
+### 4.1 `PATCH /api/v1/verifier/profile`
+
+Administrators only. Only the fields given are changed; `null` removes an optional one. Answer `200` with the whole profile.
+
+| Field                           | Rule                                                                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `displayName` ◆                 | 2–120 characters; required (cannot be `null`)                                                                                                     |
+| `displayNameSi` ◆               | 2–120 characters with Sinhala script, or `null`                                                                                                   |
+| `legalName` ◆                   | 2–200 characters; required                                                                                                                        |
+| `businessRegistrationNo`        | 2–40 letters, digits, spaces and `/ . -`, or `null`                                                                                               |
+| `website` ◆, `privacyPolicyUrl` | `https://` + a host name (no IP address, no `localhost`), optional path; no port, user name, query or fragment; at most 200 characters; or `null` |
+| `purpose`                       | 2–200 characters, or `null`                                                                                                                       |
+| `contactEmail`                  | An email address of at most 254 characters, or `null`                                                                                             |
+| Texts                           | Trimmed. No `<` or `>`, control characters, line breaks or bidirectional overrides. ZWJ and ZWNJ are allowed: Sinhala needs them                  |
+| Body                            | At least one field; unknown fields are refused (also `verificationStatus` and `verifiedAt`)                                                       |
+
+**◆ A change of one of these sets `verificationStatus` to `unverified`** (the same value is no change). Logged: organisation id, staff id, field **names**.
+
+### 4.2 `GET /api/v1/verifier/profile/history`
 
 ```json
 {
-  "displayName": "Talent Bridge",
-  "website": "https://talent-bridge.example/lk",
-  "description": null
+  "history": [
+    { "type": "unverified", "at": "2026-12-01T09:00:00.001Z" },
+    {
+      "type": "changed",
+      "fields": ["displayName"],
+      "staffName": "…",
+      "at": "2026-12-01T09:00:00.000Z"
+    },
+    { "type": "verified", "at": "2026-12-01T07:30:00.000Z" }
+  ]
 }
 ```
 
-| Field         | Rule                                                                                                                                                                                      |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `displayName` | 2–120 characters after trimming                                                                                                                                                           |
-| `website`     | `https://` + a host name (no IP address, no `localhost`), optional path; no port, user name, query or fragment; at most 200 characters; or `null`. Stored as normalised (lower-case host) |
-| `description` | 1–500 characters after trimming, or `null`                                                                                                                                                |
-| Texts         | No control characters, line breaks or bidirectional overrides (they could change how the wallet's screen reads). ZWJ and ZWNJ are allowed: Sinhala needs them                             |
-| Body          | At least one field; an unknown field is refused                                                                                                                                           |
+Newest first, at most 50. Field names only, never a value; not who verified.
 
-Answer `200` with the whole profile. Logged: organisation id, staff id and the **names** of the fields.
+### 4.3 `GET /api/v1/verifier/keys` and `POST /api/v1/verifier/keys`
+
+```json
+{
+  "verifierId": "http://localhost:4000/api/v1/verifiers/agency-a",
+  "metadataUri": "http://localhost:4000/.well-known/univault-verifier/api/v1/verifiers/agency-a",
+  "keys": [{ "kid": "…", "alg": "ES256", "status": "active", "createdAt": "…", "retiredAt": null }]
+}
+```
+
+`POST` (administrators) creates a key and retires the active one: `201 { kid, alg, createdAt, retiredKid }`. From then on requests signed with the old key are refused by wallets. Env mode: `409
+KEY_ROTATION_UNSUPPORTED_IN_ENV_MODE`; no passphrase: `503 KEY_PASSPHRASE_NOT_CONFIGURED`. Never key material.
 
 ## 5. `GET /api/v1/verifier/staff`
 
@@ -111,8 +151,7 @@ are the same in both. `lockedUntil` is set only while the account is locked.
 
 - **Last write wins:** a profile has no version (unlike a holder record, Decision 035). Two administrators who
   save at the same time do not notice.
-- No history of profile changes (one log line each).
 - Staff cannot be created, changed or disabled through the API, as in the issuer portal (backlog).
 - No logo yet: whether a wallet loads one from the verifier's server (which would tell the verifier about the
   holder) or gets it embedded must be decided first.
-- Nobody checks that the website belongs to the organisation.
+- Software does not check that the website belongs to the organisation, or the registration number: the operator who verifies does.

@@ -1,0 +1,130 @@
+# Verifier Identity
+
+**Sprint:** S3 · **Requirements:** FR-VER-01, NFR-01, NFR-06, NFR-08 · **Decision:**
+[039](../dev-log/decisions.md#decision-039-verifier-identity-platform-verified-profiles-verifier-signing-keys-and-signed-request-objects)
+**Code:** `backend/src/services/verifier-profile.service.ts`, `verifier-keys.service.ts`, `verifier-metadata.service.ts`, `request-object.ts`;
+`backend/src/keys/key-store.ts`; `wallet/src/verifier/verifier-identity.ts`, `wallet/src/components/VerifierIdentityCard.tsx`
+**Migration:** `0014_verifier_identity.sql` · **Tests:** `backend/test/verifier-identity.test.ts`, `wallet-verifier.test.ts`, `org-verify-cli.test.ts`,
+`wallet/test/verifier-identity.test.tsx`, `verifier-portal/test/profile.test.tsx`
+
+## 1. The threat
+
+A QR code says nothing about who made it. Somebody puts up "Show your employment to win" with the name and look of a bank, and the holder shares data
+with a stranger. If the wallet showed a name from the request, anybody could choose that name.
+
+| Attack                                                   | What stops it                                                                                                                       |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| A request with a made-up name                            | The wallet shows no name from a request. Names come only from the statement that the platform signed                                |
+| A request in the name of a real verifier                 | It must be signed by one of the keys in that verifier's statement (kid match)                                                       |
+| Tampered or replayed statement                           | ES256 signature, `typ`, `iss`, `sub` = the verifier asked about, 15 minutes                                                         |
+| A statement of another kind used as one (or the reverse) | `typ` is required on both: `univault-verifier+jwt` and `oauth-authz-req+jwt` (RFC 8725 §3.11)                                       |
+| A verifier is verified, then calls itself something else | Re-verification rule (section 3): the badge goes in the same transaction                                                            |
+| A look-alike organisation registers with UniVault        | It is **unverified**: the holder sees a warning, not a badge. Verifying is the operator's decision, with the registration documents |
+| A code that names another "platform"                     | The wallet's platform is its own configuration. Another origin is refused before anything is sent                                   |
+| HTML, hidden or reordering characters in a name          | Refused by the API and the database, removed by the wallet (`displayText()`)                                                        |
+| A stolen verifier key                                    | Rotation: only the active key is published, so requests of the old one are refused (caches: 60 s)                                   |
+| A member of staff at the verifier who edits the profile  | Only administrators may; every edit is recorded (field names, staff, time); names take the badge away                               |
+
+**Not stopped:** a verified verifier that asks for more than it needs, or misuses what it gets; an operator who verifies the wrong organisation; a compromised platform (section 6).
+
+## 2. How it works
+
+```mermaid
+flowchart LR
+    A["Operator<br/>npm run org:verify"] -->|verified| P[("Verifier profile<br/>+ verifier keys")]
+    V["Verifier portal<br/>profile, key rotation"] -->|"a new name → unverified"| P
+    P --> M["Verifier metadata<br/>name, website, status,<br/>the verifier's own jwks"]
+    PK["Platform key (ES256)"] -->|signs| S["Signed metadata<br/>typ univault-verifier+jwt"]
+    M --> S
+    VK["Verifier key (ES256)"] -->|signs| R["Request object<br/>typ oauth-authz-req+jwt"]
+    W1["Wallet: platform keys from<br/>/.well-known/univault-platform"] --> W2{"Platform signature,<br/>typ, iss, sub, time"}
+    S --> W2
+    W2 -->|valid| W3["Identity + verifier keys"]
+    W2 -->|anything else| X["Error. Never a name"]
+    W3 --> W4{"Request signed by one of<br/>these keys? client_id?"}
+    R --> W4
+    W3 --> C["VerifierIdentityCard<br/>badge or warning"]
+    W4 -->|no| X
+```
+
+1. The wallet takes the verifier's identifier (later: `client_id` of a request). It must be exactly `<its platform>/api/v1/verifiers/<id>`.
+2. It fetches the platform's keys from the fixed address, then the signed metadata (`Accept: application/jwt`), both with `safeFetch()`.
+3. It checks the platform's signature, `typ`, `iss`, `sub` and `verifier_id`, the time (phone's clock ± 10 minutes, at most an hour long) and every member.
+4. It checks the request object with the keys of that statement: `typ`, kid, signature, `client_id`, `aud`, time.
+5. The card shows the identity. Without a valid one there is an error and no name.
+
+## 3. Verified and unverified
+
+- **Verified** means: an operator of UniVault compared the profile with the organisation's documents and decided so. There is no national register of verifiers to ask, so somebody has to; section 6 says what that is worth.
+- **Re-verification rule:** a change of `display_name`, `display_name_si`, `legal_name` or `website` sets `unverified`, under a row lock, in the transaction of the change. Changing it back does not bring it back.
+  Purpose, privacy policy, registration number and contact do not.
+- **Commands** (development and production; the backend stopped with PGlite, which is single-process):
+
+  ```
+  npm run org:verify -- <organisationId> [--by <name>]
+  npm run org:unverify -- <organisationId> [--by <name>]
+  ```
+
+  They print what was decided about (as it was under the lock: compare it with the documents), who and when, and record it in the append-only
+  `verifier_verification_events` (`--by`, else the operating system's user). Verifying needs a saved profile with a registration number and a website. Anybody who can run them
+  has the database anyway: there is no API for it.
+
+- **Audit:** `verifier_profile_change_events` has field **names**, staff and time, never a value; append-only. Staff see both kinds in the portal, without the operator's name.
+
+## 4. Keys
+
+|            | Verifier key                                                | Platform key                                  |
+| ---------- | ----------------------------------------------------------- | --------------------------------------------- |
+| Algorithm  | ES256                                                       | ES256                                         |
+| Signs      | Request objects                                             | Metadata of verifiers                         |
+| Owner      | `verifier:<organisation id>`                                | `platform:univault`                           |
+| Made by    | `npm run keys:init`, `POST /verifier/keys` (administrators) | `npm run keys:init`                           |
+| Rotated by | Verifier portal                                             | `npm run keys:rotate-platform`                |
+| Published  | In the verifier's metadata, **the active one only**         | `/.well-known/univault-platform`, active only |
+
+Private keys are the key store's alone (Decision 014): encrypted PKCS#8 files or the env bundle, decrypted once, checked at start-up (strict in production), never in a log, the database or an
+answer. A bank has an RS256 issuer key **and** an ES256 verifier key; neither can be used for the other (owner, algorithm and `typ` differ). **The bundle must be made again** (`npm run keys:bundle`) after
+the first `keys:init` with verifiers. A key in a retired state verifies nothing: a request lives minutes, and a key that was given up must not be accepted.
+
+## 5. Public documents
+
+`GET /.well-known/univault-verifier/api/v1/verifiers/<id>` (as for issuers, the well-known part goes between host and path):
+
+```json
+{
+  "verifier_id": "https://…/api/v1/verifiers/agency-a",
+  "display_name": "Lanka Talent Bridge (Demo)",
+  "display_name_si": "ලංකා ටැලන්ට් බ්‍රිජ් (ආදර්ශන)",
+  "legal_name": "Lanka Talent Bridge Recruitment (Private) Limited (Demo)",
+  "website": "https://lanka-talent-bridge.example/",
+  "privacy_policy_url": "https://lanka-talent-bridge.example/privacy",
+  "purpose": "To check where you work before a job interview.",
+  "verification_status": "verified",
+  "jwks": {
+    "keys": [
+      { "kty": "EC", "crv": "P-256", "x": "…", "y": "…", "kid": "…", "alg": "ES256", "use": "sig" }
+    ]
+  }
+}
+```
+
+- With `Accept: application/jwt`: the same members plus `iss` (the platform), `sub` (= `verifier_id`), `iat` and `exp` (15 minutes), signed by the **platform** key, `typ` `univault-verifier+jwt`. Wallets use this form only.
+- `GET /.well-known/univault-platform`: `{ platform, jwks }`.
+- `Cache-Control: public, max-age=60`, `Vary: Accept`. 404 `VERIFIER_NOT_FOUND` for an organisation that does not verify. No staff, contact email or registration number.
+- **Why the platform signs, not the verifier:** a verifier can sign any name with its own key. What the holder needs is somebody else's word for it, and the verifier's keys bound to that word.
+
+**Request objects** (`signRequestObject()`, no endpoint yet): `typ` `oauth-authz-req+jwt` (OpenID4VP 1.0 §5), kid, `client_id` = the verifier identifier, `aud` `https://self-issued.me/v2` (§5.8), `iat`, `exp`. The helper
+sets these itself and refuses a payload that does. The identifier starts with none of the prefixes of §5.9.3, so it is a **pre-registered client** (§5.9.2), whose metadata the wallet gets by other means: section 5. Keys in
+`client_metadata` must not verify a request (§5.1), and are not looked at. No `iss` (§5: wallets ignore it).
+
+## 6. Limitations
+
+- **UniVault is the trust anchor.** One organisation decides, without a legal framework, published criteria, appeal, or audit. EU wallets are to rely on trust lists and access certificates of relying parties, kept by states; see
+  [comparison-notes.md](../thesis/comparison-notes.md) §2.16.
+- **The wallet gets the platform's key over TLS** from the address in its build. Whoever controls that address can replace the key: the signature does not protect against a compromised platform, only against everybody else (and makes the statement checkable wherever it comes from). Pinning the
+  key in the wallet's build would be stronger, and needs a way to rotate it.
+- Every request makes the wallet ask the platform about that verifier: **the platform learns which verifier a wallet is dealing with, and when** (not the holder, no credential, no request). Delivering the signed metadata with the request (`verifier_info`, §5.11, or a verifier attestation, §12) would avoid it.
+- UniVault's own types (`univault-verifier+jwt`, the well-known names) are not registered, and other wallets do not know them. The `verifier_attestation` prefix (§5.9.3, §12) is the standard way to say nearly the same.
+- The registration number is not checked against anything by software, and may change without a new verification.
+- The operator's name in the events is what was typed; access to the server is what counts.
+- A profile has no version: two administrators who save at once do not notice.

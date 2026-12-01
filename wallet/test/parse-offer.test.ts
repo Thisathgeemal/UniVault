@@ -461,13 +461,17 @@ describe('secrets and untrusted text', () => {
     );
     const code = (file: string) => readFileSync(join(root, file), 'utf8');
     const matching = (pattern: RegExp) => files.filter((file) => pattern.test(code(file)));
-    expect(matching(/openURL|expo-web-browser|WebView/)).toEqual([]);
-    // untrusted JSON is read by the offer parser, the issuer metadata reader, the status client and the live channel only
+    // only the privacy policy of a verifier: an https address the platform signed, after a confirmation
+    expect(matching(/openURL|expo-web-browser|WebView/)).toEqual([
+      'src/components/VerifierIdentityCard.tsx',
+    ]);
+    // untrusted JSON is read by the offer parser, the issuer metadata reader, the status client, the live channel and the verifier identity only
     expect(matching(/from 'zod'|JSON\.parse\(.*offer/i).sort()).toEqual([
       'src/offers/issuer-metadata.ts',
       'src/offers/parse-offer.ts',
       'src/status/live-channel.ts',
       'src/status/status-client.ts',
+      'src/verifier/verifier-identity.ts',
     ]);
     // and fetched by safe-fetch.ts only (api-client.ts: our own backend, Diagnostics)
     expect(matching(/(\bfetch|fetchImpl)\(|\?\? fetch\b/).sort()).toEqual([

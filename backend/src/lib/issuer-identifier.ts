@@ -25,3 +25,24 @@ export function issuerJwtVcMetadataUri(publicBaseUrl: string, issuerId: string):
 export function issuerJwksUri(publicBaseUrl: string, issuerId: string): string {
   return `${issuerIdentifier(publicBaseUrl, issuerId)}/keys`;
 }
+
+/**
+ * The identifier of a verifier organisation (Decision 039): <PUBLIC_BASE_URL>/api/v1/verifiers/<id>. It is the
+ * `verifier_id` of its metadata and the `client_id` of its requests (OpenID4VP 1.0 §5.9.2: no client
+ * identifier prefix of §5.9.3, so a pre-registered client). Never build it anywhere else.
+ */
+export function verifierIdentifier(publicBaseUrl: string, organisationId: string): string {
+  return `${publicBaseUrl.replace(/\/+$/, '')}/api/v1/verifiers/${organisationId}`;
+}
+
+/** Where a verifier's metadata is: the well-known path goes between host and path, as for issuers. */
+export function verifierMetadataUri(publicBaseUrl: string, organisationId: string): string {
+  const { origin, pathname } = new URL(verifierIdentifier(publicBaseUrl, organisationId));
+  return `${origin}/.well-known/univault-verifier${pathname}`;
+}
+
+/** The platform that vouches for verifiers: the `iss` of signed metadata. Its keys are at a fixed address. */
+export function platformIdentifier(publicBaseUrl: string): string {
+  return publicBaseUrl.replace(/\/+$/, '');
+}
+export const PLATFORM_METADATA_PATH = '/.well-known/univault-platform';

@@ -18,6 +18,10 @@ const ALLOWED: Record<string, { sets: readonly StatusSet[]; why: string }> = {
   'src/components/StaleMarker.tsx': { sets: ['expired'], why: 'a status that may be out of date' },
   'src/components/Badge.tsx': { sets: ALL, why: "StatusBadge's pill (status sets + neutral)" },
   'src/components/StateIcon.tsx': { sets: ['revoked'], why: 'the error state icon' },
+  'src/components/VerifierIdentityCard.tsx': {
+    sets: ['expired'],
+    why: 'a verifier that UniVault has not verified (a warning, Decision 039)',
+  },
   'src/components/UnreadableCredentialCard.tsx': {
     sets: ['revoked'],
     why: 'an error: the credential cannot be read',

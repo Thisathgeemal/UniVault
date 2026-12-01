@@ -20,7 +20,13 @@ import {
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { ISSUER_KEY_ALG, type IssuerPublicJwk } from '../common/constants.js';
+import {
+  ISSUER_KEY_ALG,
+  VERIFIER_KEY_ALG,
+  type EcPublicJwk,
+  type IssuerPublicJwk,
+} from '../common/constants.js';
+import { computeEcJwkThumbprint } from '../common/jwk-thumbprint.js';
 
 const generateKeyPairAsync = promisify(generateKeyPair);
 
@@ -111,6 +117,38 @@ export async function generateIssuerKeys(
   };
 }
 
+export interface Es256KeyPair {
+  /** RFC 7638 SHA-256 thumbprint of the public key (base64url). */
+  kid: string;
+  alg: typeof VERIFIER_KEY_ALG;
+  publicJwk: EcPublicJwk;
+  /** PKCS#8 PEM, always encrypted. */
+  privateKeyPem: string;
+  privateKeyEncrypted: true;
+  createdAt: string;
+}
+
+/** A P-256 key pair of a verifier or of the platform (Decision 039). Always encrypted. */
+export async function generateEs256Keys(options: { passphrase: string }): Promise<Es256KeyPair> {
+  validatePassphrase(options.passphrase);
+  const { publicKey, privateKey } = await generateKeyPairAsync('ec', { namedCurve: 'prime256v1' });
+  const { x, y } = publicKey.export({ format: 'jwk' }) as { x: string; y: string };
+  const kid = computeEcJwkThumbprint({ kty: 'EC', crv: 'P-256', x, y });
+  return {
+    kid,
+    alg: VERIFIER_KEY_ALG,
+    publicJwk: { kty: 'EC', crv: 'P-256', x, y, kid, alg: VERIFIER_KEY_ALG, use: 'sig' },
+    privateKeyPem: privateKey.export({
+      type: 'pkcs8',
+      format: 'pem',
+      cipher: 'aes-256-cbc',
+      passphrase: options.passphrase,
+    }) as string,
+    privateKeyEncrypted: true,
+    createdAt: new Date().toISOString(),
+  };
+}
+
 /** Converts a published issuer JWK into a Node.js KeyObject for RS256 verification. */
 export function issuerPublicKeyFromJwk(jwk: IssuerPublicJwk): KeyObject {
   const { kty, n, e } = jwk;
@@ -146,7 +184,7 @@ export function issuerKeyFileNames(kid: string): { privateKey: string; publicJwk
  */
 export async function saveIssuerKeyPair(
   keysDir: string,
-  keyPair: IssuerKeyPair,
+  keyPair: IssuerKeyPair | Es256KeyPair,
 ): Promise<{ privateKeyPath: string; publicJwkPath: string }> {
   if (!keyPair.privateKeyEncrypted || !keyPair.privateKeyPem.startsWith(ENCRYPTED_PEM_HEADER)) {
     throw new Error('Refusing to save an unencrypted private key – generate it with a passphrase');

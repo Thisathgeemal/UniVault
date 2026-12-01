@@ -53,6 +53,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [036](#decision-036-issuers-are-not-told-whether-a-holders-wallet-is-online)                                                                                        | Issuers are not told whether a holder's wallet is online                                                                                          | Tue 1 Dec 2026  | S2                       | Accepted | FR-ISS-03, FR-BAK-01, NFR-01, NFR-08                          |
 | [037](#decision-037-one-organisations-table-with-capabilities-and-a-role-per-portal)                                                                                | One organisations table with capabilities and a role per portal                                                                                   | Tue 1 Dec 2026  | S3                       | Accepted | FR-VER-01, FR-ISS-01, NFR-06, NFR-08                          |
 | [038](#decision-038-portal-core-the-shared-foundation-of-the-portals)                                                                                               | portal-core: the shared foundation of the portals                                                                                                 | Tue 1 Dec 2026  | S3                       | Accepted | FR-VER-01, NFR-02, NFR-05, NFR-08                             |
+| [039](#decision-039-verifier-identity-platform-verified-profiles-verifier-signing-keys-and-signed-request-objects)                                                  | Verifier identity: platform-verified profiles, verifier signing keys and signed request objects                                                   | Tue 1 Dec 2026  | S3                       | Accepted | FR-VER-01, NFR-01, NFR-06, NFR-08                             |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -3162,3 +3163,62 @@ drift apart.
 - `usePortalAuth<S>()` is a cast: the type is right because the portal renders the provider with its own config. Each portal does it in one place.
 - Text keys in portal-core are not checked by TypeScript (the portals' are); a test compares every key used with the texts.
 - The issuer portal's test count went down by the 12 tests that moved.
+
+## Decision 039: Verifier identity: platform-verified profiles, verifier signing keys and signed request objects
+
+- **Date:** Tue 1 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (1 Dec 2026)
+- **Requirements:** FR-VER-01, NFR-01, NFR-06, NFR-08
+- **Related:** Decision 007 (ES256), 014 (key store), 029 (identifiers), 033 (`typ` of issuer statements), 037 (organisations); [verifier-identity.md](../security/verifier-identity.md),
+  [verifier-api.md](../api/verifier-api.md)
+- **Evidence:** `backend/test/verifier-identity.test.ts`, `wallet-verifier.test.ts`, `wallet/test/verifier-identity.test.tsx`, `verifier-portal/test/profile.test.tsx`
+
+### Context
+
+A holder scans a QR code and is asked to share data. Nothing in a QR code says who made it: a poster with a bank's name can ask for anything (phishing). The wallet must show who asks, and only what somebody
+other than the asker vouches for. Sri Lanka has no national register of verifiers (and no wallet trust framework) that could be asked.
+
+OpenID4VP 1.0 (Final, 9 July 2025): request objects are signed with `typ` `oauth-authz-req+jwt` (§5), `aud` is `https://self-issued.me/v2` without discovery (§5.8), the client identifier prefix decides how
+the key is found (§5.9.1, §5.9.3), an identifier without a known prefix is a **pre-registered client** (§5.9.2), and keys in `client_metadata` must not verify the request (§5.1). §15.3 wants the purpose shown before
+the request is answered, and §14.8 the full client identifier used always.
+
+### Options considered
+
+1. **Unsigned display names in requests** (`redirect_uri` prefix: such requests cannot be signed, §5.9.3). Simple, and the attacker chooses the name.
+2. **Signed requests with keys and profiles published by the UniVault platform (chosen).**
+3. **X.509** (`x509_san_dns`, `x509_hash`), **trust lists or OpenID Federation** (`openid_federation`). The right answer where a state or sector runs the trust anchors. Here nobody does: we would invent a CA with one
+   customer, and the phone would need X.509 path validation or trust chains.
+
+For the metadata: signed by the verifier's key (it can sign any name: worthless), or **by a platform key (chosen)**, with the verifier's own keys inside the signed statement.
+
+### Decision
+
+- **Profiles** with a `verification_status`. Only an operator verifies (`npm run org:verify`), recorded with name and time. There is no API for it.
+- **Re-verification rule:** a change of display name (en, si), legal name or website sets `unverified` in the same transaction. The audit has field names, staff and time, never values.
+- **Keys:** ES256 per verifier and one for the platform, in the key store (owners `verifier:<id>`, `platform:univault`), start-up checks and bundle as for issuers. Only the **active** key is published.
+- **Identifier:** `<PUBLIC_BASE_URL>/api/v1/verifiers/<id>` = `verifier_id` = later `client_id` (pre-registered client, §5.9.2).
+- **Metadata:** `/.well-known/univault-verifier/api/v1/verifiers/<id>`, the well-known part between host and path as for issuers. JSON, or with `Accept: application/jwt` signed by the **platform** key (`typ`
+  `univault-verifier+jwt`, `iss`, `sub`, 15 minutes), the content negotiation that OpenID4VCI 1.0 §12.2 uses for signed issuer metadata. Platform keys: `/.well-known/univault-platform`.
+- **Request objects:** `signRequestObject()` sets `client_id`, `aud`, `iat`, `exp` itself.
+- **Wallet:** the platform is the one of its own configuration. A name is shown only from a verified statement; a request counts only if a key of that statement signed it. Anything else is an error without a name.
+- **Colours:** the badge is the accent (it is no credential status); the warning of an unverified organisation uses the expired colours.
+
+### Reason
+
+- **Somebody other than the asker must vouch.** With no register to ask, the operator that lets organisations in is the one that has seen their documents. "Unverified" is said openly rather than refused, so that small organisations can take part.
+- **What was vouched for must be what is shown:** without the re-verification rule a verified shop could call itself a bank a minute later.
+- **ES256:** the wallet verifies it already (holder binding), small keys and signatures; nothing here is a credential, so Decision 007's RS256 for issuers is untouched.
+- **Active key only:** a request lives minutes. A published old key would only help whoever stole it.
+- **`typ` on everything:** one key must not be able to sign something that passes as something else.
+- **Pre-registered client:** it describes exactly what happens (the platform registered them) and needs no X.509 on the phone.
+
+### Consequences
+
+- Migration 0014: `description` becomes `purpose`; every existing profile is `unverified` (the seed verifies its own).
+- `npm run keys:init` after deploying, and **`npm run keys:bundle` again** in env mode: start-up checks these keys too, and is strict in production.
+- **UniVault becomes the trust anchor**, with no legal basis, criteria or appeal. EU trust lists put this in the hands of states: the limitation to name in the thesis.
+- The platform key comes over TLS from the address in the wallet's build: the signature does not protect against a compromised platform. Pinning is future work.
+- The platform learns which verifier a wallet deals with. Sending the statement with the request (`verifier_info` §5.11, or the `verifier_attestation` prefix, §12) is future work, and would also be the standard form.
+- The wallet's configured address and the backend's `PUBLIC_BASE_URL` must be the same (also on the LAN), or no identity is valid.
+- A rotation ends open requests: they are made again.

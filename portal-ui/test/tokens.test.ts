@@ -177,6 +177,8 @@ describe('no hex colour outside tokens.ts and the generated theme.css', () => {
     'portal-ui/src/Countdown.tsx': ['expired'],
     'issuer-portal/src/pages/credentials/CredentialOfferPage.tsx': ['expired'],
     'issuer-portal/src/pages/credentials/CredentialsPage.tsx': ['expired'],
+    // a verifier that UniVault has not verified (a warning: the expired colours, Decision 039)
+    'verifier-portal/src/profile/IdentityPreview.tsx': ['expired'],
     // errors, invalid fields and destructive actions (the revoked colours)
     'portal-ui/src/Toast.tsx': ['revoked'],
     'portal-ui/src/ErrorSummary.tsx': ['revoked'],

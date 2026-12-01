@@ -146,7 +146,7 @@ export function createIssuerKeysService(
 
       // 1. The key store creates the key pair and stores the encrypted private key
       //    (409 in env mode, 503 without a passphrase)
-      const keyPair = await options.keyStore.createKeyPair();
+      const keyPair = await options.keyStore.createKeyPair('RS256');
 
       // 2. Retire the current key and publish the new one – in one transaction,
       //    so there is never a moment with zero or two active keys

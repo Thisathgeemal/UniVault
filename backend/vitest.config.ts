@@ -18,12 +18,13 @@ const HEAVY_TESTS = [
   'test/key-startup.test.ts',
   'test/check-secrets.test.ts',
   'test/db/seed-disk.test.ts',
+  'test/org-verify-cli.test.ts',
 ];
 
 // Here, because Vitest shows no console output of a file whose tests are all skipped
 if (!walletInstalled) {
   console.warn(`
-test/wallet-receive.test.ts and test/wallet-sync.test.ts skipped: ${WALLET_NOT_INSTALLED}
+test/wallet-receive.test.ts, test/wallet-sync.test.ts and test/wallet-verifier.test.ts skipped: ${WALLET_NOT_INSTALLED}
 `);
 }
 

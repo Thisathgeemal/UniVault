@@ -43,6 +43,7 @@ describe('migrations', () => {
       '0011_credential_redelivery.sql',
       '0012_holder_edit.sql',
       '0013_verifier_organisations.sql',
+      '0014_verifier_identity.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -62,8 +63,12 @@ describe('migrations', () => {
       'issuers', // a view (migration 0013)
       'organisation_staff',
       'organisations',
+      'platform_keys',
       'schema_migrations',
+      'verifier_keys',
+      'verifier_profile_change_events',
       'verifier_profiles',
+      'verifier_verification_events',
     ]);
   });
 
@@ -85,6 +90,7 @@ describe('migrations', () => {
         '0011_credential_redelivery.sql',
         '0012_holder_edit.sql',
         '0013_verifier_organisations.sql',
+        '0014_verifier_identity.sql',
       ],
     });
   });
@@ -662,8 +668,8 @@ describe('migration 0013 (organisations that issue and/or verify)', () => {
 
   it('a verifier profile: only of an organisation that verifies, with a plain https website', async () => {
     const add = (organisation: string, website: string, name = 'Name') =>
-      run(`INSERT INTO verifier_profiles (organisation_id, display_name, website)
-           VALUES ('${organisation}', '${name}', ${website})`);
+      run(`INSERT INTO verifier_profiles (organisation_id, display_name, legal_name, website)
+           VALUES ('${organisation}', '${name}', 'Legal name', ${website})`);
     expect(await dbError(add('employer-a', 'NULL'))).toContain('may not verify credentials');
     expect(await dbError(add('nobody', 'NULL'))).toMatch(/foreign key/);
     expect(await dbError(add('agency-a', 'NULL', 'A'))).toMatch(/check constraint/);
@@ -677,6 +683,124 @@ describe('migration 0013 (organisations that issue and/or verify)', () => {
       expect(await dbError(add('agency-a', `'${website}'`)), website).toMatch(/check constraint/);
     }
     await add('agency-a', `'https://a.example/path'`);
+  });
+});
+
+describe('migration 0014 (verifier identity)', () => {
+  let database: Database;
+  let oldDir: string;
+  const run = (statement: string) => database.exec(statement);
+  const all = (table: string) =>
+    rows<Record<string, unknown>>(database, sql.raw(`select * from ${table} order by 1`));
+  const KID = 'H'.repeat(43);
+  const jwk = (kid: string, more = '') =>
+    `{"kty":"EC","crv":"P-256","x":"x","y":"y","kid":"${kid}"${more}}`;
+
+  beforeAll(async () => {
+    database = await createDatabase('pglite://memory');
+    oldDir = await mkdtemp(join(tmpdir(), 'univault-0014-'));
+    for (const file of (await readdir(MIGRATIONS_DIR)).filter((f) => f < '0014')) {
+      await copyFile(join(MIGRATIONS_DIR, file), join(oldDir, file));
+    }
+    await runMigrations(database, `${oldDir}/`);
+    await run(`
+      INSERT INTO organisations (id, name, can_issue, can_verify) VALUES ('agency-a', 'Agency A', false, true);
+      INSERT INTO organisations (id, name, issuer_type) VALUES ('employer-a', 'Employer A', 'employer');
+      INSERT INTO organisation_staff (organisation_id, email, display_name, password_hash, verifier_role)
+        VALUES ('agency-a', 'a@a.example', 'A', 'scrypt$x', 'verifier_admin');
+      INSERT INTO verifier_profiles (organisation_id, display_name, website, description, created_at, updated_at)
+        VALUES ('agency-a', 'Agency', 'https://a.example/', 'Checks <b>jobs</b>',
+                '2026-12-01T10:00:00Z', '2026-12-01T11:00:00Z');
+    `);
+    await runMigrations(database);
+  });
+  afterAll(async () => {
+    await database.close();
+    await rm(oldDir, { recursive: true, force: true });
+  });
+
+  it('keeps a profile: the description is its purpose, the legal name is the name; nobody verified it', async () => {
+    expect(await all('verifier_profiles')).toEqual([
+      {
+        organisation_id: 'agency-a',
+        display_name: 'Agency',
+        website: 'https://a.example/',
+        purpose: 'Checks (b)jobs(/b)', // the API refuses HTML now
+        created_at: '2026-12-01 10:00:00+00',
+        updated_at: '2026-12-01 11:00:00+00',
+        display_name_si: null,
+        legal_name: 'Agency A',
+        business_registration_no: null,
+        privacy_policy_url: null,
+        contact_email: null,
+        verification_status: 'unverified',
+        verified_at: null,
+      },
+    ]);
+  });
+
+  it('verified exactly with a time; no HTML, http or odd number in new values', async () => {
+    const set = (values: string) => run(`UPDATE verifier_profiles SET purpose = 'p', ${values}`);
+    expect(await dbError(set(`verification_status = 'verified'`))).toContain(
+      'verifier_profiles_verified',
+    );
+    expect(await dbError(set(`verified_at = now()`))).toContain('verifier_profiles_verified');
+    expect(await dbError(set(`legal_name = 'A <i>'`))).toContain('verifier_profiles_no_html');
+    for (const bad of [
+      `legal_name = 'A'`,
+      `legal_name = NULL`,
+      `privacy_policy_url = 'http://a.example/'`,
+      `business_registration_no = '<PV>'`,
+      `contact_email = 'nobody'`,
+      `display_name_si = 'X'`,
+    ])
+      expect(await dbError(set(bad)), bad).toMatch(/constraint/);
+    await set(`verification_status = 'verified', verified_at = now()`);
+  });
+
+  it('the audit tables take field names only, and are append-only', async () => {
+    const change = (fields: string) =>
+      run(`INSERT INTO verifier_profile_change_events (organisation_id, staff_id, changed_fields)
+           SELECT 'agency-a', id, ${fields} FROM organisation_staff LIMIT 1`);
+    for (const bad of [`'{}'`, `'{"New name"}'`, `'{display_name,NULL}'`, `'{description}'`])
+      expect(await dbError(change(bad)), bad).toContain('verifier_profile_change_events_fields');
+    await change(`'{display_name,contact_email}'`);
+    const decide = (to: string, cause: string, operator: string) =>
+      run(`INSERT INTO verifier_verification_events (organisation_id, to_status, cause, operator)
+           VALUES ('agency-a', '${to}', '${cause}', ${operator})`);
+    expect(await dbError(decide('verified', 'cli', 'NULL'))).toContain('_operator');
+    expect(await dbError(decide('unverified', 'profile_changed', `'me'`))).toContain('_operator');
+    expect(await dbError(decide('verified', 'profile_changed', 'NULL'))).toContain('_edit');
+    expect(await dbError(decide('verified', 'web', 'NULL'))).toContain('cause');
+    await decide('verified', 'cli', `'operator'`);
+    for (const table of ['verifier_profile_change_events', 'verifier_verification_events']) {
+      expect(await dbError(run(`UPDATE ${table} SET created_at = now()`))).toContain('append-only');
+      expect(await dbError(run(`DELETE FROM ${table}`))).toContain('append-only');
+    }
+  });
+
+  it('keys: public P-256 keys, one active each, only of an organisation that verifies', async () => {
+    const add = (organisation: string, kid: string, key = jwk(kid)) =>
+      run(
+        `INSERT INTO verifier_keys (kid, organisation_id, public_jwk) VALUES ('${kid}', '${organisation}', '${key}')`,
+      );
+    expect(await dbError(add('employer-a', KID))).toContain('may not verify credentials');
+    expect(await dbError(add('agency-a', KID, jwk('other')))).toMatch(/check constraint/);
+    expect(await dbError(add('agency-a', KID, jwk(KID, ',"d":"secret"')))).toMatch(
+      /check constraint/,
+    );
+    expect(await dbError(add('agency-a', KID, `{"kty":"RSA","kid":"${KID}"}`))).toMatch(
+      /check constraint/,
+    );
+    await add('agency-a', KID);
+    expect(await dbError(add('agency-a', 'I'.repeat(43)))).toContain('verifier_keys_one_active');
+    const platform = (kid: string) =>
+      run(`INSERT INTO platform_keys (kid, public_jwk) VALUES ('${kid}', '${jwk(kid)}')`);
+    await platform(KID);
+    expect(await dbError(platform('J'.repeat(43)))).toContain('platform_keys_one_active');
+    expect(await dbError(run(`UPDATE platform_keys SET status = 'retired'`))).toMatch(
+      /check constraint/,
+    );
   });
 });
 
@@ -789,6 +913,10 @@ describe('Drizzle definitions match the SQL migration', () => {
   const tables = [
     schema.organisations,
     schema.verifierProfiles,
+    schema.verifierProfileChangeEvents,
+    schema.verifierVerificationEvents,
+    schema.verifierKeys,
+    schema.platformKeys,
     schema.issuerKeys,
     schema.organisationStaff,
     schema.holders,

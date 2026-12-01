@@ -385,15 +385,23 @@ describe('GET and PATCH /verifier/profile', () => {
       expect(res.body.profile).toEqual({
         organisation: { id: AGENCY, name: 'Lanka Talent Bridge Recruitment (Demo)' },
         displayName: 'Lanka Talent Bridge (Demo)',
+        verifierId: 'http://localhost:4000/api/v1/verifiers/agency-a',
+        displayNameSi: expect.stringMatching(/[\u0D80-\u0DFF]/),
+        legalName: 'Lanka Talent Bridge Recruitment (Private) Limited (Demo)',
+        businessRegistrationNo: 'PV DEMO-0101',
         website: 'https://lanka-talent-bridge.example/',
         host: 'lanka-talent-bridge.example',
-        description: expect.stringContaining('Recruitment agency'),
+        privacyPolicyUrl: 'https://lanka-talent-bridge.example/privacy',
+        purpose: expect.stringContaining('job interview'),
+        contactEmail: 'verify@lanka-talent-bridge.example',
+        verificationStatus: 'verified',
+        verifiedAt: expect.any(String),
         updatedAt: expect.any(String),
       });
     }
   });
 
-  it('an admin changes only the fields given; null removes a website and a description', async () => {
+  it('an admin changes only the fields given; null removes a website and a purpose', async () => {
     const token = await verifierToken(STAFF.agencyAdmin);
     const before = await profileOf(STAFF.agencyAdmin);
     const renamed = await patch(token, { displayName: '  Talent Bridge ප්‍රදර්ශන  ' });
@@ -402,16 +410,18 @@ describe('GET and PATCH /verifier/profile', () => {
     expect(renamed.body.profile).toEqual({
       ...before,
       displayName: 'Talent Bridge ප්‍රදර්ශන', // trimmed; the ZWJ of Sinhala text is kept
+      verificationStatus: 'unverified',
+      verifiedAt: null,
       updatedAt: expect.any(String),
     });
     const site = await patch(token, {
       website: ' https://Careers.Talent-Bridge.example/lk ',
-      description: null,
+      purpose: null,
     });
     expect(site.body.profile).toMatchObject({
       website: 'https://careers.talent-bridge.example/lk',
       host: 'careers.talent-bridge.example',
-      description: null,
+      purpose: null,
       displayName: 'Talent Bridge ප්‍රදර්ශන',
     });
     expect((await patch(token, { website: null })).body.profile).toMatchObject({
@@ -420,7 +430,7 @@ describe('GET and PATCH /verifier/profile', () => {
     });
     expect(await profileOf(STAFF.agencyOfficer)).toMatchObject({
       website: null,
-      description: null,
+      purpose: null,
     });
   });
 
@@ -458,10 +468,10 @@ describe('GET and PATCH /verifier/profile', () => {
     ['a display name that is too long', { displayName: 'A'.repeat(121) }],
     ['no display name', { displayName: null }],
     ['a control character', { displayName: 'Bank\u0007' }],
-    ['a line break', { description: 'One\nTwo' }],
+    ['a line break', { purpose: 'One\nTwo' }],
     ['a bidirectional override', { displayName: 'Bank \u202Eknab' }],
-    ['a description that is too long', { description: 'A'.repeat(501) }],
-    ['an empty description', { description: '  ' }],
+    ['a purpose that is too long', { purpose: 'A'.repeat(201) }],
+    ['an empty purpose', { purpose: '  ' }],
     ['http', { website: 'http://shop.example/' }],
     ['a script', { website: 'javascript:alert(1)' }],
     ['no URL', { website: 'shop.example' }],
@@ -471,6 +481,17 @@ describe('GET and PATCH /verifier/profile', () => {
     ['a port', { website: 'https://shop.example:8443/' }],
     ['a query', { website: 'https://shop.example/?a=1' }],
     ['a fragment', { website: 'https://shop.example/#a' }],
+    ['HTML in a name', { displayName: '<b>Bank</b>' }],
+    ['HTML in a purpose', { purpose: 'To check <script>' }],
+    ['a Sinhala name without Sinhala', { displayNameSi: 'Bank' }],
+    ['no legal name', { legalName: null }],
+    ['a legal name that is too long', { legalName: 'A'.repeat(201) }],
+    ['an odd registration number', { businessRegistrationNo: 'PV#1' }],
+    ['a registration number that is too long', { businessRegistrationNo: '1'.repeat(41) }],
+    ['a privacy policy without https', { privacyPolicyUrl: 'http://shop.example/privacy' }],
+    ['an address that is no email', { contactEmail: 'shop.example' }],
+    ['the verification itself', { verificationStatus: 'verified' }],
+    ['the time of it', { verifiedAt: '2026-12-01T00:00:00Z' }],
     ['a website that is too long', { website: `https://shop.example/${'a'.repeat(200)}` }],
     ['a website too long once escaped', { website: `https://shop.example/${'අ'.repeat(40)}` }],
   ])('refuses %s (400)', async (_label, body) => {
@@ -488,16 +509,24 @@ describe('GET and PATCH /verifier/profile', () => {
     const token = await verifierToken(STAFF.bankAdmin);
     expect((await get('/verifier/profile', token)).body.profile).toEqual({
       organisation: { id: 'bank-a', name: 'UniVault Demo Bank' },
+      verifierId: 'http://localhost:4000/api/v1/verifiers/bank-a',
       displayName: 'UniVault Demo Bank',
+      displayNameSi: null,
+      legalName: 'UniVault Demo Bank',
+      businessRegistrationNo: null,
       website: null,
       host: null,
-      description: null,
+      privacyPolicyUrl: null,
+      purpose: null,
+      contactEmail: null,
+      verificationStatus: 'unverified',
+      verifiedAt: null,
       updatedAt: null,
     });
-    const saved = await patch(token, { description: 'Checks employment for loans.' });
+    const saved = await patch(token, { purpose: 'Checks employment for loans.' });
     expect(saved.body.profile).toMatchObject({
       displayName: 'UniVault Demo Bank',
-      description: 'Checks employment for loans.',
+      purpose: 'Checks employment for loans.',
       updatedAt: expect.any(String),
     });
   });
@@ -512,11 +541,11 @@ describe('GET and PATCH /verifier/profile', () => {
 
   it('logs ids and field names of a change, never the values', async () => {
     logged.length = 0;
-    await patch(await verifierToken(STAFF.agencyAdmin), { description: 'A-TEXT-NOT-TO-LOG' });
+    await patch(await verifierToken(STAFF.agencyAdmin), { purpose: 'A-TEXT-NOT-TO-LOG' });
     const line = logged
       .map((l) => JSON.parse(l) as Record<string, unknown>)
       .find((l) => l.msg === 'Verifier profile changed');
-    expect(line).toMatchObject({ organisationId: AGENCY, fields: ['description'] });
+    expect(line).toMatchObject({ organisationId: AGENCY, fields: ['purpose'] });
     expect(logged.join('')).not.toContain('A-TEXT-NOT-TO-LOG');
   });
 });

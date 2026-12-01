@@ -6,21 +6,24 @@
  * Safe to run repeatedly: existing rows (same organisation ID / staff email /
  * issuer + external reference) are left unchanged, with ONE exception: an issuer that is also in
  * verifiers.json gets the verifies capability, and its admin the verifier_admin role if it has none
- * (so that a database seeded before migration 0013 gets its dual-role organisation).
+ * (so that a database seeded before migration 0013 gets its dual-role organisation). And a seeded profile that
+ * nobody has edited is completed and verified (so that one seeded before migration 0014 is, too).
  * Credential records and offers are NOT seeded – they are created through the
  * issuance API, which signs them with the issuer's real key.
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, notExists } from 'drizzle-orm';
 import { hashPassword } from '../lib/passwords.js';
 import type { Db } from './client.js';
 import {
   holders,
   organisations,
   organisationStaff,
+  verifierProfileChangeEvents,
   verifierProfiles,
+  verifierVerificationEvents,
   type NewHolder,
 } from './schema.js';
 
@@ -38,7 +41,16 @@ interface SeedVerifier {
   organisation_key: string;
   name: string;
   email_domain: string;
-  profile: { display_name: string; website: string; description: string };
+  profile: {
+    display_name: string;
+    display_name_si: string;
+    legal_name: string;
+    business_registration_no: string;
+    website: string;
+    privacy_policy_url: string;
+    purpose: string;
+    contact_email: string;
+  };
 }
 interface SeedRecord {
   _synthetic: true;
@@ -159,11 +171,52 @@ export async function seedDatabase(
         verifiers.map((v) => ({
           organisationId: v.organisation_key,
           displayName: v.profile.display_name,
+          legalName: v.profile.legal_name,
           website: v.profile.website,
-          description: v.profile.description,
         })),
       )
       .onConflictDoNothing();
+    for (const { organisation_key: organisationId, profile } of verifiers) {
+      // Only a profile that is still as seeded, was never edited and never decided about
+      const completed = await tx
+        .update(verifierProfiles)
+        .set({
+          displayNameSi: profile.display_name_si,
+          legalName: profile.legal_name,
+          businessRegistrationNo: profile.business_registration_no,
+          privacyPolicyUrl: profile.privacy_policy_url,
+          purpose: profile.purpose,
+          contactEmail: profile.contact_email,
+          verificationStatus: 'verified',
+          verifiedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(verifierProfiles.organisationId, organisationId),
+            eq(verifierProfiles.displayName, profile.display_name),
+            eq(verifierProfiles.website, profile.website),
+            isNull(verifierProfiles.businessRegistrationNo),
+            notExists(
+              tx
+                .select()
+                .from(verifierProfileChangeEvents)
+                .where(eq(verifierProfileChangeEvents.organisationId, organisationId)),
+            ),
+            notExists(
+              tx
+                .select()
+                .from(verifierVerificationEvents)
+                .where(eq(verifierVerificationEvents.organisationId, organisationId)),
+            ),
+          ),
+        )
+        .returning({ id: verifierProfiles.organisationId });
+      if (completed.length > 0) {
+        await tx
+          .insert(verifierVerificationEvents)
+          .values({ organisationId, toStatus: 'verified', cause: 'seed' });
+      }
+    }
 
     const verifierRows = verifiers.flatMap((v) => [
       // The admin of an issuer that also verifies is ONE account with a role in both portals

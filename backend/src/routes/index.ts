@@ -10,6 +10,7 @@ import type { CredentialsService } from '../services/credentials.service.js';
 import type { DashboardService } from '../services/dashboard.service.js';
 import type { HoldersService } from '../services/holders.service.js';
 import type { IssuerKeysService } from '../services/issuer-keys.service.js';
+import type { VerifierKeysService } from '../services/verifier-keys.service.js';
 import type { VerifierProfileService } from '../services/verifier-profile.service.js';
 import { authRouter } from './auth.routes.js';
 import { credentialOffersRouter } from './credential-offers.routes.js';
@@ -38,6 +39,8 @@ export interface ApiRouterDeps {
   credentialStatus?: CredentialStatusService;
   dashboard?: DashboardService;
   verifierProfiles?: VerifierProfileService;
+  verifierKeys?: VerifierKeysService;
+  publicBaseUrl: string;
   auth: PortalAuthMiddleware;
   loginRateLimit: { max: number; windowMinutes: number };
   statusRateLimit: { max: number; windowMinutes: number };
@@ -90,6 +93,8 @@ export function apiRouter(deps: ApiRouterDeps): Router {
       auth: deps.auth.verifier,
       now: deps.now,
       ...(deps.database ? { db: deps.database.db } : {}),
+      publicBaseUrl: deps.publicBaseUrl,
+      ...(deps.verifierKeys ? { keys: deps.verifierKeys } : {}),
       ...(deps.verifierProfiles ? { profiles: deps.verifierProfiles } : {}),
     }),
   );

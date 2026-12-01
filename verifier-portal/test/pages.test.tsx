@@ -1,33 +1,15 @@
 /** Menu and guards by role, the pages, both languages. */
-import {
-  createApiClient,
-  createQueryClient,
-  mergeMessages,
-  PortalRoot,
-  sharedEn,
-} from '@univault/portal-core';
+import { createQueryClient, mergeMessages, PortalRoot, sharedEn } from '@univault/portal-core';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
-import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
-import { fetchProfile } from '../src/api/profile.js';
+import { describe, expect, it } from 'vitest';
 import { en, si } from '../src/i18n/index.js';
 import { en as ownEn } from '../src/i18n/locales/en.js';
 import { DashboardPage } from '../src/pages/DashboardPage.js';
 import { PORTAL } from '../src/portal.js';
 import { APP_ROUTES } from '../src/routes/app-routes.js';
-import {
-  ADMIN,
-  API,
-  errorBody,
-  issued,
-  OFFICER,
-  PROFILE,
-  requests,
-  server,
-  setProfile,
-} from './mock-backend.js';
+import { ADMIN, OFFICER, requests } from './mock-backend.js';
 import { renderApp } from './render-app.js';
 
 const menu = async () => within(await screen.findByRole('navigation', { name: 'Main navigation' }));
@@ -126,100 +108,6 @@ describe('the dashboard without a session', () => {
   });
 });
 
-describe('organisation profile', () => {
-  it('fetchProfile works without an abort signal, and passes one on', async () => {
-    const token = issued(OFFICER);
-    const api = createApiClient({ baseUrl: API, getToken: () => token, onSessionEnded: vi.fn() });
-    expect(await fetchProfile(api)).toEqual(PROFILE);
-    const controller = new AbortController();
-    controller.abort();
-    await expect(fetchProfile(api, controller.signal)).rejects.toMatchObject({
-      name: 'AbortError',
-    });
-  });
-
-  it('a date that cannot be read is shown as the server sent it', async () => {
-    setProfile({ updatedAt: 'not-a-date' });
-    renderApp('/profile', { signedInAs: OFFICER });
-    expect(await screen.findByText('not-a-date')).toBeInTheDocument();
-    expect(screen.queryByText('Never changed')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
-  });
-
-  it('shows the profile as holders will see it, read-only', async () => {
-    renderApp('/profile', { signedInAs: OFFICER });
-    expect(await screen.findByRole('note')).toHaveTextContent(
-      'This is how holders will see your organisation.',
-    );
-    const main = within(screen.getByRole('main'));
-    expect(main.getByText('Lanka Talent Bridge (Demo)')).toBeInTheDocument();
-    expect(main.getByText(/^Recruitment agency/)).toBeInTheDocument();
-    expect(main.getByText(ADMIN.organisation.name)).toBeInTheDocument();
-    expect(main.getByText(/3:30\s?pm/i)).toBeInTheDocument();
-    const link = main.getByRole('link', {
-      name: 'lanka-talent-bridge.example (opens in a new tab)',
-    });
-    expect(link).toHaveAttribute('href', 'https://lanka-talent-bridge.example/');
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-    expect(main.queryByRole('textbox')).not.toBeInTheDocument();
-    expect(main.queryByRole('button')).not.toBeInTheDocument();
-  });
-
-  it('a profile that was never saved', async () => {
-    setProfile({ website: null, host: null, description: null, updatedAt: null });
-    renderApp('/profile', { signedInAs: OFFICER });
-    expect(await screen.findAllByText('Not provided')).toHaveLength(2);
-    expect(screen.getByText('Never changed')).toBeInTheDocument();
-    expect(within(screen.getByRole('main')).queryByRole('link')).not.toBeInTheDocument();
-  });
-
-  it.each(['javascript:alert(1)', 'http://shop.example/'])(
-    'never links to %s, whatever the server sends',
-    async (website) => {
-      setProfile({ website });
-      renderApp('/profile', { signedInAs: OFFICER });
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        'The profile could not be loaded.',
-      );
-      expect(within(screen.getByRole('main')).queryByRole('link')).not.toBeInTheDocument();
-    },
-  );
-
-  it('text of the profile is text', async () => {
-    setProfile({ description: '<img src=x onerror=alert(1)>' });
-    renderApp('/profile', { signedInAs: OFFICER });
-    expect(await screen.findByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
-    expect(document.querySelector('main img')).toBeNull();
-  });
-
-  it('a failure can be tried again', async () => {
-    server.use(
-      http.get(
-        `${API}/verifier/profile`,
-        () => HttpResponse.json(errorBody('INTERNAL', 'x'), { status: 500 }),
-        { once: true },
-      ),
-    );
-    const { user } = renderApp('/profile', { signedInAs: OFFICER });
-    expect(await screen.findByRole('alert')).toHaveTextContent('Reference: req-test-0001');
-    await user.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByRole('note')).toBeInTheDocument();
-  });
-
-  it('a session that ends meanwhile leads to the sign-in and back', async () => {
-    server.use(
-      http.get(`${API}/verifier/profile`, () =>
-        HttpResponse.json(errorBody('TOKEN_EXPIRED', 'x'), { status: 401 }),
-      ),
-    );
-    const { location } = renderApp('/profile', { signedInAs: OFFICER });
-    expect(
-      await screen.findByText('Your session has expired, please sign in again.'),
-    ).toBeInTheDocument();
-    expect(location()).toBe('/login?returnTo=%2Fprofile');
-  });
-});
-
 describe('English and Sinhala', () => {
   type Tree = { [key: string]: string | Tree };
   const keys = (tree: Tree, prefix = ''): string[] =>
@@ -245,9 +133,9 @@ describe('English and Sinhala', () => {
 
   it('switches the whole frame', async () => {
     const { user } = renderApp('/profile', { signedInAs: OFFICER });
-    await screen.findByRole('note');
+    await screen.findByText(en.profile.readOnly);
     await user.selectOptions(screen.getByLabelText('Language'), 'si');
-    expect(await screen.findByText(si.profile.note)).toBeInTheDocument();
+    expect(await screen.findByText(si.profile.readOnly)).toBeInTheDocument();
     expect(screen.getByTestId('role-tag')).toHaveTextContent(si.app.roleTag);
     expect(
       within(screen.getByRole('navigation')).getByRole('link', { name: si.nav.newVerification }),

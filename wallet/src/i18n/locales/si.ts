@@ -887,7 +887,7 @@ export const si: Messages = {
       states: 'පූරණය, හිස් සහ දෝෂ තත්ත්වයන්',
       feedback: 'දැනුම්දීම සහ තහවුරු කිරීම',
       offline: 'නොබැඳි දැනුම්දීම',
-      disclosure: 'හෙළිදරව් කිරීමේ පුවරුව (පසුව)',
+      disclosure: 'සත්‍යාපක අනන්‍යතාව',
     },
     variants: {
       primary: 'ප්‍රධාන',
@@ -911,9 +911,6 @@ export const si: Messages = {
     inverseSample: 'නාවික මත ප්‍රධාන බොත්තම – අගුළු තිරය වැනි සම්පූර්ණ නාවික තිර මත පමණි',
     swipeHint: 'දැනුම්දීමක් ඉවත් කිරීමට එය වමට හෝ දකුණට ස්වයිප් කරන්න.',
     offlineSample: 'පැය 2 කට පෙර',
-    disclosureVerifier: 'Sample Verifier (Demo)',
-    disclosurePurpose: 'ඔබගේ රැකියා විස්තර පරීක්ෂා කිරීමට අවශ්‍යයි.',
-    disclosureLink: 'මෙය ඉල්ලන්නේ ඇයි?',
     listTitle: 'ලැයිස්තු අයිතමයේ මාතෘකාව',
     listSubtitle: 'විශාල අකුරු ප්‍රමාණවලදී දෙවන පේළියකට යා හැකි උප මාතෘකාවක්',
     listValue: 'අගය',
@@ -940,6 +937,22 @@ export const si: Messages = {
     confirmed: 'තහවුරු කළා (උදාහරණය)',
     cancelled: 'අවලංගු කළා (උදාහරණය)',
     pressed: 'එබුවා (උදාහරණය)',
+  },
+  // 1 Dec 2026: needs native-speaker review
+  verifier: {
+    verified: 'UniVault විසින් සත්‍යාපිතයි',
+    unverified: 'මෙම ආයතනය UniVault විසින් සත්‍යාපනය කර නැත',
+    privacy: 'රහස්‍යතා ප්‍රතිපත්තිය',
+    open: {
+      title: 'රහස්‍යතා ප්‍රතිපත්තිය විවෘත කරන්නද?',
+      message: 'මෙය පසුම්බියෙන් පිටත, ඔබගේ බ්‍රවුසරයේ {{host}} විවෘත කරයි.',
+      confirm: 'විවෘත කරන්න',
+    },
+    error: {
+      title: 'ඉල්ලන්නේ කවුරුන්දැයි තහවුරු කළ නොහැක',
+      invalid: 'මෙම ආයතනයේ අනන්‍යතාව තහවුරු කළ නොහැකි විය. එය සමඟ කිසිවක් බෙදා නොගන්න.',
+      network: 'ආයතනයේ අනන්‍යතාව පරීක්ෂා කළ නොහැකි විය. ඔබගේ සම්බන්ධතාව පරීක්ෂා කර නැවත උත්සාහ කරන්න.',
+    },
   },
   toast: {
     dismiss: 'පණිවිඩය ඉවත් කරන්න',

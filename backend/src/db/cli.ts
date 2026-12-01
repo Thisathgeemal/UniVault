@@ -4,7 +4,10 @@
  *   npm run db:seed      migrate, then load synthetic organisations, staff and holders
  *   npm run db:inspect   show tables, row counts and sample rows
  *   npm run db:reset     DELETE all data and recreate (development only)
- *   npm run keys:init    generate a signing key for every issuer without one
+ *   npm run keys:init    generate a signing key for every issuer and verifier, and the platform, without one
+ *   npm run keys:rotate-platform   a new platform key (the old one is retired)
+ *   npm run org:verify -- <organisationId> [--by <name>]     UniVault vouches for a verifier's identity
+ *   npm run org:unverify -- <organisationId> [--by <name>]   and takes it back (docs/security/verifier-identity.md)
  *   npm run keys:bundle  write the active encrypted keys as ISSUER_KEYS_BUNDLE to
  *                        <ISSUER_KEYS_DIR>/issuer-keys.bundle.b64 (add --force to replace it)
  *   npm run db:seed:demo dashboard demo credentials for Serendib Trading only (development;
@@ -15,6 +18,7 @@
  */
 import 'dotenv/config';
 import { rm } from 'node:fs/promises';
+import { userInfo } from 'node:os';
 import { resolve } from 'node:path';
 import { count, sql } from 'drizzle-orm';
 import { loadConfig } from '../config/env.js';
@@ -23,6 +27,8 @@ import { runMigrations } from './migrate.js';
 import * as schema from './schema.js';
 import { KEY_BUNDLE_FILE_NAME, keyStoreFromConfig } from '../keys/key-store.js';
 import { createIssuerKeysService } from '../services/issuer-keys.service.js';
+import { createVerifierKeysService } from '../services/verifier-keys.service.js';
+import { printable, setVerification } from '../services/verifier-profile.service.js';
 import { loadCredentialSchemas } from '../services/credential-schemas.js';
 import { DEFAULT_SEED_PASSWORD, seedDatabase } from './seed.js';
 import { demoCountsTable, removeDemoData, seedDemoData } from './seed-demo.js';
@@ -32,6 +38,8 @@ const TABLES = [
   ['organisations', schema.organisations],
   ['verifier_profiles', schema.verifierProfiles],
   ['issuer_keys', schema.issuerKeys],
+  ['verifier_keys', schema.verifierKeys],
+  ['platform_keys', schema.platformKeys],
   ['organisation_staff', schema.organisationStaff],
   ['holders', schema.holders],
   ['credential_records', schema.credentialRecords],
@@ -146,10 +154,11 @@ async function main(): Promise<void> {
         await inspect(database);
         break;
       case 'keys': {
-        // Generate a signing key for every issuer that does not have an active one yet
+        // Generate a signing key for every issuer, every verifier and the platform without an active one
         await migrate(database);
+        const keyStore = keyStoreFromConfig(database.db, config);
         const service = createIssuerKeysService(database.db, {
-          keyStore: keyStoreFromConfig(database.db, config),
+          keyStore,
           publicBaseUrl: config.PUBLIC_BASE_URL,
         });
         const missing = await service.issuersWithoutActiveKey();
@@ -158,8 +167,66 @@ async function main(): Promise<void> {
           const key = await service.generateKey(issuerId);
           console.log(`  generated ${issuerId.padEnd(12)} kid ${key.kid}`);
         }
+        const verifiers = createVerifierKeysService(database.db, { keyStore });
+        const without = await verifiers.verifiersWithoutActiveKey();
+        if (without.length === 0) console.log('  every verifier already has an active signing key');
+        for (const id of without) {
+          const key = await verifiers.generateForVerifier(id);
+          console.log(`  generated ${`verifier:${id}`.padEnd(12)} kid ${key.kid}`);
+        }
+        if (await verifiers.platformHasKey()) {
+          console.log('  the platform already has an active signing key');
+        } else {
+          const key = await verifiers.generateForPlatform();
+          console.log(`  generated ${'platform'.padEnd(12)} kid ${key.kid}`);
+        }
         console.log(`\nPrivate keys (encrypted): ${resolve(config.ISSUER_KEYS_DIR)}`);
         console.log(`Public keys: ${config.PUBLIC_BASE_URL}/api/v1/issuers/<issuer-id>/keys`);
+        console.log(`Platform key: ${config.PUBLIC_BASE_URL}/.well-known/univault-platform`);
+        break;
+      }
+      case 'rotate-platform': {
+        await migrate(database);
+        const key = await createVerifierKeysService(database.db, {
+          keyStore: keyStoreFromConfig(database.db, config),
+        }).generateForPlatform();
+        console.log(`  generated platform kid ${key.kid} (retired ${key.retiredKid ?? 'none'})`);
+        console.log('Restart the server if it runs: it checks its keys at start-up.');
+        break;
+      }
+      case 'org-verify':
+      case 'org-unverify': {
+        // Works in production too: the operator with access to the server decides (Decision 039)
+        const [organisationId, ...rest] = process.argv.slice(3);
+        const by = rest[0] === '--by' ? rest[1] : undefined;
+        if (!organisationId || (rest.length > 0 && !by)) {
+          console.log('Usage: npm run org:verify -- <organisationId> [--by <name>]');
+          process.exitCode = 1;
+          break;
+        }
+        await migrate(database);
+        const to = command === 'org-verify' ? ('verified' as const) : ('unverified' as const);
+        const operator = by ?? userInfo().username;
+        const at = new Date();
+        const result = await setVerification(database.db, {
+          organisationId,
+          to,
+          operator,
+          now: at,
+        });
+        console.log(
+          result.changed
+            ? `  ${to.padEnd(10)} ${organisationId} by ${printable(operator)} at ${at.toISOString()}`
+            : `  unchanged  ${organisationId} is already ${to}`,
+        );
+        // What was vouched for, as it was at that moment: compare it with the documents
+        console.table({
+          'display name': printable(result.displayName),
+          'display name (si)': printable(result.displayNameSi),
+          'legal name': printable(result.legalName),
+          'business registration no.': printable(result.businessRegistrationNo),
+          website: printable(result.website),
+        });
         break;
       }
       case 'bundle': {
@@ -225,7 +292,7 @@ async function main(): Promise<void> {
       }
       default:
         console.log(
-          'Usage: tsx src/db/cli.ts <migrate | seed | inspect | reset | keys | bundle | seed-demo | holder-set>',
+          'Usage: tsx src/db/cli.ts <migrate | seed | inspect | reset | keys | rotate-platform | bundle | org-verify | org-unverify | seed-demo | holder-set>',
         );
         process.exitCode = 1;
     }

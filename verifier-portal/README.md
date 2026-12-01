@@ -1,7 +1,7 @@
 # UniVault Verifier Portal
 
 The web application for staff of organisations that **check** credentials (React 19, Vite 8, TypeScript; the same stack and versions as the
-issuer portal). Today: sign-in, session, the application frame, the organisation profile and the staff list. Verifications are next.
+issuer portal). Today: sign-in, session, the application frame, the organisation profile (editable, with preview, signing key and history) and the staff list. Verifications are next.
 
 Looks: [portal-ui](../portal-ui/README.md). Sign-in, session, layout: [portal-core](../portal-core/README.md). Design and flows:
 [docs/frontend/verifier-portal.md](../docs/frontend/verifier-portal.md).
@@ -41,7 +41,7 @@ Issuer-only staff (for example `admin@serendib-trading.example`) get the message
 | `npm run build`     | Type-check, production build with the CSP, and a check of the build                                                                |
 | `npm run preview`   | Serves the build on http://localhost:4174                                                                                          |
 | `npm run typecheck` | `tsc --noEmit`                                                                                                                     |
-| `npm test`          | 30 tests (Vitest, Testing Library, MSW); `npm run test:coverage` fails below 99 / 99 / 99 / 99 %                                   |
-| `npm run test:e2e`  | 5 Playwright tests against the real backend on a throwaway database (ports 4101 and 5181; once: `npx playwright install chromium`) |
+| `npm test`          | 51 tests (Vitest, Testing Library, MSW); `npm run test:coverage` fails below 99 / 99 / 99 / 99 %                                   |
+| `npm run test:e2e`  | 7 Playwright tests against the real backend on a throwaway database (ports 4101 and 5181; once: `npx playwright install chromium`) |
 
 Run Vitest from PowerShell or cmd, not Git Bash. **Every `VITE_` variable is public:** never put a secret in one.

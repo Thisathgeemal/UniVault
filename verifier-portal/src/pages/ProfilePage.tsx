@@ -1,23 +1,37 @@
-/** Organisation profile (/profile): the verifier profile from the API, read-only. */
+/** Organisation profile (/profile): editable for administrators, read-only for officers; keys and history. */
 import { useQuery } from '@tanstack/react-query';
 import { formatColomboDateTime, PageHeader, QueryProblem } from '@univault/portal-core';
-import { Alert, Card, CardContent, FullPageSpinner } from '@univault/portal-ui';
-import type { ReactNode } from 'react';
+import { FullPageSpinner } from '@univault/portal-ui';
 import { useTranslation } from 'react-i18next';
 import { fetchProfile, PROFILE_QUERY_KEY, type VerifierProfile } from '../api/profile.js';
 import { useAuth } from '../portal.js';
+import { HistorySection } from '../profile/HistorySection.js';
+import { KeysSection } from '../profile/KeysSection.js';
+import { ProfileDetails } from '../profile/ProfileDetails.js';
+import { ProfileFormCard } from '../profile/ProfileFormCard.js';
 
 export function ProfilePage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { api, user } = useAuth();
   const query = useQuery({
     queryKey: [...PROFILE_QUERY_KEY, user?.organisation.id],
     queryFn: ({ signal }) => fetchProfile(api, signal),
     enabled: user !== null,
+    // a refetch must not change what the administrator is editing
+    staleTime: Infinity,
   });
+  const status = ({ verificationStatus, verifiedAt }: VerifierProfile) =>
+    verificationStatus === 'verified'
+      ? t('profile.verifiedAt', {
+          time: formatColomboDateTime(verifiedAt ?? '', i18n.language) ?? '–',
+        })
+      : t('profile.unverified');
   return (
     <>
-      <PageHeader title={t('nav.profile')} />
+      <PageHeader
+        title={t('nav.profile')}
+        {...(query.data ? { description: status(query.data) } : {})}
+      />
       {query.isError ? (
         <QueryProblem
           title={t('profile.loadFailed')}
@@ -25,65 +39,18 @@ export function ProfilePage() {
           onRetry={() => void query.refetch()}
         />
       ) : query.data ? (
-        <Profile profile={query.data} />
+        <div className="flex flex-col gap-6">
+          {user?.role === 'admin' ? (
+            <ProfileFormCard profile={query.data} />
+          ) : (
+            <ProfileDetails profile={query.data} />
+          )}
+          <KeysSection />
+          <HistorySection />
+        </div>
       ) : (
         <FullPageSpinner label={t('profile.loading')} />
       )}
     </>
-  );
-}
-
-function Profile({ profile }: { profile: VerifierProfile }) {
-  const { t, i18n } = useTranslation();
-  const notProvided = <span className="text-text-muted">{t('profile.notProvided')}</span>;
-  return (
-    <div className="flex max-w-2xl flex-col gap-4">
-      <Alert role="note">{t('profile.note')}</Alert>
-      <Card>
-        <CardContent className="pt-6">
-          <dl className="flex flex-col gap-4">
-            <Item label={t('profile.displayName')}>
-              <span className="text-h3">{profile.displayName}</span>
-            </Item>
-            <Item label={t('profile.website')}>
-              {profile.website ? (
-                <a
-                  href={profile.website}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="break-all rounded-sm text-accent-text underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-                >
-                  {profile.host} <span className="sr-only">{t('profile.newTab')}</span>
-                </a>
-              ) : (
-                notProvided
-              )}
-            </Item>
-            <Item label={t('profile.description')}>{profile.description ?? notProvided}</Item>
-          </dl>
-        </CardContent>
-      </Card>
-      <dl className="flex flex-col gap-2 text-body-sm text-text-muted">
-        <Item label={t('profile.organisation')}>{profile.organisation.name}</Item>
-        <Item label={t('profile.updatedAt')}>
-          {profile.updatedAt ? (
-            <time dateTime={profile.updatedAt}>
-              {formatColomboDateTime(profile.updatedAt, i18n.language) ?? profile.updatedAt}
-            </time>
-          ) : (
-            t('profile.neverChanged')
-          )}
-        </Item>
-      </dl>
-    </div>
-  );
-}
-
-function Item({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt className="text-caption text-text-muted">{label}</dt>
-      <dd>{children}</dd>
-    </div>
   );
 }

@@ -1,10 +1,16 @@
 /**
- * RS256 signing of a JWT with an issuer key – Node.js only. For statements of an issuer that are
- * not credentials (signed status responses, Decision 033); verifyJwt() is its counterpart.
+ * Signing of JWTs that are not credentials – Node.js only:
+ *   createJwt()       RS256 with an issuer key (status responses, Decision 033) → verifyJwt()
+ *   createEs256Jwt()  ES256 with the platform's or a verifier's key (Decision 039) → verifyEs256Jwt()
  */
-import { createSign } from 'node:crypto';
-import { ISSUER_KEY_ALG, SD_JWT_VC_TYP } from '../common/constants.js';
-import { toPrivateKeyObject } from './private-key.js';
+import { createSign, sign, type KeyObject } from 'node:crypto';
+import {
+  ISSUER_KEY_ALG,
+  KB_JWT_TYP,
+  SD_JWT_VC_TYP,
+  VERIFIER_KEY_ALG,
+} from '../common/constants.js';
+import { toEcPrivateKeyObject, toPrivateKeyObject } from './private-key.js';
 import type { IssuerSigningKey } from './sd-jwt-issuer.js';
 
 const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -21,4 +27,22 @@ export function createJwt(
   const privateKey = toPrivateKeyObject(issuerKey.privateKey);
   const input = `${encode({ alg: ISSUER_KEY_ALG, typ, kid: issuerKey.kid })}.${encode(payload)}`;
   return `${input}.${createSign('RSA-SHA256').update(input).sign(privateKey).toString('base64url')}`;
+}
+
+/** A compact JWS over `payload`, ES256 (raw r || s, RFC 7518 §3.4). `typ` as in createJwt(). */
+export function createEs256Jwt(
+  payload: Record<string, unknown>,
+  typ: string,
+  key: { kid: string; privateKey: KeyObject | string },
+): string {
+  if (typ.length === 0 || typ === SD_JWT_VC_TYP || typ === KB_JWT_TYP) {
+    throw new Error('A typ of its own is required (not a credential or key-binding type)');
+  }
+  const privateKey = toEcPrivateKeyObject(key.privateKey);
+  const input = `${encode({ alg: VERIFIER_KEY_ALG, typ, kid: key.kid })}.${encode(payload)}`;
+  const signature = sign('sha256', Buffer.from(input), {
+    key: privateKey,
+    dsaEncoding: 'ieee-p1363',
+  });
+  return `${input}.${signature.toString('base64url')}`;
 }

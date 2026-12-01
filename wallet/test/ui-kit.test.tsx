@@ -60,7 +60,7 @@ describe('UI kit (development build)', () => {
     expect(states.getByRole('alert')).toHaveTextContent(new RegExp(en.uiKit.errorMessage));
   });
 
-  it('shows on-brand buttons on navy, the offline notice and the disclosure panel tokens', async () => {
+  it('shows on-brand buttons on navy, the offline notice and the verifier identity card', async () => {
     await openKit();
     expect(screen.getByTestId('kit-on-brand-panel')).toHaveStyle({
       backgroundColor: lightColors.brand,
@@ -86,12 +86,18 @@ describe('UI kit (development build)', () => {
     expect(screen.getByTestId('kit-offline')).toHaveStyle({
       backgroundColor: lightColors.statusExpiredBg,
     });
-    expect(screen.getByTestId('kit-disclosure-panel')).toHaveStyle({
+    expect(screen.getByTestId('kit-verifier-verified')).toHaveStyle({
       backgroundColor: lightColors.brandSoft,
     });
-    expect(screen.getByText(en.uiKit.disclosureLink)).toHaveStyle({
+    expect(screen.getAllByText(en.verifier.privacy)[0]).toHaveStyle({
       color: lightColors.accentTextOnSoft,
     });
+    // verified, unverified and invalid
+    const unverified = within(screen.getByTestId('kit-verifier-unverified'));
+    expect(unverified.getByText(en.verifier.unverified)).toBeOnTheScreen();
+    expect(
+      within(screen.getByTestId('kit-verifier-invalid')).getByText(en.verifier.error.invalid),
+    ).toBeOnTheScreen();
   });
 
   it('triggers a toast, and queues several one at a time', async () => {

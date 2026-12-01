@@ -12,8 +12,13 @@
       "email_domain": "lanka-talent-bridge.example",
       "profile": {
         "display_name": "Lanka Talent Bridge (Demo)",
+        "display_name_si": "ලංකා ටැලන්ට් බ්‍රිජ් (ආදර්ශන)",
+        "legal_name": "Lanka Talent Bridge Recruitment (Private) Limited (Demo)",
+        "business_registration_no": "PV DEMO-0101",
         "website": "https://lanka-talent-bridge.example/",
-        "description": "Recruitment agency. Checks where a candidate works before an interview."
+        "privacy_policy_url": "https://lanka-talent-bridge.example/privacy",
+        "purpose": "To check where you work before a job interview.",
+        "contact_email": "verify@lanka-talent-bridge.example"
       }
     },
     {
@@ -22,8 +27,13 @@
       "email_domain": "ceylon-mobile.example",
       "profile": {
         "display_name": "Ceylon Mobile House (Demo)",
+        "display_name_si": "සිලෝන් මොබයිල් හවුස් (ආදර්ශන)",
+        "legal_name": "Ceylon Mobile House (Private) Limited (Demo)",
+        "business_registration_no": "PV DEMO-0102",
         "website": "https://ceylon-mobile.example/",
-        "description": "Mobile phone shop. Checks that a customer is at least 18 for a contract."
+        "privacy_policy_url": "https://ceylon-mobile.example/privacy",
+        "purpose": "To check that you are at least 18 for a mobile contract.",
+        "contact_email": "verify@ceylon-mobile.example"
       }
     },
     {
@@ -32,8 +42,13 @@
       "email_domain": "bank-a.example",
       "profile": {
         "display_name": "UniVault Demo Bank",
+        "display_name_si": "UniVault ආදර්ශන බැංකුව",
+        "legal_name": "UniVault Demo Bank PLC (Demo)",
+        "business_registration_no": "PQ DEMO-0103",
         "website": "https://bank-a.example/",
-        "description": "Bank. Checks the employment of a customer who applies for a loan."
+        "privacy_policy_url": "https://bank-a.example/privacy",
+        "purpose": "To check your employment for a loan application.",
+        "contact_email": "verify@bank-a.example"
       }
     }
   ]

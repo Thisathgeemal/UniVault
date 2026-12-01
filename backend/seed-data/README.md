@@ -69,7 +69,7 @@ Accounts made by `npm run db:seed` (development only). One password for all: the
 | Ceylon Mobile House (`phone-shop-a`)                   | Age (18 or over)   | `admin@ceylon-mobile.example`         | –                | `verifier_admin`   |
 |                                                        |                    | `officer@ceylon-mobile.example`       | –                | `verifier_officer` |
 
-Running `db:seed` again leaves existing rows as they are, with one exception: an issuer in `verifiers.json` gets the
+The verifiers are seeded as **verified** by UniVault (Decision 039). Running `db:seed` again leaves existing rows as they are, with one exception: an issuer in `verifiers.json` gets the
 verifies capability, and its admin the `verifier_admin` role if it has no verifier role (a database seeded before 1 Dec 2026).
 
 ## Built-in test cases

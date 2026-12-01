@@ -661,7 +661,9 @@ describe('no-network audit', () => {
       'src/offers/safe-fetch.ts',
       'src/services/api-client.ts',
     ]);
-    expect(using(/XMLHttpRequest|EventSource|WebView|expo\/fetch|Linking\.openURL/)).toEqual([]);
+    expect(using(/XMLHttpRequest|EventSource|WebView|expo\/fetch/)).toEqual([]);
+    // the privacy policy of a verifier, after a confirmation (https only)
+    expect(using(/Linking\.openURL/)).toEqual(['src/components/VerifierIdentityCard.tsx']);
     expect(using(/new WebSocket/)).toEqual(['src/status/live-channel.ts']);
   });
 
@@ -672,6 +674,7 @@ describe('no-network audit', () => {
       'src/offers/parse-offer.ts',
       'src/offers/receive-flow.ts',
       'src/status/status-client.ts',
+      'src/verifier/verifier-identity.ts',
     ]);
     // one caller each: who asks for statuses, and who holds the live channel (src/status)
     expect(using(/\bfetchStatuses\(/)).toEqual([

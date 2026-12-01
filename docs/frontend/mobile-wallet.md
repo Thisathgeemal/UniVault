@@ -1243,3 +1243,17 @@ issuerName, status, at, seen }` for each status that changed (at most 200). A fi
 - Not run on a phone yet.
 
 Evidence guide: [s2-wallet-sync-guide.md](../dev-log/evidence/s2-wallet-sync-guide.md).
+
+## 29. Who is asking: verifier identity (Decision 039)
+
+No disclosure flow yet: the pieces it starts with. Threat model and diagram: [verifier-identity.md](../security/verifier-identity.md).
+
+- **`src/verifier/verifier-identity.ts`:** `fetchVerifierIdentity(verifierId)` asks the platform **of the wallet's configuration** (`EXPO_PUBLIC_API_BASE_URL`) and nobody else: its keys at `/.well-known/univault-platform`, then the signed metadata
+  (`safeFetch()`, `Accept: application/jwt`). Checked: ES256 signature of the platform, `typ`, `iss`, `sub` and `verifier_id`, time (± 10 minutes), every member, https addresses. The result is a `VerifierIdentity` (branded: nothing else makes one, but the
+  UI kit's samples) or a problem: `not-configured`, `unknown-verifier`, `network`, `invalid`. Never throws.
+- **`verifyRequestObject(token, identity)`:** `typ` `oauth-authz-req+jwt`, kid and signature by a key of that identity, `client_id`, `aud`, time. Nonce, response address and query are for the flow to check.
+- **`VerifierIdentityCard`:** brand-soft panel (`componentTokens.disclosurePanel`): name in the holder's language (else English), host, "Verified by UniVault" (accent) or "This organisation hasn't been verified by UniVault" (expired colours, announced), purpose, privacy policy
+  (https only, opens the browser after a confirmation that names the host: the only `Linking.openURL` of the wallet, a test). Without a valid identity: an error, **never a name**; Try again only for `network`.
+- **UI kit:** verified, unverified, invalid.
+- The wallet's address and the backend's `PUBLIC_BASE_URL` must be the same, also on the LAN.
+- Not run on a phone yet. Sinhala texts need review.

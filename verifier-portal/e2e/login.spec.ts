@@ -39,10 +39,8 @@ test('verifier admin: redirect, wrong password, dashboard, profile, staff, refre
 
   await signIn(page, ADMIN);
   await expect(page).toHaveURL(/\/profile$/);
-  await expect(page.getByRole('note')).toHaveText(
-    'This is how holders will see your organisation.',
-  );
-  await expect(page.getByText('Lanka Talent Bridge (Demo)', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'How holders will see you' })).toBeVisible();
+  await expect(page.getByTestId('identity-preview-card')).toContainText('Verified by UniVault');
   await expect(page.getByTestId('role-tag')).toHaveText('Verifier portal');
 
   await nav(page).getByRole('link', { name: 'Dashboard' }).click();
@@ -110,6 +108,6 @@ test('a token of the issuer portal is not accepted, although its owner has a rol
 
   // The same person signs in here with the same password
   await signIn(page, DUAL);
-  await expect(page.getByRole('note')).toBeVisible();
+  await expect(page.getByTestId('identity-preview-card')).toBeVisible();
   await expect(page.getByTestId('header-org')).toHaveText('UniVault Demo Bank');
 });
