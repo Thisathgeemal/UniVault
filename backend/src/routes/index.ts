@@ -19,6 +19,7 @@ import { credentialOffersRouter } from './credential-offers.routes.js';
 import { credentialSchemasRouter } from './credential-schemas.routes.js';
 import { credentialsRouter } from './credentials.routes.js';
 import { dashboardRouter } from './dashboard.routes.js';
+import { devVerificationRouter } from './dev-verification.routes.js';
 import { devRouter } from './dev.routes.js';
 import { healthRouter } from './health.routes.js';
 import { holdersRouter } from './holders.routes.js';
@@ -51,6 +52,11 @@ export interface ApiRouterDeps {
   notificationStats: NotificationStats;
   /** Mount the development-only /dev routes (never true in production; see loadConfig). */
   devSimulateRedemption?: boolean;
+  /** Mount /dev/verification-sessions (never true in production; see loadConfig). */
+  devSimulateVerification?: boolean;
+  nodeEnv?: string;
+  /** GET /verifier/sessions/:id/status per staff member and minute. */
+  verifierStatusRateLimitMax: number;
 }
 
 /** All API routes, mounted under /api/v1 by app.ts. */
@@ -80,6 +86,17 @@ export function apiRouter(deps: ApiRouterDeps): Router {
   router.use('/credential-schemas', credentialSchemasRouter(issuer, deps.credentials));
   router.use('/dashboard', dashboardRouter(issuer, deps.dashboard));
   router.use('/credential-offers', credentialOffersRouter(issuer, deps.credentialOffers));
+  // Before /dev: that router's issuer login would refuse a verifier token
+  if (deps.devSimulateVerification && deps.verificationSessions) {
+    router.use(
+      '/dev/verification-sessions',
+      devVerificationRouter({
+        auth: deps.auth.verifier,
+        sessions: deps.verificationSessions,
+        nodeEnv: deps.nodeEnv ?? 'development',
+      }),
+    );
+  }
   if (deps.devSimulateRedemption && deps.credentials) {
     router.use('/dev', devRouter(issuer, deps.credentials));
   }
@@ -101,6 +118,7 @@ export function apiRouter(deps: ApiRouterDeps): Router {
       ...(deps.verifierProfiles ? { profiles: deps.verifierProfiles } : {}),
       ...(deps.templates ? { templates: deps.templates } : {}),
       ...(deps.verificationSessions ? { sessions: deps.verificationSessions } : {}),
+      statusRateLimit: { max: deps.verifierStatusRateLimitMax, windowMinutes: 1 },
     }),
   );
   return router;

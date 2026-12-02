@@ -12,6 +12,7 @@ export const en = {
   },
   nav: {
     newVerification: 'New verification',
+    activeVerifications: 'Active verifications',
     verificationLog: 'Verification log',
     requestTemplates: 'Request templates',
     profile: 'Organisation profile',
@@ -41,16 +42,34 @@ export const en = {
     qrAlt: 'QR code to scan with the UniVault wallet',
     expiresAt: 'Expires at {{time}} (Asia/Colombo)',
     timeLeft: 'Time left',
-    announceMinutes: '{{minutes}} minutes left to scan the QR code',
     announceLastMinute: '1 minute left – the QR code expires soon',
+    announceExpired: 'The time is up',
+    timeUp: 'The time is up. Checking with the server…',
     fullScreenTitle: 'Scan with the UniVault wallet',
     keep: 'Keep this QR code',
+    loading: 'Loading the verification…',
+    startedAt: 'Started at {{time}}',
+    reference: 'Reference',
+    unknownTemplate: 'Verification',
+    reconnecting: 'Reconnecting… The status shown may be out of date.',
+    notFound: {
+      title: 'Session not found',
+      message: 'This verification does not exist, or it belongs to another organisation.',
+    },
+    qrNotShown: {
+      title: 'The QR code can’t be shown again',
+      message:
+        'It is shown only on the screen where the verification was started. If the holder still needs to scan, cancel this one and start a new verification.',
+    },
+    viewResultLater: 'Available in the next release',
     actions: {
       fullScreen: 'Show full screen',
       closeFullScreen: 'Close full screen',
       new: 'New QR code',
       cancel: 'Cancel verification',
-      back: 'Choose a template',
+      startNew: 'Start new verification',
+      viewResult: 'View result',
+      backToList: 'Back to active verifications',
     },
     confirmNew: {
       title: 'Create a new QR code?',
@@ -60,27 +79,73 @@ export const en = {
       title: 'Cancel this verification?',
       message: 'The QR code stops working at once. You can start a new verification later.',
     },
+    steps: {
+      label: 'Progress of the verification',
+      waiting: 'Waiting for wallet',
+      opened: 'Wallet opened request',
+      received: 'Response received',
+      result: 'Result',
+      complete: 'completed',
+      current: 'current step',
+      upcoming: 'not started',
+    },
+    /** The short word of a state's badge. */
+    badges: {
+      pending: 'Waiting',
+      request_retrieved: 'Opened',
+      response_received: 'Checking',
+      verified: 'Verified',
+      rejected: 'Failed',
+      declined: 'Declined',
+      expired: 'Expired',
+      cancelled: 'Cancelled',
+    },
     states: {
-      waiting: {
+      pending: {
         title: 'Waiting for the holder…',
         message: 'Ask the holder to scan the QR code with the UniVault wallet.',
       },
-      opened: {
+      request_retrieved: {
         title: "Opened on the holder's phone",
-        message: 'The holder sees what you ask for and decides whether to share it.',
+        message:
+          'The wallet opened the request. The holder sees what you ask for and decides whether to share it.',
       },
-      received: {
-        title: 'Response received',
-        message: 'Next step: checking the response.',
+      response_received: {
+        title: 'Checking response…',
+        message: 'The holder shared a response. It is being checked.',
+      },
+      verified: {
+        title: 'Verification successful',
+        message: 'The response was checked and accepted.',
+      },
+      rejected: {
+        title: 'Verification failed',
+        message: 'The response could not be accepted.',
+      },
+      declined: {
+        title: 'The holder declined to share',
+        message: 'Nothing was shared. You can start a new verification.',
       },
       expired: {
-        title: 'This QR code has expired',
-        message: 'Create a new QR code to continue.',
+        title: 'This request expired',
+        message: 'Nobody answered in time. Start a new verification to continue.',
       },
       cancelled: {
         title: 'Verification cancelled',
         message: 'This QR code no longer works.',
       },
+    },
+    /** Why a response was not accepted (the backend's reasonCode); any other code: generic. */
+    reasons: {
+      generic: 'The response could not be accepted.',
+      invalid_signature: 'The credential’s signature is not valid.',
+      issuer_not_accepted:
+        'The credential was issued by an organisation this check does not accept.',
+      credential_revoked: 'The credential has been revoked by its issuer.',
+      credential_expired: 'The credential has expired.',
+      holder_binding_failed: 'The response was not made by the wallet the credential belongs to.',
+      claims_missing: 'The response does not contain everything this check needs.',
+      dev_simulated: 'Simulated in development: no response was checked.',
     },
     errors: {
       start: 'The verification could not be started.',
@@ -88,6 +153,23 @@ export const en = {
       noKey: 'A signing key is missing. Ask an administrator to check the organisation profile.',
       cancel: 'The verification could not be cancelled.',
     },
+  },
+  sessions: {
+    description:
+      'Verifications of your organisation that are in progress, and those that ended in the last 24 hours.',
+    active: 'In progress',
+    recent: 'Ended in the last 24 hours',
+    loading: 'Loading the verifications…',
+    loadFailed: 'The verifications could not be loaded.',
+    empty: {
+      title: 'No verification in progress',
+      description: 'Start one and show the holder its QR code.',
+    },
+    recentEmpty: 'No verification ended in the last 24 hours.',
+    createdBy: 'Started by {{name}}',
+    started: 'Started {{time}}',
+    remaining: 'Time left',
+    completed: 'Ended {{time}}',
   },
   templates: {
     description:

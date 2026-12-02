@@ -16,6 +16,7 @@
     "preview": "vite preview",
     "pretypecheck": "npm run build:deps",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "cd .. && eslint --max-warnings 0 verifier-portal",
     "pretest": "npm run build:deps",
     "test": "vitest run",
     "pretest:coverage": "npm run build:deps",

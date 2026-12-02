@@ -1,25 +1,39 @@
 /**
  * Verification sessions: a verifier's presentation request, from the QR code to the answer (OpenID4VP 1.0,
- * Decision 041, docs/api/verification-sessions-api.md). Nothing of a holder is stored here.
+ * Decisions 041 and 042, docs/api/verification-sessions-api.md). Nothing of a holder is stored here.
  *
  * - The address in the QR code has a 256-bit value (the handle) of its own, stored as a hash: the session id, which
  *   staff use and logs show, opens nothing.
  * - The nonce is made when a wallet FETCHES the request and is only in that request; its hash is stored. Fetching
  *   again (at most MAX_REQUEST_FETCHES times, for a lost answer) makes a new one: only the newest counts.
- * - `expired` is computed, never stored (as in Decision 013).
+ * - Every change of status goes through verification-session-lifecycle.ts (one transition table, conditional updates,
+ *   lazy expiry, version, history). The answer (vp_token) is neither stored nor logged; of an error answer only a
+ *   whitelisted OpenID4VP error code is kept.
  */
-import { randomBytes } from 'node:crypto';
-import { findTemplate, toDcqlQuery } from '@univault/claims-validation/templates';
-import { and, eq, gt, inArray, lt, sql } from 'drizzle-orm';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import {
+  findTemplate,
+  toDcqlQuery,
+  type TemplateText,
+} from '@univault/claims-validation/templates';
+import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import type { VerifierSession } from '../auth/auth-service.js';
 import type { Db } from '../db/client.js';
-import { verificationSessions, type VerificationSession } from '../db/schema.js';
+import { organisationStaff, verificationSessions, type VerificationSession } from '../db/schema.js';
 import { PLATFORM_KEY_OWNER, verifierKeyOwner, type KeyStore } from '../keys/key-store.js';
-import { AppError, notImplemented } from '../lib/errors.js';
+import { AppError } from '../lib/errors.js';
 import { verificationUri, verifierClientId } from '../lib/issuer-identifier.js';
 import { hashBase64Url } from './dpop-proof.js';
 import type { RequestObjectSigner } from './request-object.js';
 import type { TemplatesService } from './templates.service.js';
+import {
+  ACTIVE_STATES,
+  createSessionLifecycle,
+  isTerminal,
+  TERMINAL_STATES,
+  type SessionState,
+} from './verification-session-lifecycle.js';
 
 /** Once, and twice more for an answer that got lost on the way (as in Decision 032; CHECK in migration 0017). */
 export const MAX_REQUEST_FETCHES = 3;
@@ -31,31 +45,87 @@ export const CLIENT_METADATA = {
   },
 };
 
-export type SessionStatus = VerificationSession['status'] | 'expired';
+/**
+ * Error codes a wallet may answer with (OpenID4VP 1.0 §8.5, with those of RFC 6749 it names). Any other is kept as
+ * WALLET_ERROR_OTHER: the outcome's reason is always one of our codes, never text of the wallet.
+ */
+export const WALLET_ERROR_CODES = [
+  'access_denied',
+  'invalid_request',
+  'invalid_scope',
+  'invalid_client',
+  'vp_formats_not_supported',
+  'invalid_request_uri_method',
+  'invalid_transaction_data',
+  'wallet_unavailable',
+] as const;
+export const WALLET_ERROR_OTHER = 'wallet_error';
+export const walletErrorCode = (error: string): string =>
+  (WALLET_ERROR_CODES as readonly string[]).includes(error) ? error : WALLET_ERROR_OTHER;
 
+/** Reason of a simulated outcome (dev only) unless the caller names one. */
+export const DEV_SIMULATED_REASON = 'dev_simulated';
+
+/** Recent = final in the last 24 hours; lists show at most 50. */
+export const RECENT_HOURS = 24;
+export const LIST_LIMIT = 50;
+
+/** For the portal's QR page (create, GET /sessions/:id, cancel). */
 export interface SessionView {
   sessionId: string;
   templateId: string;
   templateVersion: number;
-  status: SessionStatus;
+  status: SessionState;
+  version: number;
   createdAt: Date;
   expiresAt: Date;
-  fetchedAt: Date | null;
+  requestRetrievedAt: Date | null;
+  responseReceivedAt: Date | null;
   completedAt: Date | null;
   serverTime: Date;
 }
 
-/** The states in which a wallet may still fetch the request and answer. */
-const OPEN = ['pending', 'request_fetched'] as const;
-const isOpen = (status: SessionStatus) => (OPEN as readonly SessionStatus[]).includes(status);
-
-/** THE status rule: an open session is expired from `expires_at` on (inclusive). */
-export function sessionStatus(
-  session: Pick<VerificationSession, 'status' | 'expiresAt'>,
-  now: Date,
-): SessionStatus {
-  return isOpen(session.status) && now >= session.expiresAt ? 'expired' : session.status;
+/** Outcomes of the holder's side: an answer that was checked, or one that declined. */
+export interface SessionOutcome {
+  result: 'verified' | 'rejected' | 'declined';
+  reasonCode: string | null;
 }
+
+/** GET /sessions/:id/status: what the waiting screen needs, never a secret or a claim. */
+export interface SessionStatusView {
+  id: string;
+  state: SessionState;
+  version: number;
+  templateId: string;
+  templateName: TemplateText | null;
+  createdAt: Date;
+  expiresAt: Date;
+  serverTime: Date;
+  requestRetrievedAt: Date | null;
+  responseReceivedAt: Date | null;
+  completedAt: Date | null;
+  outcome: SessionOutcome | null;
+}
+
+export interface SessionListItem {
+  id: string;
+  state: SessionState;
+  version: number;
+  templateId: string;
+  templateName: TemplateText | null;
+  /** Display name only. */
+  createdBy: string;
+  createdAt: Date;
+  expiresAt: Date;
+  completedAt: Date | null;
+}
+
+export type SessionListFilter = 'active' | 'recent';
+
+/** What the response endpoint answers (the router turns a refusal into the OAuth error format). */
+export type ResponseResult =
+  | { ok: true; session: VerificationSession; from: SessionState }
+  | { ok: false; error: 'invalid_request'; description: string; sessionId?: string };
 
 const secret = () => randomBytes(32).toString('base64url');
 
@@ -64,6 +134,38 @@ const sessionNotFound = () =>
 /** One answer for unknown, expired, cancelled, answered and used up. */
 const requestNotAvailable = () =>
   new AppError(404, 'VERIFICATION_REQUEST_NOT_AVAILABLE', 'This request is not available');
+
+/** Fixed texts: never a value of the request. */
+export const RESPONSE_MALFORMED = 'The response is malformed';
+export const RESPONSE_NOT_AVAILABLE = 'This request is not available';
+
+/**
+ * The form of a direct_post answer (OpenID4VP 1.0 §8.2, §8.5): a presentation or an error, and the request's state.
+ * vp_token is the DCQL answer (§8.1): a JSON object of query ids, each with presentations. Only its form is read here.
+ */
+const responseForm = z
+  .object({
+    state: z.string().min(1).max(512),
+    vp_token: z.string().min(2).optional(),
+    error: z.string().min(1).max(100).optional(),
+    error_description: z.string().max(1000).optional(),
+  })
+  .refine((form) => (form.vp_token === undefined) !== (form.error === undefined));
+const vpToken = z.record(
+  z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  z.array(z.string().min(1)).min(1).max(10),
+);
+const wellFormedVpToken = (text: string): boolean => {
+  try {
+    const value: unknown = JSON.parse(text);
+    const parsed = vpToken.safeParse(value);
+    return parsed.success && Object.keys(parsed.data).length > 0;
+  } catch {
+    return false; // the parser's message would quote the text
+  }
+};
+const sameState = (a: string, b: string) =>
+  a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export type VerificationSessionsService = ReturnType<typeof createVerificationSessionsService>;
 
@@ -79,39 +181,61 @@ export function createVerificationSessionsService(
   },
 ) {
   const { publicBaseUrl, now } = options;
+  const lifecycle = createSessionLifecycle(db, { now });
+  const templateName = (row: VerificationSession) =>
+    findTemplate(row.templateId, row.templateVersion)?.name ?? null;
+
   const view = (row: VerificationSession, at: Date): SessionView => ({
     sessionId: row.id,
     templateId: row.templateId,
     templateVersion: row.templateVersion,
-    status: sessionStatus(row, at),
+    status: row.status,
+    version: row.version,
     createdAt: row.createdAt,
     expiresAt: row.expiresAt,
-    fetchedAt: row.fetchedAt,
+    requestRetrievedAt: row.requestRetrievedAt,
+    responseReceivedAt: row.responseReceivedAt,
     completedAt: row.completedAt,
     serverTime: at,
+  });
+  const statusView = (row: VerificationSession, at: Date): SessionStatusView => ({
+    id: row.id,
+    state: row.status,
+    version: row.version,
+    templateId: row.templateId,
+    templateName: templateName(row),
+    createdAt: row.createdAt,
+    expiresAt: row.expiresAt,
+    serverTime: at,
+    requestRetrievedAt: row.requestRetrievedAt,
+    responseReceivedAt: row.responseReceivedAt,
+    completedAt: row.completedAt,
+    outcome:
+      row.status === 'verified' || row.status === 'rejected' || row.status === 'declined'
+        ? { result: row.status, reasonCode: row.outcomeReasonCode }
+        : null,
   });
   const own = (staff: VerifierSession, sessionId: string) =>
     and(
       eq(verificationSessions.id, sessionId),
       eq(verificationSessions.organisationId, staff.organisation.id),
     );
-  const open = (at: Date) =>
-    and(inArray(verificationSessions.status, OPEN), gt(verificationSessions.expiresAt, at));
 
-  const get = async (staff: VerifierSession, sessionId: string): Promise<SessionView> => {
-    const [row] = await db.select().from(verificationSessions).where(own(staff, sessionId));
+  /** A session of the staff member's organisation after its lazy expiry, or 404. */
+  const ownSession = async (staff: VerifierSession, sessionId: string) => {
+    const select = () => db.select().from(verificationSessions).where(own(staff, sessionId));
+    const [row] = await select();
     if (!row) throw sessionNotFound();
-    return view(row, now());
+    if (isTerminal(row.status) || now() < row.expiresAt) return row;
+    await lifecycle.expireOverdue({ sessionId });
+    const [expired] = await select();
+    return expired!;
   };
-  /** The open session of an address, or the one refusal. */
-  const openSession = async (handle: string): Promise<VerificationSession> => {
-    const [row] = await db
-      .select()
-      .from(verificationSessions)
-      .where(eq(verificationSessions.requestHandleHash, hashBase64Url(handle)));
-    if (!row || !isOpen(sessionStatus(row, now()))) throw requestNotAvailable();
-    return row;
-  };
+
+  /** A wallet may (still) get the request of this session. */
+  const handOutAllowed = (row: VerificationSession) =>
+    row.status === 'pending' ||
+    (row.status === 'request_retrieved' && row.fetches < MAX_REQUEST_FETCHES);
 
   return {
     /** A session of the staff member's organisation; `qrContent` is returned this once. */
@@ -126,55 +250,119 @@ export function createVerificationSessionsService(
       await options.keyStore.getSigningKey(PLATFORM_KEY_OWNER);
       const handle = secret();
       const createdAt = now();
-      const [row] = await db
-        .insert(verificationSessions)
-        .values({
-          organisationId,
-          staffId: staff.id,
-          templateId: template.id,
-          templateVersion: template.version,
-          requestHandleHash: hashBase64Url(handle),
-          state: secret(),
-          createdAt,
-          // whole seconds, so that the request's exp is the same instant
-          expiresAt: new Date((Math.floor(createdAt.getTime() / 1000) + options.ttlSeconds) * 1000),
-        })
-        .returning();
+      const row = await db.transaction(async (tx) => {
+        const [inserted] = await tx
+          .insert(verificationSessions)
+          .values({
+            organisationId,
+            staffId: staff.id,
+            templateId: template.id,
+            templateVersion: template.version,
+            requestHandleHash: hashBase64Url(handle),
+            state: secret(),
+            createdAt,
+            // whole seconds, so that the request's exp is the same instant
+            expiresAt: new Date(
+              (Math.floor(createdAt.getTime() / 1000) + options.ttlSeconds) * 1000,
+            ),
+          })
+          .returning();
+        await lifecycle.recordCreated(tx, inserted!);
+        return inserted!;
+      });
       const clientId = encodeURIComponent(verifierClientId(publicBaseUrl, organisationId));
       const requestUri = encodeURIComponent(verificationUri(publicBaseUrl, handle, 'request'));
       return {
-        ...view(row!, createdAt),
+        ...view(row, createdAt),
         qrContent: `openid4vp://?client_id=${clientId}&request_uri=${requestUri}`,
       };
     },
 
-    /** For polling: own organisation only. */
-    get,
+    /** For the QR page: own organisation only. */
+    async get(staff: VerifierSession, sessionId: string): Promise<SessionView> {
+      return view(await ownSession(staff, sessionId), now());
+    },
 
-    /** Ends an open session; 409 for one that has ended or was answered. */
-    async cancel(staff: VerifierSession, sessionId: string): Promise<SessionView> {
+    /** For the waiting screen; 'unchanged' when the version is still `sinceVersion` (cheap polling: 204). */
+    async status(
+      staff: VerifierSession,
+      sessionId: string,
+      sinceVersion?: number,
+    ): Promise<SessionStatusView | 'unchanged'> {
+      const row = await ownSession(staff, sessionId);
+      if (sinceVersion !== undefined && row.version === sinceVersion) return 'unchanged';
+      return statusView(row, now());
+    },
+
+    /** Active (not final) or recent (final in the last 24 hours) sessions of the organisation; at most 50. */
+    async list(staff: VerifierSession, filter: SessionListFilter): Promise<SessionListItem[]> {
+      const organisationId = staff.organisation.id;
+      await lifecycle.expireOverdue({ organisationId });
       const at = now();
-      const [row] = await db
-        .update(verificationSessions)
-        .set({ status: 'cancelled', completedAt: at })
-        .where(and(own(staff, sessionId), open(at)))
-        .returning();
-      if (row) return view(row, at);
-      const { status } = await get(staff, sessionId);
+      const since = new Date(at.getTime() - RECENT_HOURS * 3600_000);
+      const rows = await db
+        .select({ session: verificationSessions, createdBy: organisationStaff.displayName })
+        .from(verificationSessions)
+        .innerJoin(organisationStaff, eq(organisationStaff.id, verificationSessions.staffId))
+        .where(
+          and(
+            eq(verificationSessions.organisationId, organisationId),
+            filter === 'active'
+              ? inArray(verificationSessions.status, ACTIVE_STATES)
+              : and(
+                  inArray(verificationSessions.status, TERMINAL_STATES),
+                  gte(verificationSessions.completedAt, since),
+                ),
+          ),
+        )
+        .orderBy(
+          filter === 'active'
+            ? desc(verificationSessions.createdAt)
+            : desc(verificationSessions.completedAt),
+          desc(verificationSessions.id),
+        )
+        .limit(LIST_LIMIT);
+      return rows.map(({ session, createdBy }) => ({
+        id: session.id,
+        state: session.status,
+        version: session.version,
+        templateId: session.templateId,
+        templateName: templateName(session),
+        createdBy,
+        createdAt: session.createdAt,
+        expiresAt: session.expiresAt,
+        completedAt: session.completedAt,
+      }));
+    },
+
+    /** Ends a session that is not final; 409 for one that is. After it the request_uri is refused. */
+    async cancel(staff: VerifierSession, sessionId: string): Promise<SessionView> {
+      await ownSession(staff, sessionId);
+      const result = await lifecycle.transition({ sessionId }, 'cancelled');
+      if (result.ok) return view(result.session, now());
+      /* v8 ignore next -- the session was found just before; only a deletion in between could get here */
+      if (result.reason === 'not-found') throw sessionNotFound();
       throw new AppError(
         409,
         'VERIFICATION_SESSION_NOT_ACTIVE',
         'This verification can no longer be cancelled',
-        { status },
+        { status: result.session.status },
       );
     },
 
     /**
-     * The signed request object for a wallet. Signed first and handed out only if the session is still open then:
-     * a failure to sign uses up nothing, and a cancellation in between wins.
+     * The signed request object for a wallet. Signed first and handed out only if the session still allows it then:
+     * a failure to sign uses up nothing, and a cancellation in between wins. The first fetch moves the session from
+     * pending to request_retrieved; the next (at most MAX_REQUEST_FETCHES in all) renew the nonce only.
      */
     async requestObject(handle: string): Promise<{ jws: string; session: VerificationSession }> {
-      const session = await openSession(handle);
+      const handleHash = hashBase64Url(handle);
+      await lifecycle.expireOverdue({ handleHash });
+      const [session] = await db
+        .select()
+        .from(verificationSessions)
+        .where(eq(verificationSessions.requestHandleHash, handleHash));
+      if (!session || !handOutAllowed(session)) throw requestNotAvailable();
       // A template that was disabled since, or an organisation that may not verify any more, asks nothing
       await options.templates
         .assertTemplateEnabled(session.organisationId, session.templateId)
@@ -197,31 +385,99 @@ export function createVerificationSessionsService(
         },
         session.expiresAt,
       );
-      const at = now();
-      const [handedOut] = await db
-        .update(verificationSessions)
-        .set({
-          status: 'request_fetched',
-          nonceHash: hashBase64Url(nonce),
-          fetches: sql`${verificationSessions.fetches} + 1`,
-          fetchedAt: sql`coalesce(${verificationSessions.fetchedAt}, ${at.toISOString()}::timestamptz)`,
-        })
-        .where(
-          and(
-            eq(verificationSessions.id, session.id),
-            open(at),
-            lt(verificationSessions.fetches, MAX_REQUEST_FETCHES),
-          ),
-        )
-        .returning();
+      const nonceHash = hashBase64Url(nonce);
+      const handedOut = await lifecycle.withSession(
+        { handleHash },
+        async ({ tx, row, at, transition }) => {
+          if (row?.status === 'pending') {
+            const first = await transition('request_retrieved', {
+              set: { nonceHash, fetches: 1, requestRetrievedAt: at },
+            });
+            /* v8 ignore next -- the row is locked and pending: the transition is allowed */
+            return first.ok ? first.session : null;
+          }
+          if (!row || !handOutAllowed(row)) return null;
+          // Again: a new nonce, the same status (and version: nothing the portal shows has changed)
+          const [again] = await tx
+            .update(verificationSessions)
+            .set({ nonceHash, fetches: sql`${verificationSessions.fetches} + 1` })
+            .where(
+              and(
+                eq(verificationSessions.id, row.id),
+                eq(verificationSessions.status, 'request_retrieved'),
+                lt(verificationSessions.fetches, MAX_REQUEST_FETCHES),
+              ),
+            )
+            .returning();
+          /* v8 ignore next -- the row is locked and allowed a hand-out: the conditional UPDATE matches */
+          return again ?? null;
+        },
+      );
       if (!handedOut) throw requestNotAvailable();
       return { jws, session: handedOut };
     },
 
-    /** PART 2: checks only that the session is open. The answer itself is neither read nor kept. */
-    async receiveResponse(handle: string): Promise<never> {
-      await openSession(handle);
-      throw notImplemented('the next task (checking the presentation)');
+    /**
+     * A direct_post answer (OpenID4VP 1.0 §8.2). `form` is the parsed body; nothing of it is stored or logged.
+     *   error (§8.5)  → declined, with the error code if it is on the whitelist, else WALLET_ERROR_OTHER
+     *   vp_token      → response_received
+     * A session that is unknown, not waiting for an answer, ended or over is refused and stays as it is (after its lazy
+     * expiry). Never throws for anything a wallet sends.
+     */
+    async receiveResponse(handle: string, form: unknown): Promise<ResponseResult> {
+      const parsed = responseForm.safeParse(form);
+      if (!parsed.success)
+        return { ok: false, error: 'invalid_request', description: RESPONSE_MALFORMED };
+      const answer = parsed.data;
+      if (answer.vp_token !== undefined && !wellFormedVpToken(answer.vp_token))
+        return { ok: false, error: 'invalid_request', description: RESPONSE_MALFORMED };
+
+      return lifecycle.withSession(
+        { handleHash: hashBase64Url(handle) },
+        async ({ row, at, transition }): Promise<ResponseResult> => {
+          const refused = (sessionId?: string): ResponseResult => ({
+            ok: false,
+            error: 'invalid_request',
+            description: RESPONSE_NOT_AVAILABLE,
+            ...(sessionId ? { sessionId } : {}),
+          });
+          if (!row) return refused();
+          if (!sameState(answer.state, row.state)) return refused(row.id);
+          const result =
+            answer.error !== undefined
+              ? await transition('declined', { reasonCode: walletErrorCode(answer.error) })
+              : await transition('response_received', { set: { responseReceivedAt: at } });
+          if (!result.ok) return refused(row.id);
+          // TODO(verifyPresentation, Sprint 3 "checking the presentation"): verify the vp_token here (issuer
+          // signature, accepted issuers, holder binding with this session's nonce and client_id, the template's
+          // claims, status) and move the session to verified or rejected with a fixed reason code. Until then it
+          // stays in response_received; POST /dev/verification-sessions/:id/simulate-outcome stands in (dev only).
+          return { ok: true, session: result.session, from: result.from };
+        },
+      );
+    },
+
+    /**
+     * DEVELOPMENT ONLY (dev.routes.ts): what verifyPresentation() will do, so the portal can be shown. Own organisation
+     * only; only from response_received.
+     */
+    async simulateOutcome(
+      staff: VerifierSession,
+      sessionId: string,
+      outcome: 'verified' | 'rejected',
+      reasonCode: string = DEV_SIMULATED_REASON,
+    ): Promise<SessionStatusView> {
+      await ownSession(staff, sessionId); // the route checked reasonCode (REASON_CODE)
+      const result = await lifecycle.transition({ sessionId }, outcome, { reasonCode });
+      if (result.ok) return statusView(result.session, now());
+      /* v8 ignore next -- the session was found just before; only a deletion in between could get here */
+      if (result.reason === 'not-found') throw sessionNotFound();
+      throw new AppError(
+        409,
+        'VERIFICATION_SESSION_STATE_CONFLICT',
+        'This verification is not waiting for a check of its answer',
+        { status: result.session.status },
+      );
     },
   };
 }

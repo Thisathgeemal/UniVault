@@ -4,6 +4,7 @@
  *   /login                  public (signed in → returnTo or the dashboard)
  *   <PortalLayout>          everything else: session required
  *     APP_ROUTES            each wrapped in RequireRole with the route's roles
+ *     /sessions/:sessionId  a verification's live screen (below Active verifications; not in the menu)
  *     *                     404
  */
 import {
@@ -18,18 +19,21 @@ import { ShieldCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { RouteObject } from 'react-router';
 import { ComingSoonPage } from './pages/ComingSoonPage.js';
+import { ActiveSessionsPage } from './pages/ActiveSessionsPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
+import { LiveSessionPage } from './pages/LiveSessionPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { ProfilePage } from './pages/ProfilePage.js';
 import { TemplatesPage } from './pages/TemplatesPage.js';
 import { VerifyPage } from './pages/VerifyPage.js';
 import { PORTAL } from './portal.js';
-import { APP_ROUTES, type RouteId } from './routes/app-routes.js';
+import { APP_ROUTES, EVERYONE, type RouteId } from './routes/app-routes.js';
 
 /** The page of every menu route (the type makes sure that none is missing). */
 const PAGES: Record<RouteId, ReactNode> = {
   dashboard: <DashboardPage />,
   newVerification: <VerifyPage />,
+  activeVerifications: <ActiveSessionsPage />,
   verificationLog: <ComingSoonPage page="verificationLog" />,
   requestTemplates: <TemplatesPage />,
   profile: <ProfilePage />,
@@ -51,6 +55,15 @@ export function createRoutes(): RouteObject[] {
               element: <RequireRole roles={route.roles}>{PAGES[route.id]}</RequireRole>,
               errorElement: <RouteErrorPage />,
             })),
+            {
+              path: '/sessions/:sessionId',
+              element: (
+                <RequireRole roles={EVERYONE}>
+                  <LiveSessionPage />
+                </RequireRole>
+              ),
+              errorElement: <RouteErrorPage />,
+            },
             { path: '*', element: <NotFoundPage /> },
           ],
         },

@@ -86,6 +86,34 @@ const modeSchema = z.object({
   }),
 });
 
+/** OpenID4VP 1.0 §8.5: the holder said no. */
+export const DECLINE_ERROR = 'access_denied';
+
+/**
+ * Tells the verifier that the holder declined (OpenID4VP 1.0 §8.2 and §8.5): `error=access_denied` and the request's
+ * state, form-encoded, to the response_uri that the platform attested (on the wallet's own platform, checked when the
+ * request was loaded). Nothing else: no claim, no credential, no nonce. True when the verifier took it; never throws,
+ * so that a failure of the network never keeps the holder on the screen.
+ */
+export async function sendDecline(
+  request: Pick<VerificationRequest, 'responseUri' | 'state'>,
+): Promise<boolean> {
+  const form = new URLSearchParams({ error: DECLINE_ERROR });
+  if (request.state !== null) form.set('state', request.state);
+  try {
+    const response = await safeFetch(request.responseUri, {
+      allowPrivateHttp: privateHttpOffersAllowed(),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+      maxBytes: 4096,
+    });
+    return response.ok && response.status === 200;
+  } catch {
+    return false; // nothing of it is shown or logged
+  }
+}
+
 export async function loadVerificationRequest(
   link: RequestLink,
   { signal, now = Date.now }: IdentityOptions = {},

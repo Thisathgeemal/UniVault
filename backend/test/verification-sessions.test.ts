@@ -22,7 +22,6 @@ import { createKeyStore, type KeyStore } from '../src/keys/key-store.js';
 import { verificationRouteTemplate } from '../src/routes/verifications.routes.js';
 import { hashBase64Url } from '../src/services/dpop-proof.js';
 import { REQUEST_OBJECT_TYP, VERIFIER_ATTESTATION_TYP } from '../src/services/request-object.js';
-import { sessionStatus } from '../src/services/verification-sessions.service.js';
 import { createVerifierKeysService } from '../src/services/verifier-keys.service.js';
 import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
 import { dbError } from './db/helpers.js';
@@ -161,9 +160,11 @@ describe('POST /verifier/sessions', () => {
         templateId: EMPLOYMENT,
         templateVersion: 1,
         status: 'pending',
+        version: 1,
         createdAt: NOW.toISOString(),
         expiresAt: EXPIRES, // whole seconds
-        fetchedAt: null,
+        requestRetrievedAt: null,
+        responseReceivedAt: null,
         completedAt: null,
         serverTime: NOW.toISOString(),
         qrContent: expect.any(String),
@@ -292,7 +293,12 @@ describe('the request object (request_uri)', () => {
       verification_status: 'verified',
     });
     const row = await rowOf(sessionId);
-    expect(row).toMatchObject({ status: 'request_fetched', fetches: 1, fetchedAt: NOW });
+    expect(row).toMatchObject({
+      status: 'request_retrieved',
+      version: 2,
+      fetches: 1,
+      requestRetrievedAt: NOW,
+    });
     expect(payload.state).toBe(row.state);
   });
 
@@ -342,10 +348,11 @@ describe('the request object (request_uri)', () => {
     expect(new Set(nonces).size).toBe(3);
     const row = await rowOf(sessionId);
     expect(row.nonceHash).toBe(hashBase64Url(nonces[2]!));
-    expect(row).toMatchObject({ fetches: 3, fetchedAt: NOW }); // the first time
+    // the first time; fetching again changes nothing the portal shows, so not the version either
+    expect(row).toMatchObject({ fetches: 3, requestRetrievedAt: NOW, version: 2 });
     gone(await fetchRequest(path));
     expect((await rowOf(sessionId)).nonceHash).toBe(row.nonceHash);
-    expect((await statusOf(sessionId)).body.status).toBe('request_fetched');
+    expect((await statusOf(sessionId)).body.status).toBe('request_retrieved');
   });
 
   it('two wallets at once: both fetches count, one nonce is the last', async () => {
@@ -355,7 +362,7 @@ describe('the request object (request_uri)', () => {
       answers.map(async (a) => (await verified(a.body as string)).payload.nonce as string),
     );
     const row = await rowOf(sessionId);
-    expect(row.fetches).toBe(2);
+    expect(row).toMatchObject({ fetches: 2, status: 'request_retrieved', version: 2 });
     expect(nonces.map(hashBase64Url)).toContain(row.nonceHash);
   });
 
@@ -365,8 +372,13 @@ describe('the request object (request_uri)', () => {
     expect((await fetchRequest(path)).status).toBe(200);
     now = new Date(EXPIRES);
     gone(await fetchRequest(path));
+    // stored by the first read or write after its end (lazy expiry), ended at its end
+    expect(await rowOf(sessionId)).toMatchObject({
+      status: 'expired',
+      completedAt: new Date(EXPIRES),
+      version: 3,
+    });
     expect((await statusOf(sessionId)).body.status).toBe('expired');
-    expect((await rowOf(sessionId)).status).toBe('request_fetched'); // computed, never stored
   });
 
   it('not after it was cancelled', async () => {
@@ -383,7 +395,11 @@ describe('the request object (request_uri)', () => {
       await fetchRequest(path);
       await t.database.db
         .update(verificationSessions)
-        .set({ status, completedAt: status === 'response_received' ? null : now })
+        .set({
+          status,
+          responseReceivedAt: now,
+          completedAt: status === 'response_received' ? null : now,
+        })
         .where(eq(verificationSessions.id, sessionId));
       gone(await fetchRequest(path));
     },
@@ -452,42 +468,11 @@ describe('the request object (request_uri)', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-describe('response_uri (the next task)', () => {
-  it('an open session: 501, and nothing of the answer is read, stored or logged', async () => {
-    const { path, answerPath, sessionId } = await opened();
-    await fetchRequest(path);
-    const before = await rowOf(sessionId);
-    const res = await request(t.app)
-      .post(answerPath)
-      .type('form')
-      .send({ vp_token: 'secret-presentation', state: before.state });
-    expect([res.status, res.body.error.code]).toEqual([501, 'NOT_IMPLEMENTED']);
-    expect(res.headers['cache-control']).toBe('no-store');
-    expect(await rowOf(sessionId)).toEqual(before);
-    expect(logged.join('')).not.toContain('secret-presentation');
-    // a body that no parser would take is not read either
-    const json = await request(t.app)
-      .post(answerPath)
-      .set('Content-Type', 'application/json')
-      .send('{broken');
-    expect(json.status).toBe(501);
-  });
-
-  it('an ended or unknown one: not available', async () => {
-    const { answerPath, sessionId } = await opened();
-    await cancel(sessionId);
-    gone(await request(t.app).post(answerPath));
-    gone(await request(t.app).post(`/api/v1/verifications/${'B'.repeat(43)}/response`));
-    const expired = await opened();
-    later(301);
-    gone(await request(t.app).post(expired.answerPath));
-  });
-});
+// The answer (response_uri) and the lifecycle: verification-session-responses.test.ts
 
 // ---------------------------------------------------------------------------
 describe('GET /verifier/sessions/:id and cancel', () => {
-  it('the status follows: pending, request_fetched, cancelled; the QR content is not shown again', async () => {
+  it('the status follows: pending, request_retrieved, cancelled; the QR content is not shown again', async () => {
     const { sessionId, path } = await opened();
     const states = [(await statusOf(sessionId)).body.status as string];
     later(5);
@@ -498,10 +483,12 @@ describe('GET /verifier/sessions/:id and cancel', () => {
       sessionId,
       templateId: EMPLOYMENT,
       templateVersion: 1,
-      status: 'request_fetched',
+      status: 'request_retrieved',
+      version: 2,
       createdAt: NOW.toISOString(),
       expiresAt: EXPIRES,
-      fetchedAt: now.toISOString(),
+      requestRetrievedAt: now.toISOString(),
+      responseReceivedAt: null,
       completedAt: null,
       serverTime: now.toISOString(),
     });
@@ -509,10 +496,11 @@ describe('GET /verifier/sessions/:id and cancel', () => {
     expect(ended.status).toBe(200);
     expect(ended.body).toMatchObject({
       status: 'cancelled',
+      version: 3,
       completedAt: now.toISOString(),
     });
     states.push((await statusOf(sessionId)).body.status as string);
-    expect(states).toEqual(['pending', 'request_fetched', 'cancelled']);
+    expect(states).toEqual(['pending', 'request_retrieved', 'cancelled']);
   });
 
   it('a session that has ended cannot be cancelled (409), and stays as it is', async () => {
@@ -528,7 +516,7 @@ describe('GET /verifier/sessions/:id and cancel', () => {
     later(300);
     const late = await cancel(expired.sessionId);
     expect(late.body.error.details).toEqual({ status: 'expired' });
-    expect((await rowOf(expired.sessionId)).status).toBe('pending');
+    expect((await rowOf(expired.sessionId)).status).toBe('expired'); // lazily, by that attempt
   });
 
   it('another organisation’s session does not exist (404)', async () => {
@@ -548,13 +536,6 @@ describe('GET /verifier/sessions/:id and cancel', () => {
     expect((await request(t.app).post('/api/v1/verifier/sessions')).status).toBe(401);
     expect((await request(t.app).get(`/api/v1/verifier/sessions/${UNKNOWN}`)).status).toBe(401);
   });
-
-  it('the end is inclusive, and only open sessions expire', () => {
-    const at = (status: 'pending' | 'response_received', offset: number) =>
-      sessionStatus({ status, expiresAt: NOW }, new Date(NOW.getTime() + offset));
-    expect([at('pending', -1), at('pending', 0)]).toEqual(['pending', 'expired']);
-    expect(at('response_received', 1000)).toBe('response_received');
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -568,7 +549,8 @@ describe('limits, storage and logs', () => {
         (await request(limited.app)[method](`${path}/${method === 'get' ? 'request' : 'response'}`))
           .status,
       );
-    expect(statuses).toEqual([404, 404, 404, 429, 429]);
+    // an answer without a body: invalid_request (400)
+    expect(statuses).toEqual([404, 400, 404, 429, 429]);
     await limited.database.close();
   });
 
@@ -620,11 +602,14 @@ describe('limits, storage and logs', () => {
         'nonceHash',
         'state',
         'status',
+        'version',
         'fetches',
         'createdAt',
         'expiresAt',
-        'fetchedAt',
+        'requestRetrievedAt',
+        'responseReceivedAt',
         'completedAt',
+        'outcomeReasonCode',
       ].sort(),
     );
     const { sessionId } = await opened();
@@ -635,10 +620,22 @@ describe('limits, storage and logs', () => {
           .set(values)
           .where(eq(verificationSessions.id, sessionId)),
       );
-    expect(await bad({ status: 'request_fetched' })).toContain('verification_sessions_fetched');
-    expect(await bad({ nonceHash: 'N'.repeat(43) })).toContain('verification_sessions_fetched');
+    expect(await bad({ status: 'request_retrieved' })).toContain('verification_sessions_retrieved');
+    expect(await bad({ nonceHash: 'N'.repeat(43) })).toContain('verification_sessions_retrieved');
     expect(await bad({ status: 'cancelled' })).toContain('verification_sessions_completed');
     expect(await bad({ completedAt: now })).toContain('verification_sessions_completed');
+    expect(await bad({ responseReceivedAt: now })).toContain('verification_sessions_response');
+    expect(await bad({ outcomeReasonCode: 'access_denied' })).toContain(
+      'verification_sessions_outcome',
+    );
+    expect(
+      await bad({ status: 'declined' as never, completedAt: now, requestRetrievedAt: now }),
+    ).toMatch(/verification_sessions_(retrieved|outcome)/);
+    expect(await bad({ status: 'request_fetched' as never })).toContain(
+      'verification_sessions_status',
+    );
+    expect(await bad({ version: 0 })).toMatch(/check constraint/);
+    expect(await bad({ outcomeReasonCode: 'Free text!' })).toMatch(/check constraint/);
     expect(await bad({ fetches: 4 })).toMatch(/check constraint/);
     expect(await bad({ expiresAt: new Date(0) })).toMatch(/check constraint/);
     expect(await bad({ organisationId: 'employer-a' })).toContain('may not verify credentials');

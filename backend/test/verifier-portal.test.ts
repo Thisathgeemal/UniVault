@@ -2,12 +2,14 @@
  * Verifier organisations, portal logins and the verifier API (Decision 037).
  */
 import { eq } from 'drizzle-orm';
+import express, { type RequestHandler } from 'express';
 import { pino } from 'pino';
 import { decodeJwt, SignJWT } from 'jose';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { createAuthMiddleware } from '../src/auth/middleware.js';
+import type { VerifierSession } from '../src/auth/auth-service.js';
+import { createAuthMiddleware, type VerifierAuthMiddleware } from '../src/auth/middleware.js';
 import {
   createTokenService,
   TOKEN_AUDIENCES,
@@ -16,6 +18,8 @@ import {
 } from '../src/auth/tokens.js';
 import { organisations, organisationStaff, verifierProfiles } from '../src/db/schema.js';
 import { hashPassword } from '../src/lib/passwords.js';
+import { createErrorHandler } from '../src/middleware/error-handler.js';
+import { verifierRouter } from '../src/routes/verifier.routes.js';
 import { authedTestApp, PASSWORD, STAFF, type AuthedTestApp } from './auth-helpers.js';
 import { testConfig } from './helpers.js';
 
@@ -644,5 +648,62 @@ describe('the database refuses a role or a profile without the capability', () =
     await refused(add('employer-a', { verifierRole: 'verifier_officer' }));
     await refused(add(AGENCY, { issuerRole: 'issuer_officer' }));
     await refused(updateStaff(STAFF.agencyAdmin, { issuerRole: 'issuer_admin' }));
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('verifierRouter guards (the router built directly, with stand-ins)', () => {
+  const staff = { id: 'staff-1', organisation: { id: 'agency-a' } } as unknown as VerifierSession;
+  const profile = { displayName: 'Lanka Talent Bridge (Demo)' };
+  const services = {
+    profiles: { get: () => Promise.resolve(profile) },
+    db: {},
+    keys: {},
+    templates: {},
+    sessions: {},
+  } as never;
+  /** `setsVerifier`: what the portal's requireAuth does when it lets a request through. */
+  function build(options: { setsVerifier: boolean; services: boolean }) {
+    const requireAuth: RequestHandler = (req, _res, next) => {
+      if (options.setsVerifier) req.verifier = staff;
+      next();
+    };
+    const auth = {
+      requireAuth,
+      requireRole: () => ((_req, _res, next) => next()) as RequestHandler,
+    } as unknown as VerifierAuthMiddleware;
+    const app = express();
+    app.use(
+      verifierRouter({
+        auth,
+        now: () => new Date(),
+        publicBaseUrl: 'https://univault.example',
+        statusRateLimit: { max: 100, windowMinutes: 1 },
+        ...(options.services ? (services as object) : {}),
+      }),
+    );
+    app.use(createErrorHandler({ exposeInternalErrors: false }));
+    return app;
+  }
+
+  it('with every service and a verifier session: the handler runs (both guards pass)', async () => {
+    const res = await request(build({ setsVerifier: true, services: true })).get('/profile');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ profile });
+  });
+
+  it('without its services (no database): 503 SERVICE_UNAVAILABLE, before anything else', async () => {
+    for (const setsVerifier of [true, false]) {
+      const res = await request(build({ setsVerifier, services: false })).get('/profile');
+      expect(res.status).toBe(503);
+      expect(res.body.error.code).toBe('SERVICE_UNAVAILABLE');
+    }
+  });
+
+  it('a session that is not a verifier session never reaches a handler: 401', async () => {
+    // the real requireAuth refuses first (401); this guard keeps a handler from running should it ever let one through
+    const res = await request(build({ setsVerifier: false, services: true })).get('/profile');
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('UNAUTHENTICATED');
   });
 });

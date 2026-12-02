@@ -16,6 +16,7 @@
     "start": "node dist/server.js",
     "pretypecheck": "npm run build:deps",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "cd .. && eslint --max-warnings 0 backend",
     "pretest": "npm run build:deps",
     "test": "vitest run",
     "pretest:coverage": "npm run build:deps",

@@ -19,6 +19,7 @@ import type { NewVaultRecord, StatusCache } from '../src/vault/record';
 import * as vault from '../src/vault/vault';
 import {
   clearPendingRequest,
+  declineRequest,
   getPendingRequest,
   retryRequest,
   startRequest,
@@ -36,6 +37,7 @@ import {
   REQUEST_URI,
   requestObject,
   RequestWorld,
+  RESPONSE_URI,
   STATE,
   strangerKey,
   type Answer,
@@ -391,15 +393,32 @@ describe('Continue, Decline, expiry', () => {
     expect(world.asked).toHaveLength(asked);
   });
 
-  it('Decline forgets it, goes back to the scanner and sends nothing', async () => {
+  it('Decline forgets it, goes back to the scanner and tells the verifier access_denied, nothing else', async () => {
     const u = user();
     await ready();
-    const asked = world.asked.length;
+    world.answers[RESPONSE_URI] = { text: '{}' };
     await u.press(screen.getByTestId('request-decline'));
     expect(screen).toHavePathname(ROUTES.scan);
     expect(getPendingRequest()).toBeNull();
     expect(await screen.findByText(en.request.declined)).toBeOnTheScreen();
-    expect(world.asked).toHaveLength(asked);
+    await waitFor(() => expect(world.posted).toHaveLength(1));
+    expect(world.posted[0]).toEqual({
+      url: RESPONSE_URI,
+      type: 'application/x-www-form-urlencoded',
+      body: `error=access_denied&state=${STATE}`,
+    });
+    expect(world.posted[0]!.body).not.toContain(NONCE);
+  });
+
+  it('Decline without a connection: the holder leaves all the same', async () => {
+    const u = user();
+    await ready();
+    world.answers[RESPONSE_URI] = new TypeError('Network request failed');
+    await u.press(screen.getByTestId('request-decline'));
+    expect(screen).toHavePathname(ROUTES.scan);
+    expect(getPendingRequest()).toBeNull();
+    expect(await screen.findByText(en.request.declined)).toBeOnTheScreen();
+    await waitFor(() => expect(world.posted).toHaveLength(1));
   });
 
   it('when its time is over: says so, and Continue is off', async () => {
@@ -460,6 +479,13 @@ describe('in memory only', () => {
     await renderRouter(APP_DIR, { initialUrl: ROUTES.verificationRequest });
     expect(await screen.findByTestId('request-none')).toBeOnTheScreen();
     expect(world.asked).toEqual([]);
+  });
+
+  it('Decline without a request that was shown sends nothing', async () => {
+    expect(await declineRequest()).toBe(false);
+    startRequest({ clientId: CLIENT_ID, requestUri: REQUEST_URI }); // still being checked
+    expect(await declineRequest()).toBe(false);
+    expect(world.posted).toEqual([]);
   });
 
   it('a newer request replaces the older one; retry and clear without one do nothing', async () => {

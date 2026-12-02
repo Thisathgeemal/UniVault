@@ -166,7 +166,7 @@ check(
 );
 const after = await http('GET', `/verifier/sessions/${session.sessionId}`, { token });
 field('session status now', after.body.status);
-check(after.body.status === 'request_fetched', 'the session is request_fetched');
+check(after.body.status === 'request_retrieved', 'the session is request_retrieved');
 
 section('DCQL MATCHES TEMPLATE');
 const expected = toDcqlQuery(findTemplate(TEMPLATE));

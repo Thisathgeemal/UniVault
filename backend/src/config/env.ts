@@ -91,10 +91,18 @@ const envSchema = z
     // Verification requests for wallets (request_uri and response_uri): requests per IP and window
     VERIFICATION_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(60),
     VERIFICATION_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().min(1).default(1),
+    // The verifier portal's waiting screen: GET /verifier/sessions/:id/status per staff member and minute
+    VERIFIER_STATUS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(120),
     // DEVELOPMENT ONLY (TEMPORARY, remove in Sprint 2): mount /api/v1/dev/credentials/:id/
     // simulate-redemption (signs a pending credential with a throwaway wallet key) and
     // simulate-expiry (moves a valid credential's expiry into the past)
     DEV_SIMULATE_REDEMPTION: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
+    // DEVELOPMENT ONLY (until verifyPresentation() checks answers): mount
+    // /api/v1/dev/verification-sessions/:id/simulate-outcome (verified / rejected for a session with an answer)
+    DEV_SIMULATE_VERIFICATION: z
       .enum(['true', 'false'])
       .default('false')
       .transform((v) => v === 'true'),
@@ -142,6 +150,13 @@ const envSchema = z
         ctx.addIssue({
           code: 'custom',
           path: ['DEV_SIMULATE_REDEMPTION'],
+          message: 'must not be enabled in production',
+        });
+      }
+      if (env.DEV_SIMULATE_VERIFICATION) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['DEV_SIMULATE_VERIFICATION'],
           message: 'must not be enabled in production',
         });
       }

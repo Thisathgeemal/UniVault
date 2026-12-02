@@ -5,7 +5,7 @@
 import * as appInfo from '../src/config/app-info';
 import { answers, parseDcql, typeOfVct } from '../src/verifier/dcql';
 import { parseRequestLink } from '../src/verifier/parse-request';
-import { loadVerificationRequest } from '../src/verifier/verification-request';
+import { loadVerificationRequest, sendDecline } from '../src/verifier/verification-request';
 import { verifyAttestedRequest } from '../src/verifier/verifier-identity';
 import {
   CLIENT_ID,
@@ -54,6 +54,41 @@ const problem = async (changes?: Changes) => {
   const result = await load();
   return result.ok ? 'ok' : result.problem;
 };
+
+// ---------------------------------------------------------------------------
+describe('sendDecline (OpenID4VP 1.0 §8.5)', () => {
+  it('posts access_denied and the state, form-encoded, to the response_uri; true when taken', async () => {
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    expect(await sendDecline({ responseUri: RESPONSE_URI, state: STATE })).toBe(true);
+    expect(world.posted).toEqual([
+      {
+        url: RESPONSE_URI,
+        type: 'application/x-www-form-urlencoded',
+        body: `error=access_denied&state=${STATE}`,
+      },
+    ]);
+  });
+
+  it('without a state: the error alone', async () => {
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    expect(await sendDecline({ responseUri: RESPONSE_URI, state: null })).toBe(true);
+    expect(world.posted[0]!.body).toBe('error=access_denied');
+  });
+
+  it('refused, no connection, or a fetch that throws: false, never an exception', async () => {
+    world.answers[RESPONSE_URI] = {
+      status: 400,
+      text: '{"error":"invalid_request","error_description":"This request is not available"}',
+    };
+    expect(await sendDecline({ responseUri: RESPONSE_URI, state: STATE })).toBe(false);
+    world.answers[RESPONSE_URI] = new TypeError('Network request failed');
+    expect(await sendDecline({ responseUri: RESPONSE_URI, state: STATE })).toBe(false);
+    jest.spyOn(appInfo, 'privateHttpOffersAllowed').mockImplementation(() => {
+      throw new Error('broken');
+    });
+    expect(await sendDecline({ responseUri: RESPONSE_URI, state: STATE })).toBe(false);
+  });
+});
 
 // ---------------------------------------------------------------------------
 describe('parseRequestLink', () => {

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import type { VerifierSession } from '../auth/auth-service.js';
 import type { VerifierAuthMiddleware } from '../auth/middleware.js';
@@ -77,6 +78,16 @@ export const verifierProfileBody = z
 
 export const templateParams = z.object({ templateId: z.string().max(60) });
 export const templateBody = z.strictObject({ enabled: z.boolean() });
+/** 120 polls a minute per staff member: a waiting screen polls every 2 to 3 seconds. */
+export const SESSION_STATUS_RATE_LIMIT = { max: 120, windowMinutes: 1 };
+const sessionListQuery = z.object({ status: z.enum(['active', 'recent']).default('active') });
+const sessionStatusQuery = z.object({
+  sinceVersion: z
+    .string()
+    .regex(/^[1-9][0-9]{0,8}$/, 'must be a positive whole number')
+    .transform(Number)
+    .optional(),
+});
 export const sessionBody = z.strictObject({ templateId: z.string().min(1).max(60) });
 
 /**
@@ -91,8 +102,10 @@ export const sessionBody = z.strictObject({ templateId: z.string().min(1).max(60
  *   GET   /templates      any verifier role   every built-in template, and whether it is enabled (Decision 040)
  *   PATCH /templates/:id  verifier_admin      { enabled }
  *   POST  /sessions           any verifier role   { templateId } → a verification session with its QR code (Decision 041)
- *   GET   /sessions/:id       any verifier role   its status, for polling
- *   POST  /sessions/:id/cancel
+ *   GET   /sessions?status=active|recent          not final / final in the last 24 h (at most 50; Decision 042)
+ *   GET   /sessions/:id       any verifier role   the session for the QR page
+ *   GET   /sessions/:id/status[?sinceVersion=N]   for the waiting screen; 204 while the version is N; rate limited per user
+ *   POST  /sessions/:id/cancel                    only while not final; the request_uri is refused after it
  *   GET   /staff    verifier_admin      staff with a role in the verifier portal; read-only
  */
 export function verifierRouter(deps: {
@@ -104,6 +117,8 @@ export function verifierRouter(deps: {
   templates?: TemplatesService;
   sessions?: VerificationSessionsService;
   publicBaseUrl: string;
+  /** Polls of GET /sessions/:id/status per staff member (VERIFIER_STATUS_RATE_LIMIT_MAX, default SESSION_STATUS_RATE_LIMIT). */
+  statusRateLimit: { max: number; windowMinutes: number };
 }): Router {
   const router = Router();
   router.use(deps.auth.requireAuth, (_req, res, next) => {
@@ -215,6 +230,24 @@ export function verifierRouter(deps: {
 
   const sessionOf = (res: Parameters<typeof getValidated>[0]) =>
     getValidated<{ params: z.infer<typeof verificationSessionParams> }>(res).params.sessionId;
+  const statusLimit = deps.statusRateLimit;
+  // Generous (a poll every 0.5 s), per staff member: requireAuth has run, so req.verifier is there
+  const statusLimiter = rateLimit({
+    windowMs: statusLimit.windowMinutes * 60_000,
+    limit: statusLimit.max,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => `verifier-staff:${(req as { verifier?: VerifierSession }).verifier!.id}`,
+    handler: (_req, _res, next) =>
+      next(new AppError(429, 'RATE_LIMITED', 'Too many status requests. Try again later.')),
+  });
+
+  router.get('/sessions', validate({ query: sessionListQuery }), async (req, res) => {
+    const { query } = getValidated<{ query: z.infer<typeof sessionListQuery> }>(res);
+    const sessions = await service().sessions.list(staffOf(req), query.status);
+    // serverTime: the portal counts the time left of each row on the server's clock
+    res.json({ sessions, serverTime: deps.now() });
+  });
 
   router.post('/sessions', validate({ body: sessionBody }), async (req, res) => {
     const staff = staffOf(req);
@@ -241,6 +274,22 @@ export function verifierRouter(deps: {
     },
   );
 
+  router.get(
+    '/sessions/:sessionId/status',
+    statusLimiter,
+    validate({ params: verificationSessionParams, query: sessionStatusQuery }),
+    async (req, res) => {
+      const { query } = getValidated<{ query: z.infer<typeof sessionStatusQuery> }>(res);
+      const status = await service().sessions.status(
+        staffOf(req),
+        sessionOf(res),
+        query.sinceVersion,
+      );
+      if (status === 'unchanged') res.status(204).end();
+      else res.json(status);
+    },
+  );
+
   router.post(
     '/sessions/:sessionId/cancel',
     validate({ params: verificationSessionParams }),
@@ -252,6 +301,7 @@ export function verifierRouter(deps: {
           organisationId: staff.organisation.id,
           staffId: staff.id,
           sessionId: session.sessionId,
+          to: session.status,
         },
         'Verification session cancelled',
       );

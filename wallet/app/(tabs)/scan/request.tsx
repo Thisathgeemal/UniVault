@@ -2,7 +2,7 @@
  * Verification request: who asks, what for, for which claims, and which credentials could answer. The request comes from
  * memory (src/verifier/pending-request.ts), never from the route. Leaving it, Decline and every lock forget it; opened
  * without one (a deep link, or after a lock) it says so. Nothing is shown of a request that was not verified.
- * Continue is a placeholder: nothing can be shared yet. Development builds add "Details" under a refusal: the code of the
+ * Continue is a placeholder: nothing can be shared yet. Decline tells the verifier `access_denied` (in the background). Development builds add "Details" under a refusal: the code of the
  * check that failed (never an address, key or value); release builds show the generic message only.
  */
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -35,6 +35,7 @@ import { useVaultMatches, type VaultMatch } from '../../../src/vault/use-vault';
 import type { CredentialQuery } from '../../../src/verifier/dcql';
 import {
   clearPendingRequest,
+  declineRequest,
   getPendingRequest,
   retryRequest,
   subscribePendingRequest,
@@ -149,7 +150,7 @@ function Ready({ request, onLeave }: { request: VerificationRequest; onLeave: ()
   const answerable = queries.every(usable);
 
   const decline = () => {
-    clearPendingRequest();
+    void declineRequest(); // forgets it now; the verifier is told in the background
     toast.show({ message: t('request.declined') });
     onLeave();
   };

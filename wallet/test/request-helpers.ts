@@ -140,6 +140,8 @@ export class RequestWorld {
     },
   };
   readonly asked: { url: string; method: string; accept: string | null }[] = [];
+  /** Bodies of POST requests (the decline). */
+  readonly posted: { url: string; body: string; type: string | null }[] = [];
 
   constructor(changes: Changes = {}) {
     this.change(changes);
@@ -153,6 +155,12 @@ export class RequestWorld {
   readonly fetch = (async (url: string, init: RequestInit) => {
     const accept = new Headers(init.headers).get('accept');
     this.asked.push({ url, method: init.method ?? 'GET', accept });
+    if (init.method === 'POST')
+      this.posted.push({
+        url,
+        body: typeof init.body === 'string' ? init.body : '',
+        type: new Headers(init.headers).get('content-type'),
+      });
     const answer = await (this.answers[url] ?? { status: 404 });
     if (answer instanceof Error) throw answer;
     return new Response(answer.text ?? '{}', {

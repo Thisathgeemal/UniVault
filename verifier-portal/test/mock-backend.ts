@@ -17,6 +17,7 @@ export const ADMIN: Staff = {
   role: 'admin',
   organisation: AGENCY,
 };
+const OFFICER_NAME = 'Lanka Talent Bridge Recruitment (Demo) Officer';
 export const OFFICER: Staff = {
   id: '22222222-2222-4222-8222-222222222222',
   email: 'officer@lanka-talent-bridge.example',
@@ -138,13 +139,30 @@ export const setTemplates = (list: RequestTemplate[]) => {
   templates = list;
 };
 
-/** Verification sessions, with a server clock of their own (a wrong PC clock must not matter). */
+/** Verification sessions, with a server clock of their own (a wrong PC clock must not matter). Decision 042. */
 export const SESSION_TTL_SECONDS = 300;
+type State =
+  | 'pending'
+  | 'request_retrieved'
+  | 'response_received'
+  | 'verified'
+  | 'rejected'
+  | 'declined'
+  | 'expired'
+  | 'cancelled';
+const ACTIVE: readonly State[] = ['pending', 'request_retrieved', 'response_received'];
 export interface MockSession {
   sessionId: string;
   templateId: string;
-  status: string;
+  state: State;
+  version: number;
+  createdBy: string;
+  createdAt: string;
   expiresAt: string;
+  requestRetrievedAt: string | null;
+  responseReceivedAt: string | null;
+  completedAt: string | null;
+  reasonCode: string | null;
   qrContent: string;
 }
 export const sessions: MockSession[] = [];
@@ -152,16 +170,74 @@ let serverOffsetMs = 0;
 export const setServerOffset = (ms: number) => {
   serverOffsetMs = ms;
 };
-const serverNow = () => Date.now() + serverOffsetMs;
-const shownSession = ({ qrContent: _once, ...session }: MockSession) => ({
-  ...session,
-  status:
-    ['pending', 'request_fetched'].includes(session.status) &&
-    serverNow() >= Date.parse(session.expiresAt)
-      ? 'expired'
-      : session.status,
-  serverTime: new Date(serverNow()).toISOString(),
+export const serverNow = () => Date.now() + serverOffsetMs;
+const at = () => new Date(serverNow()).toISOString();
+/** A transition as the backend makes it: version + 1, the times of the state. */
+export function moveSession(index: number, state: State, reasonCode: string | null = null) {
+  const session = sessions[index]!;
+  session.state = state;
+  session.version += 1;
+  if (state === 'request_retrieved') session.requestRetrievedAt ??= at();
+  if (state === 'response_received') session.responseReceivedAt = at();
+  if (!ACTIVE.includes(state)) session.completedAt = at();
+  if (['verified', 'rejected', 'declined'].includes(state)) session.reasonCode = reasonCode;
+}
+/** Lazy expiry, as the backend: stored at the first read after the end. */
+function expireIfOver(session: MockSession) {
+  if (ACTIVE.includes(session.state) && serverNow() >= Date.parse(session.expiresAt)) {
+    session.state = 'expired';
+    session.version += 1;
+    session.completedAt = session.expiresAt;
+  }
+}
+const statusOf = (session: MockSession) => ({
+  id: session.sessionId,
+  state: session.state,
+  version: session.version,
+  templateId: session.templateId,
+  templateName: TEMPLATES.find((x) => x.id === session.templateId)?.name ?? null,
+  createdAt: session.createdAt,
+  expiresAt: session.expiresAt,
+  serverTime: at(),
+  requestRetrievedAt: session.requestRetrievedAt,
+  responseReceivedAt: session.responseReceivedAt,
+  completedAt: session.completedAt,
+  outcome: ['verified', 'rejected', 'declined'].includes(session.state)
+    ? { result: session.state, reasonCode: session.reasonCode }
+    : null,
 });
+const listItemOf = (session: MockSession) => ({
+  id: session.sessionId,
+  state: session.state,
+  version: session.version,
+  templateId: session.templateId,
+  templateName: TEMPLATES.find((x) => x.id === session.templateId)?.name ?? null,
+  createdBy: session.createdBy,
+  createdAt: session.createdAt,
+  expiresAt: session.expiresAt,
+  completedAt: session.completedAt,
+});
+/** A session made by someone else (another tab, a colleague): for the list and the live page. */
+export function addSession(changes: Partial<MockSession> = {}): MockSession {
+  const n = sessions.length + 1;
+  const session: MockSession = {
+    sessionId: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`,
+    templateId: 'employment-verification',
+    state: 'pending',
+    version: 1,
+    createdBy: OFFICER_NAME,
+    createdAt: at(),
+    expiresAt: new Date(serverNow() + SESSION_TTL_SECONDS * 1000).toISOString(),
+    requestRetrievedAt: null,
+    responseReceivedAt: null,
+    completedAt: null,
+    reasonCode: null,
+    qrContent: `openid4vp://?client_id=x&request_uri=${String(n).repeat(43)}`,
+    ...changes,
+  };
+  sessions.push(session);
+  return session;
+}
 
 export const errorBody = (code: string, message: string, details?: unknown) => ({
   error: {
@@ -295,7 +371,8 @@ export const server = setupServer(
   }),
   http.post(`${API}/verifier/sessions`, async ({ request }) => {
     await record(request);
-    if (sessionOf(request)?.portal !== 'verifier') return invalidToken();
+    const staff = sessionOf(request) as { portal: string; displayName?: string } | undefined;
+    if (staff?.portal !== 'verifier') return invalidToken();
     const { templateId } = (await request.json()) as { templateId: string };
     const n = sessions.length + 1;
     const clientId = encodeURIComponent(
@@ -304,34 +381,71 @@ export const server = setupServer(
     const requestUri = encodeURIComponent(
       `https://u.example/api/v1/verifications/${String(n).repeat(43)}/request`,
     );
-    const session: MockSession = {
-      sessionId: `00000000-0000-4000-8000-00000000000${n}`,
+    const session = addSession({
       templateId,
-      status: 'pending',
-      expiresAt: new Date(serverNow() + SESSION_TTL_SECONDS * 1000).toISOString(),
+      createdBy: staff.displayName ?? OFFICER_NAME,
       qrContent: `openid4vp://?client_id=${clientId}&request_uri=${requestUri}`,
-    };
-    sessions.push(session);
+    });
     return HttpResponse.json(
-      { ...shownSession(session), qrContent: session.qrContent },
+      {
+        sessionId: session.sessionId,
+        templateId,
+        templateVersion: 1,
+        status: 'pending',
+        version: 1,
+        createdAt: session.createdAt,
+        expiresAt: session.expiresAt,
+        requestRetrievedAt: null,
+        responseReceivedAt: null,
+        completedAt: null,
+        serverTime: at(),
+        qrContent: session.qrContent,
+      },
       { status: 201 },
     );
   }),
-  http.get(`${API}/verifier/sessions/:id`, async ({ request, params }) => {
+  http.get(`${API}/verifier/sessions`, async ({ request }) => {
     await record(request);
-    const session = sessions.find((s) => s.sessionId === params.id);
-    return HttpResponse.json(shownSession(session!));
+    if (sessionOf(request)?.portal !== 'verifier') return invalidToken();
+    const filter = new URL(request.url).searchParams.get('status') ?? 'active';
+    sessions.forEach(expireIfOver);
+    const since = serverNow() - 24 * 3600_000;
+    const list = sessions
+      .filter((x) =>
+        filter === 'active'
+          ? ACTIVE.includes(x.state)
+          : !ACTIVE.includes(x.state) && Date.parse(x.completedAt!) >= since,
+      )
+      .reverse()
+      .map(listItemOf);
+    return HttpResponse.json({ sessions: list, serverTime: at() });
+  }),
+  http.get(`${API}/verifier/sessions/:id/status`, async ({ request, params }) => {
+    await record(request);
+    if (sessionOf(request)?.portal !== 'verifier') return invalidToken();
+    const session = sessions.find((x) => x.sessionId === params.id);
+    if (!session)
+      return HttpResponse.json(
+        errorBody('VERIFICATION_SESSION_NOT_FOUND', 'Verification session not found'),
+        { status: 404 },
+      );
+    expireIfOver(session);
+    const since = new URL(request.url).searchParams.get('sinceVersion');
+    if (since !== null && Number(since) === session.version)
+      return new HttpResponse(null, { status: 204 });
+    return HttpResponse.json(statusOf(session));
   }),
   http.post(`${API}/verifier/sessions/:id/cancel`, async ({ request, params }) => {
     await record(request);
-    const session = sessions.find((s) => s.sessionId === params.id)!;
-    const { status } = shownSession(session);
-    if (!['pending', 'request_fetched'].includes(status))
-      return HttpResponse.json(errorBody('VERIFICATION_SESSION_NOT_ACTIVE', 'x', { status }), {
-        status: 409,
-      });
-    session.status = 'cancelled';
-    return HttpResponse.json(shownSession(session));
+    const session = sessions.find((x) => x.sessionId === params.id)!;
+    expireIfOver(session);
+    if (!ACTIVE.includes(session.state))
+      return HttpResponse.json(
+        errorBody('VERIFICATION_SESSION_NOT_ACTIVE', 'x', { status: session.state }),
+        { status: 409 },
+      );
+    moveSession(sessions.indexOf(session), 'cancelled');
+    return HttpResponse.json({ sessionId: session.sessionId, status: 'cancelled' });
   }),
   http.get(`${API}/verifier/staff`, async ({ request }) => {
     await record(request);

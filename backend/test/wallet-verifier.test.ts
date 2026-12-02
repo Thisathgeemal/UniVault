@@ -69,6 +69,7 @@ interface WalletRequest {
       }
     | { ok: false; problem: string; check: string }
   >;
+  sendDecline(request: { responseUri: string; state: string | null }): Promise<boolean>;
 }
 
 const title = walletInstalled
@@ -136,7 +137,10 @@ describe.skipIf(!walletInstalled)(title, () => {
     wallet = (await load('verifier-identity')) as Wallet;
     walletRequest = {
       ...((await load('parse-request')) as Pick<WalletRequest, 'parseRequestLink'>),
-      ...((await load('verification-request')) as Pick<WalletRequest, 'loadVerificationRequest'>),
+      ...((await load('verification-request')) as Pick<
+        WalletRequest,
+        'loadVerificationRequest' | 'sendDecline'
+      >),
     };
   });
   afterAll(async () => {
@@ -226,7 +230,7 @@ describe.skipIf(!walletInstalled)(title, () => {
       .from(verificationSessions)
       .where(eq(verificationSessions.id, sessionId));
     expect(row).toMatchObject({
-      status: 'request_fetched',
+      status: 'request_retrieved',
       nonceHash: hashBase64Url(nonce),
       state,
     });
@@ -234,6 +238,24 @@ describe.skipIf(!walletInstalled)(title, () => {
     // 5 minutes, by the phone's own clock
     expect(endsAt - started).toBeGreaterThan(290_000);
     expect(endsAt - started).toBeLessThan(310_000);
+  });
+
+  it('Decline: the wallet tells the verifier access_denied and the session is declined; a second time is refused', async () => {
+    const { qrContent, sessionId, token } = await startSession(
+      STAFF.agencyOfficer,
+      'employment-verification',
+    );
+    const result = await walletRequest.loadVerificationRequest(scan(qrContent));
+    if (!result.ok) throw new Error(result.problem);
+    expect(await walletRequest.sendDecline(result.request)).toBe(true);
+    const status = await request(app)
+      .get(`/api/v1/verifier/sessions/${sessionId}/status`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(status.body).toMatchObject({
+      state: 'declined',
+      outcome: { result: 'declined', reasonCode: 'access_denied' },
+    });
+    expect(await walletRequest.sendDecline(result.request)).toBe(false);
   });
 
   it('a cancelled session is gone for the wallet, and so is one fetched too often', async () => {

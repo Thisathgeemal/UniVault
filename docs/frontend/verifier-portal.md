@@ -24,6 +24,8 @@
 | `/login`         | Sign in              | public         | Signed in → returnTo or the dashboard  |
 | `/`              | Dashboard            | admin, officer | The organisation's name; "Coming soon" |
 | `/verify`        | New verification     | admin, officer | `POST /verifier/sessions`; section 6   |
+| `/sessions`      | Active verifications | admin, officer | `GET /verifier/sessions?status=`; §6.4 |
+| `/sessions/:id`  | A live screen        | admin, officer | Not in the menu; without the QR code   |
 | `/verifications` | Verification log     | admin, officer | "Coming soon"                          |
 | `/templates`     | Request templates    | admin, officer | `GET /verifier/templates`; section 5   |
 | `/profile`       | Organisation profile | admin, officer | `GET /verifier/profile`; section 4     |
@@ -79,25 +81,67 @@ session's `portal` with its own: another one ends the session before anything el
 
 Everything but the portal's own words comes from the API in both languages. The portal compiles no query: it shows the backend's.
 
-## 6. New verification (Decision 041)
+## 6. New verification and the live screen (Decisions 041 and 042)
 
-`src/pages/VerifyPage.tsx`, `src/verify/`; API: [verification-sessions-api.md](../api/verification-sessions-api.md). As the issuer portal's offer screen, for administrators and officers:
+`src/pages/VerifyPage.tsx`, `src/verify/` (`LiveSession.tsx`, `use-session-status.ts`, `use-active-sessions.ts`, `session-states.ts`, `StateBadge.tsx`), `src/pages/ActiveSessionsPage.tsx`, `LiveSessionPage.tsx`;
+API: [verification-sessions-api.md](../api/verification-sessions-api.md) §3. For administrators and officers.
 
-| Part      | Detail                                                                                                                                                                                   |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Choice    | Only **enabled** templates, as a radio group of cards (purpose, attributes); none enabled: what to do                                                                                    |
-| QR code   | Drawn locally (portal-ui `QrCode`); **Show full screen**. It stays while the holder's phone has the request: it may have to be fetched again                                             |
-| Countdown | On the **server's** clock (`timed()` and `useNow()` of portal-core, shared with the issuer portal); amber in the last minute                                                             |
-| Status    | Asked for every 3 s: Waiting for the holder… / Opened on the holder's phone / Response received (next step) / expired / cancelled. The server's word counts; at zero it is asked at once |
-| Actions   | **Cancel** and **New QR code** (cancels the old one first), both with a question while it is open. If the answer came first, nothing is cancelled and the screen says so                 |
+### 6.1 Starting
 
-**Where the QR content is:** in the page's state only (`createSession()` is called directly; no cache, storage, address or log). It holds no secret of a holder, but whoever has it can fetch the request. The **nonce never reaches the portal**. After a reload, start again.
+Only **enabled** templates, as a radio group of cards (purpose, attributes); none enabled: what to do. **Start verification** creates the session and opens its live screen on the same page, with the QR code.
+
+**Where the QR content is:** in the page's state only (`createSession()` is called directly; no cache, storage, address or log). It holds no secret of a holder, but whoever has it can fetch the request. The **nonce never reaches the portal**. The same session
+opened from Active verifications (`/sessions/:id`) therefore has **no QR code**: "The QR code can't be shown again" (cancel it and start a new one if the holder still needs to scan). After a reload, start again.
+
+### 6.2 The live screen (`LiveSession`)
+
+| Part     | Detail                                                                                                                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Header   | Template name (en / si), start time (Asia/Colombo), a short reference (the first 8 characters of the id, never the whole id), the state badge                                                                                               |
+| Progress | portal-ui `Stepper`: Waiting for wallet → Wallet opened request → Response received → Result. An expiry or cancellation stops at the step the session had reached                                                                           |
+| QR code  | Only in `pending` and `request_retrieved`: it stays when the wallet has opened the request (it may be fetched again), with "The wallet opened the request". **Show full screen**                                                            |
+| Time     | Countdown on the **server's** clock (offset from `serverTime`, `timed()`/`useNow()`), amber in the last minute. At zero the status is asked for at once; only its `expired` ends it ("The time is up. Checking with the server…" meanwhile) |
+| Actions  | **Cancel verification** and **New QR code** (cancels the old one first), both after an in-page `ConfirmDialog` (never `window.confirm`). A 409 (the holder answered first) is no error: the next status says what happened                  |
+
+| State               | Badge (set, icon)           | Panel                                                                                                                   |
+| ------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `pending`           | Waiting (pending, QR)       | QR code, countdown, "Waiting for the holder…"                                                                           |
+| `request_retrieved` | Opened (pending, phone)     | QR code, countdown, "Opened on the holder's phone – the wallet opened the request"                                      |
+| `response_received` | Checking (pending, refresh) | "Checking response…" with a spinner (until `verifyPresentation()`: see the evidence guide's dev route)                  |
+| `verified`          | Verified (valid, check)     | "Verification successful", **Start new verification**, **View result** (aria-disabled: "Available in the next release") |
+| `rejected`          | Failed (revoked, X)         | "Verification failed" and the reason in words (`reasonCode`; unknown codes: a generic message)                          |
+| `declined`          | Declined (revoked, hand)    | "The holder declined to share"                                                                                          |
+| `expired`           | Expired (expired, clock)    | "This request expired", **Start new verification**                                                                      |
+| `cancelled`         | Cancelled (expired, ban)    | "Verification cancelled", **Start new verification**                                                                    |
+
+Final states have **no QR code**; their panel is in the state's status colours (`STATUS_SET_CLASSES`: a verification's status is what they mean) with its own icon and heading. Everything else uses neutral colours.
+
+**Accessibility:** a polite live region names every change of state (once); the focus moves to the result's heading when a running session ends; the ticking digits are a `timer`, never announced: the countdown speaks only with one minute left and at
+the end. Every state has its own icon and words (never colour alone).
+
+### 6.3 Polling (`useVerificationSessionStatus`)
+
+- `GET /verifier/sessions/:id/status?sinceVersion=N` **every 2 s**; a `204` (unchanged) keeps the state and the last clock offset. On `/verify` the creation is the first status (version 1); on `/sessions/:id` it is asked for at once.
+- **Stops** at a final state. **Never two requests at once:** the next one is planned only when one is over.
+- **Hidden tab:** paused, the request in flight aborted; asked at once when visible again. **Leaving:** aborted (`AbortController`).
+- **Reconnecting:** no connection, 5xx, 429 or an unreadable answer keep the last known state and show "Reconnecting… The status shown may be out of date."; the next try waits **2, 4, 8, then 15 s** (until one succeeds, which resets it).
+- **401:** the portal's API client signs the user out (portal-core, session-ending codes); polling stops. **404 / 400:** "Session not found" with a way back (unknown, another organisation's, or not an id).
+- Why polling and not a push: Decision 042.
+
+### 6.4 Active verifications (`/sessions`)
+
+Two sections, each a list of cards (template, badge, "Started by" display name, start time; **time left** on the server's clock for those in progress, the end time for those that ended): **In progress** (`?status=active`) and **Ended in the last 24 hours**
+(`?status=recent`, at most 50). Both are asked for every 5 s while the tab is visible (TanStack Query). A card opens the live screen. Nothing in progress: "No verification in progress" with **Start verification**.
 
 ## 7. Looks and texts
 
 The frame is portal-ui's `AppShell` in "Navy and azure"; the role tag "Verifier portal" with the shield-check icon is the only difference from the
 issuer portal (Decision 024). Placeholders use `ComingSoon`: a badge, a title and what the page will be for; no date and nothing to press. Texts: the shared ones
 (`portal-core/src/i18n/locales`) plus `verifier-portal/src/i18n/locales`; a test checks that a portal text never replaces a shared one.
+
+**Sinhala strings for review** (marked `// needs native-speaker review` in `si.ts`): every string of the file; new on 2 Dec 2026 (Decision 042): `nav.activeVerifications`; in `verify`: `announceExpired`, `timeUp`, `loading`, `startedAt`, `reference`,
+`unknownTemplate`, `reconnecting`, `notFound.*`, `qrNotShown.*`, `viewResultLater`, `actions.startNew`, `actions.viewResult`, `actions.backToList`, `steps.*`, `badges.*` (8), `states.*` (8 titles and messages; `request_retrieved.message`, `response_received.*`,
+`verified.*`, `rejected.*`, `declined.*` and `expired.*` are new or changed), `reasons.*` (8); the whole `sessions` section (12).
 
 ## 8. Security and hosting
 
@@ -108,20 +152,22 @@ issuer portal (Decision 024). Placeholders use `ComingSoon`: a badge, a title an
 
 ## 9. Tests
 
-| Suite                                 | Covers                                                                                                                                                                                                       |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `test/login.test.tsx`                 | Request and landing page, one message for wrong password / no role / unknown address, lockout time, redirect and back, storage rule, a token of the issuer portal                                            |
-| `test/pages.test.tsx`                 | Menu and guards by role, staff list admin-only, role tag and icon, "Coming soon" pages, both languages                                                                                                       |
-| `test/profile.test.tsx`               | Form (only changes, notice before and after, discard, checks, server refusals, once), preview (both languages, colours, text is text), officers, key rotation and its refusals, history, loading, form model |
-| `test/templates.test.tsx`             | Cards, badges, reasons, DCQL, Sinhala, the switch (saving, refusal, no connection), officers, loading                                                                                                        |
-| `test/verify.test.tsx`                | Choice, the QR code decoded, server clock, every status, expiry, cancel, new QR code, full screen, refusals, where the QR content is kept, Sinhala                                                           |
-| `e2e/templates.spec.ts` (Playwright)  | Real backend: seeded defaults, reason, the query, enabling survives a reload; officer without switches, Sinhala                                                                                              |
-| `e2e/verify.spec.ts` (Playwright)     | Real backend: the QR code on screen is decoded and its request fetched; the portal sees it; a new code and a cancellation end the old one                                                                    |
-| `portal-core/test/`                   | The foundation, run for both portals                                                                                                                                                                         |
-| `e2e/login.spec.ts` (Playwright)      | Real backend: admin → profile, dashboard, staff, refresh, sign-out; officer without Staff; issuer-only staff refused (two kinds); an issuer token accepted neither by page nor API                           |
-| `e2e/profile.spec.ts` (Playwright)    | Real backend: purpose keeps the badge, a new name takes it, key rotation, history, the public metadata says the same; officer read-only                                                                      |
-| `scripts/check-production-bundle.mjs` | Run by `npm run build` (section 8)                                                                                                                                                                           |
+| Suite                                 | Covers                                                                                                                                                                                                                                      |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test/login.test.tsx`                 | Request and landing page, one message for wrong password / no role / unknown address, lockout time, redirect and back, storage rule, a token of the issuer portal                                                                           |
+| `test/pages.test.tsx`                 | Menu and guards by role, staff list admin-only, role tag and icon, "Coming soon" pages, both languages                                                                                                                                      |
+| `test/profile.test.tsx`               | Form (only changes, notice before and after, discard, checks, server refusals, once), preview (both languages, colours, text is text), officers, key rotation and its refusals, history, loading, form model                                |
+| `test/templates.test.tsx`             | Cards, badges, reasons, DCQL, Sinhala, the switch (saving, refusal, no connection), officers, loading                                                                                                                                       |
+| `test/verify.test.tsx`                | Choice, the QR code decoded and where it is kept, header and steps, all 8 states (panel, colours, icon, words, no QR code when final), server clock, what is read out, focus, cancel, new QR code, races, Sinhala                           |
+| `test/session-status.test.tsx`        | Polling: every 2 s with sinceVersion, 204, stop at a final state, hidden tab, no overlap, abort on leaving, refresh in flight, backoff 2 → 4 → 8 → 15 s and recovery, 401, 404 / 400                                                        |
+| `test/sessions-page.test.tsx`         | Active verifications: both sections, time left on the server's clock, empty state, refresh every 5 s, failures, the menu, a row's live screen without the QR code, cancel there, Sinhala                                                    |
+| `e2e/templates.spec.ts` (Playwright)  | Real backend: seeded defaults, reason, the query, enabling survives a reload; officer without switches, Sinhala                                                                                                                             |
+| `e2e/verify.spec.ts` (Playwright)     | Real backend: the QR code on screen is decoded and its request fetched; the portal sees it; a new code and a cancellation end the old one; a wallet's decline reaches the live screen (focus) and the list; no sideways scrolling at 360 px |
+| `portal-core/test/`                   | The foundation, run for both portals                                                                                                                                                                                                        |
+| `e2e/login.spec.ts` (Playwright)      | Real backend: admin → profile, dashboard, staff, refresh, sign-out; officer without Staff; issuer-only staff refused (two kinds); an issuer token accepted neither by page nor API                                                          |
+| `e2e/profile.spec.ts` (Playwright)    | Real backend: purpose keeps the badge, a new name takes it, key rotation, history, the public metadata says the same; officer read-only                                                                                                     |
+| `scripts/check-production-bundle.mjs` | Run by `npm run build` (section 8)                                                                                                                                                                                                          |
 
 ## 10. Not done yet
 
-Checking answers, results and log; a logo; staff administration; a warning when leaving unsaved changes.
+Checking answers (`verifyPresentation()`: until then a response stays "Checking response…"), the result page ("View result"), the log; a logo; staff administration; a warning when leaving unsaved changes; pushing updates instead of polling (SSE, Decision 042).

@@ -346,16 +346,20 @@ export const organisationTemplateEvents = pgTable('organisation_template_events'
   ...timestamps,
 });
 
-export const verificationSessionStatus = pgEnum('verification_session_status', [
+/** The lifecycle of a verification session (migration 0018, Decision 042); the rules: services/verification-session-lifecycle.ts. */
+export const VERIFICATION_SESSION_STATES = [
   'pending',
-  'request_fetched',
+  'request_retrieved',
   'response_received',
   'verified',
   'rejected',
+  'declined',
+  'expired',
   'cancelled',
-]);
+] as const;
+export type VerificationSessionState = (typeof VERIFICATION_SESSION_STATES)[number];
 
-/** A verifier's presentation requests (migration 0017, Decision 041). No holder data; `expired` is computed. */
+/** A verifier's presentation requests (migrations 0017 and 0018, Decisions 041 and 042). No holder data. */
 export const verificationSessions = pgTable('verification_sessions', {
   id: uuid('id').primaryKey().defaultRandom(),
   organisationId: text('organisation_id')
@@ -371,14 +375,37 @@ export const verificationSessions = pgTable('verification_sessions', {
   /** Hash of the nonce of the request that was handed out last. */
   nonceHash: text('nonce_hash'),
   state: text('state').notNull(),
-  status: verificationSessionStatus('status').notNull().default('pending'),
+  /** Change only through the lifecycle module (a CHECK lists the states; final ones never change: a trigger). */
+  status: text('status').$type<VerificationSessionState>().notNull().default('pending'),
+  /** +1 with every change of status (the portal polls with ?sinceVersion). */
+  version: integer('version').notNull().default(1),
   /** How often the request was handed out. */
   fetches: smallint('fetches').notNull().default(0),
   ...timestamps,
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   /** First time the request was handed out. */
-  fetchedAt: timestamp('fetched_at', { withTimezone: true }),
+  requestRetrievedAt: timestamp('request_retrieved_at', { withTimezone: true }),
+  /** When a presentation (vp_token) came. */
+  responseReceivedAt: timestamp('response_received_at', { withTimezone: true }),
   completedAt: timestamp('completed_at', { withTimezone: true }),
+  /** A fixed code for verified / rejected / declined; never free text from a wallet. */
+  outcomeReasonCode: text('outcome_reason_code'),
+});
+
+/** Every change of status of a session (migration 0018): ids, states, a fixed code and the time. Append-only. */
+export const verificationSessionEvents = pgTable('verification_session_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sessionId: uuid('session_id')
+    .notNull()
+    .references(() => verificationSessions.id),
+  organisationId: text('organisation_id')
+    .notNull()
+    .references(() => organisations.id),
+  /** Null = created. */
+  fromStatus: text('from_status').$type<VerificationSessionState>(),
+  toStatus: text('to_status').$type<VerificationSessionState>().notNull(),
+  reasonCode: text('reason_code'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 /** PUBLIC signing keys (ES256) of the platform: they sign the metadata of verifiers. */
@@ -502,6 +529,7 @@ export const credentialOffersRelations = relations(credentialOffers, ({ one }) =
 export type Organisation = typeof organisations.$inferSelect;
 export type NewOrganisation = typeof organisations.$inferInsert;
 export type VerificationSession = typeof verificationSessions.$inferSelect;
+export type VerificationSessionEvent = typeof verificationSessionEvents.$inferSelect;
 export type VerifierProfile = typeof verifierProfiles.$inferSelect;
 export type IssuerKey = typeof issuerKeys.$inferSelect;
 export type OrganisationStaffMember = typeof organisationStaff.$inferSelect;

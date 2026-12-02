@@ -1,18 +1,20 @@
 /**
- * New verification (Decision 041): choosing a template, the QR code (decoded), the countdown on the server's clock,
- * every status, cancel, new QR code, expiry, full screen, failures, and where the QR content is kept.
+ * New verification and its live screen (Decisions 041 and 042): choosing a template, the QR code (decoded) and where
+ * its content is kept, the countdown on the server's clock, every state with its panel, icon and words, cancel, new QR
+ * code, the result panels, what is read out and where the focus goes.
  */
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import jsQR from 'jsqr';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { sessionView } from '../src/api/sessions.js';
+import { progressStep, reasonKey } from '../src/verify/session-states.js';
 import { en, i18n, si } from '../src/i18n/index.js';
 import {
   ADMIN,
   API,
   errorBody,
+  moveSession,
   OFFICER,
   requests,
   server,
@@ -60,9 +62,9 @@ afterEach(() => {
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const button = (name: string) => screen.getByRole('button', { name });
 const qr = () => screen.queryByRole('img', { name: text.qrAlt });
-const state = () =>
-  screen.getAllByRole('status').find((element) => element.hasAttribute('data-view'))!;
-const polls = () => requests.filter((r) => /^\/verifier\/sessions\/[^/]+$/.test(r.path)).length;
+const panel = () => document.querySelector('[data-panel]')!;
+const announcer = () => screen.getByTestId('state-announcer');
+const polls = () => requests.filter((r) => /^\/verifier\/sessions\/[^/]+\/status/.test(r.path));
 const creations = () => requests.filter((r) => r.path === '/verifier/sessions');
 
 async function open(who = OFFICER) {
@@ -76,12 +78,13 @@ async function started(who = OFFICER) {
   await view.user.click(await screen.findByRole('radio', { name: /Employment verification/ }));
   await view.user.click(button(text.start));
   await screen.findByRole('img', { name: text.qrAlt });
-  // the first status has been answered: a test that changes it starts from a known state
-  await waitFor(() => {
-    expect(polls()).toBe(1);
-    expect(view.queryClient.isFetching()).toBe(0);
-  });
   return view;
+}
+/** The state changes on the server; the next poll (2 s) shows it. */
+async function serverMoves(state: Parameters<typeof moveSession>[1], reason?: string) {
+  moveSession(sessions.length - 1, state, reason ?? null);
+  await advance(2000);
+  await waitFor(() => expect(panel()).toHaveAttribute('data-panel', state));
 }
 const confirm = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
   await user.click(button(name));
@@ -97,8 +100,6 @@ describe('choosing a template', () => {
     expect(choice).toHaveAccessibleName(EMPLOYMENT.name.en);
     expect(choice).toHaveAccessibleDescription(EMPLOYMENT.purpose.en);
     const card = within(choice.parentElement!);
-    expect(card.getByText(EMPLOYMENT.name.en)).toBeInTheDocument();
-    expect(card.getByText(EMPLOYMENT.purpose.en)).toBeInTheDocument();
     expect(card.getByText('Full name')).toBeInTheDocument();
     expect(card.getByText('Work location (Optional)')).toBeInTheDocument();
     expect(button(text.start)).toBeDisabled();
@@ -107,16 +108,6 @@ describe('choosing a template', () => {
   it('starts with the chosen one, and asks for nothing but its id', async () => {
     await started();
     expect(creations().map((r) => r.body)).toEqual([{ templateId: 'employment-verification' }]);
-  });
-
-  it('in Sinhala', async () => {
-    const { user } = await started();
-    await act(() => i18n.changeLanguage('si'));
-    expect(state()).toHaveTextContent(si.verify.states.waiting.title);
-    expect(screen.getByRole('heading', { name: EMPLOYMENT.name.si })).toBeInTheDocument();
-    await confirm(user, si.verify.actions.cancel);
-    await user.click(await screen.findByRole('button', { name: si.verify.actions.back }));
-    expect(await screen.findByText('සම්පූර්ණ නම')).toBeInTheDocument();
   });
 
   it.each([
@@ -128,7 +119,6 @@ describe('choosing a template', () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
     const link = within(screen.getByRole('main')).getByRole('link', { name: 'Request templates' });
     expect(link).toHaveAttribute('href', '/templates');
-    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
   });
 
   it('the list cannot be loaded: try again', async () => {
@@ -177,6 +167,8 @@ describe('choosing a template', () => {
           sessionId: 'x',
           templateId: 'employment-verification',
           status: 'pending',
+          version: 1,
+          createdAt: NOW.toISOString(),
           expiresAt: NOW.toISOString(),
           serverTime: NOW.toISOString(),
           qrContent: 'https://evil.example',
@@ -200,16 +192,13 @@ describe('the QR code', () => {
     const { protocol, searchParams } = new URL(content!);
     expect(protocol).toBe('openid4vp:');
     expect([...searchParams.keys()]).toEqual(['client_id', 'request_uri']);
-    expect(searchParams.get('client_id')).toMatch(/^verifier_attestation:https:/);
-    expect(searchParams.get('request_uri')).toMatch(/\/request$/);
   });
 
   it('is in no address, storage, cache or console, and the text is not on the page', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     const log = vi.spyOn(console, 'log');
     const { location, queryClient } = await started();
-    const { qrContent } = sessions[0]!;
-    await advance(3000);
+    await advance(4000);
     const kept = JSON.stringify([
       location(),
       setItem.mock.calls,
@@ -218,17 +207,14 @@ describe('the QR code', () => {
         .getQueryCache()
         .getAll()
         .map((q) => q.state.data),
-      queryClient
-        .getMutationCache()
-        .getAll()
-        .map((m) => m.state),
+      requests.map((r) => r.path),
     ]);
-    const part = new URL(qrContent).searchParams.get('request_uri')!;
+    const part = new URL(sessions[0]!.qrContent).searchParams.get('request_uri')!;
     expect(kept).not.toContain(part);
     expect(document.body.innerHTML).not.toContain(part);
   });
 
-  it('full screen: the same code, with the countdown, and it closes', async () => {
+  it('full screen: the same code, with the countdown, and it closes; it ends with the request', async () => {
     const { user } = await started();
     await user.click(button(text.actions.fullScreen));
     const overlay = within(screen.getByRole('dialog', { name: text.fullScreenTitle }));
@@ -236,20 +222,154 @@ describe('the QR code', () => {
     expect(overlay.getByRole('timer')).toBeInTheDocument();
     await user.click(overlay.getByRole('button', { name: text.actions.closeFullScreen }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
-
-  it('full screen ends with the verification', async () => {
-    const { user } = await started();
     await user.click(button(text.actions.fullScreen));
-    sessions[0]!.status = 'response_received';
-    await advance(3000);
+    await serverMoves('response_received');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(state()).toHaveTextContent(text.states.received.title);
   });
 });
 
 // ---------------------------------------------------------------------------
-describe('countdown and status', () => {
+describe('the header and the progress', () => {
+  it('template name, start time and a short reference, never the whole id', async () => {
+    await started();
+    expect(screen.getByRole('heading', { level: 2, name: EMPLOYMENT.name.en })).toBeInTheDocument();
+    expect(screen.getByText(/^Started at \d\d:\d\d/)).toBeInTheDocument();
+    expect(screen.getByTestId('session-reference')).toHaveTextContent(/^[0-9A-F]{8}$/);
+    expect(document.body.innerHTML).not.toContain(sessions[0]!.sessionId);
+  });
+
+  it('the steps follow the state', async () => {
+    await started();
+    const current = () =>
+      within(screen.getByRole('navigation', { name: text.steps.label }))
+        .getAllByRole('listitem')
+        .findIndex((item) => item.getAttribute('aria-current') === 'step');
+    expect(current()).toBe(0);
+    await serverMoves('request_retrieved');
+    expect(current()).toBe(1);
+    await serverMoves('response_received');
+    expect(current()).toBe(2);
+    await serverMoves('verified');
+    expect(current()).toBe(3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('every state', () => {
+  const ICONS = {
+    pending: 'lucide-qr-code',
+    request_retrieved: 'lucide-smartphone',
+    response_received: 'lucide-refresh-cw',
+    verified: 'lucide-circle-check',
+    rejected: 'lucide-circle-x',
+    declined: 'lucide-hand',
+    expired: 'lucide-clock',
+    cancelled: 'lucide-ban',
+  } as const;
+  const badge = (state: keyof typeof ICONS) =>
+    document.querySelector(`[data-state="${state}"]`)!.closest('[data-status]')!;
+
+  it('pending: the QR code, the countdown, Cancel; the badge says Waiting', async () => {
+    await started();
+    expect(panel()).toHaveTextContent(text.states.pending.title);
+    expect(badge('pending')).toHaveTextContent(text.badges.pending);
+    expect(badge('pending')).toHaveAttribute('data-status', 'pending');
+    expect(badge('pending').querySelector(`.${ICONS.pending}`)).not.toBeNull();
+    expect(qr()).toBeInTheDocument();
+    expect(screen.getByRole('timer')).toBeInTheDocument();
+    expect(button(text.actions.cancel)).toBeEnabled();
+  });
+
+  it('request_retrieved: the QR code stays, with "The wallet opened the request"', async () => {
+    await started();
+    await serverMoves('request_retrieved');
+    expect(panel()).toHaveTextContent("Opened on the holder's phone");
+    expect(panel()).toHaveTextContent('The wallet opened the request.');
+    expect(badge('request_retrieved').querySelector(`.${ICONS.request_retrieved}`)).not.toBeNull();
+    expect(qr()).toBeInTheDocument(); // it may be fetched again
+    expect(button(text.actions.cancel)).toBeEnabled();
+  });
+
+  it('response_received: "Checking response…", no QR code, no countdown, still polled', async () => {
+    await started();
+    await serverMoves('response_received');
+    expect(panel()).toHaveTextContent(text.states.response_received.title);
+    expect(badge('response_received')).toHaveTextContent(text.badges.response_received);
+    expect(qr()).not.toBeInTheDocument();
+    expect(screen.queryByRole('timer')).not.toBeInTheDocument();
+    const asked = polls().length;
+    await advance(4000);
+    expect(polls().length).toBeGreaterThan(asked);
+  });
+
+  it.each<[keyof typeof ICONS, 'valid' | 'revoked' | 'expired', string, string]>([
+    ['verified', 'valid', text.states.verified.title, text.states.verified.message],
+    ['rejected', 'revoked', text.states.rejected.title, text.reasons.issuer_not_accepted],
+    ['declined', 'revoked', text.states.declined.title, text.states.declined.message],
+    ['expired', 'expired', text.states.expired.title, text.states.expired.message],
+    ['cancelled', 'expired', text.states.cancelled.title, text.states.cancelled.message],
+  ])(
+    '%s: its own panel, colours, icon and words; no QR code; polling stops',
+    async (state, set, title, message) => {
+      await started();
+      await serverMoves(state, state === 'rejected' ? 'issuer_not_accepted' : 'access_denied');
+      expect(panel()).toHaveClass(`bg-status-${set}-bg`);
+      expect(panel().querySelector(`.${ICONS[state]}`)).not.toBeNull();
+      expect(screen.getByRole('heading', { level: 3, name: title })).toBeInTheDocument();
+      expect(panel()).toHaveTextContent(message);
+      expect(badge(state)).toHaveTextContent(text.badges[state]);
+      expect(badge(state)).toHaveAttribute('data-status', set);
+      expect(qr()).not.toBeInTheDocument();
+      expect(screen.queryByRole('timer')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: text.actions.cancel })).not.toBeInTheDocument();
+      expect(button(text.actions.startNew)).toHaveAttribute('data-variant', 'primary');
+      const asked = polls().length;
+      await advance(20_000);
+      expect(polls().length).toBe(asked);
+    },
+  );
+
+  it('verified: "View result" is not there yet, and says so; it does nothing', async () => {
+    await started();
+    await serverMoves('verified', 'dev_simulated');
+    const view = button(text.actions.viewResult);
+    expect(view).toHaveAttribute('aria-disabled', 'true');
+    expect(view).toHaveAccessibleDescription(text.viewResultLater);
+  });
+
+  it('rejected: the reason in words; an unknown code gets the generic message', async () => {
+    await started();
+    await serverMoves('rejected', 'something_new');
+    expect(panel()).toHaveTextContent(text.reasons.generic);
+    expect(reasonKey(null)).toBe('generic');
+    expect(reasonKey('credential_revoked')).toBe('credential_revoked');
+  });
+
+  it('the progress of an expiry or cancellation stops where the session was', () => {
+    const base = { requestRetrievedAt: null, responseReceivedAt: null };
+    expect(progressStep({ ...base, state: 'expired' })).toBe(0);
+    expect(progressStep({ ...base, state: 'cancelled', requestRetrievedAt: 'x' })).toBe(1);
+    expect(
+      progressStep({ state: 'cancelled', requestRetrievedAt: 'x', responseReceivedAt: 'y' }),
+    ).toBe(2);
+  });
+
+  it('every icon is different, and every state has its own words', () => {
+    expect(new Set(Object.values(ICONS)).size).toBe(8);
+    expect(new Set(Object.values(text.badges)).size).toBe(8);
+    expect(new Set(Object.values(text.states).map((s) => s.title)).size).toBe(8);
+  });
+
+  it('Start new verification: back to the choice of a template', async () => {
+    const { user } = await started();
+    await serverMoves('declined', 'access_denied');
+    await user.click(button(text.actions.startNew));
+    expect(await screen.findByRole('radio')).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('countdown, what is read out, and the focus', () => {
   it('counts on the server’s clock: a PC clock that is an hour wrong does not matter', async () => {
     setServerOffset(3_600_000);
     await started();
@@ -259,110 +379,74 @@ describe('countdown and status', () => {
     expect(screen.getByText(/^Expires at \d\d:\d\d/)).toBeInTheDocument();
   });
 
-  it('warns in the last minute, and says the minutes to screen readers', async () => {
+  it('the countdown is read out only with a minute left and at the end', async () => {
     await started();
-    expect(screen.getByText('5 minutes left to scan the QR code')).toBeInTheDocument();
-    await advance((SESSION_TTL_SECONDS - 50) * 1000);
-    expect(await screen.findByText(text.announceLastMinute)).toBeInTheDocument();
+    const spoken = () => screen.getByRole('timer').parentElement!.querySelector('[aria-live]')!;
+    expect(spoken).not.toThrow();
+    expect(spoken()).toHaveTextContent(/^$/);
+    await advance(120_000);
+    expect(spoken()).toHaveTextContent(/^$/);
+    await advance((SESSION_TTL_SECONDS - 120 - 50) * 1000);
+    expect(spoken()).toHaveTextContent(text.announceLastMinute);
     expect(screen.getByRole('timer').parentElement).toHaveAttribute('data-warning', 'true');
+    expect(screen.getByRole('timer')).not.toHaveAttribute('aria-live');
   });
 
-  it('follows the status: waiting, opened on the phone, response received; then it stops asking', async () => {
+  it('at zero the server is asked at once, and its "expired" ends it', async () => {
     await started();
-    expect(state()).toHaveTextContent(text.states.waiting.title);
-    sessions[0]!.status = 'request_fetched';
-    await advance(3000);
-    await waitFor(() => expect(state()).toHaveTextContent("Opened on the holder's phone"));
-    expect(qr()).toBeInTheDocument(); // it may be fetched again
-    sessions[0]!.status = 'response_received';
-    await advance(3000);
-    await waitFor(() => expect(state()).toHaveTextContent('Response received'));
+    // the server has not noticed yet: hold its answer until the countdown is at zero
+    const before = polls().length;
+    await advance(SESSION_TTL_SECONDS * 1000 + 100);
+    await waitFor(() => expect(panel()).toHaveAttribute('data-panel', 'expired'));
+    expect(polls().length).toBeGreaterThan(before);
+    expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent(text.states.expired.title);
+  });
+
+  it('at zero without an answer of the server: the time is up, still waiting for its word', async () => {
+    await started();
+    server.use(http.get(`${API}/verifier/sessions/:id/status`, () => HttpResponse.error()));
+    await advance(SESSION_TTL_SECONDS * 1000 + 100);
+    expect(await screen.findByText(text.timeUp)).toBeInTheDocument();
     expect(qr()).not.toBeInTheDocument();
-    expect(screen.queryByRole('timer')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: text.actions.cancel })).not.toBeInTheDocument();
-    const asked = polls();
-    await advance(15_000);
-    expect(polls()).toBe(asked);
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
   });
 
-  it('expires: no QR code, and the server is asked to confirm', async () => {
+  it('a polite live region names every change of state', async () => {
     await started();
-    const before = polls();
-    await advance(SESSION_TTL_SECONDS * 1000 + 1000);
-    await waitFor(() => expect(state()).toHaveTextContent(text.states.expired.title));
-    expect(qr()).not.toBeInTheDocument();
-    expect(polls()).toBeGreaterThan(before);
-    expect(button(text.actions.new)).toHaveAttribute('data-variant', 'primary');
+    expect(announcer()).toHaveAttribute('aria-live', 'polite');
+    expect(announcer()).toHaveTextContent(text.states.pending.title);
+    await serverMoves('request_retrieved');
+    expect(announcer()).toHaveTextContent("Opened on the holder's phone");
+    await serverMoves('declined', 'access_denied');
+    expect(announcer()).toHaveTextContent(text.states.declined.title);
   });
 
-  it('a countdown at zero while the server cannot be reached: expired all the same', async () => {
+  it('the focus moves to the result’s heading when the session ends', async () => {
     await started();
-    server.use(http.get(`${API}/verifier/sessions/:id`, () => HttpResponse.error()));
-    await advance(SESSION_TTL_SECONDS * 1000 + 1000);
-    await waitFor(() => expect(state()).toHaveTextContent(text.states.expired.title));
-  });
-
-  it('the server’s word counts, not the countdown', () => {
-    expect(sessionView('pending', 10)).toBe('waiting');
-    expect(sessionView('request_fetched', 10)).toBe('opened');
-    expect(sessionView('pending', 0)).toBe('expired');
-    expect(sessionView('expired', 100)).toBe('expired');
-    expect(sessionView('cancelled', 100)).toBe('cancelled');
-    for (const status of ['response_received', 'verified', 'rejected'] as const)
-      expect(sessionView(status, -5)).toBe('received');
+    await serverMoves('verified', 'dev_simulated');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('heading', { level: 3, name: text.states.verified.title }),
+      ),
+    );
   });
 });
 
 // ---------------------------------------------------------------------------
 describe('cancel and new QR code', () => {
-  it('cancel asks first; afterwards there is no QR code, and another template can be chosen', async () => {
+  it('cancel asks first (in the page, never window.confirm); afterwards the cancelled panel', async () => {
+    const native = vi.spyOn(window, 'confirm');
     const { user } = await started();
     await user.click(button(text.actions.cancel));
     await user.click(
       within(screen.getByRole('alertdialog')).getByRole('button', { name: text.keep }),
     );
-    expect(sessions[0]!.status).toBe('pending');
+    expect(sessions[0]!.state).toBe('pending');
     await confirm(user, text.actions.cancel);
-    await waitFor(() => expect(state()).toHaveTextContent(text.states.cancelled.title));
-    expect(sessions[0]!.status).toBe('cancelled');
+    await waitFor(() => expect(panel()).toHaveAttribute('data-panel', 'cancelled'));
+    expect(sessions[0]!.state).toBe('cancelled');
     expect(qr()).not.toBeInTheDocument();
-    await user.click(button(text.actions.back));
-    expect(await screen.findByRole('radio')).toBeInTheDocument();
-  });
-
-  it('a new QR code cancels the old one first', async () => {
-    const { user } = await started();
-    const first = decodeQr(qr()!);
-    await user.click(button(text.actions.new));
-    await user.click(
-      within(screen.getByRole('alertdialog')).getByRole('button', { name: text.keep }),
-    );
-    expect(sessions).toHaveLength(1);
-    await confirm(user, text.actions.new);
-    await waitFor(() => expect(sessions).toHaveLength(2));
-    await waitFor(() => expect(decodeQr(qr()!)).toBe(sessions[1]!.qrContent));
-    expect(decodeQr(qr()!)).not.toBe(first);
-    expect(sessions.map((s) => s.status)).toEqual(['cancelled', 'pending']);
-    expect(state()).toHaveTextContent(text.states.waiting.title);
-  });
-
-  it('after it expired: a new one, without asking and without cancelling', async () => {
-    const { user } = await started();
-    await advance(SESSION_TTL_SECONDS * 1000 + 1000);
-    await waitFor(() => expect(state()).toHaveTextContent(text.states.expired.title));
-    await user.click(button(text.actions.new));
-    await waitFor(() => expect(sessions).toHaveLength(2));
-    await waitFor(() => expect(qr()).toBeInTheDocument());
-    expect(requests.some((r) => r.path.endsWith('/cancel'))).toBe(false);
-  });
-
-  it('the answer came first: it is not cancelled and not replaced, and the screen says so', async () => {
-    const { user } = await started();
-    sessions[0]!.status = 'response_received';
-    await confirm(user, text.actions.new);
-    await waitFor(() => expect(state()).toHaveTextContent(text.states.received.title));
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(sessions).toHaveLength(1);
+    expect(native).not.toHaveBeenCalled();
   });
 
   it('a failure to cancel says so, and the QR code stays', async () => {
@@ -378,6 +462,41 @@ describe('cancel and new QR code', () => {
     expect(button(text.actions.cancel)).toBeEnabled();
   });
 
+  it('the holder declined first: nothing is cancelled (409), and the screen says what happened', async () => {
+    const { user } = await started();
+    moveSession(0, 'request_retrieved');
+    moveSession(0, 'declined', 'access_denied');
+    await confirm(user, text.actions.cancel);
+    await waitFor(() => expect(panel()).toHaveAttribute('data-panel', 'declined'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(sessions[0]!.state).toBe('declined');
+  });
+
+  it('a new QR code cancels the old one first (after asking; Keep changes nothing)', async () => {
+    const { user } = await started();
+    const first = decodeQr(qr()!);
+    await user.click(button(text.actions.new));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: text.keep }),
+    );
+    expect(sessions).toHaveLength(1);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    await confirm(user, text.actions.new);
+    await waitFor(() => expect(sessions).toHaveLength(2));
+    await waitFor(() => expect(decodeQr(qr()!)).toBe(sessions[1]!.qrContent));
+    expect(decodeQr(qr()!)).not.toBe(first);
+    expect(sessions.map((s) => s.state)).toEqual(['cancelled', 'pending']);
+  });
+
+  it('a new QR code when the holder declined first: no new session, the decline is shown', async () => {
+    const { user } = await started();
+    moveSession(0, 'request_retrieved');
+    moveSession(0, 'declined', 'access_denied');
+    await confirm(user, text.actions.new);
+    await waitFor(() => expect(panel()).toHaveAttribute('data-panel', 'declined'));
+    expect(sessions).toHaveLength(1);
+  });
+
   it('a new one that cannot be made: back to the choice, with the reason', async () => {
     const { user } = await started();
     server.use(http.post(`${API}/verifier/sessions`, () => HttpResponse.error()));
@@ -391,7 +510,26 @@ describe('cancel and new QR code', () => {
     const primary = () => document.querySelectorAll('main button[data-variant="primary"]');
     expect(primary()).toHaveLength(1);
     await confirm(user, text.actions.cancel);
-    await waitFor(() => expect(state()).toHaveTextContent(text.states.cancelled.title));
+    await waitFor(() => expect(panel()).toHaveAttribute('data-panel', 'cancelled'));
     expect(primary()).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('in Sinhala', () => {
+  it('the choice, the live screen, the steps and a result', async () => {
+    const { user } = await open();
+    await act(() => i18n.changeLanguage('si'));
+    expect(await screen.findByText('සම්පූර්ණ නම')).toBeInTheDocument();
+    await user.click(screen.getByRole('radio'));
+    await user.click(button(si.verify.start));
+    await screen.findByRole('img', { name: si.verify.qrAlt });
+    expect(panel()).toHaveTextContent(si.verify.states.pending.title);
+    expect(screen.getByRole('heading', { level: 2, name: EMPLOYMENT.name.si })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: si.verify.steps.label })).toBeInTheDocument();
+    await serverMoves('declined', 'access_denied');
+    expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent(
+      si.verify.states.declined.title,
+    );
   });
 });

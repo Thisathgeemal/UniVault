@@ -16,6 +16,7 @@ export const si: Messages = {
   },
   nav: {
     newVerification: 'නව සත්‍යාපනය',
+    activeVerifications: 'ක්‍රියාත්මක සත්‍යාපන', // needs native-speaker review (Decision 042)
     verificationLog: 'සත්‍යාපන ලොගය',
     requestTemplates: 'ඉල්ලීම් අච්චු',
     profile: 'ආයතනික පැතිකඩ',
@@ -31,7 +32,7 @@ export const si: Messages = {
       description: 'සෑම සත්‍යාපනයක්ම එහි වේලාව සහ ප්‍රතිඵලය සමඟ.',
     },
   },
-  // needs native-speaker review (new with Decision 041, 1 Dec 2026)
+  // needs native-speaker review (new with Decision 041, 1 Dec 2026; the live screen with Decision 042, 2 Dec 2026)
   verify: {
     description:
       'ඔබගේ ආයතනයට දැනගත යුතු දේ තෝරා QR කේතය පෙන්වන්න. බෙදා ගන්නේ කුමක්දැයි හිමිකරු පසුම්බියේදී තීරණය කරයි.',
@@ -46,16 +47,34 @@ export const si: Messages = {
     qrAlt: 'UniVault පසුම්බියෙන් ස්කෑන් කිරීමට QR කේතය',
     expiresAt: '{{time}} ට කල් ඉකුත් වේ (Asia/Colombo)',
     timeLeft: 'ඉතිරි කාලය',
-    announceMinutes: 'QR කේතය ස්කෑන් කිරීමට මිනිත්තු {{minutes}} ක් ඉතිරියි',
     announceLastMinute: 'මිනිත්තු 1 ක් ඉතිරියි – QR කේතය ඉක්මනින් කල් ඉකුත් වේ',
+    announceExpired: 'කාලය අවසන්',
+    timeUp: 'කාලය අවසන්. සේවාදායකය සමඟ පරීක්ෂා කරමින්…',
     fullScreenTitle: 'UniVault පසුම්බියෙන් ස්කෑන් කරන්න',
     keep: 'මෙම QR කේතය තබා ගන්න',
+    loading: 'සත්‍යාපනය පූරණය වෙමින්…',
+    startedAt: '{{time}} ට ආරම්භ විය',
+    reference: 'යොමුව',
+    unknownTemplate: 'සත්‍යාපනය',
+    reconnecting: 'නැවත සම්බන්ධ වෙමින්… පෙන්වන තත්ත්වය යාවත්කාලීන නොවිය හැක.',
+    notFound: {
+      title: 'සැසිය හමු නොවීය',
+      message: 'මෙම සත්‍යාපනය නොපවතී, නැතහොත් එය වෙනත් ආයතනයකට අයත් වේ.',
+    },
+    qrNotShown: {
+      title: 'QR කේතය නැවත පෙන්විය නොහැක',
+      message:
+        'එය පෙන්වන්නේ සත්‍යාපනය ආරම්භ කළ තිරයේ පමණි. හිමිකරුට තවමත් ස්කෑන් කිරීමට අවශ්‍ය නම්, මෙය අවලංගු කර නව සත්‍යාපනයක් ආරම්භ කරන්න.',
+    },
+    viewResultLater: 'ඊළඟ නිකුතුවේදී ලබා ගත හැක',
     actions: {
       fullScreen: 'සම්පූර්ණ තිරයේ පෙන්වන්න',
       closeFullScreen: 'සම්පූර්ණ තිරය වසන්න',
       new: 'නව QR කේතයක්',
       cancel: 'සත්‍යාපනය අවලංගු කරන්න',
-      back: 'අච්චුවක් තෝරන්න',
+      startNew: 'නව සත්‍යාපනයක් ආරම්භ කරන්න',
+      viewResult: 'ප්‍රතිඵලය බලන්න',
+      backToList: 'ක්‍රියාත්මක සත්‍යාපන වෙත ආපසු',
     },
     confirmNew: {
       title: 'නව QR කේතයක් සාදන්නද?',
@@ -65,27 +84,71 @@ export const si: Messages = {
       title: 'මෙම සත්‍යාපනය අවලංගු කරන්නද?',
       message: 'QR කේතය වහාම ක්‍රියා විරහිත වේ. පසුව නව සත්‍යාපනයක් ආරම්භ කළ හැක.',
     },
+    steps: {
+      label: 'සත්‍යාපනයේ ප්‍රගතිය',
+      waiting: 'පසුම්බිය බලාපොරොත්තුවෙන්',
+      opened: 'පසුම්බිය ඉල්ලීම විවෘත කළා',
+      received: 'ප්‍රතිචාරය ලැබුණි',
+      result: 'ප්‍රතිඵලය',
+      complete: 'සම්පූර්ණයි',
+      current: 'වත්මන් පියවර',
+      upcoming: 'ආරම්භ කර නැත',
+    },
+    /** The short word of a state's badge. */
+    badges: {
+      pending: 'බලාපොරොත්තුවෙන්',
+      request_retrieved: 'විවෘත විය',
+      response_received: 'පරීක්ෂා කරමින්',
+      verified: 'සත්‍යාපිතයි',
+      rejected: 'අසාර්ථකයි',
+      declined: 'ප්‍රතික්ෂේප කළා',
+      expired: 'කල් ඉකුත්',
+      cancelled: 'අවලංගුයි',
+    },
     states: {
-      waiting: {
+      pending: {
         title: 'හිමිකරු බලාපොරොත්තුවෙන්…',
         message: 'UniVault පසුම්බියෙන් QR කේතය ස්කෑන් කරන ලෙස හිමිකරුගෙන් ඉල්ලන්න.',
       },
-      opened: {
+      request_retrieved: {
         title: 'හිමිකරුගේ දුරකථනයේ විවෘත විය',
-        message: 'ඔබ ඉල්ලන දේ හිමිකරු දකින අතර එය බෙදා ගන්නවාද යන්න තීරණය කරයි.',
+        message: 'පසුම්බිය ඉල්ලීම විවෘත කළා. ඔබ ඉල්ලන දේ හිමිකරු දකින අතර එය බෙදා ගන්නවාද යන්න තීරණය කරයි.',
       },
-      received: {
-        title: 'ප්‍රතිචාරය ලැබුණි',
-        message: 'ඊළඟ පියවර: ප්‍රතිචාරය පරීක්ෂා කිරීම.',
+      response_received: {
+        title: 'ප්‍රතිචාරය පරීක්ෂා කරමින්…',
+        message: 'හිමිකරු ප්‍රතිචාරයක් බෙදා ගත්තා. එය පරීක්ෂා කෙරෙමින් පවතී.',
+      },
+      verified: {
+        title: 'සත්‍යාපනය සාර්ථකයි',
+        message: 'ප්‍රතිචාරය පරීක්ෂා කර පිළිගන්නා ලදී.',
+      },
+      rejected: {
+        title: 'සත්‍යාපනය අසාර්ථකයි',
+        message: 'ප්‍රතිචාරය පිළිගත නොහැකි විය.',
+      },
+      declined: {
+        title: 'හිමිකරු බෙදා ගැනීම ප්‍රතික්ෂේප කළා',
+        message: 'කිසිවක් බෙදා නොගත්තේය. ඔබට නව සත්‍යාපනයක් ආරම්භ කළ හැක.',
       },
       expired: {
-        title: 'මෙම QR කේතය කල් ඉකුත් වී ඇත',
-        message: 'ඉදිරියට යාමට නව QR කේතයක් සාදන්න.',
+        title: 'මෙම ඉල්ලීම කල් ඉකුත් විය',
+        message: 'කිසිවෙකු නියමිත වේලාවට පිළිතුරු දුන්නේ නැත. ඉදිරියට යාමට නව සත්‍යාපනයක් ආරම්භ කරන්න.',
       },
       cancelled: {
         title: 'සත්‍යාපනය අවලංගු කරන ලදී',
         message: 'මෙම QR කේතය තවදුරටත් ක්‍රියා නොකරයි.',
       },
+    },
+    /** Why a response was not accepted (the backend's reasonCode); any other code: generic. */
+    reasons: {
+      generic: 'ප්‍රතිචාරය පිළිගත නොහැකි විය.',
+      invalid_signature: 'අක්තපත්‍රයේ අත්සන වලංගු නැත.',
+      issuer_not_accepted: 'මෙම පරීක්ෂාව පිළි නොගන්නා ආයතනයක් විසින් අක්තපත්‍රය නිකුත් කර ඇත.',
+      credential_revoked: 'අක්තපත්‍රය එහි නිකුත් කරන්නා විසින් අවලංගු කර ඇත.',
+      credential_expired: 'අක්තපත්‍රය කල් ඉකුත් වී ඇත.',
+      holder_binding_failed: 'ප්‍රතිචාරය සාදා ඇත්තේ අක්තපත්‍රය අයත් පසුම්බිය මගින් නොවේ.',
+      claims_missing: 'මෙම පරීක්ෂාවට අවශ්‍ය සියල්ල ප්‍රතිචාරයේ නැත.',
+      dev_simulated: 'සංවර්ධනයේදී අනුකරණය කළා: කිසිදු ප්‍රතිචාරයක් පරීක්ෂා කළේ නැත.',
     },
     errors: {
       start: 'සත්‍යාපනය ආරම්භ කිරීමට නොහැකි විය.',
@@ -93,6 +156,23 @@ export const si: Messages = {
       noKey: 'අත්සන් යතුරක් නැත. ආයතන පැතිකඩ පරීක්ෂා කරන ලෙස පරිපාලකයෙකුගෙන් ඉල්ලන්න.',
       cancel: 'සත්‍යාපනය අවලංගු කිරීමට නොහැකි විය.',
     },
+  },
+  // needs native-speaker review (new with Decision 042, 2 Dec 2026)
+  sessions: {
+    description: 'ඔබගේ ආයතනයේ ක්‍රියාත්මක වන සත්‍යාපන සහ පසුගිය පැය 24 තුළ අවසන් වූ ඒවා.',
+    active: 'ක්‍රියාත්මකයි',
+    recent: 'පසුගිය පැය 24 තුළ අවසන් විය',
+    loading: 'සත්‍යාපන පූරණය වෙමින්…',
+    loadFailed: 'සත්‍යාපන පූරණය කිරීමට නොහැකි විය.',
+    empty: {
+      title: 'ක්‍රියාත්මක සත්‍යාපනයක් නැත',
+      description: 'එකක් ආරම්භ කර හිමිකරුට එහි QR කේතය පෙන්වන්න.',
+    },
+    recentEmpty: 'පසුගිය පැය 24 තුළ කිසිදු සත්‍යාපනයක් අවසන් නොවීය.',
+    createdBy: '{{name}} විසින් ආරම්භ කළා',
+    started: '{{time}} ට ආරම්භ විය',
+    remaining: 'ඉතිරි කාලය',
+    completed: '{{time}} ට අවසන් විය',
   },
   // needs native-speaker review (new with Decision 040, 1 Dec 2026)
   templates: {

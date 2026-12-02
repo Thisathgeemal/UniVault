@@ -110,6 +110,36 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `wallet/test/verification-request.test.ts` (a code per check), `verification-request-ui.test.tsx` (Details in development, none in release, the configuration message).
 
+### Wed 2 Dec (live verification session, part 1: lifecycle, answers, staff endpoints, the wallet's Decline)
+
+- **Found first (Step 0):** (a) `verification_sessions.status` was an enum of six (`pending`, `request_fetched`, `response_received`, `verified`, `rejected`, `cancelled`), set only in `verification-sessions.service.ts`; `expired` was computed (`sessionStatus()`), never stored. The
+  column `state` is OpenID4VP's `state` value, so the lifecycle stays in `status`. (b) `POST response_uri` checked that the session was open and answered 501 without reading the body. (c) No end-to-end presentation check exists: crypto-core has `verifySdJwt()` and
+  `verifyKeyBinding()`, but nothing checks a `vp_token` against a session (accepted issuers, nonce, `client_id`, the template's claims, status). (d) The wallet's Decline sent nothing.
+- **Done:** migration **0018** (status as text with eight states, `version`, `response_received_at`, `outcome_reason_code`, `request_fetched` → `request_retrieved`, overdue open rows → `expired`, trigger: final sessions never change, append-only `verification_session_events`);
+  `verification-session-lifecycle.ts` (one transition table, row lock + conditional UPDATE, typed refusals, lazy expiry in one statement, history). `POST response_uri`: form-encoded, `vp_token` → `response_received`, `error` → `declined` with a whitelisted OpenID4VP error
+  code (else `wallet_error`), refusals in OAuth format that change nothing. Staff: `GET /verifier/sessions?status=active|recent`, `GET /verifier/sessions/:id/status` (`?sinceVersion` → 204, 120 a minute per staff member), cancel from any non-final state. Dev only:
+  `POST /dev/verification-sessions/:id/simulate-outcome` (`DEV_SIMULATE_VERIFICATION`). Wallet: Decline posts `error=access_denied` + `state` in the background (`sendDecline()`). Portal: `request_retrieved`, `declined` accepted (shown as "received" until part 2).
+  backend 1218 → **1347** (38 files; 93.99 / 91.05 / 96.78 / 94.22; `verifier.routes.ts` 100%, the lifecycle module, `verifications.routes.ts` and the dev route 100% branches, the sessions service 95.52%), wallet 2152 → **2157**, verifier portal 95 (unchanged).
+- **Decided:** Decision 042 (short polling with `sinceVersion`; one lifecycle module; `expired` stored lazily, amending Decision 041).
+- **Next:** part 2, the portal's live waiting screen on `/status`; then `verifyPresentation()` (verified / rejected), which replaces the dev route.
+- **Blockers:** None.
+- **Evidence:** `backend/test/verification-session-lifecycle.test.ts` (all 64 pairs of states, concurrency, lazy expiry, answers, status, lists, cancel), `dev-verification-routes.test.ts`, `wallet-verifier.test.ts` (the wallet's Decline against the real backend),
+  `wallet/test/verification-request(-ui).test.ts(x)`.
+
+### Wed 2 Dec (live verification session, part 2: the verifier portal's waiting screen)
+
+- **Done:** the live screen `LiveSession` replaces the QR panel on `/verify` and also serves `/sessions/:id`: template name, start time and a short reference (never the whole id), the state badge, progress steps (Waiting for wallet → Wallet opened request → Response
+  received → Result), the QR code until an answer came (it stays after the wallet opened the request), countdown on the server's clock, Cancel and New QR code with in-page dialogs; "Checking response…" for `response_received`; panels in the state's status colours
+  with their own icon for verified (with "View result", disabled with a tooltip), rejected (reason in words, unknown codes generic), declined, expired and cancelled, no QR code. A polite live region names each change, the focus moves to the result's heading, the
+  countdown speaks only with one minute left and at the end. `useVerificationSessionStatus()`: 2 s with `sinceVersion` (204), stops when final, pauses in a hidden tab, never two requests at once, aborts on leaving, "Reconnecting…" with 2 → 4 → 8 → 15 s, 401 =
+  sign-out, 404 / 400 = "Session not found". **Active verifications** (`/sessions`): in progress (time left) and ended in the last 24 hours, every 5 s while visible; a row opens the live screen, which has no QR code there (it is only in the starting page's state).
+  The Part 1 compatibility code ("declined" shown as "received") is gone. Backend: the list answer gained `serverTime`. `npm run lint` added to verifier-portal. verifier-portal 95 → **135** tests (7 files; 99.79 / 100 / 99.34 / 100; the new files 100% branches), e2e 10 →
+  **11** (a wallet's decline reaches the live screen and the list; no sideways scrolling at 360 px).
+- **Decided:** a session opened from the list shows no QR code rather than asking the backend for it again (Decision 021's rule for offer codes, applied to request codes).
+- **Next:** screenshots ([s3-verification-waiting-guide.md](evidence/s3-verification-waiting-guide.md)); `verifyPresentation()` and the result page behind "View result"; Sinhala review of the new strings (verifier-portal.md §7).
+- **Blockers:** None.
+- **Evidence:** `verifier-portal/test/verify.test.tsx`, `session-status.test.tsx`, `sessions-page.test.tsx`, `e2e/verify.spec.ts`.
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.

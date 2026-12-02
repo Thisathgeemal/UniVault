@@ -47,6 +47,7 @@ describe('migrations', () => {
       '0015_organisation_templates.sql',
       '0016_organisation_template_events.sql',
       '0017_verification_sessions.sql',
+      '0018_verification_session_lifecycle.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -70,6 +71,7 @@ describe('migrations', () => {
       'organisations',
       'platform_keys',
       'schema_migrations',
+      'verification_session_events',
       'verification_sessions',
       'verifier_keys',
       'verifier_profile_change_events',
@@ -100,6 +102,7 @@ describe('migrations', () => {
         '0015_organisation_templates.sql',
         '0016_organisation_template_events.sql',
         '0017_verification_sessions.sql',
+        '0018_verification_session_lifecycle.sql',
       ],
     });
   });
@@ -1001,6 +1004,7 @@ describe('Drizzle definitions match the SQL migration', () => {
     schema.organisationTemplates,
     schema.organisationTemplateEvents,
     schema.verificationSessions,
+    schema.verificationSessionEvents,
     schema.platformKeys,
     schema.issuerKeys,
     schema.organisationStaff,

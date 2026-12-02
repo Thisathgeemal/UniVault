@@ -2,10 +2,12 @@
  * The verification request the holder is looking at, with its nonce: IN MEMORY ONLY. Never in route params,
  * AsyncStorage, the vault, logs or errors (test/verification-request.test.tsx searches for it). Forgotten on every lock
  * (PendingOfferLock), when the screen is left and when it is declined; whatever is still running is aborted.
+ * Decline also tells the verifier (`access_denied`, OpenID4VP 1.0 §8.5) in the background: see declineRequest().
  */
 import type { RequestLink } from './parse-request';
 import {
   loadVerificationRequest,
+  sendDecline,
   type RequestCheck,
   type RequestProblem,
   type VerificationRequest,
@@ -57,6 +59,19 @@ export function clearPendingRequest(): void {
   running = null;
   link = null;
   set(null);
+}
+
+/**
+ * Decline: the request is forgotten AT ONCE (the holder can leave), and the verifier is told `access_denied` with the
+ * request's state in the background. A failure of the network changes nothing for the holder (the verifier's session
+ * then expires). Without a request that was shown, nothing is sent. Resolves when the attempt is over (for tests).
+ */
+export function declineRequest(): Promise<boolean> {
+  const declined = pending?.phase === 'ready' ? pending.request : null;
+  clearPendingRequest();
+  if (!declined) return Promise.resolve(false);
+  const { responseUri, state } = declined;
+  return sendDecline({ responseUri, state });
 }
 
 /** For useSyncExternalStore. */

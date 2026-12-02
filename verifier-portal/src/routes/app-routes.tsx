@@ -5,6 +5,7 @@
 import type { PortalRoute, Role } from '@univault/portal-core';
 import type { ParseKeys } from 'i18next';
 import {
+  Activity,
   Building2,
   ClipboardList,
   FileCheck2,
@@ -14,7 +15,13 @@ import {
 } from 'lucide-react';
 
 export type RouteId =
-  'dashboard' | 'newVerification' | 'verificationLog' | 'requestTemplates' | 'profile' | 'staff';
+  | 'dashboard'
+  | 'newVerification'
+  | 'activeVerifications'
+  | 'verificationLog'
+  | 'requestTemplates'
+  | 'profile'
+  | 'staff';
 
 /** The shared route, with this portal's own ids and label keys. */
 export interface AppRoute extends PortalRoute {
@@ -22,7 +29,7 @@ export interface AppRoute extends PortalRoute {
   labelKey: ParseKeys;
 }
 
-const EVERYONE: readonly Role[] = ['admin', 'officer'];
+export const EVERYONE: readonly Role[] = ['admin', 'officer'];
 const ADMIN_ONLY: readonly Role[] = ['admin'];
 
 /** No path is a prefix of another one (the sidebar marks a path and everything below it). */
@@ -33,6 +40,14 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: '/verify',
     labelKey: 'nav.newVerification',
     icon: ScanSearch,
+    roles: EVERYONE,
+  },
+  {
+    id: 'activeVerifications',
+    // its live screens are below it: /sessions/:sessionId (router.tsx; not a menu item)
+    path: '/sessions',
+    labelKey: 'nav.activeVerifications',
+    icon: Activity,
     roles: EVERYONE,
   },
   {

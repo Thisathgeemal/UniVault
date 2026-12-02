@@ -72,7 +72,8 @@ src/
   routes/dashboard.routes.ts          issuer dashboard summary (officer/admin, own issuer, no-store)
   routes/status.routes.ts             PUBLIC credential status (open CORS, rate limit, no-store)
   routes/issuer-status.routes.ts      PUBLIC signed batch status for wallets (POST <issuer>/status)
-  routes/verifications.routes.ts      PUBLIC side of verification sessions: request_uri, response_uri (Decision 041)
+  routes/verifications.routes.ts      PUBLIC side of verification sessions: request_uri, response_uri (Decisions 041, 042)
+  routes/dev-verification.routes.ts   DEV ONLY simulated verification outcome (DEV_SIMULATE_VERIFICATION)
   services/issuer-keys.service.ts  key generation, rotation, JWKS publication
   services/holders.service.ts      holder records (schema-validated, issuer-scoped)
   services/credentials.service.ts  pending credentials, expiry rules, signCredential (SD-JWT),
@@ -94,6 +95,7 @@ src/
   services/verifier-metadata.service.ts   what the platform says about a verifier, plain and signed
   services/request-object.ts              signRequestObject() with the platform's attestation
   services/verification-sessions.service.ts  verification sessions and their request objects (Decision 041)
+  services/verification-session-lifecycle.ts THE status transitions of sessions: table, conditional updates, lazy expiry (Decision 042)
   services/dashboard.service.ts    dashboard counts (one aggregate query) and recent activity
   db/schema.ts           Drizzle table definitions and relations
   db/client.ts           database connection (embedded PGlite or PostgreSQL server)
@@ -134,10 +136,13 @@ OpenID4VCI (own body parsers, OAuth errors) → JSON body (size-limited) → `/a
 | GET    | `/verifier/templates`                                                                                                          | Verifier login   | ✅ Implemented                                                                                                  |
 | PATCH  | `/verifier/templates/:templateId`                                                                                              | Verifier admin   | ✅ Implemented                                                                                                  |
 | POST   | `/verifier/sessions`                                                                                                           | Verifier login   | ✅ Implemented                                                                                                  |
+| GET    | `/verifier/sessions?status=active\|recent`                                                                                     | Verifier login   | ✅ Implemented (Decision 042)                                                                                   |
 | GET    | `/verifier/sessions/:sessionId`                                                                                                | Verifier login   | ✅ Implemented                                                                                                  |
+| GET    | `/verifier/sessions/:sessionId/status`                                                                                         | Verifier login   | ✅ Implemented (`?sinceVersion` → 204; rate-limited per staff member)                                           |
 | POST   | `/verifier/sessions/:sessionId/cancel`                                                                                         | Verifier login   | ✅ Implemented                                                                                                  |
 | GET    | `/verifications/:handle/request`                                                                                               | Public           | ✅ Implemented (rate-limited)                                                                                   |
-| POST   | `/verifications/:handle/response`                                                                                              | Public           | 501 – next task (checks that the session is open)                                                               |
+| POST   | `/verifications/:handle/response`                                                                                              | Public           | ✅ Implemented: presentation → `response_received`, error → `declined` (checking the presentation: next task)   |
+| POST   | `/dev/verification-sessions/:sessionId/simulate-outcome`                                                                       | Verifier login   | DEV ONLY (`DEV_SIMULATE_VERIFICATION=true`), until `verifyPresentation()`                                       |
 | GET    | `/.well-known/univault-verifier/api/v1/verifiers/:id` (no prefix)                                                              | Public           | ✅ Implemented (JSON, or signed)                                                                                |
 | GET    | `/.well-known/univault-platform` (no prefix)                                                                                   | Public           | ✅ Implemented                                                                                                  |
 | GET    | `/issuers`                                                                                                                     | Public           | ✅ Implemented                                                                                                  |

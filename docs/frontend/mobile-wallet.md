@@ -1312,7 +1312,8 @@ that issued the credential is always shown too."; the matching credentials with 
 - **A refusal names its check** (`RequestCheck`, `src/verifier/verifier-identity.ts`: a fixed code such as `attestation-key-unknown` or `response-uri-platform`, never an address, key or value). Development builds show it under a closed **Details**
   (`requestDetailsEnabled()`, inline `__DEV__`); release builds show the generic message only. Without a usable `EXPO_PUBLIC_API_BASE_URL` (`not-configured`) the screen says "UniVault can't check this request", not the identity error: the fault is the wallet's, not the organisation's (Sprint 3, Issue 4).
 - **Time left** is counted from the fetch with the request's own lifetime: a phone clock that is wrong does not matter. Spoken as whole minutes.
-- **Decline** tells the verifier nothing yet (its session expires); the error answer of §8.5 comes with the disclosure task.
+- **Decline** forgets the request at once and tells the verifier in the background (`declineRequest()` → `sendDecline()`): `error=access_denied` and the request's `state`, form-encoded, to the attested `response_uri` (OpenID4VP 1.0 §8.2, §8.5). No claim, no nonce. A
+  network failure never keeps the holder on the screen; the verifier's session then expires (Decision 042).
 - **What is asked is not limited by the wallet:** a verifier with software of its own could ask for any claim of a known type. The holder sees all of it.
 - Labels are the wallet's, not the request's; an unknown claim is shown by its readable name.
 - The platform learns that a wallet fetched the request (it hosts it).

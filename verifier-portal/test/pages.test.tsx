@@ -18,6 +18,7 @@ const names = (nav: Awaited<ReturnType<typeof menu>>) =>
 const SHARED = [
   'Dashboard',
   'New verification',
+  'Active verifications',
   'Verification log',
   'Request templates',
   'Organisation profile',

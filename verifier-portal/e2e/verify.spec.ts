@@ -69,3 +69,52 @@ test('an officer starts a verification; the wallet side fetches the request; new
   await expect(page.getByRole('img', { name: QR_ALT })).toHaveCount(0);
   expect((await request.get(secondUri)).status()).toBe(404);
 });
+
+test('live screen: the wallet declines; the portal shows it, and Active verifications lists it as ended (Decision 042)', async ({
+  page,
+  request,
+}) => {
+  // the narrowest supported screen: nothing may scroll sideways
+  await page.setViewportSize({ width: 360, height: 780 });
+  const fits = async () =>
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      360,
+    );
+  await page.goto('/verify');
+  await page.getByLabel('Email address').fill('officer@ceylon-mobile.example');
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByText('Age verification (18+)').click();
+  await page.getByRole('button', { name: 'Start verification' }).click();
+  await expect(page.getByText('Waiting for the holder…').first()).toBeVisible();
+  await fits();
+  await page.setViewportSize({ width: 1280, height: 900 }); // the QR code is read from a screenshot
+
+  // the wallet's side: fetch the request, then answer with an error (OpenID4VP 1.0 §8.5), as the wallet's Decline does
+  const requestUri = (await scan(page)).searchParams.get('request_uri')!;
+  const fetched = await request.get(requestUri);
+  const { response_uri: responseUri, state } = JSON.parse(
+    Buffer.from((await fetched.text()).split('.')[1]!, 'base64url').toString(),
+  ) as { response_uri: string; state: string };
+  await expect(page.getByText("Opened on the holder's phone").first()).toBeVisible();
+  const declined = await request.post(responseUri, {
+    form: { error: 'access_denied', state },
+  });
+  expect(declined.status()).toBe(200);
+
+  const heading = page.getByRole('heading', { level: 3, name: 'The holder declined to share' });
+  await expect(heading).toBeVisible();
+  await expect(heading).toBeFocused();
+  await expect(page.getByRole('img', { name: QR_ALT })).toHaveCount(0);
+  await page.setViewportSize({ width: 360, height: 780 });
+  await fits();
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  await page.getByRole('link', { name: 'Active verifications' }).click();
+  const ended = page.getByRole('region', { name: 'Ended in the last 24 hours' });
+  await expect(ended.getByRole('link').first()).toContainText('Declined');
+  await ended.getByRole('link').first().click();
+  await expect(
+    page.getByRole('heading', { level: 3, name: 'The holder declined to share' }),
+  ).toBeVisible();
+});

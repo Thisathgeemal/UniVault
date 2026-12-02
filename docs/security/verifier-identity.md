@@ -117,7 +117,16 @@ the first `keys:init` with verifiers. A key in a retired state verifies nothing:
 `https://self-issued.me/v2` (§5.8), `iat`, `exp`. The helper sets these itself and refuses a payload that does. In the `jwt` header: the platform's **attestation** (`typ` `verifier-attestation+jwt`, §12) with the key that signed (`cnf`), the one address for the answer
 (`redirect_uris`) and the profile above. Keys in `client_metadata` must not verify a request (§5.1), and are not looked at. No `iss` (§5: wallets ignore it).
 
-## 6. Limitations
+## 6. Verification sessions: what staff see (Decision 042)
+
+- The waiting screen's endpoints (`GET /verifier/sessions`, `GET /verifier/sessions/:id/status`, cancel; [verification-sessions-api.md](../api/verification-sessions-api.md) §3) return the lifecycle state, version, times, the template and a fixed outcome code. **Never claims or
+  secrets:** no nonce or its hash, no OpenID4VP `state`, no handle, request_uri or response_uri, no request object, no `vp_token`, disclosures, KB-JWT or claim values, no wallet `error_description`, no staff ids or e-mail addresses (a test checks a deny-list of keys at
+  any depth). `Cache-Control: no-store` on every answer.
+- **Another organisation's session is `404`, the same answer as an unknown id, never `403`:** a 403 would confirm that the id exists. Only verifier portal tokens count (an issuer portal token is 401).
+- The wallet's answer is not stored or logged; of an error answer only an OpenID4VP error code from a whitelist is kept (`wallet_error` otherwise). The audit (`verification_session_events`) has ids, states, that code and the time.
+- The status endpoint is rate limited per staff member (120 a minute).
+
+## 7. Limitations
 
 - **UniVault is the trust anchor.** One organisation decides, without a legal framework, published criteria, appeal, or audit. EU wallets are to rely on trust lists and access certificates of relying parties, kept by states; see
   [comparison-notes.md](../thesis/comparison-notes.md) §2.16.

@@ -280,6 +280,17 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       'DEV_SIMULATE_REDEMPTION=true – development-only simulated redemption and expiry routes are enabled (remove in Sprint 2)',
     );
   }
+  // DEV ONLY (until verifyPresentation()): one warning when the app is built
+  const devSimulateVerification =
+    config.NODE_ENV !== 'production' &&
+    config.DEV_SIMULATE_VERIFICATION &&
+    verificationSessions !== undefined;
+  if (devSimulateVerification) {
+    logger.warn(
+      { routes: [`${API_PREFIX}/dev/verification-sessions/:sessionId/simulate-outcome`] },
+      'DEV_SIMULATE_VERIFICATION=true – development-only simulated verification outcomes are enabled',
+    );
+  }
   // 5. Routes: wallets first (they parse their own bodies), then JSON parsing for the API
   const issuanceMetadata = deps.database
     ? createOpenId4VciMetadataService(deps.database.db, schemas, {
@@ -356,6 +367,9 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
         windowMinutes: config.STATUS_RATE_LIMIT_WINDOW_MINUTES,
       },
       devSimulateRedemption,
+      devSimulateVerification,
+      nodeEnv: config.NODE_ENV,
+      verifierStatusRateLimitMax: config.VERIFIER_STATUS_RATE_LIMIT_MAX,
     }),
   );
 
