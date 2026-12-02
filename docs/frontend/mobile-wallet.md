@@ -94,6 +94,7 @@ flowchart TD
   SS --> SC["/scan<br/>QR scanner"]
   SC --> SP["/scan/paste"]
   SC --> SO["/scan/offer<br/>summary"]
+  SC --> SV["/scan/request<br/>verification request"]
   SP --> SO
   SO --> SR["/scan/receive<br/>review, adding, added"]
   HS --> HL["/history<br/>list"] --> HD["/history/[id]<br/>detail (placeholder)"]
@@ -115,6 +116,7 @@ flowchart TD
 | `/scan/paste`           | `(tabs)/scan/paste.tsx`           | Paste offer link                                                                                            |
 | `/scan/offer`           | `(tabs)/scan/offer.tsx`           | Offer summary (from memory, never from the route)                                                           |
 | `/scan/receive`         | `(tabs)/scan/receive.tsx`         | Receive a credential: review, adding, added, problems (section 24)                                          |
+| `/scan/request`         | `(tabs)/scan/request.tsx`         | Verification request: who asks, what for, which credentials could answer (from memory; section 30)          |
 | `/history`              | `(tabs)/history/index.tsx`        | Dev: sample entries; release: EmptyState                                                                    |
 | `/history/[id]`         | `(tabs)/history/[id].tsx`         | With, when, link to the credential; unknown id → "not found"                                                |
 | `/settings`             | `(tabs)/settings/index.tsx`       | Language, Security, About; Developer section (dev builds)                                                   |
@@ -887,17 +889,20 @@ read (`Viewfinder.tsx`). First code → haptic, stop, parse (`use-offer-reader.t
 summary, anything else its message and **Scan again**. The paste screen has a **Paste** button, the only thing
 that reads the clipboard; a valid pasted link is removed from it (toast). Leaving or locking drops a running parse or fetch.
 
-| Scanned or pasted                         | Result                                                                  |
-| ----------------------------------------- | ----------------------------------------------------------------------- |
-| Credential offer, valid                   | Summary                                                                 |
-| Credential offer with `tx_code`           | "This offer needs a one-time code, which UniVault doesn't support yet." |
-| Only another grant (`authorization_code`) | "This organisation uses a sign-in method UniVault doesn't support yet." |
-| Incomplete, damaged or twice-defined      | "This credential offer is incomplete or damaged. …"                     |
-| Address not secure                        | "This offer's address is not secure, …"                                 |
-| Over 4 KB (or a fetched offer over 16 KB) | "This code contains too much data …"                                    |
-| `credential_offer_uri` not loaded         | "The offer could not be loaded. …"                                      |
-| Verification request (`openid4vp://` …)   | "Coming soon"                                                           |
-| Anything else                             | "This is not a credential offer. …" (never opened, never shown)         |
+| Scanned or pasted                                                                   | Result                                                                     |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Credential offer, valid                                                             | Summary                                                                    |
+| Credential offer with `tx_code`                                                     | "This offer needs a one-time code, which UniVault doesn't support yet."    |
+| Only another grant (`authorization_code`)                                           | "This organisation uses a sign-in method UniVault doesn't support yet."    |
+| Incomplete, damaged or twice-defined                                                | "This credential offer is incomplete or damaged. …"                        |
+| Address not secure                                                                  | "This offer's address is not secure, …"                                    |
+| Over 4 KB (or a fetched offer over 16 KB)                                           | "This code contains too much data …"                                       |
+| `credential_offer_uri` not loaded                                                   | "The offer could not be loaded. …"                                         |
+| Verification request, `openid4vp://` with a supported `client_id` and `request_uri` | Verification request screen (section 30)                                   |
+| Verification request by value                                                       | "UniVault can't check who sent this request, so it won't use it. …"        |
+| Another client identifier prefix or scheme (`openid://`, `haip://` …)               | "This organisation identifies itself in a way UniVault doesn't support. …" |
+| Verification request incomplete, or its address not secure                          | Its own message                                                            |
+| Anything else                                                                       | "This is not a credential offer. …" (never opened, never shown)            |
 
 ### 23.3 Summary
 
@@ -1246,7 +1251,7 @@ Evidence guide: [s2-wallet-sync-guide.md](../dev-log/evidence/s2-wallet-sync-gui
 
 ## 29. Who is asking: verifier identity (Decision 039)
 
-No disclosure flow yet: the pieces it starts with. Threat model and diagram: [verifier-identity.md](../security/verifier-identity.md).
+The pieces of section 30. Threat model and diagram: [verifier-identity.md](../security/verifier-identity.md).
 
 - **`src/verifier/verifier-identity.ts`:** `fetchVerifierIdentity(verifierId)` asks the platform **of the wallet's configuration** (`EXPO_PUBLIC_API_BASE_URL`) and nobody else: its keys at `/.well-known/univault-platform`, then the signed metadata
   (`safeFetch()`, `Accept: application/jwt`). Checked: ES256 signature of the platform, `typ`, `iss`, `sub` and `verifier_id`, time (± 10 minutes), every member, https addresses. The result is a `VerifierIdentity` (branded: nothing else makes one, but the
@@ -1257,3 +1262,60 @@ No disclosure flow yet: the pieces it starts with. Threat model and diagram: [ve
 - **UI kit:** verified, unverified, invalid.
 - The wallet's address and the backend's `PUBLIC_BASE_URL` must be the same, also on the LAN.
 - Not run on a phone yet. Sinhala texts need review.
+
+## 30. Verification request (Decision 041)
+
+From the scanned (or pasted) code to the screen; **nothing can be shared yet** (Continue is a placeholder). Backend side: [verification-sessions-api.md](../api/verification-sessions-api.md).
+
+```mermaid
+sequenceDiagram
+    actor H as Holder
+    participant W as Wallet
+    participant P as Platform (backend)
+    H->>W: scan openid4vp://?client_id=…&request_uri=…
+    W->>W: parseRequestLink(): size, prefix, address
+    W->>P: GET request_uri (own platform only, no redirects)
+    P-->>W: request object (JWS) with the attestation
+    W->>P: GET platform keys
+    W->>W: attestation, signature, client_id, times, mode, response_uri, nonce, DCQL
+    W->>W: which credentials answer? (names of claims only)
+    W-->>H: who asks, what for, Required, credentials, time left
+    H->>W: Continue (placeholder) or Decline
+```
+
+| File                                   | What                                                                                                                                                                                                 |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/verifier/parse-request.ts`        | The link: `openid4vp://` only, 4 KB, `client_id` with `verifier_attestation:`, `request_uri` by `checkUrl()` (https; http to private addresses in development). By value and other prefixes: refused |
+| `src/verifier/verification-request.ts` | `loadVerificationRequest()`: THE check. Never throws                                                                                                                                                 |
+| `src/verifier/verifier-identity.ts`    | `verifyAttestedRequest()`: platform key → attestation → request                                                                                                                                      |
+| `src/verifier/dcql.ts`                 | `parseDcql()` and `answers()`                                                                                                                                                                        |
+| `src/verifier/pending-request.ts`      | The request, **in memory only**; cleared on every lock (`PendingOfferLock`), on leaving and by Decline; a running check is aborted                                                                   |
+| `useVaultMatches()` (`use-vault.ts`)   | Decrypts the credentials of the types asked for one by one, compares `vct` and claim **names**, forgets them                                                                                         |
+| `app/(tabs)/scan/request.tsx`          | The screen                                                                                                                                                                                           |
+
+**Checks** (any failure: an error and **never a name**):
+
+| What             | Rule                                                                                                                                                             | Otherwise   |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Addresses        | `request_uri` and `response_uri` on the wallet's own platform (scheme, host, port); `response_uri` one of the attestation's `redirect_uris`                      | untrusted   |
+| Attestation      | `typ` `verifier-attestation+jwt`, signed by a key of `/.well-known/univault-platform`, `iss` = the platform, `sub` = `client_id` without prefix                  | untrusted   |
+| Request          | `typ` `oauth-authz-req+jwt`, signed by the key in `cnf`, the same `client_id`, `aud` `https://self-issued.me/v2`                                                 | untrusted   |
+| Time             | `iat` / `exp` of both ± 10 minutes, at most an hour long                                                                                                         | ended       |
+| `nonce`, `state` | 16 to 512 / up to 512 URL-safe characters (§5.2)                                                                                                                 | untrusted   |
+| Mode             | `vp_token`, `direct_post`; no `redirect_uri`, `transaction_data`, `scope`; `client_metadata` with `dc+sd-jwt` (RS256, ES256 if named)                            | unsupported |
+| DCQL             | `dc+sd-jwt`, UniVault's `vct` values only, claims at the top level; no `credential_sets`, `trusted_authorities`, `values`. **Refused as a whole**, never in part | unsupported |
+| Answer           | 4xx: ended · 429, 5xx, no connection: network (Try again)                                                                                                        |             |
+
+**Screen:** `VerifierIdentityCard` (name in the holder's language, host, badge or warning, purpose, privacy policy); per query a card with the claims' names and **Required** / Optional (wallet's own labels, a claim in no `claim_sets` entry is not asked for); "The organisation
+that issued the credential is always shown too."; the matching credentials with their status, no values; time left. **Continue** only with a usable credential (valid or not checked yet) for every query and time left; otherwise "You don't have a matching credential." or "… is no longer valid …".
+
+- **A refusal names its check** (`RequestCheck`, `src/verifier/verifier-identity.ts`: a fixed code such as `attestation-key-unknown` or `response-uri-platform`, never an address, key or value). Development builds show it under a closed **Details**
+  (`requestDetailsEnabled()`, inline `__DEV__`); release builds show the generic message only. Without a usable `EXPO_PUBLIC_API_BASE_URL` (`not-configured`) the screen says "UniVault can't check this request", not the identity error: the fault is the wallet's, not the organisation's (Sprint 3, Issue 4).
+- **Time left** is counted from the fetch with the request's own lifetime: a phone clock that is wrong does not matter. Spoken as whole minutes.
+- **Decline** tells the verifier nothing yet (its session expires); the error answer of §8.5 comes with the disclosure task.
+- **What is asked is not limited by the wallet:** a verifier with software of its own could ask for any claim of a known type. The holder sees all of it.
+- Labels are the wallet's, not the request's; an unknown claim is shown by its readable name.
+- The platform learns that a wallet fetched the request (it hosts it).
+- Not run on a phone yet. Sinhala texts need review.
+
+Evidence guide: [s3-verification-request-guide.md](../dev-log/evidence/s3-verification-request-guide.md).

@@ -674,6 +674,8 @@ describe('no-network audit', () => {
       'src/offers/parse-offer.ts',
       'src/offers/receive-flow.ts',
       'src/status/status-client.ts',
+      'src/verifier/parse-request.ts', // checkUrl() only
+      'src/verifier/verification-request.ts',
       'src/verifier/verifier-identity.ts',
     ]);
     // one caller each: who asks for statuses, and who holds the live channel (src/status)

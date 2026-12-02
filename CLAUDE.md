@@ -161,7 +161,8 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
                     use-offer-reader, Viewfinder, camera-permission, safe-fetch.ts (THE fetch), issuer-metadata,
                     receive-flow.ts (OpenID4VCI), verify-credential.ts (before every save)
   src/benchmark/    crypto benchmark screen (only with EXPO_PUBLIC_CRYPTO_BENCHMARK=true): platform, compatibility, environment, its own texts
-  src/verifier/     verifier-identity.ts (THE check of who asks: platform-signed metadata, signed requests)
+  src/verifier/     parse-request.ts (THE reader of openid4vp links), verification-request.ts (THE fetch and check of a request), verifier-identity.ts (attestation,
+                    signature, platform metadata), dcql.ts (query, matching), pending-request.ts (memory only)
   src/status/       status-client.ts (THE signed batch status request), live-channel.ts (THE WebSocket), sync.ts + StatusSync (while
                     unlocked, foreground, online), use-announce (toast), ChangesBanner, announcing
   plugins/          with-no-android-backup.js (Expo config plugin: nothing in Android backups)
@@ -279,7 +280,7 @@ cd crypto-core && npm test                  # crypto-core tests (823) + coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation and templates (59 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (102 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 1964 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 2128 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd wallet && npm run check:benchmark-bundle   # two real exports: nothing of the benchmark in a normal bundle (PowerShell)
 cd crypto-core && npm run bench | bench:interpreter [-- --runs 100]   # PC baseline of the crypto benchmark
@@ -291,7 +292,7 @@ cd portal-core && npm run build | typecheck | test | test:coverage   # shared po
 cd verifier-portal && npm run dev           # http://localhost:5174
 cd verifier-portal && npm test | test:coverage | typecheck | build | preview | test:e2e   # 95 tests (99 / 99 / 99 / 99); 10 e2e on :4101 and :5181
 cd issuer-portal && npm run test:e2e:delivery   # only: portal click → test wallet told and pulls (Decision 036)
-cd backend && npm test                      # backend tests (1212; rebuilds crypto-core and claims-validation first)
+cd backend && npm test                      # backend tests (1218; rebuilds crypto-core and claims-validation first)
 cd backend && npm run test:fast             # only the fast (parallel) project; test:heavy = only the heavy one
 cd backend && npm run test:coverage         # fails below thresholds: 90 / 86 / 93 / 90 (stmts/branches/funcs/lines)
 cd backend && npm run typecheck             # tsc --noEmit (also rebuilds crypto-core first)
@@ -358,7 +359,7 @@ of `D:/...`. See Sprint 1, Issue 6.
   - Keys: ES256 through the key store (`verifierKeyOwner(id)`, `PLATFORM_KEY_OWNER`); only the ACTIVE key is published. A verifier's identifier comes from `verifierIdentifier()` alone; the `client_id` of requests is `verifier_attestation:` + it (`verifierClientId()`, OpenID4VP 1.0 §5.9.3).
   - Sign requests only with `signRequestObject()` (it sets client_id, aud, iat, exp and the `jwt` header = the platform's attestation). `typ`: `univault-verifier+jwt` and `verifier-attestation+jwt` (platform), `oauth-authz-req+jwt` (verifier), each required by every check.
   - Nothing of staff, contact email or registration number in public metadata.
-  - Wallet: `fetchVerifierIdentity()` / `verifyRequestObject()` (`src/verifier/verifier-identity.ts`) are the ONLY ways; the platform is the wallet's own configuration, never the request's. `VerifierIdentityCard` takes their result; an invalid one
+  - Wallet: `verifyAttestedRequest()` (requests), `fetchVerifierIdentity()` (metadata) and `verifyRequestObject()` (`src/verifier/verifier-identity.ts`) are the ONLY ways; the platform is the wallet's own configuration, never the request's. `VerifierIdentityCard` takes their result; an invalid one
     shows an error, never a name. Badge = accent, unverified = expired colours. `Linking.openURL` only there (https, confirmed).
 - **Verification templates (Decision 040, `docs/verification/templates.md`):** what a verifier may ask for is code (`claims-validation/src/templates.ts`), never a row or a request's own list of claims.
   - Never edit a released version: append a new one (same or fewer claims; more = a new id) and a line in `RELEASED` (`templates.test.ts`). Every claim needs a reason in both languages; labels come from the schema files.
@@ -370,7 +371,9 @@ of `D:/...`. See Sprint 1, Issue 6.
     `verificationRouteTemplate()`, and the router has its own 404 (the general one quotes the path).
   - `verifications.routes.ts` is mounted BEFORE the JSON parser and reads no body. Every refusal of an address is the same 404. Change a status only with a conditional UPDATE on the open states.
   - Portal: `qrContent` only in the page's state (`createSession()` is not cached); status queries `gcTime: 0`. Clock helpers only from portal-core (`timed()`, `useNow()`).
-  - Next task: `response_uri` (501 now); `aud` of the key-binding JWT = the whole `client_id` with its prefix; the wallet must check the attestation (until then: platform metadata).
+  - **Wallet (mobile-wallet.md §30):** links only through `parseRequestLink()`, requests only through `loadVerificationRequest()`; it contacts its own platform only; a query it does not support is refused as a whole (never shown in part). The request (nonce, state, addresses) lives ONLY in
+    `pending-request.ts`: never in route params, storage, the vault, logs or on screen; cleared on lock, on leaving, by Decline. Matching = `useVaultMatches()` (names of claims only). Time left from the fetch, never from the phone's clock.
+  - Next task: `response_uri` (501 now); `aud` of the key-binding JWT = the whole `client_id` with its prefix; sharing goes through `authenticate()`; the error answer for Decline.
 - **Organisation isolation (critical):** the organisation comes from `req.auth` / `req.verifier`
   (`requireAuth`), **never from the request body**.
   - Another issuer's record must look like `404`, not `403`.
@@ -582,7 +585,7 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     (`dev-tools.ts`) start with an inline `if (!__DEV__) throw`. A change of the privacy text bumps
     `PRIVACY_POLICY_VERSION`.
   - **Scanned content is untrusted (`docs/security/offer-scanning.md`): parse with
-    `src/offers/parse-offer.ts` only, never open scanned URLs**, never show or log the scanned text. Limits: 4 KB
+    `src/offers/parse-offer.ts` (verification requests: `src/verifier/parse-request.ts`) only, never open scanned URLs**, never show or log the scanned text. Limits: 4 KB
     input; `credential_offer_uri` 10 s, 16 KB, JSON, no redirects, https (http only to private addresses when
     `privateHttpOffersAllowed()` = `__DEV__`). The parsed offer (with the pre-authorised code) lives ONLY in
     `src/offers/pending-offer.ts` (memory): never in route params, AsyncStorage, the vault, logs, errors;
@@ -1158,13 +1161,13 @@ secrets or personal data may appear in responses or logs.
 ## Done so far (Sprint 1, Sprint 2 from 27 Nov, Sprint 3 from 1 Dec)
 
 Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-validation 1 Dec; the portals and their packages 1 Dec): **crypto-core 823 tests** (15 files; 99.54% statements, 98.01% branches, 100% functions, 99.74% lines), **backend
-1212 tests** (36 files in two Vitest projects; 93.66% statements, 90.39% branches, 96.73% functions, 93.87% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
+1218 tests** (36 files in two Vitest projects; 93.66% statements, 90.39% branches, 96.73% functions, 93.87% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
 files; 98.2% statements, 92.86% branches, 98.46% functions, 98.82% lines;
 thresholds 96 / 91 / 97 / 98) plus **19 Playwright e2e tests**, **portal-core 66 tests** (6 files; 98.64% statements,
 94.71% branches, 98.31% functions, 99.46% lines; thresholds 98 / 94 / 98 / 99), **verifier-portal 95 tests** (5 files; 100% statements,
 100% branches, 100% functions, 100% lines; thresholds 99 / 99 / 99 / 99) plus **10 Playwright e2e tests**, **portal-ui 102
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 1964 tests** (46 files, Jest + RNTL; 99.49% statements, 97.58% branches, 99.3% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 2128 tests** (48 files, Jest + RNTL; 99.52% statements, 97.7% branches, 99.33% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 59 tests** (2 files; 99.29%
 statements, 93.75% branches, 100% functions, 99.18% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1409,5 +1412,7 @@ replaces }`.
 - **Verification request templates** (1 Dec, Sprint 3, Decision 040, `docs/verification/templates.md`): employment, KYC and age templates with DCQL (`@univault/claims-validation/templates`), migrations 0015 and 0016 (history), `GET` / `PATCH /verifier/templates`,
   `assertTemplateEnabled()`, the portal's Request templates page. Screenshots not taken; Sinhala not reviewed. Next: verification requests.
 - **Verification sessions and request QR codes, part 1** (1 Dec, Sprint 3, Decision 041, `docs/api/verification-sessions-api.md`): migration 0017, `/verifier/sessions`, signed request objects with a verifier attestation, portal New verification,
-  `scripts/evidence/s3-verification-request.ps1`. The wallet cannot answer yet. Screenshots not taken; Sinhala not reviewed.
+  `scripts/evidence/s3-verification-request.ps1`. Screenshots not taken; Sinhala not reviewed.
+- **Wallet: scanning and verifying verification requests, part 2** (1 Dec, Sprint 3, Decision 041, `docs/frontend/mobile-wallet.md` §30): `/scan/request` (who asks, claims, matching credentials, time left; Continue is a placeholder), attestation check, DCQL, `wallet-verifier.test.ts` starts
+  real sessions. The wallet cannot answer yet. Not run on a phone; Sinhala not reviewed.
 - **Planned routes (return `501` until built):** `POST /verifications/:handle/response`.

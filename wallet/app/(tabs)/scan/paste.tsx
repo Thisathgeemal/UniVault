@@ -42,7 +42,8 @@ export default function PasteOfferScreen() {
     },
     [router, t, toast],
   );
-  const { state, read, reset } = useOfferReader(openSummary);
+  const openRequest = useCallback(() => router.replace(ROUTES.verificationRequest), [router]);
+  const { state, read, reset } = useOfferReader(openSummary, openRequest);
 
   const forget = useCallback(() => {
     visit.current += 1;

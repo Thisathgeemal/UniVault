@@ -3313,7 +3313,7 @@ The verifier's screen and the holder's phone are two devices. OpenID4VP 1.0 (Fin
 ### Reason
 
 - **By reference:** a small QR code (about 230 characters) and a signature that covers everything.
-- **Attestation:** the wallet can check who asks without asking the platform, so the platform need not learn which verifier a wallet deals with (a limitation of Decision 039). `redirect_uris` binds the address of the answer: a request of the verifier cannot send the data elsewhere.
+- **Attestation:** the wallet can check who asks without asking the platform about the verifier (a limitation of Decision 039; here the platform hosts the requests, so it learns of a fetch all the same). `redirect_uris` binds the address of the answer: a request of the verifier cannot send the data elsewhere.
 - **A short attestation per request:** a stolen verifier key is worth nothing without one, and old ones end within minutes.
 - **The nonce only in the request:** somebody who reads the database cannot make an answer fit.
 - **Three fetches:** RFC 9101 prefers one-time use; a lost answer must not end a verification, and older nonces are worthless.
@@ -3321,7 +3321,7 @@ The verifier's screen and the holder's phone are two devices. OpenID4VP 1.0 (Fin
 ### Consequences
 
 - Migration 0017. `signRequestObject()` needs the platform key as well; `keys:init` makes it.
-- **The wallet** accepts the new `client_id` (one line); it checks the verifier through the platform's metadata until the next task lets it check the attestation.
+- **The wallet (part 2, 1 Dec):** checks the attestation and asks for no metadata. It contacts its own platform only (`request_uri` and `response_uri`), refuses requests by value and other prefixes, refuses a query that it does not support as a whole, and counts the time left from the fetch, so that its clock does not matter ([mobile-wallet.md](../frontend/mobile-wallet.md) section 30).
 - A rotation of the verifier key: what is fetched afterwards is signed with the new key.
 - The wallet's `aud` of the key-binding JWT is the whole `client_id` with its prefix (§5.9.1, §14.1.2).
 - **HAIP gaps:** `x509_hash`, `x5c`, encrypted answers, RS256 issuers.

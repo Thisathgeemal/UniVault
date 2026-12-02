@@ -263,8 +263,6 @@ export const si: Messages = {
     // needs native-speaker review
     again: 'නැවත ස්කෑන් කරන්න',
     // needs native-speaker review
-    comingSoon: 'ළඟදීම',
-    // needs native-speaker review
     cameraFailed: 'කැමරාව ආරම්භ කළ නොහැකි විය.',
     permission: {
       // needs native-speaker review
@@ -291,8 +289,6 @@ export const si: Messages = {
       // needs native-speaker review
       'not-an-offer': 'මෙය අක්තපත්‍ර දීමනාවක් නොවේ. UniVault සඳහා ආයතනය පෙන්වන QR කේතය ස්කෑන් කරන්න.',
       // needs native-speaker review
-      'verification-request': 'මෙම කේතය අක්තපත්‍රයක් පෙන්වන ලෙස ඉල්ලයි. UniVault හට එය තවම කළ නොහැක.',
-      // needs native-speaker review
       malformed: 'මෙම අක්තපත්‍ර දීමනාව අසම්පූර්ණ හෝ හානි වී ඇත. ආයතනයෙන් නව එකක් ඉල්ලන්න.',
       // needs native-speaker review
       'unsupported-tx-code':
@@ -302,7 +298,16 @@ export const si: Messages = {
       // needs native-speaker review
       'insecure-issuer': 'මෙම දීමනාවේ ලිපිනය ආරක්ෂිත නොවන බැවින් UniVault එය භාවිත නොකරයි.',
       // needs native-speaker review
-      'too-large': 'මෙම කේතයේ දත්ත අක්තපත්‍ර දීමනාවකට වඩා වැඩිය.',
+      'too-large': 'මෙම කේතයේ දත්ත ප්‍රමාණය වැඩිය.',
+      // needs native-speaker review
+      'request-malformed': 'මෙම ඉල්ලීම අසම්පූර්ණ හෝ හානි වී ඇත. ආයතනයෙන් නව QR කේතයක් ඉල්ලන්න.',
+      // needs native-speaker review
+      'request-by-value':
+        'මෙම ඉල්ලීම එවූයේ කවුරුන්දැයි UniVault හට පරීක්ෂා කළ නොහැකි බැවින් එය භාවිත නොකරයි. කිසිවක් බෙදා නොගත්තේය.',
+      // needs native-speaker review
+      'request-unsupported': 'මෙම ආයතනය UniVault සහාය නොදක්වන ආකාරයකින් හඳුන්වා දෙයි. කිසිවක් බෙදා නොගත්තේය.',
+      // needs native-speaker review
+      'request-insecure': 'මෙම ඉල්ලීමේ ලිපිනය ආරක්ෂිත නොවන බැවින් UniVault එය භාවිත නොකරයි.',
       // needs native-speaker review
       'fetch-failed': 'දීමනාව ලබා ගත නොහැකි විය. ඔබේ සම්බන්ධතාවය පරීක්ෂා කර නැවත ස්කෑන් කරන්න.',
     },
@@ -313,7 +318,7 @@ export const si: Messages = {
     // needs native-speaker review
     label: 'දීමනා සබැඳිය',
     // needs native-speaker review
-    hint: 'සබැඳිය openid-credential-offer:// යන්නෙන් ආරම්භ වේ',
+    hint: 'සබැඳිය openid-credential-offer:// හෝ openid4vp:// යන්නෙන් ආරම්භ වේ',
     // needs native-speaker review
     paste: 'අලවන්න',
     // needs native-speaker review
@@ -342,6 +347,48 @@ export const si: Messages = {
     receiveTitle: 'අක්තපත්‍රය ලබා ගන්න',
     // needs native-speaker review
     backToScanner: 'ස්කෑනරය වෙත ආපසු',
+  },
+  // needs native-speaker review (every text of this block, 1 Dec 2026)
+  request: {
+    title: 'සත්‍යාපන ඉල්ලීම',
+    checking: 'ඉල්ලන්නේ කවුරුන්දැයි පරීක්ෂා කරමින්…',
+    asksFor: 'ඉල්ලන්නේ: {{type}}',
+    noClaims: 'අක්තපත්‍රයේ සැමවිටම පෙනෙන දේ පමණි.',
+    required: 'අනිවාර්යයි',
+    optional: 'විකල්පයි',
+    issuerShown: 'අක්තපත්‍රය නිකුත් කළ ආයතනය ද සැමවිටම පෙන්වයි.',
+    yours: 'ඔබගේ අක්තපත්‍ර',
+    noMatch: 'ඔබ සතුව ගැළපෙන අක්තපත්‍රයක් නැත.',
+    unusable: 'ඔබගේ ගැළපෙන අක්තපත්‍රය තවදුරටත් වලංගු නොවන බැවින් එය භාවිත කළ නොහැක.',
+    vaultFailed: 'ඔබගේ අක්තපත්‍ර කියවිය නොහැකි විය. කිසිවක් බෙදා නොගත්තේය.',
+    timeLeft: 'ඉතිරි කාලය: {{time}}',
+    minutesLeft_one: 'මිනිත්තු {{count}} ක් ඉතිරියි',
+    minutesLeft_other: 'මිනිත්තු {{count}} ක් ඉතිරියි',
+    expired: 'මෙම ඉල්ලීම කල් ඉකුත් වී ඇත. ආයතනයෙන් නව QR කේතයක් ඉල්ලන්න.',
+    continue: 'ඉදිරියට',
+    decline: 'ප්‍රතික්ෂේප කරන්න',
+    declined: 'ප්‍රතික්ෂේප කරන ලදී. කිසිවක් බෙදා නොගත්තේය.',
+    notYet: 'බෙදා ගැනීම තවම කළ නොහැක. කිසිවක් බෙදා නොගත්තේය.',
+    noneTitle: 'පෙන්වීමට ඉල්ලීමක් නැත',
+    noneMessage: 'ඉල්ලීම තවදුරටත් මෙම දුරකථනයේ තබා නැත. QR කේතය නැවත ස්කෑන් කරන්න.',
+    ended: {
+      title: 'මෙම ඉල්ලීම තවදුරටත් නොමැත',
+      message: 'එය කල් ඉකුත් වී, අවලංගු කර හෝ දැනටමත් භාවිත කර ඇත. ආයතනයෙන් නව QR කේතයක් ඉල්ලන්න.',
+    },
+    unsupported: {
+      title: 'UniVault හට මෙම ඉල්ලීමට පිළිතුරු දිය නොහැක',
+      message: 'එය UniVault සහාය නොදක්වන ආකාරයකින් ඉල්ලයි. කිසිවක් බෙදා නොගත්තේය.',
+    },
+    notConfigured: {
+      title: 'UniVault හට මෙම ඉල්ලීම පරීක්ෂා කළ නොහැක',
+      message: 'මෙම UniVault පිටපත ඉල්ලීම් පරීක්ෂා කිරීමට සකසා නැත. කිසිවක් බෙදා නොගත්තේය.',
+    },
+    /** Development builds only (no address, key or value). */
+    details: {
+      title: 'විස්තර',
+      devOnly: 'සංවර්ධකයින් සඳහා. නිකුත් කළ අනුවාදවල නොපෙන්වයි.',
+      check: 'අසාර්ථක වූ පරීක්ෂාව: {{check}}',
+    },
   },
   /** The receive flow (app/(tabs)/scan/receive.tsx). */
   receive: {

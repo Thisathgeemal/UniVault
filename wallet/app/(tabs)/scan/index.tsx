@@ -1,7 +1,8 @@
 /**
- * Scan tab: QR codes of credential offers (docs/security/offer-scanning.md).
+ * Scan tab: QR codes of credential offers and verification requests (docs/security/offer-scanning.md).
  *
  *   permission explanation → system prompt → scanner → one code → summary (/scan/offer)
+ *                                                     → or who asks for what (/scan/request)
  *                                                     → or why it cannot be used, "Scan again"
  *
  * The camera runs only while this tab is focused, the app is active and the wallet is unlocked, and
@@ -45,7 +46,8 @@ export default function ScanScreen() {
   const [torch, setTorch] = useState(false);
   const [cameraFailed, setCameraFailed] = useState(false);
   const openSummary = useCallback(() => router.push(ROUTES.offerSummary), [router]);
-  const { state, read, reset } = useOfferReader(openSummary);
+  const openRequest = useCallback(() => router.push(ROUTES.verificationRequest), [router]);
+  const { state, read, reset } = useOfferReader(openSummary, openRequest);
 
   const step = permissionStep(permission);
   const usable = focused && active && !locked;

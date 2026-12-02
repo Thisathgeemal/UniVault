@@ -48,9 +48,9 @@ flowchart LR
 ```
 
 1. The wallet takes the verifier's identifier (`client_id` of a request without its prefix). It must be exactly `<its platform>/api/v1/verifiers/<id>`.
-2. It fetches the platform's keys from the fixed address, then the signed metadata (`Accept: application/jwt`), both with `safeFetch()`.
-3. It checks the platform's signature, `typ`, `iss`, `sub` and `verifier_id`, the time (phone's clock ± 10 minutes, at most an hour long) and every member.
-4. It checks the request object with the keys of that statement: `typ`, kid, signature, `client_id`, `aud`, time.
+2. It fetches the request, then the platform's keys from the fixed address, both with `safeFetch()`. The statement about the verifier is the **attestation** in the request's header (`verifyAttestedRequest()`). (`fetchVerifierIdentity()` reads the same from the signed metadata; no screen uses it.)
+3. It checks the platform's signature, `typ`, `iss`, `sub`, the key in `cnf`, the addresses in `redirect_uris`, the time (phone's clock ± 10 minutes, at most an hour long) and every member.
+4. It checks the request object with the key of that statement: `typ`, kid, signature, `client_id`, `aud`, time, `response_mode`, nonce, query; the `response_uri` must be on the platform and one of the attested addresses ([mobile-wallet.md](../frontend/mobile-wallet.md) section 30).
 5. The card shows the identity. Without a valid one there is an error and no name.
 
 ## 3. Verified and unverified
@@ -123,7 +123,7 @@ the first `keys:init` with verifiers. A key in a retired state verifies nothing:
   [comparison-notes.md](../thesis/comparison-notes.md) §2.16.
 - **The wallet gets the platform's key over TLS** from the address in its build. Whoever controls that address can replace the key: the signature does not protect against a compromised platform, only against everybody else (and makes the statement checkable wherever it comes from). Pinning the
   key in the wallet's build would be stronger, and needs a way to rotate it.
-- Every request makes the wallet ask the platform about that verifier: **the platform learns which verifier a wallet is dealing with, and when** (not the holder, no credential, no request). Since Decision 041 the request carries a verifier attestation (§12); the wallet still asks until it checks that instead (next task).
+- Every request makes the wallet ask the platform about that verifier: **the platform learns which verifier a wallet is dealing with, and when** (not the holder, no credential, no request). Since Decision 041 the request carries a verifier attestation (§12) and the wallet asks for no metadata; but the platform **hosts the request**, so it still learns that some wallet fetched one of that verifier.
 - UniVault's own types (`univault-verifier+jwt`, the well-known names) are not registered, and other wallets do not know them. The `verifier_attestation` prefix (§5.9.3, §12), the standard way to say nearly the same, is used for requests (Decision 041).
 - The registration number is not checked against anything by software, and may change without a new verification.
 - The operator's name in the events is what was typed; access to the server is what counts.

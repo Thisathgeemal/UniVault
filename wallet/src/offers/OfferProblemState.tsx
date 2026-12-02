@@ -1,30 +1,19 @@
 import { useTranslation } from 'react-i18next';
-import { EmptyState, ErrorState } from '../components';
-import type { OfferProblem } from './parse-offer';
+import { ErrorState } from '../components';
+import type { ScanProblem } from './use-offer-reader';
 
 /**
  * Why a code cannot be used, in plain words, and "Scan again". Never the scanned text itself: it is
- * untrusted, and an offer contains a secret. A verification request is not an error, just not built yet.
+ * untrusted, and an offer contains a secret.
  */
 export function OfferProblemState({
   reason,
   onScanAgain,
 }: {
-  reason: OfferProblem;
+  reason: ScanProblem;
   onScanAgain: () => void;
 }) {
   const { t } = useTranslation();
-  if (reason === 'verification-request') {
-    return (
-      <EmptyState
-        testID="scan-problem"
-        icon="hourglass-outline"
-        title={t('scan.comingSoon')}
-        message={t('scan.problem.verification-request')}
-        action={{ label: t('scan.again'), onPress: onScanAgain }}
-      />
-    );
-  }
   return (
     <ErrorState
       testID="scan-problem"

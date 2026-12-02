@@ -181,13 +181,17 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **Strengths:** standard prefix instead of an own mechanism; the wallet can check the verifier without asking anybody; the answer's address is attested; the nonce is in clear only inside the request and renewed with every fetch; no holder data in a session; addresses that cannot be guessed (256 bits) and are in no log.
 - **Limitations:** answers are not encrypted beyond TLS (`direct_post.jwt` is future work); a relayed QR code (§14.2) is not detected; no `wallet_nonce`; three fetches where RFC 9101 prefers one; checking the answer is the next step.
 - **HAIP 1.0 gaps:** `x509_hash` client identifiers and `x5c` (§5, §6.1.1), encrypted answers (§5, §5.1), same-device flow (§5.1), RS256 issuers (§7). Reason: no PKI for verifiers in the prototype, and Decision 007.
+- **The wallet's side:** it trusts nothing in the QR code; it contacts only its own platform; a name is shown only after the platform's attestation, the verifier's signature, the audience, the times, the address of the answer and the query were checked; an unsupported query is refused as a whole, so nothing that is asked for stays hidden; matching looks at claim names only, and the request is in memory only.
+- **Its limitations:** only UniVault's prefix, types and platform (no other wallet ecosystem's verifiers); it does not judge whether a claim is needed for the purpose; the platform learns of the fetch; declining tells the verifier nothing yet; not run on a phone.
 - **Found:** a test that searches the log showed that the general "route not found" message quoted the path, and with it the secret part of an address that was mistyped.
+- **Found (first scan on a phone, 2 Dec):** a wallet without its own platform address showed every genuine request as "We can't confirm who is asking", blaming the organisation for a fault of the wallet's setup. Now the wallet says it cannot check the request, and every refusal carries a fixed code
+  of the failed check, shown only in development builds (Sprint 3, Issue 4). Strength: fault-finding without logging anything of the request. Limitation: a release build still shows one generic message for every untrusted request, on purpose.
 
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
-- Automated tests across all packages (backend 1212, issuer portal 529 plus 19 end-to-end, verifier portal 95 plus 10, their shared foundation 66, wallet 1964, crypto library 823, of which 259 are published RSA vectors, UI library 102 as of 1 Dec).
+- Automated tests across all packages (backend 1218, issuer portal 529 plus 19 end-to-end, verifier portal 95 plus 10, their shared foundation 66, wallet 2128, crypto library 823, of which 259 are published RSA vectors, UI library 102 as of 1 Dec).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
 - 41 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 

@@ -61,8 +61,8 @@ export interface SafeRequest {
   method?: 'GET' | 'POST';
   headers?: Record<string, string>;
   body?: string;
-  /** Default json. jwt: a 200 must be application/jwt; an error is JSON all the same. */
-  accept?: 'json' | 'jwt';
+  /** Default json. Otherwise a 200 must be application/<that>; an error is JSON all the same. */
+  accept?: 'json' | 'jwt' | 'oauth-authz-req+jwt';
   /** Default MAX_RESPONSE_BYTES. */
   maxBytes?: number;
 }
@@ -105,6 +105,8 @@ const wellFormedNonce = (value: string | null): string | null =>
 
 const JSON_TYPE = /^application\/([\w.-]+\+)?json\s*(;|$)/i;
 const JWT_TYPE = /^application\/jwt\s*(;|$)/i;
+const REQUEST_TYPE = /^application\/oauth-authz-req\+jwt\s*(;|$)/i;
+const SUCCESS_TYPES = { json: JSON_TYPE, jwt: JWT_TYPE, 'oauth-authz-req+jwt': REQUEST_TYPE };
 
 /** A JSON response (as text; or a JWT, if asked for) with its status. Anything else is 'fetch-failed'. Never throws. */
 export async function safeFetch(url: string, request: SafeRequest): Promise<SafeResponse> {
@@ -137,7 +139,7 @@ export async function safeFetch(url: string, request: SafeRequest): Promise<Safe
     if (response.redirected || (response.url && origin !== address.origin))
       return { ok: false, reason: 'fetch-failed' };
     const type = response.headers.get('content-type') ?? '';
-    const expected = request.accept === 'jwt' && response.status === 200 ? JWT_TYPE : JSON_TYPE;
+    const expected = response.status === 200 ? SUCCESS_TYPES[request.accept ?? 'json'] : JSON_TYPE;
     if (!expected.test(type)) return { ok: false, reason: 'fetch-failed' };
     const text = await readLimited(response, request.maxBytes ?? MAX_RESPONSE_BYTES);
     return text === null

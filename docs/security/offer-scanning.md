@@ -20,11 +20,11 @@ also carry a **secret** (the one-time pre-authorised code). Both rules below fol
 
 ## 2. Classification
 
-| Text starts with                                                                                               | Kind                   | What happens                     |
-| -------------------------------------------------------------------------------------------------------------- | ---------------------- | -------------------------------- |
-| `openid-credential-offer://`                                                                                   | `credential-offer`     | Parsed (section 3)               |
-| `openid4vp://`, `openid://`, `openid-vc://`, `haip://`, `haip-vp://`, `eudi-openid4vp://`, `mdoc-openid4vp://` | `verification-request` | "Coming soon"                    |
-| Anything else: web links, text, Wi-Fi, `javascript:`, our own `univault://`                                    | `other`                | "This is not a credential offer" |
+| Text starts with                                                                                               | Kind                   | What happens                                                      |
+| -------------------------------------------------------------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------- |
+| `openid-credential-offer://`                                                                                   | `credential-offer`     | Parsed (section 3)                                                |
+| `openid4vp://`, `openid://`, `openid-vc://`, `haip://`, `haip-vp://`, `eudi-openid4vp://`, `mdoc-openid4vp://` | `verification-request` | `parse-request.ts` (section 10); only `openid4vp://` is supported |
+| Anything else: web links, text, Wi-Fi, `javascript:`, our own `univault://`                                    | `other`                | "This is not a credential offer"                                  |
 
 ## 3. Checks on an offer
 
@@ -123,3 +123,14 @@ cookies; 16 KB, metadata 64 KB, the credential 256 KB), and what an issuer says 
 the address the holder saw. The code, the access token, the nonce and the proof are in one session in memory and are
 dropped at its end: success, error, decline, leaving, lock. `network` problems before the code is used keep it for
 "Try again" until the screen is left or the wallet locks. Names from metadata pass `displayText()`.
+
+## 10. Verification requests
+
+Read by `src/verifier/parse-request.ts` only (a test), with the limits of section 1: 4 KB, nothing opened, shown or logged.
+
+- **By reference only.** A request in the code itself (`request`, `dcql_query`, `response_type` without `request_uri`) is refused: it would be unsigned, or signed by whoever made the code.
+- **Only the prefix `verifier_attestation:`**; every other client identifier is refused (also one without a prefix).
+- **The phone contacts nobody but its own platform.** A `request_uri` on another origin is refused before anything is sent: a code must not make a phone call home (tracking, RFC 9101 §11.2.2).
+- `safeFetch()`: GET, `Accept` and answer `application/oauth-authz-req+jwt`, 10 s, 16 KB, no redirects, no cookies.
+- What is in the answer counts only after the checks of [verifier-identity.md](verifier-identity.md) section 2; parameters of the code other than `client_id` and `request_uri` are ignored (OpenID4VP 1.0 §5.10.1).
+- **In memory only** (`pending-request.ts`): nonce, state and addresses are never in route params, storage, the vault, logs or on the screen (`test/verification-request-ui.test.tsx` searches for them).

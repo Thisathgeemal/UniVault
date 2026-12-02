@@ -6,9 +6,9 @@ const MINUTE = 60_000;
 
 /**
  * The phone's time (ms) for "Checked 5 minutes ago" and the offline expiry rule: read when the screen
- * gets focus or the app comes back, and every minute while it is shown. Stops otherwise.
+ * gets focus or the app comes back, and every minute (a countdown: every second) while it is shown. Stops otherwise.
  */
-export function useNow(): number {
+export function useNow(interval = MINUTE): number {
   const active = useAppActive();
   const [now, setNow] = useState(() => Date.now());
   useFocusEffect(
@@ -16,9 +16,9 @@ export function useNow(): number {
       if (!active) return undefined;
       const tick = () => setNow(Date.now());
       tick();
-      const timer = setInterval(tick, MINUTE);
+      const timer = setInterval(tick, interval);
       return () => clearInterval(timer);
-    }, [active]),
+    }, [active, interval]),
   );
   return now;
 }

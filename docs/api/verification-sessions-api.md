@@ -32,7 +32,8 @@ sequenceDiagram
     W->>B: GET request_uri
     B->>B: open? new nonce, sign with the verifier key,<br/>platform attests that key
     B-->>W: request object (JWS), status request_fetched
-    W->>W: check attestation, signature, client_id (next task)
+    W->>B: GET /.well-known/univault-platform
+    W->>W: check attestation, signature, client_id, query
     W-->>B: POST response_uri (next task: 501 for now)
 ```
 

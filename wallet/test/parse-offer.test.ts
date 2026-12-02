@@ -56,7 +56,7 @@ describe('classification', () => {
     expect(classifyScan(raw)).toBe(kind);
     if (kind === 'other') expect(reason(await parseOffer(raw, DEV))).toBe('not-an-offer');
     if (kind === 'verification-request')
-      expect(reason(await parseOffer(raw, DEV))).toBe('verification-request');
+      expect(reason(await parseOffer(raw, DEV))).toBe('not-an-offer');
   });
 });
 
@@ -452,7 +452,7 @@ describe('secrets and untrusted text', () => {
     expect(displayText('Library card – අක්තපත්‍රය'.normalize())).toContain('Library card – අ');
   });
 
-  it('nothing opens a scanned address, and only parse-offer.ts reads scanned text', () => {
+  it('nothing opens a scanned address, and only parse-offer.ts and parse-request.ts read scanned text', () => {
     const root = join(__dirname, '..');
     const files = ['src', 'app'].flatMap((dir) =>
       readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })
@@ -465,12 +465,14 @@ describe('secrets and untrusted text', () => {
     expect(matching(/openURL|expo-web-browser|WebView/)).toEqual([
       'src/components/VerifierIdentityCard.tsx',
     ]);
-    // untrusted JSON is read by the offer parser, the issuer metadata reader, the status client, the live channel and the verifier identity only
+    // untrusted JSON is read by the offer parser, the issuer metadata reader, the status client, the live channel and the verification request only
     expect(matching(/from 'zod'|JSON\.parse\(.*offer/i).sort()).toEqual([
       'src/offers/issuer-metadata.ts',
       'src/offers/parse-offer.ts',
       'src/status/live-channel.ts',
       'src/status/status-client.ts',
+      'src/verifier/dcql.ts',
+      'src/verifier/verification-request.ts',
       'src/verifier/verifier-identity.ts',
     ]);
     // and fetched by safe-fetch.ts only (api-client.ts: our own backend, Diagnostics)
@@ -481,6 +483,10 @@ describe('secrets and untrusted text', () => {
     expect(matching(/parseOffer\(/).sort()).toEqual([
       'src/offers/parse-offer.ts',
       'src/offers/use-offer-reader.ts',
+    ]);
+    expect(matching(/parseRequestLink\(/).sort()).toEqual([
+      'src/offers/use-offer-reader.ts',
+      'src/verifier/parse-request.ts',
     ]);
     expect(matching(/onBarcodeScanned/)).toEqual(['src/offers/Viewfinder.tsx']);
   });

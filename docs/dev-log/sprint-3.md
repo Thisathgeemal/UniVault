@@ -89,6 +89,27 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `backend/test/verification-sessions.test.ts`, `verifier-portal/test/verify.test.tsx`, `verifier-portal/e2e/verify.spec.ts`, `scripts/evidence/s3-verification-request.ps1`; [s3-verification-request-guide.md](evidence/s3-verification-request-guide.md) (pictures to be taken).
 
+### Tue 1 Dec (the wallet scans and verifies verification requests, part 2)
+
+- **Done:** Scanning or pasting `openid4vp://` opens a **Verification request** screen. `parseRequestLink()` (by reference, `verifier_attestation` only), `loadVerificationRequest()` (own platform only, no redirects; attestation, signature, `client_id`, times, mode, address of the answer, nonce, query),
+  `parseDcql()` (refuses what it does not support as a whole), `useVaultMatches()` (names of claims only). The screen: verifier card, claims with Required, matching credentials with their status, time left, Continue (placeholder), Decline. In memory only, cleared on every lock.
+  `backend/test/wallet-verifier.test.ts` starts real sessions and lets the wallet's code scan, fetch and verify them (all three templates). wallet 1964 → **2128** (48 files; 99.52 / 97.7 / 99.33 / 99.95), backend 1212 → **1218** (93.66 / 90.39 / 96.73 / 93.87); expo-doctor 20/20; Android and iOS bundles export.
+- **Decided:** the wallet contacts its own platform only; a query is refused as a whole rather than shown in part; time left counts from the fetch, so that a wrong phone clock does not matter.
+- **Next:** The answer: choosing and sharing (with `authenticate()`), `response_uri`, checking the presentation; the error answer for Decline.
+- **Blockers:** None.
+- **Evidence:** `wallet/test/verification-request.test.ts`, `verification-request-ui.test.tsx`, `backend/test/wallet-verifier.test.ts`; [s3-verification-request-guide.md](evidence/s3-verification-request-guide.md) (pictures 13 to 21 to be taken; not run on a phone).
+
+### Wed 2 Dec (a request on the phone: "We can't confirm who is asking")
+
+- **Done:** The first scan of a verification request on a phone showed "We can't confirm who is asking". The wallet's own code (`parseRequestLink()`, `verifyAttestedRequest()`, `loadVerificationRequest()`) ran against the running dev backend with a real session of Lanka Talent Bridge: every check of the
+  backend's data passed (platform key, attestation signature, `iss`, `sub`, request signature, `client_id`, `iat` / `exp`, `response_uri` host and attestation; all hosts `PUBLIC_BASE_URL`). The wallet itself answered `not-configured`: there was no `wallet/.env`, so the bundle Metro served had no
+  `EXPO_PUBLIC_API_BASE_URL` (Issue 4). Fixes: a refused request now names the failed check as a fixed code (`RequestCheck`, 29 codes, no address, key or value); `not-configured` has its own message ("UniVault can't check this request") instead of the identity error; development builds
+  show a closed **Details** with the code under every refusal (`requestDetailsEnabled()`, inline `__DEV__`; release builds: the generic message only). Evidence guide setup steps rewritten.
+- **Decided:** keys:init was not the cause: the wallet fetches the platform key at every check (`/.well-known/univault-platform`); nothing is bundled.
+- **Next:** take pictures 13 to 21 on the phone with `wallet/.env` set.
+- **Blockers:** None.
+- **Evidence:** `wallet/test/verification-request.test.ts` (a code per check), `verification-request-ui.test.tsx` (Details in development, none in release, the configuration message).
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
@@ -162,3 +183,10 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Problem:** in one full wallet run `pin-check.test.tsx` exceeded 30 s (and the test after it failed with it).
 - **Cause:** probably load, not proven: type checks and formatters ran at the same time; the file hashes PINs with scrypt and takes 51 s on its own.
 - **Resolution:** alone 16 of 16; the whole suite with nothing else running 1963 of 1963. No timeout was changed.
+
+### Issue 4: Every verification request was "not confirmed" on the phone (2 Dec 2026)
+
+- **Problem:** after `keys:init` and a backend restart, scanning a request QR code from the verifier portal showed "We can't confirm who is asking – this organisation's identity could not be confirmed".
+- **Cause:** setup, made worse by the code. There was no `wallet/.env`, so `EXPO_PUBLIC_API_BASE_URL` was not set when Metro started (`expo start -c`): the served bundle had only `EXPO_PUBLIC_PROJECT_ROOT`. Without its own platform the wallet refuses every request (`not-configured`), and the request screen showed that
+  like a request it could not trust. All checks of the backend's real data passed; with `http://192.168.1.3:4000/api/v1` the same wallet code identified Lanka Talent Bridge; with `localhost` it is `untrusted` (`client_id` and `request_uri` are on the LAN address).
+- **Resolution:** `wallet/.env` with `EXPO_PUBLIC_API_BASE_URL=http://192.168.1.3:4000/api/v1` (the backend's `PUBLIC_BASE_URL` + `/api/v1`), then Metro restarted with `-c`. In the code: `not-configured` has its own message and development builds show the failed check under Details.

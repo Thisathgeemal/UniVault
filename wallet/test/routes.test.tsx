@@ -47,6 +47,7 @@ describe('every route renders', () => {
     [ROUTES.pasteOffer, 'paste-screen'],
     [ROUTES.offerSummary, 'offer-screen'],
     [ROUTES.receiveCredential, 'receive-screen'],
+    [ROUTES.verificationRequest, 'request-screen'],
     [ROUTES.history, 'history-screen'],
     [ROUTES.historyEntry('sample-history-2'), 'history-detail-screen'],
     [ROUTES.settings, 'settings-screen'],

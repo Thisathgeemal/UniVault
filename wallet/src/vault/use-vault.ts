@@ -9,7 +9,8 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { useSetup } from '../onboarding/SetupProvider';
 import { useLock } from '../security/app-lock';
-import type { VaultCredential } from './record';
+import { answers, type CredentialQuery } from '../verifier/dcql';
+import type { VaultCredential, VaultSummary } from './record';
 import {
   VaultKeyMissing,
   VaultLockedError,
@@ -147,4 +148,46 @@ export function useVaultRecord(id: string) {
   const load = useCallback(() => loadCredential(id), [id]);
   const onLeave = useCallback(() => vault.forget(id), [id]);
   return useUnlocked(load, useFocusEffect, onLeave);
+}
+
+/** A credential that answers one query of a verification request. */
+export interface VaultMatch {
+  id: string;
+  queryId: string;
+  summary: VaultSummary;
+}
+
+/**
+ * Decrypts the credentials of the types asked for, one after the other, looks at the NAMES of their claims and forgets
+ * them: no value is kept. One that cannot be read is left out (the Credentials tab says so).
+ */
+async function loadMatches(queries: readonly CredentialQuery[]): Promise<VaultMatch[]> {
+  const matches: VaultMatch[] = [];
+  for (const item of await vault.list()) {
+    if (item.state !== 'readable') continue;
+    const { id, summary } = item;
+    const asked = queries.filter((query) => query.types.includes(summary.credentialType));
+    if (asked.length === 0) continue;
+    try {
+      const credential = await loadCredential(id);
+      if (!credential) continue;
+      const { payload, disclosures } = credential.decoded;
+      const claims = new Set([...disclosures.map(({ name }) => name), ...Object.keys(payload)]);
+      for (const query of asked) {
+        if (answers(query, { vct: payload.vct, claims }))
+          matches.push({ id, queryId: query.id, summary });
+      }
+    } catch (error) {
+      if (!(error instanceof VaultRecordUnreadable)) throw error;
+    } finally {
+      vault.forget(id);
+    }
+  }
+  return matches;
+}
+
+/** Which credentials could answer a request, while its screen is shown. `queries` must be stable. */
+export function useVaultMatches(queries: readonly CredentialQuery[]) {
+  const load = useCallback(() => loadMatches(queries), [queries]);
+  return useUnlocked(load);
 }

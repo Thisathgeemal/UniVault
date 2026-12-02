@@ -1,0 +1,503 @@
+/**
+ * The verification request screen on the REAL app/ tree: from the scanned or pasted code to who asks, what for and
+ * which credentials could answer; no match, expiry, problems, Continue (placeholder), Decline; memory only, cleared on
+ * every lock.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { act, screen, userEvent, waitFor } from '@testing-library/react-native';
+import { useCameraPermissions } from 'expo-camera';
+import { renderRouter } from 'expo-router/testing-library';
+import { join } from 'node:path';
+import { AppState, type AppStateStatus } from 'react-native';
+import * as appInfo from '../src/config/app-info';
+import { i18n } from '../src/i18n';
+import { en } from '../src/i18n/locales/en';
+import { si } from '../src/i18n/locales/si';
+import { ROUTES } from '../src/navigation/routes';
+import { getPublicJwk } from '../src/security/keys';
+import type { NewVaultRecord, StatusCache } from '../src/vault/record';
+import * as vault from '../src/vault/vault';
+import {
+  clearPendingRequest,
+  getPendingRequest,
+  retryRequest,
+  startRequest,
+  subscribePendingRequest,
+} from '../src/verifier/pending-request';
+import { issueSdJwt } from './receive-helpers';
+import {
+  CLIENT_ID,
+  dcql,
+  EMPLOYMENT,
+  KYC,
+  link,
+  NONCE,
+  PLATFORM,
+  REQUEST_URI,
+  requestObject,
+  RequestWorld,
+  STATE,
+  strangerKey,
+  type Answer,
+  type Changes,
+} from './request-helpers';
+import { secureStore, TEST_PIN } from './setup-state';
+import { documentFiles, newRecord, readRaw, STATUS, writeRaw } from './vault-helpers';
+
+const APP_DIR = join(__dirname, '..', 'app');
+const SLOW = { timeout: 8000 };
+const NAME = 'Lanka Talent Bridge (Demo)';
+const REQUEST_TYPE = 'application/oauth-authz-req+jwt';
+const CLAIMS = { full_name: 'Zyx Request Person', employee_id: 'ZX-70707', designation: 'Clerk' };
+const realFetch = globalThis.fetch;
+let world: RequestWorld;
+let listeners: ((state: AppStateStatus) => void)[] = [];
+
+beforeEach(async () => {
+  process.env.EXPO_PUBLIC_API_BASE_URL = `${PLATFORM}/api/v1`;
+  jest.spyOn(appInfo, 'privateHttpOffersAllowed').mockReturnValue(true);
+  (useCameraPermissions as jest.Mock).mockReturnValue([
+    { granted: true, status: 'granted', canAskAgain: true },
+    jest.fn(async () => undefined),
+    jest.fn(async () => undefined),
+  ]);
+  listeners = [];
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((event, listener) => {
+    if (event === 'change') listeners.push(listener as (state: AppStateStatus) => void);
+    return {
+      remove: () => {
+        listeners = listeners.filter((l) => l !== listener);
+      },
+    } as ReturnType<typeof AppState.addEventListener>;
+  });
+  world = new RequestWorld();
+  globalThis.fetch = world.fetch;
+  await i18n.changeLanguage('en');
+});
+afterEach(async () => {
+  clearPendingRequest();
+  globalThis.fetch = realFetch;
+  delete process.env.EXPO_PUBLIC_API_BASE_URL;
+  jest.restoreAllMocks();
+  await i18n.changeLanguage('en');
+});
+
+const user = () => userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+const setAppState = (state: AppStateStatus) =>
+  act(async () => listeners.forEach((listener) => listener(state)));
+const detect = () =>
+  act(async () =>
+    screen.getByTestId('camera').props.onBarcodeScanned({ data: link(), type: 'qr' }),
+  );
+
+interface Issued {
+  claims?: Record<string, string>;
+  vct?: string;
+  status?: StatusCache | null;
+}
+/** Stores as if an earlier session had, then leaves the vault closed. */
+async function stored(
+  overrides: Partial<NewVaultRecord> = {},
+  { claims = CLAIMS, vct = EMPLOYMENT, status = STATUS }: Issued = {},
+): Promise<string> {
+  vault.openVault();
+  const record = await newRecord({ credentialType: 'EmploymentCredential', ...overrides });
+  const sdJwt = issueSdJwt(await getPublicJwk(record.holderKid), { claims, payload: { vct } });
+  const id = await vault.put({ ...record, sdJwt }, status);
+  vault.closeVault();
+  return id;
+}
+async function scan(changes?: Changes) {
+  if (changes) world.change(changes);
+  const app = await renderRouter(APP_DIR, { initialUrl: ROUTES.scan });
+  await screen.findByTestId('scan-screen');
+  await detect();
+  await screen.findByTestId('request-screen');
+  return app;
+}
+async function ready(changes?: Changes) {
+  const app = await scan(changes);
+  await screen.findByTestId('request-verifier', {}, SLOW);
+  await waitFor(() => expect(screen.queryByTestId('request-matching')).toBeNull(), SLOW);
+  return app;
+}
+/** A request whose answer the test gives later. */
+function pendingAnswer() {
+  let finish: (answer: Answer) => void = () => undefined;
+  world.answers[REQUEST_URI] = new Promise<Answer>((resolve) => {
+    finish = resolve;
+  });
+  return () => act(async () => finish({ text: requestObject(), type: REQUEST_TYPE }));
+}
+const claimLabels = () =>
+  screen.getAllByTestId(/^request-claim-/).map((row) => row.props.accessibilityLabel as string);
+const matchIds = () =>
+  screen.getAllByTestId(/^request-match-/).map((card) => card.props.testID as string);
+const shown = () => JSON.stringify(screen.toJSON());
+
+// ---------------------------------------------------------------------------
+describe('a genuine request', () => {
+  it('who asks, what for, the claims with Required, the credential, the time', async () => {
+    const id = await stored();
+    await ready();
+    expect(screen).toHavePathname(ROUTES.verificationRequest);
+    expect(screen.getByRole('header', { name: NAME })).toBeOnTheScreen();
+    expect(screen.getByText('lanka-talent-bridge.example')).toBeOnTheScreen();
+    expect(screen.getByText(en.verifier.verified)).toBeOnTheScreen();
+    expect(screen.getByText('To check where you work before a job interview.')).toBeOnTheScreen();
+    expect(screen.getByText('Asks for: Employment credential')).toBeOnTheScreen();
+    expect(claimLabels()).toEqual([
+      'Full name, Required',
+      'Employee ID, Required',
+      'Designation, Required',
+    ]);
+    expect(screen.getByText(en.request.issuerShown)).toBeOnTheScreen();
+    const card = screen.getByTestId(`request-match-${id}`);
+    expect(card.props.accessibilityLabel).toMatch(/Employment credential.*Valid/);
+    expect(screen.getByTestId('request-countdown')).toHaveTextContent(/^Time left: (5:00|4:5\d)$/);
+    expect(screen.getByTestId('request-countdown').props.accessibilityLabel).toBe('5 minutes left');
+    expect(screen.getByTestId('request-continue')).toBeEnabled();
+    // names of claims only: no value of the credential
+    expect(shown()).not.toContain(CLAIMS.employee_id);
+  });
+
+  it('an unverified organisation: the warning, no badge', async () => {
+    await ready({ attestation: { verification_status: 'unverified' } });
+    expect(screen.getByText(en.verifier.unverified)).toBeOnTheScreen();
+    expect(screen.queryByText(en.verifier.verified)).toBeNull();
+  });
+
+  it('in Sinhala: the Sinhala name and labels', async () => {
+    await ready();
+    await act(async () => void (await i18n.changeLanguage('si')));
+    expect(screen.getByRole('header', { name: 'ලංකා ටැලන්ට් බ්‍රිජ්' })).toBeOnTheScreen();
+    expect(claimLabels()[0]).toBe(`${si.claims.labels.full_name}, ${si.request.required}`);
+    expect(screen.getByText(si.request.noMatch)).toBeOnTheScreen();
+  });
+
+  it('optional claims are marked, unknown ones are readable, and none at all is said', async () => {
+    const [query] = dcql().credentials;
+    const claims = [
+      { id: 'f', path: ['full_name'] },
+      { id: 'x', path: ['shoe_size'] },
+    ];
+    const first = { ...query, claims, claim_sets: [['f', 'x'], ['f']] };
+    const second = { ...query, id: 'second', claims: undefined, meta: { vct_values: [KYC] } };
+    await ready({ payload: { dcql_query: { credentials: [first, second] } } });
+    expect(claimLabels()).toEqual(['Full name, Required', 'Shoe size, Optional']);
+    expect(screen.getByText(en.request.noClaims)).toBeOnTheScreen();
+  });
+
+  it('a pasted link works like a scanned one', async () => {
+    const u = user();
+    await renderRouter(APP_DIR, { initialUrl: ROUTES.pasteOffer });
+    await u.paste(await screen.findByTestId('paste-input'), link());
+    await u.press(screen.getByTestId('paste-submit'));
+    expect(await screen.findByTestId('request-verifier', {}, SLOW)).toBeOnTheScreen();
+    expect(screen).toHavePathname(ROUTES.verificationRequest);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('which credentials could answer', () => {
+  it('none: says so, and Continue is off', async () => {
+    await ready();
+    expect(screen.getByText('You don’t have a matching credential.')).toBeOnTheScreen();
+    expect(screen.getByTestId('request-continue')).toBeDisabled();
+  });
+
+  it('only those of the type with every claim; a missing claim or another vct is no match', async () => {
+    const id = await stored();
+    await stored({}, { claims: { full_name: 'A', employee_id: 'B' } });
+    await stored({}, { vct: 'urn:univault:vct:EmploymentCredential:9' });
+    await stored({ credentialType: 'KYCCredential' }, { vct: KYC });
+    await ready();
+    expect(matchIds()).toEqual([`request-match-${id}`]);
+  });
+
+  it('several: all of them are shown', async () => {
+    await stored();
+    await stored();
+    await ready();
+    expect(matchIds()).toHaveLength(2);
+  });
+
+  it.each<[string, StatusCache, Partial<NewVaultRecord>]>([
+    ['revoked', { value: 'revoked', checkedAt: STATUS.checkedAt }, {}],
+    ['replaced', { value: 'superseded', checkedAt: STATUS.checkedAt }, {}],
+    ['expired', STATUS, { expiresAt: '2020-01-01T00:00:00.000Z' }],
+  ])('a %s one is shown but cannot be used', async (_label, status, overrides) => {
+    await stored(overrides, { status });
+    await ready();
+    expect(matchIds()).toHaveLength(1);
+    expect(screen.getByText(en.request.unusable)).toBeOnTheScreen();
+    expect(screen.getByTestId('request-continue')).toBeDisabled();
+  });
+
+  it('one that was never checked can be used', async () => {
+    await stored({}, { status: null });
+    await ready();
+    expect(screen.getByTestId('request-continue')).toBeEnabled();
+  });
+
+  it('two queries: each needs an answer of its own', async () => {
+    await stored();
+    const [query] = dcql().credentials;
+    const second = { ...dcql(['age_over_18'], KYC).credentials[0], id: 'age' };
+    await ready({ payload: { dcql_query: { credentials: [query, second] } } });
+    expect(screen.getByTestId('request-claims-age')).toBeOnTheScreen();
+    expect(screen.getByTestId('request-no-match-age')).toBeOnTheScreen();
+    expect(screen.queryByTestId('request-no-match-employment-verification')).toBeNull();
+    expect(screen.getByTestId('request-continue')).toBeDisabled();
+  });
+
+  it('an unreadable credential is left out, the others stay', async () => {
+    const bad = await stored();
+    const good = await stored();
+    writeRaw(`${bad}.json`, readRaw(`${bad}.json`).replace('"ct":"', '"ct":"AAAA'));
+    await ready();
+    expect(matchIds()).toEqual([`request-match-${good}`]);
+  });
+
+  it('one that is removed, or cannot be decoded, meanwhile is left out too', async () => {
+    await stored();
+    await stored();
+    jest
+      .spyOn(vault, 'get')
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ sdJwt: 'not an SD-JWT' } as never);
+    await ready();
+    expect(screen.getByTestId('request-no-match-employment-verification')).toBeOnTheScreen();
+  });
+
+  it('a vault that cannot be read: an error, and Continue is off', async () => {
+    await stored();
+    jest.spyOn(vault, 'get').mockRejectedValue(new Error('disk'));
+    await ready();
+    expect(screen.getByTestId('request-vault-failed')).toBeOnTheScreen();
+    expect(screen.getByTestId('request-continue')).toBeDisabled();
+  });
+
+  it('nothing decrypted is kept', async () => {
+    const id = await stored();
+    const forget = jest.spyOn(vault, 'forget');
+    await ready();
+    expect(forget).toHaveBeenCalledWith(id);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('problems: never a name', () => {
+  it.each<[string, Changes]>([
+    ['another platform key', { attestedBy: strangerKey }],
+    ['another signer', { requestBy: strangerKey }],
+    ['another address for the answer', { payload: { response_uri: 'https://evil.example/r' } }],
+  ])('%s: not confirmed', async (_label, changes) => {
+    const u = user();
+    await scan(changes);
+    expect(await screen.findByTestId('request-untrusted', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByText(en.verifier.error.title)).toBeOnTheScreen();
+    expect(screen.queryByTestId('request-continue')).toBeNull();
+    expect(shown()).not.toContain(NAME);
+    await u.press(screen.getByRole('button', { name: en.scan.again }));
+    expect(screen).toHavePathname(ROUTES.scan);
+    expect(getPendingRequest()).toBeNull();
+  });
+
+  it('no platform configured: says the app cannot check it, not that the organisation is unknown', async () => {
+    process.env.EXPO_PUBLIC_API_BASE_URL = '';
+    const u = user();
+    await scan();
+    expect(await screen.findByTestId('request-not-configured', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByText(en.request.notConfigured.title)).toBeOnTheScreen();
+    expect(screen.queryByText(en.verifier.error.title)).toBeNull();
+    await u.press(screen.getByTestId('request-details-toggle'));
+    expect(screen.getByTestId('request-details-check')).toHaveTextContent(
+      'Failed check: wallet-api-base-url',
+    );
+    await u.press(screen.getByRole('button', { name: en.scan.again }));
+    expect(screen).toHavePathname(ROUTES.scan);
+  });
+
+  it('development builds: Details names the failed check, closed at first, without an address or key', async () => {
+    const u = user();
+    await scan({ attestedBy: strangerKey });
+    expect(await screen.findByTestId('request-untrusted', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.queryByTestId('request-details-check')).toBeNull();
+    const toggle = screen.getByTestId('request-details-toggle');
+    expect(toggle).not.toBeExpanded();
+    await u.press(toggle);
+    const check = screen.getByTestId('request-details-check');
+    expect(check).toHaveTextContent('Failed check: attestation-key-unknown');
+    expect(screen.getByText(en.request.details.devOnly)).toBeOnTheScreen();
+    expect(shown()).not.toMatch(/https?:|192\.168|kid|eyJ/);
+    expect(shown()).not.toContain(NAME);
+  });
+
+  it('release builds: no Details, the generic message only', async () => {
+    jest.spyOn(appInfo, 'requestDetailsEnabled').mockReturnValue(false);
+    await scan({ requestBy: strangerKey });
+    expect(await screen.findByTestId('request-untrusted', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByText(en.verifier.error.invalid)).toBeOnTheScreen();
+    expect(screen.queryByTestId('request-details')).toBeNull();
+    expect(screen.queryByText(en.request.details.title)).toBeNull();
+  });
+
+  it('gone: expired, cancelled or used', async () => {
+    world.answers[REQUEST_URI] = { status: 404 };
+    const u = user();
+    await scan();
+    expect(await screen.findByText(en.request.ended.title, {}, SLOW)).toBeOnTheScreen();
+    await u.press(screen.getByRole('button', { name: en.scan.again }));
+    expect(screen).toHavePathname(ROUTES.scan);
+  });
+
+  it('genuine but not supported: nothing of it is shown', async () => {
+    await scan({ payload: { response_mode: 'direct_post.jwt' } });
+    expect(await screen.findByText(en.request.unsupported.title, {}, SLOW)).toBeOnTheScreen();
+    expect(shown()).not.toContain(NAME);
+  });
+
+  it('no connection: Try again', async () => {
+    world.answers[REQUEST_URI] = new TypeError('Network request failed');
+    const u = user();
+    await scan();
+    expect(await screen.findByTestId('request-network', {}, SLOW)).toBeOnTheScreen();
+    world.change({});
+    await u.press(screen.getByRole('button', { name: en.common.tryAgain }));
+    expect(await screen.findByTestId('request-verifier', {}, SLOW)).toBeOnTheScreen();
+  });
+
+  it('while it is checked: says so, shows nothing else', async () => {
+    const finish = pendingAnswer();
+    await scan();
+    expect(screen.getByTestId('request-checking')).toBeOnTheScreen();
+    expect(shown()).not.toContain(NAME);
+    await finish();
+    expect(await screen.findByTestId('request-verifier', {}, SLOW)).toBeOnTheScreen();
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('Continue, Decline, expiry', () => {
+  it('Continue shares nothing yet, says so, and sends nothing', async () => {
+    await stored();
+    const u = user();
+    await ready();
+    const asked = world.asked.length;
+    await u.press(screen.getByTestId('request-continue'));
+    expect(await screen.findByText(en.request.notYet)).toBeOnTheScreen();
+    expect(screen.getByTestId('request-verifier')).toBeOnTheScreen();
+    expect(world.asked).toHaveLength(asked);
+  });
+
+  it('Decline forgets it, goes back to the scanner and sends nothing', async () => {
+    const u = user();
+    await ready();
+    const asked = world.asked.length;
+    await u.press(screen.getByTestId('request-decline'));
+    expect(screen).toHavePathname(ROUTES.scan);
+    expect(getPendingRequest()).toBeNull();
+    expect(await screen.findByText(en.request.declined)).toBeOnTheScreen();
+    expect(world.asked).toHaveLength(asked);
+  });
+
+  it('when its time is over: says so, and Continue is off', async () => {
+    await stored();
+    const at = Math.floor(Date.now() / 1000);
+    await ready({ at, payload: { exp: at + 2 }, attestation: { exp: at + 2 } });
+    expect(await screen.findByTestId('request-expired', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.queryByTestId('request-countdown')).toBeNull();
+    expect(screen.getByTestId('request-continue')).toBeDisabled();
+    expect(screen.getByTestId('request-decline')).toBeEnabled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('in memory only', () => {
+  it('Back and another tab forget it', async () => {
+    const u = user();
+    await ready();
+    await u.press(screen.getByTestId('stack-header-back'));
+    expect(getPendingRequest()).toBeNull();
+    await detect();
+    await screen.findByTestId('request-verifier', {}, SLOW);
+    await u.press(screen.getByTestId('tab-history'));
+    expect(getPendingRequest()).toBeNull();
+    await u.press(screen.getByTestId('tab-scan'));
+    expect(await screen.findByTestId('request-none')).toBeOnTheScreen();
+    await u.press(screen.getByRole('button', { name: en.scan.again }));
+    expect(screen).toHavePathname(ROUTES.scan);
+  });
+
+  it('a lock forgets it: nothing is left behind the lock screen or after it', async () => {
+    const u = user();
+    await ready();
+    await setAppState('background');
+    await setAppState('active');
+    expect(await screen.findByTestId('lock-screen')).toBeOnTheScreen();
+    expect(getPendingRequest()).toBeNull();
+    expect(shown()).not.toContain(NAME);
+    await u.press(await screen.findByTestId('pin-prompt-cancel'));
+    await u.press(screen.getByTestId('lock-unlock'));
+    await screen.findByTestId('pin-prompt');
+    for (const digit of TEST_PIN) await u.press(screen.getByTestId(`pin-pad-key-${digit}`));
+    await waitFor(() => expect(screen.queryByTestId('lock-screen')).toBeNull(), SLOW);
+    expect(screen.getByTestId('request-none')).toBeOnTheScreen();
+  });
+
+  it('a lock while it is being checked: the late answer is dropped', async () => {
+    const finish = pendingAnswer();
+    await scan();
+    await setAppState('background');
+    await setAppState('active');
+    await screen.findByTestId('lock-screen');
+    await finish();
+    expect(getPendingRequest()).toBeNull();
+  });
+
+  it('a deep link without a request says so', async () => {
+    await renderRouter(APP_DIR, { initialUrl: ROUTES.verificationRequest });
+    expect(await screen.findByTestId('request-none')).toBeOnTheScreen();
+    expect(world.asked).toEqual([]);
+  });
+
+  it('a newer request replaces the older one; retry and clear without one do nothing', async () => {
+    const seen: (string | null)[] = [];
+    const stop = subscribePendingRequest(() => seen.push(getPendingRequest()?.phase ?? null));
+    retryRequest();
+    clearPendingRequest();
+    expect(seen).toEqual([]);
+    const target = { clientId: CLIENT_ID, requestUri: REQUEST_URI };
+    startRequest(target);
+    startRequest(target);
+    await waitFor(() => expect(getPendingRequest()?.phase).toBe('ready'));
+    stop();
+    clearPendingRequest();
+    expect(seen).toEqual(['checking', 'checking', 'ready']);
+  });
+
+  it('nonce, state and addresses are never in logs, routes, storage, vault files or on the screen', async () => {
+    const logged: string[] = [];
+    for (const level of ['log', 'info', 'debug', 'warn', 'error'] as const) {
+      const original = console[level];
+      jest.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        logged.push(args.map(String).join(' '));
+        if (level === 'warn' || level === 'error') original(...args); // keeps the guard working
+      });
+    }
+    await stored();
+    const app = await ready();
+    const kept = JSON.stringify([
+      logged,
+      app.getPathnameWithParams(),
+      screen.toJSON(),
+      (AsyncStorage.setItem as jest.Mock).mock.calls,
+      (AsyncStorage.multiSet as jest.Mock).mock.calls,
+      [...secureStore.entries()],
+      documentFiles(),
+    ]);
+    for (const secret of [NONCE, STATE, REQUEST_URI, 'H'.repeat(43), CLIENT_ID])
+      expect(kept).not.toContain(secret);
+  });
+});

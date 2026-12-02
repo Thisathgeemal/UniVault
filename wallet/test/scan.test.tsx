@@ -277,7 +277,9 @@ describe('one code, then stop', () => {
   });
 
   it.each([
-    ['verification-request', 'openid4vp://?client_id=x'],
+    ['request-malformed', 'openid4vp://?client_id=x'],
+    ['request-by-value', 'openid4vp://?client_id=x&request=eyJ'],
+    ['request-unsupported', 'openid://?client_id=x&request_uri=https%3A%2F%2Fv.example%2Fr'],
     ['malformed', link({})],
     [
       'unsupported-tx-code',

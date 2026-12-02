@@ -1,12 +1,12 @@
 /**
- * Who a verifier is, as the platform vouches for it (Decision 039, docs/security/verifier-identity.md). Nothing a
- * request says about its sender is believed: the name, website and keys come only from the metadata that the
- * PLATFORM signed, and a request counts only if one of those keys signed it.
+ * Who a verifier is, as the platform vouches for it (Decisions 039 and 041, docs/security/verifier-identity.md). Nothing
+ * a request says about its sender is believed: the name, website and key come only from what the PLATFORM signed (the
+ * attestation in the request's header, or the metadata), and a request counts only if that key signed it.
  *
  * The platform is the one this wallet was built for (EXPO_PUBLIC_API_BASE_URL), never one that a scanned code
  * names. Nothing here logs or stores; no result quotes an address, a token or an answer.
  */
-import { verifyEs256Jwt, type EcPublicJwk } from '@univault/crypto-core';
+import { base64UrlToBytes, verifyEs256Jwt, type EcPublicJwk } from '@univault/crypto-core';
 import { z } from 'zod';
 import { privateHttpOffersAllowed } from '../config/app-info';
 import { getApiConfig } from '../config/env';
@@ -16,19 +16,21 @@ import { checkUrl, safeFetch, type SafeRequest } from '../offers/safe-fetch';
 
 /** `typ` of the platform's statement about a verifier. */
 export const VERIFIER_METADATA_TYP = 'univault-verifier+jwt';
+/** `typ` of the platform's statement in the header of a request (OpenID4VP 1.0 §12). */
+export const VERIFIER_ATTESTATION_TYP = 'verifier-attestation+jwt';
 /** `typ` of a request object (OpenID4VP 1.0 §5). */
 export const REQUEST_OBJECT_TYP = 'oauth-authz-req+jwt';
 /** `aud` of a request object (OpenID4VP 1.0 §5.8, static discovery). */
 export const SELF_ISSUED_AUDIENCE = 'https://self-issued.me/v2';
 /** Client identifier prefix of a request (OpenID4VP 1.0 §5.9.3, Decision 041). */
-const CLIENT_ID_PREFIX = 'verifier_attestation:';
+export const CLIENT_ID_PREFIX = 'verifier_attestation:';
 const API_PATH = '/api/v1';
 const TOLERANCE_SECONDS = CLOCK_TOLERANCE_MS / 1000;
 /** A statement for longer than this is not one of the platform's. */
 const MAX_LIFETIME_SECONDS = 3600;
 
 declare const verified: unique symbol;
-/** Made by fetchVerifierIdentity() only: every member was signed by the platform. */
+/** Made by fetchVerifierIdentity() and verifyAttestedRequest() only: every member was signed by the platform. */
 export interface VerifierIdentity {
   readonly [verified]: true;
   readonly verifierId: string;
@@ -64,6 +66,57 @@ export interface IdentityOptions {
   now?: () => number;
 }
 
+/**
+ * Which check a verification request failed: a fixed code for developers (the request screen's Details, development
+ * builds only). It names a check, never an address, a key, a token or a value.
+ */
+export type RequestCheck =
+  /** EXPO_PUBLIC_API_BASE_URL is missing, the example value, or not <origin>/api/v1. */
+  | 'wallet-api-base-url'
+  /** The scanned client_id has no `verifier_attestation:` prefix. */
+  | 'client-id-prefix'
+  /** The scanned client_id is not a verifier of the wallet's platform (another host or port). */
+  | 'client-id-platform'
+  /** The request_uri is not on the wallet's platform (another host or port). */
+  | 'request-uri-platform'
+  | 'request-unreachable'
+  /** safeFetch refused the answer (media type, size, redirect, …). */
+  | 'request-fetch-refused'
+  /** 4xx (except 429): expired, cancelled, answered or fetched too often. */
+  | 'request-gone'
+  | 'request-server-error'
+  | 'attestation-missing'
+  | 'platform-keys-unreachable'
+  | 'platform-keys-invalid'
+  /** The platform document names another platform: PUBLIC_BASE_URL is not the wallet's address. */
+  | 'platform-keys-other-platform'
+  /** The attestation's kid is not one of the platform's keys (stale or rotated platform key). */
+  | 'attestation-key-unknown'
+  | 'attestation-signature'
+  | 'attestation-malformed'
+  /** iss is not the wallet's platform. */
+  | 'attestation-issuer'
+  /** sub is not the scanned client_id without its prefix. */
+  | 'attestation-subject'
+  /** No name left that could be shown. */
+  | 'attestation-profile'
+  | 'attestation-time'
+  /** Not signed by the key in the attestation's cnf. */
+  | 'request-signature'
+  | 'request-malformed'
+  /** The request's client_id is not the scanned one. */
+  | 'request-client-id'
+  | 'request-time'
+  /** redirect_uri, transaction_data, scope, request or request_uri. */
+  | 'request-parameter-refused'
+  | 'request-response-mode'
+  /** nonce, state or response_uri missing or malformed. */
+  | 'request-binding'
+  /** The response_uri is not on the wallet's platform. */
+  | 'response-uri-platform'
+  | 'response-uri-not-attested'
+  | 'dcql-unsupported';
+
 const failed = (problem: IdentityProblem): IdentityResult => ({ ok: false, problem });
 
 const keySchema = z.object({
@@ -83,12 +136,13 @@ const https = z
   .max(200)
   .refine((url) => checkUrl(url, { allowPrivateHttp: false }).ok);
 const seconds = z.number().int().positive().max(1e11);
-const statementSchema = z.object({
+const statementShape = {
   iss: z.string(),
   sub: z.string(),
   iat: seconds,
   exp: seconds,
-  verifier_id: z.string(),
+};
+const profileShape = {
   display_name: z.string().max(120),
   display_name_si: z.string().max(120).nullable(),
   legal_name: z.string().max(200),
@@ -96,8 +150,31 @@ const statementSchema = z.object({
   privacy_policy_url: https.nullable(),
   purpose: z.string().max(500).nullable(),
   verification_status: z.enum(['verified', 'unverified']),
+};
+const statementSchema = z.object({
+  ...statementShape,
+  ...profileShape,
+  verifier_id: z.string(),
   jwks: jwksSchema,
 });
+const attestationSchema = z.object({
+  ...statementShape,
+  ...profileShape,
+  nbf: seconds.optional(),
+  cnf: z.object({ jwk: keySchema }),
+  redirect_uris: z.array(z.string()).min(1).max(5),
+});
+type Profile = z.infer<z.ZodObject<typeof profileShape>>;
+
+/** A lifetime that a statement or request of the platform may have, and not over or to come (± 10 minutes). */
+function inTime({ iat, exp }: { iat: number; exp: number }, at: number): boolean {
+  return (
+    iat <= at + TOLERANCE_SECONDS &&
+    exp >= at - TOLERANCE_SECONDS &&
+    exp > iat &&
+    exp - iat <= MAX_LIFETIME_SECONDS
+  );
+}
 
 const shown = (text: string | null): string | null => (text && displayText(text).trim()) || null;
 
@@ -106,6 +183,44 @@ function platformOf(): { platform: string; apiBaseUrl: string } | null {
   const { apiBaseUrl } = getApiConfig();
   if (!apiBaseUrl?.endsWith(API_PATH)) return null;
   return { platform: apiBaseUrl.slice(0, -API_PATH.length), apiBaseUrl };
+}
+
+/** The platform's own address, as it is compared with others; null without a usable one. */
+export function ownPlatform(): { origin: string } | null {
+  const own = platformOf();
+  if (!own) return null;
+  const address = checkUrl(own.platform, { allowPrivateHttp: privateHttpOffersAllowed() });
+  return address.ok && address.path === '' ? { origin: address.origin } : null;
+}
+
+/** The identifier is exactly <platform>/api/v1/verifiers/<id>: no other origin is ever asked. */
+function idOf(verifierId: string, apiBaseUrl: string): string | null {
+  const prefix = `${apiBaseUrl}/verifiers/`;
+  const id = verifierId.startsWith(prefix) ? verifierId.slice(prefix.length) : '';
+  return /^[a-z0-9-]{3,40}$/.test(id) ? id : null;
+}
+
+/** null when no name is left that could be shown. */
+function identityOf(
+  verifierId: string,
+  profile: Profile,
+  keys: readonly EcPublicJwk[],
+): VerifierIdentity | null {
+  const displayName = shown(profile.display_name);
+  const legalName = shown(profile.legal_name);
+  if (!displayName || !legalName) return null;
+  const identity: Omit<VerifierIdentity, typeof verified> = {
+    verifierId,
+    displayName,
+    displayNameSi: shown(profile.display_name_si),
+    legalName,
+    host: profile.website === null ? null : new URL(profile.website).host,
+    purpose: shown(profile.purpose),
+    privacyPolicyUrl: profile.privacy_policy_url,
+    isVerified: profile.verification_status === 'verified',
+    keys,
+  };
+  return identity as VerifierIdentity;
 }
 
 type Loaded = { ok: true; text: string } | { ok: false; problem: IdentityProblem };
@@ -117,20 +232,25 @@ async function load(url: string, options: SafeRequest): Promise<Loaded> {
   return { ok: false, problem: response.status === 404 ? 'unknown-verifier' : 'network' };
 }
 
-async function platformKeys(
-  platform: string,
-  options: SafeRequest,
-): Promise<{ ok: true; keys: EcPublicJwk[] } | { ok: false; problem: IdentityProblem }> {
+type PlatformKeys =
+  { ok: true; keys: EcPublicJwk[] } | { ok: false; problem: IdentityProblem; check: RequestCheck };
+async function platformKeys(platform: string, options: SafeRequest): Promise<PlatformKeys> {
   const loaded = await load(`${platform}/.well-known/univault-platform`, options);
-  if (!loaded.ok)
-    return { ok: false, problem: loaded.problem === 'network' ? 'network' : 'invalid' };
+  if (!loaded.ok) {
+    return loaded.problem === 'network'
+      ? { ok: false, problem: 'network', check: 'platform-keys-unreachable' }
+      : { ok: false, problem: 'invalid', check: 'platform-keys-invalid' };
+  }
+  let document: z.infer<typeof platformSchema>;
   try {
-    const document = platformSchema.parse(JSON.parse(loaded.text));
-    if (document.platform === platform) return { ok: true, keys: document.jwks.keys };
+    document = platformSchema.parse(JSON.parse(loaded.text));
   } catch {
     // the parser's message would quote the text
+    return { ok: false, problem: 'invalid', check: 'platform-keys-invalid' };
   }
-  return { ok: false, problem: 'invalid' };
+  return document.platform === platform
+    ? { ok: true, keys: document.jwks.keys }
+    : { ok: false, problem: 'invalid', check: 'platform-keys-other-platform' };
 }
 
 /** What the platform says about this verifier (its identifier, e.g. the client_id of a request). Never throws. */
@@ -140,15 +260,11 @@ export async function fetchVerifierIdentity(
 ): Promise<IdentityResult> {
   const own = platformOf();
   if (!own) return failed('not-configured');
-  // exactly <platform>/api/v1/verifiers/<id>: no other origin is ever asked
-  const prefix = `${own.apiBaseUrl}/verifiers/`;
-  const id = verifierId.startsWith(prefix) ? verifierId.slice(prefix.length) : '';
-  if (!/^[a-z0-9-]{3,40}$/.test(id)) return failed('unknown-verifier');
+  const id = idOf(verifierId, own.apiBaseUrl);
+  if (!id) return failed('unknown-verifier');
+  if (!ownPlatform()) return failed('not-configured');
 
   const options: SafeRequest = { allowPrivateHttp: privateHttpOffersAllowed(), signal };
-  const address = checkUrl(own.platform, options);
-  if (!address.ok || address.path !== '') return failed('not-configured');
-
   const keys = await platformKeys(own.platform, options);
   if (!keys.ok) return failed(keys.problem);
   const loaded = await load(
@@ -165,29 +281,9 @@ export async function fetchVerifierIdentity(
   if (statement.iss !== own.platform) return failed('invalid');
   if (statement.sub !== verifierId || statement.verifier_id !== verifierId)
     return failed('invalid');
-  const at = now() / 1000;
-  if (
-    statement.iat > at + TOLERANCE_SECONDS ||
-    statement.exp < at - TOLERANCE_SECONDS ||
-    statement.exp - statement.iat > MAX_LIFETIME_SECONDS
-  )
-    return failed('invalid');
-  const displayName = shown(statement.display_name);
-  const legalName = shown(statement.legal_name);
-  if (!displayName || !legalName) return failed('invalid');
-
-  const identity: Omit<VerifierIdentity, typeof verified> = {
-    verifierId,
-    displayName,
-    displayNameSi: shown(statement.display_name_si),
-    legalName,
-    host: statement.website === null ? null : new URL(statement.website).host,
-    purpose: shown(statement.purpose),
-    privacyPolicyUrl: statement.privacy_policy_url,
-    isVerified: statement.verification_status === 'verified',
-    keys: statement.jwks.keys,
-  };
-  return { ok: true, identity: identity as VerifierIdentity };
+  if (!inTime(statement, now() / 1000)) return failed('invalid');
+  const identity = identityOf(verifierId, statement, statement.jwks.keys);
+  return identity ? { ok: true, identity } : failed('invalid');
 }
 
 export type RequestResult =
@@ -220,8 +316,96 @@ export function verifyRequestObject(
   if (!parsed.success) return { ok: false, problem: 'malformed' };
   if (parsed.data.client_id !== `${CLIENT_ID_PREFIX}${identity.verifierId}`)
     return { ok: false, problem: 'wrong-client' };
-  const at = now() / 1000;
-  if (parsed.data.exp < at - TOLERANCE_SECONDS || parsed.data.iat > at + TOLERANCE_SECONDS)
-    return { ok: false, problem: 'expired' };
+  if (!inTime(parsed.data, now() / 1000)) return { ok: false, problem: 'expired' };
   return { ok: true, payload: jwt.payload };
+}
+
+export type AttestedRequest =
+  | {
+      ok: true;
+      identity: VerifierIdentity;
+      payload: Record<string, unknown>;
+      /** The addresses the platform attested for the answer. */
+      responseUris: readonly string[];
+      lifetimeSeconds: number;
+    }
+  | {
+      ok: false;
+      problem: 'not-configured' | 'network' | 'untrusted' | 'ended';
+      check: RequestCheck;
+    };
+
+const REQUEST_CHECKS = {
+  'not-signed-by-verifier': 'request-signature',
+  malformed: 'request-malformed',
+  'wrong-client': 'request-client-id',
+  expired: 'request-time',
+} as const satisfies Record<Extract<RequestResult, { ok: false }>['problem'], RequestCheck>;
+
+/** The attestation in the header of a request: nothing is believed yet. */
+function attestationOf(token: string): string | null {
+  try {
+    const bytes = base64UrlToBytes(token.split('.')[0]!);
+    const header: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    const { jwt } = header as { jwt?: unknown };
+    return typeof jwt === 'string' ? jwt : null;
+  } catch {
+    return null; // the parser's message would quote the text
+  }
+}
+
+/**
+ * A request object with a verifier attestation (OpenID4VP 1.0 §5.9.3 and §12): the platform's key signed the
+ * attestation, its `sub` is the scanned client_id without the prefix, and the key in its `cnf` signed the request, which
+ * names the same client_id. Never throws.
+ */
+export async function verifyAttestedRequest(
+  token: string,
+  clientId: string,
+  { signal, now = Date.now }: IdentityOptions = {},
+): Promise<AttestedRequest> {
+  const refused = (
+    problem: 'not-configured' | 'network' | 'untrusted' | 'ended',
+    check: RequestCheck,
+  ) => ({ ok: false, problem, check }) as const;
+  const own = platformOf();
+  if (!own || !ownPlatform()) return refused('not-configured', 'wallet-api-base-url');
+  if (!clientId.startsWith(CLIENT_ID_PREFIX)) return refused('untrusted', 'client-id-prefix');
+  const verifierId = clientId.slice(CLIENT_ID_PREFIX.length);
+  if (!idOf(verifierId, own.apiBaseUrl)) return refused('untrusted', 'client-id-platform');
+  const attestation = attestationOf(token);
+  if (attestation === null) return refused('untrusted', 'attestation-missing');
+
+  const keys = await platformKeys(own.platform, {
+    allowPrivateHttp: privateHttpOffersAllowed(),
+    signal,
+  });
+  if (!keys.ok) return refused(keys.problem === 'network' ? 'network' : 'untrusted', keys.check);
+  const statement = verifyEs256Jwt(attestation, keys.keys, VERIFIER_ATTESTATION_TYP);
+  if (!statement.valid) {
+    const check =
+      statement.error === 'KEY_ID_MISMATCH'
+        ? 'attestation-key-unknown'
+        : statement.error === 'INVALID_SIGNATURE'
+          ? 'attestation-signature'
+          : 'attestation-malformed';
+    return refused('untrusted', check);
+  }
+  const parsed = attestationSchema.safeParse(statement.payload);
+  if (!parsed.success) return refused('untrusted', 'attestation-malformed');
+  const { iss, sub, nbf, cnf, redirect_uris: responseUris } = parsed.data;
+  if (iss !== own.platform) return refused('untrusted', 'attestation-issuer');
+  if (sub !== verifierId) return refused('untrusted', 'attestation-subject');
+  const identity = identityOf(verifierId, parsed.data, [cnf.jwk]);
+  if (!identity) return refused('untrusted', 'attestation-profile');
+  const request = verifyRequestObject(token, identity, now);
+  if (!request.ok) {
+    const problem = request.problem === 'expired' ? 'ended' : 'untrusted';
+    return refused(problem, REQUEST_CHECKS[request.problem]);
+  }
+  const at = now() / 1000;
+  if (!inTime(parsed.data, at) || (nbf ?? 0) > at + TOLERANCE_SECONDS)
+    return refused('ended', 'attestation-time');
+  const { iat, exp } = request.payload as { iat: number; exp: number };
+  return { ok: true, identity, payload: request.payload, responseUris, lifetimeSeconds: exp - iat };
 }

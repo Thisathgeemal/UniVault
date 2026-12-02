@@ -59,6 +59,12 @@ export const privateHttpOffersAllowed = (): boolean => __DEV__;
  */
 export const statusSyncEnabled = (): boolean => true;
 
+/**
+ * "Details" under a refused verification request: the code of the check that failed (development builds only; no
+ * address, key or value). Callers write `__DEV__ && requestDetailsEnabled()` inline so Metro drops it from releases.
+ */
+export const requestDetailsEnabled = (): boolean => __DEV__;
+
 /** Diagnostics → "Reset onboarding" (development builds only). */
 export const onboardingResetEnabled = (): boolean => __DEV__;
 

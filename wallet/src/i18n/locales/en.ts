@@ -172,7 +172,6 @@ export const en = {
     torchOff: 'Turn off the torch',
     paste: 'Paste offer link',
     again: 'Scan again',
-    comingSoon: 'Coming soon',
     cameraFailed: 'The camera could not be started.',
     permission: {
       explainTitle: 'Use the camera to scan',
@@ -189,15 +188,20 @@ export const en = {
     problem: {
       'not-an-offer':
         'This is not a credential offer. Scan the QR code the organisation shows you for UniVault.',
-      'verification-request':
-        'This code asks you to show a credential. UniVault can’t do that yet.',
       malformed:
         'This credential offer is incomplete or damaged. Ask the organisation for a new one.',
       'unsupported-tx-code':
         'This offer needs a one-time code, which UniVault doesn’t support yet.',
       'unsupported-grant': 'This organisation uses a sign-in method UniVault doesn’t support yet.',
       'insecure-issuer': 'This offer’s address is not secure, so UniVault won’t use it.',
-      'too-large': 'This code contains too much data to be a credential offer.',
+      'too-large': 'This code contains too much data.',
+      'request-malformed':
+        'This request is incomplete or damaged. Ask the organisation for a new QR code.',
+      'request-by-value':
+        'UniVault can’t check who sent this request, so it won’t use it. Nothing was shared.',
+      'request-unsupported':
+        'This organisation identifies itself in a way UniVault doesn’t support. Nothing was shared.',
+      'request-insecure': 'This request’s address is not secure, so UniVault won’t use it.',
       'fetch-failed': 'The offer could not be loaded. Check your connection and scan again.',
     },
   },
@@ -205,7 +209,7 @@ export const en = {
   paste: {
     title: 'Paste offer link',
     label: 'Offer link',
-    hint: 'The link starts with openid-credential-offer://',
+    hint: 'The link starts with openid-credential-offer:// or openid4vp://',
     paste: 'Paste',
     empty: 'There is nothing to paste.',
     submit: 'Check link',
@@ -222,6 +226,49 @@ export const en = {
     noneMessage: 'The offer is no longer kept on this phone. Scan the QR code again.',
     receiveTitle: 'Receive credential',
     backToScanner: 'Back to the scanner',
+  },
+  /** Verification request (app/(tabs)/scan/request.tsx). */
+  request: {
+    title: 'Verification request',
+    checking: 'Checking who is asking…',
+    asksFor: 'Asks for: {{type}}',
+    noClaims: 'Only what is always visible on the credential.',
+    required: 'Required',
+    optional: 'Optional',
+    issuerShown: 'The organisation that issued the credential is always shown too.',
+    yours: 'Your credentials',
+    noMatch: 'You don’t have a matching credential.',
+    unusable: 'Your matching credential is no longer valid, so it can’t be used.',
+    vaultFailed: 'Your credentials could not be read. Nothing was shared.',
+    timeLeft: 'Time left: {{time}}',
+    minutesLeft_one: '{{count}} minute left',
+    minutesLeft_other: '{{count}} minutes left',
+    expired: 'This request has expired. Ask the organisation for a new QR code.',
+    continue: 'Continue',
+    decline: 'Decline',
+    declined: 'Declined. Nothing was shared.',
+    notYet: 'Sharing isn’t available yet. Nothing was shared.',
+    noneTitle: 'No request to show',
+    noneMessage: 'The request is no longer kept on this phone. Scan the QR code again.',
+    ended: {
+      title: 'This request is no longer available',
+      message:
+        'It has expired, was cancelled or was already used. Ask the organisation for a new QR code.',
+    },
+    unsupported: {
+      title: 'UniVault can’t answer this request',
+      message: 'It asks in a way UniVault doesn’t support. Nothing was shared.',
+    },
+    notConfigured: {
+      title: 'UniVault can’t check this request',
+      message: 'This copy of UniVault isn’t set up to check requests. Nothing was shared.',
+    },
+    /** Development builds only (no address, key or value). */
+    details: {
+      title: 'Details',
+      devOnly: 'For developers. Not shown in release builds.',
+      check: 'Failed check: {{check}}',
+    },
   },
   /** The receive flow (app/(tabs)/scan/receive.tsx). */
   receive: {

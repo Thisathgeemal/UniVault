@@ -35,7 +35,6 @@ export interface CredentialOffer {
 
 export type OfferProblem =
   | 'not-an-offer'
-  | 'verification-request'
   | 'malformed'
   | 'unsupported-tx-code'
   | 'unsupported-grant'
@@ -128,7 +127,7 @@ function readJson(json: string, options: ParseOptions): OfferResult {
 }
 
 /** The query parameters (form encoding); null when malformed or a name comes twice. */
-function readQuery(query: string): Map<string, string> | null {
+export function readQuery(query: string): Map<string, string> | null {
   const found = new Map<string, string>();
   for (const pair of query.split('&')) {
     const at = pair.indexOf('=');
@@ -158,7 +157,7 @@ async function fetchOffer(uri: string, options: ParseOptions): Promise<OfferResu
 
 // ---------------------------------------------------------------------------------------------
 
-const utf8Length = (value: string): number => new TextEncoder().encode(value).length;
+export const utf8Length = (value: string): number => new TextEncoder().encode(value).length;
 
 /** Reads a scanned or pasted string. Never throws. */
 export async function parseOffer(raw: string, options: ParseOptions): Promise<OfferResult> {
@@ -166,8 +165,8 @@ export async function parseOffer(raw: string, options: ParseOptions): Promise<Of
   if (raw.length > MAX_INPUT_BYTES || utf8Length(raw) > MAX_INPUT_BYTES) return fail('too-large');
   const input = raw.trim();
   const kind = classifyScan(input);
-  if (kind === 'other') return fail('not-an-offer');
-  if (kind === 'verification-request') return fail('verification-request');
+  // a verification request is read by parse-request.ts
+  if (kind !== 'credential-offer') return fail('not-an-offer');
 
   const query = /^openid-credential-offer:\/\/\/?\?(.+)$/is.exec(input)?.[1];
   const params = query === undefined ? null : readQuery(query);

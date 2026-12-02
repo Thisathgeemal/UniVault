@@ -12,6 +12,7 @@ export default function ScanStack() {
         { name: 'paste', title: t('paste.title') },
         { name: 'offer', title: t('offer.title') },
         { name: 'receive', title: t('offer.receiveTitle') },
+        { name: 'request', title: t('request.title') },
       ]}
     />
   );
