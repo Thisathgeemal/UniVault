@@ -66,7 +66,10 @@ describe('the list', () => {
     expect(rows[1]).toHaveTextContent(/Started \d\d:\d\d/);
     expect(rows[1]).toHaveAttribute('href', `/sessions/${sessions[0]!.sessionId}`);
     const recent = section(text.recent);
-    const ended = await recent.findAllByRole('link');
+    // the session cards (the section's heading also links to the whole history)
+    const ended = (await recent.findAllByRole('link')).filter(
+      (link) => link.textContent !== en.history.viewAll,
+    );
     expect(ended).toHaveLength(1);
     expect(ended[0]).toHaveTextContent(en.verify.badges.declined);
     expect(ended[0]).toHaveTextContent(/Ended \d\d:\d\d/);

@@ -1,0 +1,198 @@
+/**
+ * One finished verification (/history/:sessionId, Decision 045): reference, template, result and times (the status
+ * endpoint), and what happened, step by step (the events endpoint), with the reason in plain words. "View result" for a
+ * checked presentation (verified or rejected). No claim is shown or loaded here. A session the user may not see (another
+ * organisation's, or a colleague's for an officer) is "not found", as an unknown one.
+ */
+import { useQuery } from '@tanstack/react-query';
+import { ApiError, formatColomboDateTime, PageHeader, QueryProblem } from '@univault/portal-core';
+import {
+  buttonVariants,
+  Card,
+  CardContent,
+  EmptyState,
+  FullPageSpinner,
+} from '@univault/portal-ui';
+import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link, useLocation, useParams } from 'react-router';
+import { fetchSessionEvents, zoneOffset, type SessionEvent } from '../api/history.js';
+import {
+  fetchSessionStatus,
+  isTerminal,
+  shortReference,
+  type SessionStatus,
+} from '../api/sessions.js';
+import { ResultBadge } from '../history/ResultBadge.js';
+import { useAuth } from '../portal.js';
+import { HISTORY_PATH, reasonKey } from '../verify/session-states.js';
+import { StateBadge } from '../verify/StateBadge.js';
+import { ViewResultButton } from '../verify/ViewResultButton.js';
+
+const RESULT_OF = {
+  verified: 'accepted',
+  rejected: 'rejected',
+  declined: 'declined',
+  expired: 'expired',
+  cancelled: 'cancelled',
+} as const;
+
+const notFound = (error: unknown) =>
+  error instanceof ApiError && (error.status === 404 || error.status === 400);
+
+export function HistoryDetailPage() {
+  const { t, i18n } = useTranslation();
+  const { api } = useAuth();
+  const { sessionId = '' } = useParams();
+  const location = useLocation();
+  const search = (location.state as { search?: string } | null)?.search ?? '';
+  const back = (
+    <Link
+      to={{ pathname: HISTORY_PATH, search }}
+      className={buttonVariants({ variant: 'secondary' })}
+    >
+      {t('history.detail.back')}
+    </Link>
+  );
+  const status = useQuery({
+    queryKey: ['verifier', 'sessions', 'history', 'detail', sessionId],
+    queryFn: async ({ signal }) => {
+      const answer = await fetchSessionStatus(api, sessionId, null, signal);
+      // without sinceVersion the backend always answers with the status
+      return (answer as Exclude<typeof answer, 'unchanged'>).value;
+    },
+    retry: (count, error) => !notFound(error) && count < 2,
+  });
+  const events = useQuery({
+    queryKey: ['verifier', 'sessions', 'history', 'events', sessionId],
+    queryFn: ({ signal }) => fetchSessionEvents(api, sessionId, signal),
+    retry: (count, error) => !notFound(error) && count < 2,
+  });
+
+  if (notFound(status.error) || notFound(events.error)) {
+    return (
+      <>
+        <PageHeader title={t('history.detail.notFound.title')} />
+        <EmptyState
+          title={t('history.detail.notFound.title')}
+          description={t('history.detail.notFound.description')}
+          action={back}
+        />
+      </>
+    );
+  }
+  if (status.isError || events.isError) {
+    return (
+      <>
+        <PageHeader title={t('nav.verificationHistory')} />
+        <QueryProblem
+          title={t('history.detail.loadFailed')}
+          error={status.error ?? events.error}
+          onRetry={() => {
+            void status.refetch();
+            void events.refetch();
+          }}
+        />
+        <div className="mt-4">{back}</div>
+      </>
+    );
+  }
+  if (!status.data || !events.data) return <FullPageSpinner label={t('history.loading')} />;
+
+  return <Detail status={status.data} events={events.data} back={back} language={i18n.language} />;
+}
+
+function Detail({
+  status,
+  events,
+  back,
+  language,
+}: {
+  status: SessionStatus;
+  events: SessionEvent[];
+  back: ReactNode;
+  language: string;
+}) {
+  const { t } = useTranslation();
+  const when = (iso: string) =>
+    t('history.dateTime', {
+      time: formatColomboDateTime(iso, language),
+      offset: zoneOffset(new Date(iso)),
+    });
+  const reference = shortReference(status.id);
+  const templateName = status.templateName?.[language === 'si' ? 'si' : 'en'];
+  const checked = status.state === 'verified' || status.state === 'rejected';
+  return (
+    <>
+      <PageHeader
+        title={t('history.detail.reference', { reference })}
+        description={templateName ?? t('history.unknownTemplate')}
+      />
+      <div className="flex max-w-3xl flex-col gap-6">
+        <Card>
+          <CardContent className="flex flex-col gap-3 pt-6">
+            <div>
+              {isTerminal(status.state) ? (
+                <ResultBadge
+                  state={status.state as keyof typeof RESULT_OF}
+                  result={RESULT_OF[status.state as keyof typeof RESULT_OF]}
+                />
+              ) : (
+                <StateBadge state={status.state} />
+              )}
+            </div>
+            <dl className="grid gap-2 text-body-sm sm:grid-cols-[auto_1fr] sm:gap-x-6">
+              <dt className="text-text-muted">{t('history.detail.started')}</dt>
+              <dd>
+                <time dateTime={status.createdAt}>{when(status.createdAt)}</time>
+              </dd>
+              {status.completedAt ? (
+                <>
+                  <dt className="text-text-muted">{t('history.detail.ended')}</dt>
+                  <dd>
+                    <time dateTime={status.completedAt}>{when(status.completedAt)}</time>
+                  </dd>
+                </>
+              ) : null}
+            </dl>
+          </CardContent>
+        </Card>
+        <section aria-labelledby="history-timeline" className="flex flex-col gap-3">
+          <h2 id="history-timeline" className="text-h3 font-semibold">
+            {t('history.detail.timeline')}
+          </h2>
+          <ol
+            aria-labelledby="history-timeline"
+            className="flex flex-col gap-3 border-l-2 border-border pl-4"
+          >
+            {events.map((event, index) => (
+              <li key={`${event.toState}-${index}`} className="flex flex-col gap-0.5">
+                <span className="font-medium">{t(`history.timeline.${event.toState}`)}</span>
+                {reasonText(event, t) ? (
+                  <span className="text-body-sm">{reasonText(event, t)}</span>
+                ) : null}
+                <time dateTime={event.at} className="text-body-sm text-text-muted">
+                  {when(event.at)}
+                </time>
+              </li>
+            ))}
+          </ol>
+        </section>
+        <div className="flex flex-wrap gap-3">
+          {checked ? <ViewResultButton /> : null}
+          {back}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** The reason of a step in plain words: a failed check's (the live screen's texts), or how the wallet declined. */
+function reasonText(event: SessionEvent, t: ReturnType<typeof useTranslation>['t']): string | null {
+  if (event.toState === 'rejected') return t(`verify.reasons.${reasonKey(event.reasonCode)}`);
+  if (event.toState === 'declined')
+    return event.reasonCode === 'access_denied'
+      ? t('history.declinedReasons.access_denied')
+      : t('history.declinedReasons.other');
+  return null;
+}

@@ -1,0 +1,285 @@
+{
+  "_synthetic": true,
+  "notice": "Fictional verification history for the UniVault prototype (Decision 045). Hand-written, not generated: no holder, no claim, no disclosure. See README.md.",
+  "organisation_key": "agency-a",
+  "sessions": [
+    {
+      "id": "5eed4157-0000-4000-8000-000000000001",
+      "days_ago": 1,
+      "time": "09:05",
+      "template": "employment-verification",
+      "created_by": "admin",
+      "result": "accepted",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000002",
+      "days_ago": 2,
+      "time": "09:40",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "rejected",
+      "reason": "credential_revoked",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000003",
+      "days_ago": 3,
+      "time": "10:15",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "declined",
+      "reason": "access_denied"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000004",
+      "days_ago": 4,
+      "time": "10:50",
+      "template": "employment-verification",
+      "created_by": "admin",
+      "result": "accepted",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000005",
+      "days_ago": 5,
+      "time": "11:20",
+      "template": "age-verification",
+      "created_by": "officer",
+      "result": "rejected",
+      "reason": "invalid_signature",
+      "issuer": "bank-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000006",
+      "days_ago": 6,
+      "time": "11:55",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "expired",
+      "reached": "pending"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000007",
+      "days_ago": 7,
+      "time": "13:10",
+      "template": "employment-verification",
+      "created_by": "admin",
+      "result": "accepted",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000008",
+      "days_ago": 8,
+      "time": "13:45",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "rejected",
+      "reason": "wrong_nonce",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000009",
+      "days_ago": 9,
+      "time": "14:20",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "cancelled",
+      "reached": "pending"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000010",
+      "days_ago": 10,
+      "time": "14:55",
+      "template": "employment-verification",
+      "created_by": "admin",
+      "result": "accepted",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000011",
+      "days_ago": 11,
+      "time": "15:30",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "declined",
+      "reason": "access_denied"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000012",
+      "days_ago": 12,
+      "time": "16:05",
+      "template": "age-verification",
+      "created_by": "officer",
+      "result": "rejected",
+      "reason": "extra_claim",
+      "issuer": "bank-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000013",
+      "days_ago": 13,
+      "time": "16:40",
+      "template": "employment-verification",
+      "created_by": "admin",
+      "result": "accepted",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000014",
+      "days_ago": 14,
+      "time": "08:30",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "expired",
+      "reached": "request_retrieved"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000015",
+      "days_ago": 15,
+      "time": "12:25",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "rejected",
+      "reason": "credential_expired",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000016",
+      "days_ago": 16,
+      "time": "09:05",
+      "template": "employment-verification",
+      "created_by": "admin",
+      "result": "accepted",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000017",
+      "days_ago": 17,
+      "time": "09:40",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "declined",
+      "reason": "access_denied"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000018",
+      "days_ago": 18,
+      "time": "10:15",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "rejected",
+      "reason": "missing_claim",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000019",
+      "days_ago": 19,
+      "time": "10:50",
+      "template": "employment-verification",
+      "created_by": "admin",
+      "result": "accepted",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000020",
+      "days_ago": 20,
+      "time": "11:20",
+      "template": "age-verification",
+      "created_by": "officer",
+      "result": "cancelled",
+      "reached": "request_retrieved"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000021",
+      "days_ago": 21,
+      "time": "11:55",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "rejected",
+      "reason": "credential_revoked",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000022",
+      "days_ago": 22,
+      "time": "13:10",
+      "template": "employment-verification",
+      "created_by": "admin",
+      "result": "accepted",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000023",
+      "days_ago": 23,
+      "time": "13:45",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "declined",
+      "reason": "wallet_error"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000024",
+      "days_ago": 24,
+      "time": "14:20",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "rejected",
+      "reason": "key_binding_stale",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000025",
+      "days_ago": 25,
+      "time": "14:55",
+      "template": "employment-verification",
+      "created_by": "admin",
+      "result": "accepted",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000026",
+      "days_ago": 26,
+      "time": "15:30",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "expired",
+      "reached": "pending"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000027",
+      "days_ago": 27,
+      "time": "16:05",
+      "template": "age-verification",
+      "created_by": "officer",
+      "result": "accepted",
+      "issuer": "bank-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000028",
+      "days_ago": 28,
+      "time": "16:40",
+      "template": "employment-verification",
+      "created_by": "admin",
+      "result": "cancelled",
+      "reached": "pending"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000029",
+      "days_ago": 29,
+      "time": "08:30",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "accepted",
+      "issuer": "employer-a"
+    },
+    {
+      "id": "5eed4157-0000-4000-8000-000000000030",
+      "days_ago": 30,
+      "time": "12:25",
+      "template": "employment-verification",
+      "created_by": "officer",
+      "result": "accepted",
+      "issuer": "employer-a"
+    }
+  ]
+}

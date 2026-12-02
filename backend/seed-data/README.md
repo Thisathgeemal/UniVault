@@ -25,12 +25,13 @@ stops with an error if any record fails.
 
 ## Files
 
-| File             | Contents                                                      |
-| ---------------- | ------------------------------------------------------------- |
-| `issuers.json`   | Two fictional employers and one fictional bank                |
-| `verifiers.json` | Organisations that verify, with their verifier profiles       |
-| `employees.json` | Employment credential records (`claims` = credential subject) |
-| `customers.json` | KYC credential records (`claims` = credential subject)        |
+| File                        | Contents                                                                                                                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `issuers.json`              | Two fictional employers and one fictional bank                                                                                                                           |
+| `verifiers.json`            | Organisations that verify, with their verifier profiles                                                                                                                  |
+| `employees.json`            | Employment credential records (`claims` = credential subject)                                                                                                            |
+| `customers.json`            | KYC credential records (`claims` = credential subject)                                                                                                                   |
+| `verification-history.json` | **SYNTHETIC verification history** of Lanka Talent Bridge (`agency-a`): 30 final sessions. **Hand-written**, not produced by the generator (keep it when you regenerate) |
 
 Each record:
 
@@ -44,6 +45,23 @@ Each record:
   "claims": { ... }              // exactly what the issuer signs
 }
 ```
+
+## Verification history (synthetic)
+
+`verification-history.json` (`_synthetic: true`, Decision 045) gives the verifier portal's History page something to show: 30 **final** verification sessions of Lanka Talent Bridge (`agency-a`), one per day over the 30 days before `npm run db:seed` runs
+(`days_ago` 1–30, `time` in Asia/Colombo), started by its admin (10) and its officer (20):
+
+| Result    | Sessions | Detail                                                                                                                                  |
+| --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| accepted  | 12       | All five checks passed                                                                                                                  |
+| rejected  | 8        | `credential_revoked` (2), `invalid_signature`, `wrong_nonce`, `extra_claim`, `credential_expired`, `missing_claim`, `key_binding_stale` |
+| declined  | 4        | `access_denied` (3), `wallet_error`                                                                                                     |
+| expired   | 3        | Two never opened, one opened by a wallet                                                                                                |
+| cancelled | 3        | Two before, one after a wallet opened the request                                                                                       |
+
+26 use Employment verification, 4 Age verification (as if the agency used that template for a while). `src/db/seed-verification-history.ts` writes each with its history entries (`verification_session_events`) and, for accepted and rejected ones, a
+`verification_results` row whose checks satisfy the database's CHECK (accepted only with all five passed). **No holder, no claim, no credential, no `verification_disclosures` row** (as after the 24-hour retention). The sessions have fixed ids: running
+`npm run db:seed` again adds nothing and keeps their dates. Seeded only when this file is in the data folder (the test fixtures have none).
 
 KYC records also carry `kyc_verification_date` (an envelope claim) and
 `issuance_hints.suggested_valid_until`. The hint applies the expiry rules from

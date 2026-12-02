@@ -1,6 +1,6 @@
 /**
  * Drizzle ORM table definitions – typed access to the tables created by
- * migrations/0001–0019. The SQL migrations are the source of truth for
+ * migrations/0001–0020. The SQL migrations are the source of truth for
  * structure and constraints; test/db/schema.test.ts checks the two match.
  */
 import { relations } from 'drizzle-orm';

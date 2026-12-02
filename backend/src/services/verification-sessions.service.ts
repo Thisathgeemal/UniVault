@@ -19,7 +19,7 @@ import {
   type TemplateText,
 } from '@univault/claims-validation/templates';
 import type { IssuerPublicJwk } from '@univault/crypto-core/node';
-import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import type { VerifierSession } from '../auth/auth-service.js';
 import type { Db } from '../db/client.js';
@@ -39,6 +39,7 @@ import { verifyPresentation, type PresentationDeps } from './presentation-verifi
 import type { RequestObjectSigner } from './request-object.js';
 import type { TemplatesService } from './templates.service.js';
 import { recordResult } from './verification-results.service.js';
+import { createVerificationHistory } from './verification-history.js';
 import {
   ACTIVE_STATES,
   createSessionLifecycle,
@@ -138,6 +139,19 @@ export type ResponseResult =
 
 const secret = () => randomBytes(32).toString('base64url');
 
+/**
+ * THE scope rule (Decision 045): an administrator sees every session of the organisation, an officer only the sessions
+ * they started. Every staff read and write of a session goes through it; a session outside it is the same 404 as an
+ * unknown one.
+ */
+export const visibleTo = (staff: VerifierSession): SQL =>
+  staff.role === 'verifier_admin'
+    ? eq(verificationSessions.organisationId, staff.organisation.id)
+    : and(
+        eq(verificationSessions.organisationId, staff.organisation.id),
+        eq(verificationSessions.staffId, staff.id),
+      )!;
+
 const sessionNotFound = () =>
   new AppError(404, 'VERIFICATION_SESSION_NOT_FOUND', 'Verification session not found');
 /** One answer for unknown, expired, cancelled, answered and used up. */
@@ -184,6 +198,7 @@ export function createVerificationSessionsService(
 ) {
   const { publicBaseUrl, now } = options;
   const lifecycle = createSessionLifecycle(db, { now });
+  const history = createVerificationHistory(db, { lifecycle, visibleTo });
   /** The lookups of verifyPresentation(): issuers only through the `issuers` view, keys active or retired. */
   const presentationDeps: PresentationDeps = {
     publicBaseUrl,
@@ -242,12 +257,9 @@ export function createVerificationSessionsService(
         : null,
   });
   const own = (staff: VerifierSession, sessionId: string) =>
-    and(
-      eq(verificationSessions.id, sessionId),
-      eq(verificationSessions.organisationId, staff.organisation.id),
-    );
+    and(eq(verificationSessions.id, sessionId), visibleTo(staff));
 
-  /** A session of the staff member's organisation after its lazy expiry, or 404. */
+  /** A session the staff member may see (visibleTo()) after its lazy expiry, or 404. */
   const ownSession = async (staff: VerifierSession, sessionId: string) => {
     const select = () => db.select().from(verificationSessions).where(own(staff, sessionId));
     const [row] = await select();
@@ -264,6 +276,11 @@ export function createVerificationSessionsService(
     (row.status === 'request_retrieved' && row.fetches < MAX_REQUEST_FETCHES);
 
   return {
+    /** Final sessions the staff member may see, newest first, with filters and a cursor (Decision 045). */
+    history: history.history,
+    /** The status changes of one session the staff member may see. */
+    events: history.events,
+
     /** A session of the staff member's organisation; `qrContent` is returned this once. */
     async create(
       staff: VerifierSession,
@@ -325,7 +342,10 @@ export function createVerificationSessionsService(
       return statusView(row, now());
     },
 
-    /** Active (not final) or recent (final in the last 24 hours) sessions of the organisation; at most 50. */
+    /**
+     * Active (not final) or recent (final in the last 24 hours) sessions the staff member may see (all of the
+     * organisation for an administrator, their own for an officer); at most 50.
+     */
     async list(staff: VerifierSession, filter: SessionListFilter): Promise<SessionListItem[]> {
       const organisationId = staff.organisation.id;
       await lifecycle.expireOverdue({ organisationId });
@@ -337,7 +357,7 @@ export function createVerificationSessionsService(
         .innerJoin(organisationStaff, eq(organisationStaff.id, verificationSessions.staffId))
         .where(
           and(
-            eq(verificationSessions.organisationId, organisationId),
+            visibleTo(staff),
             filter === 'active'
               ? inArray(verificationSessions.status, ACTIVE_STATES)
               : and(

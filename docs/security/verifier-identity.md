@@ -125,6 +125,10 @@ the first `keys:init` with verifiers. A key in a retired state verifies nothing:
 - **Another organisation's session is `404`, the same answer as an unknown id, never `403`:** a 403 would confirm that the id exists. Only verifier portal tokens count (an issuer portal token is 401).
 - The wallet's answer is not stored or logged; of an error answer only an OpenID4VP error code from a whitelist is kept (`wallet_error` otherwise). The audit (`verification_session_events`) has ids, states, that code and the time.
 - The status endpoint is rate limited per staff member (120 a minute).
+- **Scope (Decision 045):** an administrator sees every session of the organisation, an officer only the sessions they started; every staff endpoint of a session (lists, history, status, result, events, cancel) applies it through one condition
+  (`visibleTo()`), and a colleague's session is the same 404 as another organisation's. Least privilege: officers at a counter need their own verifications only.
+- **History** (`GET /verifier/sessions/history`, `/:id/events`): states, times, template, credential type, who started it and fixed reason codes. **Never a claim or disclosure** (the result endpoint is the only place for claims, for 24 hours, and its views are
+  audited), never the nonce, state, request object or a wallet's text. Its cursor is not secret; it is read strictly and the scope applies to every page.
 
 ## 7. Checking presentations (Decisions 043 and 044)
 

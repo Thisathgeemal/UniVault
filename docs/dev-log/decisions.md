@@ -59,6 +59,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [042](#decision-042-verifier-session-updates-use-short-polling)                                                                                                     | Verifier session updates use short polling; one enforced session lifecycle                                                                        | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-01, FR-VER-02, NFR-01, NFR-06                          |
 | [043](#decision-043-disclosed-attributes-are-stored-only-for-accepted-results-for-a-limited-retention-period)                                                       | Disclosed attributes are stored only for accepted results, for a limited retention period                                                         | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-VER-03, NFR-01, NFR-08                          |
 | [044](#decision-044-over-disclosure-fails-policy)                                                                                                                   | Over-disclosure fails policy                                                                                                                      | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-VER-03, NFR-08                                  |
+| [045](#decision-045-officers-see-only-their-own-verification-sessions)                                                                                              | Officers see only their own verification sessions                                                                                                 | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-01, NFR-06, NFR-08                                     |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -3464,3 +3465,45 @@ A presentation may disclose more claims than the template asked for: a faulty or
 
 - A wallet that adds a claim (for example the whole credential) fails every verification until it is fixed; the reason is visible to the verifier's staff.
 - Optional template attributes (none today) may be disclosed; only claims outside the template fail.
+
+## Decision 045: Officers see only their own verification sessions
+
+- **Date:** Wed 2 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (2 Dec 2026)
+- **Requirements:** FR-VER-01, NFR-06, NFR-08
+- **Related:** Decisions 037 (roles per portal), 042 (lifecycle, lists), 043 (results); [verification-sessions-api.md](../api/verification-sessions-api.md) §3, §3.2–§3.3
+- **Evidence:** `backend/test/verification-history.test.ts` ("the scope rule"), `backend/test/verification-session-lifecycle.test.ts` (lists)
+
+### Context
+
+The verifier portal gets a history of finished verifications (`GET /verifier/sessions/history`, with each session's events). Until now every member of a verifier organisation saw every session of it: the active and recent lists, a session's status,
+result and cancel. A history makes that visible far longer and in bulk: who was verified, when, by which colleague, with which outcome. The result of a session holds the holder's claims for 24 hours (Decision 043).
+
+### Options considered
+
+- **Organisation-wide for everyone** (as before): simple; every officer sees every colleague's verifications and their results.
+- **Officers see their own, administrators the organisation:** the person who ran a verification can follow it up; somebody responsible for the organisation can oversee and audit it.
+- **A third role** (an auditor) or per-team visibility: more than a prototype with two roles needs.
+
+### Decision
+
+- `verifier_admin`: every session of the organisation. `verifier_officer`: only the sessions they started (`verification_sessions.staff_id`).
+- ONE condition (`visibleTo()` in `verification-sessions.service.ts`) on EVERY staff read and write of a session: the history and the events (new), the active and recent lists, a session, its status, its result and cancel. A session outside it, a colleague's or
+  another organisation's, is the same `404 VERIFICATION_SESSION_NOT_FOUND`, never 403 (which would confirm that it exists).
+- The history's `createdBy` filter is for administrators; an officer's is ignored. Items carry `createdBy { id, displayName }` (the one staff id in a staff answer, for that filter).
+- The history and the events never hold a claim, disclosure, nonce, state or request object.
+
+### Reason
+
+- **Least privilege:** an officer at a counter needs the verifications they run, nothing more. Seeing a colleague's would add nothing to that work and expose holders who never dealt with them.
+- **PDPA (purpose limitation, access to personal data):** a verification's result (claims for 24 hours) and its history (who was verified, when, the outcome) are personal data of the holder; access should be limited to those who need it.
+- **Oversight stays possible:** administrators see everything of the organisation, including who started each session.
+- **One rule in one place:** the same condition everywhere, so no endpoint can be more generous than another; a uniform 404 leaks nothing.
+
+### Consequences
+
+- An officer's lists and history show their own sessions only; a colleague cannot pick up (or cancel) another's running verification. Administrators can.
+- Existing tests that read sessions as an officer across colleagues were changed to read as an administrator, with the officer's own view added.
+- Staff are not deleted, so a session always has its creator; moving a session to another officer is not possible (backlog if needed).
+- **Future work:** an auditor role, teams or branches, a reassignment of open sessions.

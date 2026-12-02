@@ -49,6 +49,7 @@ describe('migrations', () => {
       '0017_verification_sessions.sql',
       '0018_verification_session_lifecycle.sql',
       '0019_verification_results.sql',
+      '0020_verification_history_indexes.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -108,6 +109,7 @@ describe('migrations', () => {
         '0017_verification_sessions.sql',
         '0018_verification_session_lifecycle.sql',
         '0019_verification_results.sql',
+        '0020_verification_history_indexes.sql',
       ],
     });
   });

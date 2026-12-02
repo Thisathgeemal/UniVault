@@ -19,7 +19,7 @@ const SHARED = [
   'Dashboard',
   'New verification',
   'Active verifications',
-  'Verification log',
+  'Verification history',
   'Request templates',
   'Organisation profile',
 ];
@@ -73,18 +73,18 @@ describe('the frame', () => {
 });
 
 describe('pages that are not built yet', () => {
-  it.each([
-    ['/', ADMIN.organisation.name, en.comingSoon.dashboard.title],
-    ['/verifications', 'Verification log', en.comingSoon.verificationLog.title],
-  ])('%s says "Coming soon", with a heading and nothing to press', async (path, heading, title) => {
-    renderApp(path, { signedInAs: OFFICER });
-    expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
-    const main = within(screen.getByRole('main'));
-    expect(main.getByText('Coming soon')).toBeInTheDocument();
-    expect(main.getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
-    expect(main.queryByRole('button')).not.toBeInTheDocument();
-    expect(document.title).toBe(`${heading} – UniVault Verifier portal`);
-  });
+  it.each([['/', ADMIN.organisation.name, en.comingSoon.dashboard.title]])(
+    '%s says "Coming soon", with a heading and nothing to press',
+    async (path, heading, title) => {
+      renderApp(path, { signedInAs: OFFICER });
+      expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
+      const main = within(screen.getByRole('main'));
+      expect(main.getByText('Coming soon')).toBeInTheDocument();
+      expect(main.getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
+      expect(main.queryByRole('button')).not.toBeInTheDocument();
+      expect(document.title).toBe(`${heading} – UniVault Verifier portal`);
+    },
+  );
 });
 
 describe('the dashboard without a session', () => {
@@ -120,7 +120,9 @@ describe('English and Sinhala', () => {
     expect(keys(si).sort()).toEqual(keys(en).sort());
     for (const key of keys(en)) {
       expect(leaf(en, key) + leaf(si, key), key).not.toMatch(/sprint/i);
-      if (!['language.en', 'app.brand'].includes(key)) expect(leaf(si, key), key).toMatch(/[඀-෿]/);
+      // history.dateTime: only placeholders and brackets
+      if (!['language.en', 'app.brand', 'history.dateTime'].includes(key))
+        expect(leaf(si, key), key).toMatch(/[඀-෿]/);
     }
   });
 

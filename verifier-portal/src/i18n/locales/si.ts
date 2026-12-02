@@ -17,7 +17,7 @@ export const si: Messages = {
   nav: {
     newVerification: 'නව සත්‍යාපනය',
     activeVerifications: 'ක්‍රියාත්මක සත්‍යාපන', // needs native-speaker review (Decision 042)
-    verificationLog: 'සත්‍යාපන ලොගය',
+    verificationHistory: 'සත්‍යාපන ඉතිහාසය', // needs native-speaker review (Decision 045)
     requestTemplates: 'ඉල්ලීම් අච්චු',
     profile: 'ආයතනික පැතිකඩ',
   },
@@ -26,10 +26,6 @@ export const si: Messages = {
     dashboard: {
       title: 'ඔබගේ සත්‍යාපන එක බැල්මකින්',
       description: 'ඔබගේ ආයතනය පරීක්ෂා කළ අක්තපත්‍ර ගණන සහ නවතම ප්‍රතිඵල.',
-    },
-    verificationLog: {
-      title: 'ඔබගේ ආයතනය පරීක්ෂා කළ දේ',
-      description: 'සෑම සත්‍යාපනයක්ම එහි වේලාව සහ ප්‍රතිඵලය සමඟ.',
     },
   },
   // needs native-speaker review (new with Decision 041, 1 Dec 2026; the live screen with Decision 042, 2 Dec 2026)
@@ -155,6 +151,89 @@ export const si: Messages = {
       notEnabled: 'මෙම අච්චුව ඔබගේ ආයතනය සඳහා තවදුරටත් සක්‍රිය නැත.',
       noKey: 'අත්සන් යතුරක් නැත. ආයතන පැතිකඩ පරීක්ෂා කරන ලෙස පරිපාලකයෙකුගෙන් ඉල්ලන්න.',
       cancel: 'සත්‍යාපනය අවලංගු කිරීමට නොහැකි විය.',
+    },
+  },
+  // needs native-speaker review (new with Decision 045, 2 Dec 2026: the whole history section)
+  history: {
+    description:
+      'අවසන් වූ සත්‍යාපන, නවතම ඒවා මුලින්. පරිපාලකයින්ට මුළු ආයතනයම ද, නිලධාරීන්ට ඔවුන් ආරම්භ කළ සත්‍යාපන ද පෙනේ.',
+    caption: 'අවසන් වූ සත්‍යාපන, නවතම ඒවා මුලින්',
+    columns: {
+      date: 'දිනය සහ වේලාව',
+      reference: 'යොමුව',
+      template: 'අච්චුව',
+      credential: 'අක්තපත්‍ර වර්ගය',
+      result: 'ප්‍රතිඵලය',
+      startedBy: 'ආරම්භ කළේ',
+    },
+    dateTime: '{{time}} ({{offset}})',
+    templateVersion: '{{name}} (අනුවාදය {{version}})',
+    unknownTemplate: 'අච්චුව තවදුරටත් නොමැත',
+    requested: '{{type}} (ඉල්ලූ)',
+    unknownType: 'නොදන්නා වර්ගය',
+    results: {
+      accepted: 'පිළිගත්තා',
+      rejected: 'ප්‍රතික්ෂේප කළා',
+      declined: 'ප්‍රතික්ෂේප විය',
+      expired: 'කල් ඉකුත් විය',
+      cancelled: 'අවලංගු කළා',
+    },
+    filters: {
+      title: 'පෙරහන්',
+      from: 'සිට',
+      to: 'දක්වා',
+      result: 'ප්‍රතිඵලය',
+      template: 'අච්චුව',
+      anyTemplate: 'සියලු අච්චු',
+      reference: 'යොමුව',
+      referenceHint: 'යොමුවේ අක්ෂර අවම වශයෙන් 4 ක්, උදා. 1C26.',
+      clearReference: 'යොමුව ඉවත් කරන්න',
+      startedBy: 'ආරම්භ කළේ',
+      anyone: 'ඕනෑම අයෙක්',
+      clear: 'පෙරහන් ඉවත් කරන්න',
+    },
+    shown_one: 'සත්‍යාපන {{count}} ක් පෙන්වයි',
+    shown_other: 'සත්‍යාපන {{count}} ක් පෙන්වයි',
+    more: 'තවත් ඇත.',
+    loadMore: 'තවත් පෙන්වන්න',
+    loadingMore: 'තවත් පූරණය වෙමින්…',
+    end: 'එපමණයි.',
+    loading: 'ඉතිහාසය පූරණය වෙමින්…',
+    loadFailed: 'ඉතිහාසය පූරණය කළ නොහැකි විය.',
+    empty: {
+      title: 'මෙම පෙරහන්වලට ගැළපෙන සත්‍යාපන නැත',
+      description: 'පෙරහන් වෙනස් කරන්න, නැතහොත් ඉවත් කරන්න.',
+    },
+    none: {
+      title: 'තවම අවසන් වූ සත්‍යාපන නැත',
+      description: 'සත්‍යාපන අවසන් වූ පසු ඒවා මෙහි දිස්වේ.',
+    },
+    viewAll: 'සම්පූර්ණ ඉතිහාසය බලන්න',
+    detail: {
+      back: 'ඉතිහාසය වෙත ආපසු',
+      reference: 'යොමුව {{reference}}',
+      started: 'ආරම්භ විය',
+      ended: 'අවසන් විය',
+      timeline: 'සිදු වූ දේ',
+      loadFailed: 'මෙම සත්‍යාපනය පූරණය කළ නොහැකි විය.',
+      notFound: {
+        title: 'සත්‍යාපනය හමු නොවීය',
+        description: 'එය නොපවතී, නැතහොත් ඔබට බැලිය හැකි එකක් නොවේ.',
+      },
+    },
+    timeline: {
+      pending: 'සත්‍යාපනය ආරම්භ විය; QR කේතය පෙන්වන ලදී',
+      request_retrieved: 'හිමිකරුගේ පසුම්බිය ඉල්ලීම විවෘත කළා',
+      response_received: 'පසුම්බියෙන් ප්‍රතිචාරයක් ලැබුණා',
+      verified: 'සත්‍යාපනය සාර්ථකයි',
+      rejected: 'සත්‍යාපනය අසාර්ථකයි',
+      declined: 'හිමිකරු බෙදා ගැනීම ප්‍රතික්ෂේප කළා',
+      expired: 'ඉල්ලීම කල් ඉකුත් විය',
+      cancelled: 'සත්‍යාපනය අවලංගු කළා',
+    },
+    declinedReasons: {
+      access_denied: 'හිමිකරු පසුම්බියේදී එපා කීවා.',
+      other: 'පසුම්බිය බෙදා නොගෙන ඉල්ලීම අවසන් කළා.',
     },
   },
   // needs native-speaker review (new with Decision 042, 2 Dec 2026)

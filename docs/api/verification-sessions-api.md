@@ -4,9 +4,10 @@
 [041](../dev-log/decisions.md#decision-041-verification-requests-by-reference-signed-with-a-verifier-attestation),
 [042](../dev-log/decisions.md#decision-042-verifier-session-updates-use-short-polling),
 [043](../dev-log/decisions.md#decision-043-disclosed-attributes-are-stored-only-for-accepted-results-for-a-limited-retention-period),
-[044](../dev-log/decisions.md#decision-044-over-disclosure-fails-policy)
+[044](../dev-log/decisions.md#decision-044-over-disclosure-fails-policy),
+[045](../dev-log/decisions.md#decision-045-officers-see-only-their-own-verification-sessions)
 **Code:** `backend/src/services/verification-sessions.service.ts`, `verification-session-lifecycle.ts` (THE transitions), `presentation-verification.ts` (THE check of a presentation), `verification-results.service.ts`, `request-object.ts`; `backend/src/routes/verifier.routes.ts` (staff), `verifications.routes.ts` (wallets); `verifier-portal/src/pages/VerifyPage.tsx`, `src/verify/`; wallet `src/verifier/verification-request.ts` (`sendDecline()`)
-**Migrations:** `0017_verification_sessions.sql`, `0018_verification_session_lifecycle.sql`, `0019_verification_results.sql` · **Tests:** `backend/test/verification-sessions.test.ts`, `verification-session-lifecycle.test.ts`, `presentation-verification.test.ts`, `verification-results.test.ts`, `wallet-verifier.test.ts`, `verifier-identity.test.ts`, `verifier-portal/test/verify.test.tsx`, `verifier-portal/e2e/verify.spec.ts`
+**Migrations:** `0017_verification_sessions.sql`, `0018_verification_session_lifecycle.sql`, `0019_verification_results.sql`, `0020_verification_history_indexes.sql` · **Tests:** `backend/test/verification-sessions.test.ts`, `verification-session-lifecycle.test.ts`, `presentation-verification.test.ts`, `verification-results.test.ts`, `verification-history.test.ts`, `wallet-verifier.test.ts`, `verifier-identity.test.ts`, `verifier-portal/test/verify.test.tsx`, `verifier-portal/e2e/verify.spec.ts`
 **Evidence:** `scripts/evidence/s3-verification-request.ps1`
 
 OpenID4VP 1.0 (Final, 9 July 2025), cross-device flow: the request is passed as a QR code (§5.7), by reference (`request_uri`, RFC 9101) and signed; the answer comes by `direct_post` (§8.2). A presentation is **checked in the request that brings it**
@@ -96,8 +97,10 @@ stateDiagram-v2
 
 ## 3. For staff (verifier portal)
 
-Login for the verifier portal ([verifier-api.md](verifier-api.md) section 2), audience `univault-verifier-portal` (an issuer portal token is 401); administrators and officers; own organisation only: **another organisation's session is the same 404 as an unknown one, never
-403**; `Cache-Control: no-store` on every answer.
+Login for the verifier portal ([verifier-api.md](verifier-api.md) section 2), audience `univault-verifier-portal` (an issuer portal token is 401); administrators and officers; `Cache-Control: no-store` on every answer.
+
+**Scope (Decision 045):** a `verifier_admin` sees every session of the organisation; a `verifier_officer` only the sessions they started. It applies to EVERY endpoint below (the lists, the history, a session, its status, result and events, cancel): a session
+outside it, of another organisation or of a colleague, is **the same 404 as an unknown one, never 403**. One rule in the code: `visibleTo()` (`verification-sessions.service.ts`).
 
 | Endpoint                                       | Answer                                                                                                       |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -106,6 +109,8 @@ Login for the verifier portal ([verifier-api.md](verifier-api.md) section 2), au
 | `GET /verifier/sessions/:id`                   | The session (as at creation, without `qrContent`), for the QR page                                           |
 | `GET /verifier/sessions/:id/status`            | The waiting screen's view; `?sinceVersion=N` → **`204 No Content`** while the version is still N             |
 | `GET /verifier/sessions/:id/result`            | The checked presentation (§3.1); `409 VERIFICATION_RESULT_NOT_AVAILABLE` until there is one                  |
+| `GET /verifier/sessions/history`               | Final sessions, newest first; filters and a cursor (§3.2); rate limited per staff member                     |
+| `GET /verifier/sessions/:id/events`            | The session's status changes, oldest first (§3.3); rate limited per staff member                             |
 | `POST /verifier/sessions/:id/cancel`           | The session; only while not final, else `409 VERIFICATION_SESSION_NOT_ACTIVE` with `details.status`          |
 
 **Session** (create, get, cancel):
@@ -204,11 +209,67 @@ The result of a checked presentation, for a session that is `verified` or `rejec
 - **Every view is recorded** (`verification_result_views`, append-only): staff member, session, the NAMES of the claims shown, time. Logged: ids, outcome, the number of claims. Never a value.
 - `Cache-Control: no-store`, as every staff answer. The status endpoint is unchanged: the outcome, never a claim.
 
+### 3.2 `GET /verifier/sessions/history` (Decision 045)
+
+Final sessions (`verified`, `rejected`, `declined`, `expired`, `cancelled`) in the scope above, after the organisation's lazy expiry, ordered by `completedAt` descending, then `id` descending.
+
+| Query        | Meaning                                                                                                                                                   |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `from`, `to` | ISO 8601 **with an offset** (`2026-12-01T00:00:00+05:30`); inclusive bounds on `completedAt`; the client sends its own day bounds. `from` after `to`: 400 |
+| `result`     | A comma list of `accepted` (= the state `verified`), `rejected`, `declined`, `expired`, `cancelled`                                                       |
+| `templateId` | One template                                                                                                                                              |
+| `reference`  | The start of the short reference (the id's first characters, as the portal shows them): 4 to 8 hexadecimal characters, any case                           |
+| `createdBy`  | A staff id: **administrators only** (an officer's is ignored: they see their own anyway)                                                                  |
+| `limit`      | 1–100, default 25                                                                                                                                         |
+| `cursor`     | `nextCursor` of the page before                                                                                                                           |
+
+Any other parameter or value: `400 VALIDATION_ERROR`.
+
+```json
+{
+  "items": [
+    {
+      "id": "1c2602a2-baf8-494f-83cb-a6a3f49baa1c",
+      "reference": "1c2602a2",
+      "state": "verified",
+      "result": "accepted",
+      "templateId": "employment-verification",
+      "templateName": { "en": "Employment verification", "si": "රැකියා සත්‍යාපනය" },
+      "templateVersion": 1,
+      "credentialType": "urn:univault:vct:EmploymentCredential:1",
+      "credentialTypeSource": "presented",
+      "createdAt": "2026-12-01T04:30:00.000Z",
+      "completedAt": "2026-12-01T04:30:46.000Z",
+      "createdBy": {
+        "id": "6a0f…",
+        "displayName": "Lanka Talent Bridge Recruitment (Demo) Officer"
+      }
+    }
+  ],
+  "nextCursor": "eyJ2IjoxLCJjIjoi…",
+  "serverTime": "2026-12-02T08:00:00.000Z"
+}
+```
+
+- **`credentialType`:** the presented `vct` from `verification_results` (set only when signature and integrity held: `credentialTypeSource: "presented"`); otherwise the template's first credential type (`"requested"`): a declined, expired or cancelled session, or a
+  presentation whose signature failed. `null` only for a template that no longer exists.
+- **`createdBy.id`:** a staff id of the organisation, for the administrator's `createdBy` filter (an officer only ever sees their own). The one staff id in a staff answer.
+- **Cursor:** base64url (no padding) of `{"v":1,"c":"<completedAt ISO>","i":"<id>"}`: the keyset `(completed_at, id) < (c, i)`. Opaque for clients. Not signed and not secret (the scope applies to every page anyway), but read strictly: valid JSON, exactly those
+  members, a UUID, a time, and **only its own canonical form**, so an edited cursor is `400 INVALID_CURSOR`. `nextCursor` is `null` after the last page (a full last page gives no empty page after it). Equal `completedAt`: the id decides, so no row is lost or repeated.
+- **Never** a claim, a disclosure, the nonce, OpenID4VP `state`, the request object, the checks, a reason code text of a wallet, or the organisation id.
+- **Indexes** (migration 0020): `verification_sessions_history_idx (organisation_id, completed_at DESC, id DESC)` and `verification_sessions_history_staff_idx (organisation_id, staff_id, completed_at DESC, id DESC)`, both `WHERE completed_at IS NOT NULL`; the first
+  replaces 0018's `verification_sessions_completed_idx` (it also serves `?status=recent`). `verification-history.test.ts` checks with `EXPLAIN` (PostgreSQL's planner in PGlite, sequential scans switched off because the test tables are tiny) that each query uses its index.
+
+### 3.3 `GET /verifier/sessions/:id/events`
+
+`{ items: [{ fromState, toState, reasonCode, at }] }`: the session's `verification_session_events`, oldest first (changes of the same instant, such as an answer checked at once, in the order of the lifecycle). `fromState` is `null` for the creation; `reasonCode` is
+a fixed code (a wallet's OpenID4VP error code from the whitelist, or a reason of `verifyPresentation()`), never text. Scope as above: otherwise 404; a malformed id 400.
+
 **Never returned to staff** (tested with a deny-list of keys at any depth; `disclosedClaims` of §3.1 is the one exception, by design): the nonce or its hash, OpenID4VP's `state` value, the handle or its hash, `request_uri` / `response_uri` (after creation), the request object, the `vp_token`, disclosures, KB-JWT, claim values, a wallet's
-`error_description`, staff ids or e-mail addresses, the number of fetches.
+`error_description`, staff ids (except `createdBy.id` of the history, §3.2) or e-mail addresses, the number of fetches.
 
 **Error codes:** `400 VALIDATION_ERROR` (path, query, body), `401` (no token, or another portal's), `404 VERIFICATION_SESSION_NOT_FOUND` (unknown or another organisation's), `409 VERIFICATION_SESSION_NOT_ACTIVE` (cancel of a final one, `details.status`),
-`409 VERIFICATION_RESULT_NOT_AVAILABLE` (result of a session without one, `details.status`), `429 RATE_LIMITED`,
+`409 VERIFICATION_RESULT_NOT_AVAILABLE` (result of a session without one, `details.status`), `400 INVALID_CURSOR` (history), `429 RATE_LIMITED`,
 `503 ISSUER_KEY_UNAVAILABLE` (creation).
 
 ## 4. For wallets (no login)

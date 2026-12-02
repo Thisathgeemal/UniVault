@@ -7,6 +7,11 @@ import type { Db } from '../db/client.js';
 import { AppError } from '../lib/errors.js';
 import { getValidated, validate } from '../middleware/validate.js';
 import { listPortalStaff } from '../services/organisation-staff.service.js';
+import {
+  HISTORY_MAX_LIMIT,
+  HISTORY_RESULTS,
+  type HistoryResult,
+} from '../services/verification-history.js';
 import type { VerificationResultsService } from '../services/verification-results.service.js';
 import type { VerificationSessionsService } from '../services/verification-sessions.service.js';
 import type { TemplatesService } from '../services/templates.service.js';
@@ -90,6 +95,26 @@ const sessionStatusQuery = z.object({
     .optional(),
 });
 export const sessionBody = z.strictObject({ templateId: z.string().min(1).max(60) });
+/** ISO 8601 with an offset (Z or ±hh:mm): the client sends its day bounds, e.g. 2026-12-01T00:00:00+05:30. */
+const instant = z.iso.datetime({ offset: true }).transform((value) => new Date(value));
+export const sessionHistoryQuery = z.strictObject({
+  from: instant.optional(),
+  to: instant.optional(),
+  result: z
+    .string()
+    .transform((value) => [...new Set(value.split(','))])
+    .pipe(z.array(z.enum(HISTORY_RESULTS)).min(1))
+    .optional(),
+  templateId: z.string().min(1).max(60).optional(),
+  reference: z
+    .string()
+    .regex(/^[0-9a-fA-F]{4,8}$/, 'must be 4 to 8 characters of the reference')
+    .transform((value) => value.toLowerCase())
+    .optional(),
+  createdBy: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(HISTORY_MAX_LIMIT).optional(),
+  cursor: z.string().min(1).max(200).optional(),
+});
 
 /**
  * /api/v1/verifier – the verifier portal (Decision 037, docs/api/verifier-api.md). The organisation
@@ -104,7 +129,11 @@ export const sessionBody = z.strictObject({ templateId: z.string().min(1).max(60
  *   PATCH /templates/:id  verifier_admin      { enabled }
  *   POST  /sessions           any verifier role   { templateId } → a verification session with its QR code (Decision 041)
  *   GET   /sessions?status=active|recent          not final / final in the last 24 h (at most 50; Decision 042)
+ *   GET   /sessions/history                       final sessions, filters, cursor (Decision 045); rate limited per user
+ *   GET   /sessions/:id/events                    the session's status changes (reason codes only)
  *   GET   /sessions/:id       any verifier role   the session for the QR page
+ *   Scope (Decision 045): verifier_admin = the whole organisation, verifier_officer = the sessions they started; any
+ *   other session is the same 404 as an unknown one.
  *   GET   /sessions/:id/status[?sinceVersion=N]   for the waiting screen; 204 while the version is N; rate limited per user
  *   GET   /sessions/:id/result                    the checked presentation (Decision 043); 409 until there is one
  *   POST  /sessions/:id/cancel                    only while not final; the request_uri is refused after it
@@ -276,6 +305,38 @@ export function verifierRouter(deps: {
     );
     res.status(201).json(session);
   });
+
+  // Before /sessions/:sessionId ("history" is no id)
+  router.get(
+    '/sessions/history',
+    statusLimiter,
+    validate({ query: sessionHistoryQuery }),
+    async (req, res) => {
+      const { query } = getValidated<{ query: z.infer<typeof sessionHistoryQuery> }>(res);
+      if (query.from && query.to && query.from > query.to)
+        throw new AppError(400, 'VALIDATION_ERROR', 'from must not be after to');
+      const page = await service().sessions.history(staffOf(req), {
+        ...(query.from ? { from: query.from } : {}),
+        ...(query.to ? { to: query.to } : {}),
+        ...(query.result ? { results: query.result as HistoryResult[] } : {}),
+        ...(query.templateId ? { templateId: query.templateId } : {}),
+        ...(query.reference ? { reference: query.reference } : {}),
+        ...(query.createdBy ? { createdBy: query.createdBy } : {}),
+        ...(query.limit ? { limit: query.limit } : {}),
+        ...(query.cursor ? { cursor: query.cursor } : {}),
+      });
+      res.json({ ...page, serverTime: deps.now() });
+    },
+  );
+
+  router.get(
+    '/sessions/:sessionId/events',
+    statusLimiter,
+    validate({ params: verificationSessionParams }),
+    async (req, res) => {
+      res.json({ items: await service().sessions.events(staffOf(req), sessionOf(res)) });
+    },
+  );
 
   router.get(
     '/sessions/:sessionId',

@@ -1,0 +1,212 @@
+/**
+ * SYNTHETIC verification history for the verifier portal's History page (Decision 045): the final sessions of
+ * seed-data/verification-history.json, spread over the last 30 days from the moment of seeding, with their history entries
+ * and, for checked presentations, a result whose checks satisfy migration 0019's CHECK (accepted only when all five
+ * passed). No disclosures (as after the retention period), no holder, no claim, no token.
+ *
+ * Idempotent: the sessions have fixed ids; a session that exists is left as it is (its dates included).
+ */
+import { randomBytes } from 'node:crypto';
+import { findTemplate } from '@univault/claims-validation/templates';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { hashBase64Url } from '../services/dpop-proof.js';
+import { CHECK_IDS, SUB_CHECKS, type CheckId } from '../services/presentation-verification.js';
+import type { Db } from './client.js';
+import {
+  organisationStaff,
+  verificationResults,
+  verificationSessionEvents,
+  verificationSessions,
+  type StoredCheck,
+  type VerificationSessionState,
+} from './schema.js';
+
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+export interface SeedHistorySession {
+  id: string;
+  days_ago: number;
+  /** HH:MM in Asia/Colombo. */
+  time: string;
+  template: string;
+  created_by: 'admin' | 'officer';
+  result: 'accepted' | 'rejected' | 'declined' | 'expired' | 'cancelled';
+  /** rejected: a reason code of verifyPresentation(); declined: a wallet's OpenID4VP error code. */
+  reason?: string;
+  /** expired / cancelled: how far it got. */
+  reached?: 'pending' | 'request_retrieved';
+  /** accepted / rejected: the issuer of the presented credential. */
+  issuer?: string;
+}
+export interface SeedHistoryFile {
+  _synthetic: true;
+  organisation_key: string;
+  sessions: SeedHistorySession[];
+}
+
+/** Where a seeded rejection failed: the check and its sub-check (presentation-verification.md §3). */
+const FAILED_AT: Record<string, [CheckId, string]> = {
+  invalid_signature: ['issuer_signature', 'signature'],
+  credential_expired: ['credential_integrity', 'validity_period'],
+  wrong_nonce: ['holder_binding', 'nonce'],
+  key_binding_stale: ['holder_binding', 'freshness'],
+  credential_revoked: ['revocation_status', 'status'],
+  missing_claim: ['policy', 'required_claims'],
+  extra_claim: ['policy', 'no_extra_claims'],
+};
+
+/** The five checks of a seeded result: all passed, or one failed (policy not checked after a failed 1 or 2). */
+export function seededChecks(reason: string | null): StoredCheck[] {
+  const failed = reason === null ? null : FAILED_AT[reason];
+  if (reason !== null && !failed) throw new Error(`seed: no check for the reason ${reason}`);
+  const untrusted = failed?.[0] === 'issuer_signature' || failed?.[0] === 'credential_integrity';
+  return CHECK_IDS.map((id): StoredCheck => {
+    const subs = SUB_CHECKS[id] as readonly string[];
+    if (failed?.[0] === id) {
+      const at = subs.indexOf(failed[1]);
+      return {
+        id,
+        status: 'failed',
+        reasonCode: reason,
+        subChecks: subs.map((sub, index) => ({
+          id: sub,
+          status: index < at ? 'passed' : index === at ? 'failed' : 'not_checked',
+          reasonCode: index === at ? reason : null,
+        })),
+      };
+    }
+    const status = id === 'policy' && untrusted ? 'not_checked' : 'passed';
+    return {
+      id,
+      status,
+      reasonCode: null,
+      subChecks: subs.map((sub) => ({ id: sub, status, reasonCode: null })),
+    };
+  });
+}
+
+const COLOMBO_OFFSET_MS = 5.5 * 3600_000;
+const secret = () => randomBytes(32).toString('base64url');
+
+/** `days_ago` days before today's date in Colombo, at `time` there. */
+function createdAtOf(session: SeedHistorySession, now: Date): Date {
+  const colombo = new Date(now.getTime() + COLOMBO_OFFSET_MS);
+  const [hours, minutes] = session.time.split(':').map(Number) as [number, number];
+  return new Date(
+    Date.UTC(
+      colombo.getUTCFullYear(),
+      colombo.getUTCMonth(),
+      colombo.getUTCDate() - session.days_ago,
+      hours,
+      minutes,
+    ) - COLOMBO_OFFSET_MS,
+  );
+}
+
+/** Inserts the sessions that do not exist yet; returns how many were added. */
+export async function seedVerificationHistory(
+  tx: Tx,
+  file: SeedHistoryFile,
+  { emailDomain, now = new Date() }: { emailDomain: string; now?: Date },
+): Promise<number> {
+  const organisationId = file.organisation_key;
+  const staff = await tx
+    .select({ id: organisationStaff.id, email: organisationStaff.email })
+    .from(organisationStaff)
+    .where(
+      and(
+        eq(organisationStaff.organisationId, organisationId),
+        inArray(organisationStaff.email, [`admin@${emailDomain}`, `officer@${emailDomain}`]),
+        // staff of the verifier portal only (an organisation that also issues has issuer-only accounts)
+        isNotNull(organisationStaff.verifierRole),
+      ),
+    );
+  const staffId = (who: 'admin' | 'officer') => {
+    const found = staff.find(({ email }) => email === `${who}@${emailDomain}`);
+    if (!found) throw new Error(`seed: no ${who} for ${organisationId}`);
+    return found.id;
+  };
+
+  let added = 0;
+  for (const session of file.sessions) {
+    const template = findTemplate(session.template);
+    if (!template) throw new Error(`seed: unknown template ${session.template}`);
+    const createdAt = createdAtOf(session, now);
+    const expiresAt = new Date(createdAt.getTime() + 300_000);
+    const at = (seconds: number) => new Date(createdAt.getTime() + seconds * 1000);
+    const checked = session.result === 'accepted' || session.result === 'rejected';
+    const retrieved =
+      checked || session.result === 'declined' || session.reached === 'request_retrieved';
+    const status: VerificationSessionState =
+      session.result === 'accepted' ? 'verified' : session.result;
+    const completedAt =
+      session.result === 'expired'
+        ? expiresAt
+        : at(checked ? 46 : session.result === 'declined' ? 60 : 90);
+
+    const [inserted] = await tx
+      .insert(verificationSessions)
+      .values({
+        id: session.id,
+        organisationId,
+        staffId: staffId(session.created_by),
+        templateId: template.id,
+        templateVersion: template.version,
+        requestHandleHash: hashBase64Url(secret()),
+        state: secret(),
+        status,
+        version: 1 + (retrieved ? 1 : 0) + (checked ? 1 : 0) + 1,
+        fetches: retrieved ? 1 : 0,
+        nonceHash: retrieved ? hashBase64Url(secret()) : null,
+        createdAt,
+        expiresAt,
+        requestRetrievedAt: retrieved ? at(20) : null,
+        responseReceivedAt: checked ? at(45) : null,
+        completedAt,
+        outcomeReasonCode:
+          session.result === 'rejected' || session.result === 'declined' ? session.reason! : null,
+      })
+      .onConflictDoNothing()
+      .returning({ id: verificationSessions.id });
+    if (!inserted) continue; // seeded before: left as it is
+    added += 1;
+
+    const steps: [VerificationSessionState | null, VerificationSessionState, Date][] = [
+      [null, 'pending', createdAt],
+    ];
+    if (retrieved) steps.push(['pending', 'request_retrieved', at(20)]);
+    if (checked) steps.push(['request_retrieved', 'response_received', at(45)]);
+    steps.push([steps.at(-1)![1], status, completedAt]);
+    await tx.insert(verificationSessionEvents).values(
+      steps.map(([fromStatus, toStatus, createdAtOfStep]) => ({
+        sessionId: session.id,
+        organisationId,
+        fromStatus,
+        toStatus,
+        reasonCode:
+          toStatus === 'rejected' || toStatus === 'declined' ? (session.reason ?? null) : null,
+        createdAt: createdAtOfStep,
+      })),
+    );
+
+    if (checked) {
+      const reason = session.result === 'rejected' ? session.reason! : null;
+      const checks = seededChecks(reason);
+      const trusted = checks[0]!.status === 'passed' && checks[1]!.status === 'passed';
+      await tx.insert(verificationResults).values({
+        sessionId: session.id,
+        organisationId,
+        outcome: reason === null ? 'accepted' : 'rejected',
+        checks,
+        firstFailureCode: reason,
+        credentialType: trusted ? template.credentialTypes[0]! : null,
+        issuerOrgId: session.issuer ?? null,
+        verifiedAt: completedAt,
+        // the claims were kept for 24 hours and are gone (no verification_disclosures row)
+        retentionExpiresAt:
+          reason === null ? new Date(completedAt.getTime() + 24 * 3600_000) : null,
+      });
+    }
+  }
+  return added;
+}

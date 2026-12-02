@@ -19,6 +19,9 @@ import type { SessionState, SessionStatus } from '../api/sessions.js';
 /** The Active verifications page; a session's live screen is below it. */
 export const SESSIONS_PATH = '/sessions';
 export const sessionPath = (id: string) => `${SESSIONS_PATH}/${encodeURIComponent(id)}`;
+/** Verification history (Decision 045); a finished session's page is below it. */
+export const HISTORY_PATH = '/history';
+export const historyPath = (id: string) => `${HISTORY_PATH}/${encodeURIComponent(id)}`;
 
 export const STATE_PRESENTATION: Record<SessionState, { set: StatusSet; icon: LucideIcon }> = {
   pending: { set: 'pending', icon: QrCode },

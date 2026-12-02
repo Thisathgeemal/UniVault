@@ -22,7 +22,7 @@ export {
 } from './api/client.js';
 export { ApiError, NETWORK_ERROR, networkError } from './api/errors.js';
 export { loginSchema, type LoginInput } from './api/session.js';
-export { STAFF_QUERY_KEY, type StaffMember } from './api/staff.js';
+export { fetchStaff, STAFF_QUERY_KEY, type StaffMember } from './api/staff.js';
 export {
   ME_QUERY_KEY,
   usePortalAuth,

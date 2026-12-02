@@ -2,6 +2,7 @@
 import { DEFAULT_API_BASE_URL } from '@univault/portal-core';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import type { HistoryItem, SessionEvent } from '../src/api/history.js';
 import type { HistoryEntry, VerifierProfile } from '../src/api/profile.js';
 import type { RequestTemplate } from '../src/api/templates.js';
 import type { Staff } from '../src/portal.js';
@@ -239,6 +240,56 @@ export function addSession(changes: Partial<MockSession> = {}): MockSession {
   return session;
 }
 
+// ---------------------------------------------------------------------------
+// Verification history (Decision 045): finished sessions, newest first, and their events
+
+export const ADMIN_NAME = 'Lanka Talent Bridge Recruitment (Demo) Admin';
+/** The finished sessions the backend knows, newest first (tests add their own with historyItem()). */
+export const historyItems: HistoryItem[] = [];
+export const historyEvents = new Map<string, SessionEvent[]>();
+let historyCount = 0;
+/** A finished session; by the officer unless `by` is the admin. */
+export function historyItem(changes: Partial<HistoryItem> & { by?: Staff } = {}): HistoryItem {
+  historyCount += 1;
+  const { by = OFFICER, ...rest } = changes;
+  const id = `${String(historyCount).padStart(8, 'a')}-0000-4000-8000-${String(historyCount).padStart(12, '0')}`;
+  const item: HistoryItem = {
+    id,
+    reference: id.slice(0, 8),
+    state: 'verified',
+    result: 'accepted',
+    templateId: 'employment-verification',
+    templateName: { en: 'Employment verification', si: 'රැකියා සත්‍යාපනය' },
+    templateVersion: 1,
+    credentialType: 'urn:univault:vct:EmploymentCredential:1',
+    credentialTypeSource: 'presented',
+    createdAt: '2026-12-01T04:29:14.000Z',
+    completedAt: '2026-12-01T04:30:00.000Z',
+    createdBy: { id: by.id, displayName: by.displayName },
+    ...rest,
+  };
+  historyItems.push(item);
+  return item;
+}
+const historyStatusOf = (item: HistoryItem) => ({
+  id: item.id,
+  state: item.state,
+  version: 4,
+  templateId: item.templateId,
+  templateName: item.templateName,
+  createdAt: item.createdAt,
+  expiresAt: '2026-12-01T04:34:14.000Z',
+  serverTime: at(),
+  requestRetrievedAt: item.createdAt,
+  responseReceivedAt: ['verified', 'rejected'].includes(item.state) ? item.completedAt : null,
+  completedAt: item.completedAt,
+  outcome: ['verified', 'rejected', 'declined'].includes(item.state)
+    ? { result: item.state, reasonCode: null }
+    : null,
+});
+/** The page size the backend uses unless asked otherwise. */
+const HISTORY_LIMIT = 25;
+
 export const errorBody = (code: string, message: string, details?: unknown) => ({
   error: {
     code,
@@ -420,9 +471,47 @@ export const server = setupServer(
       .map(listItemOf);
     return HttpResponse.json({ sessions: list, serverTime: at() });
   }),
+  http.get(`${API}/verifier/sessions/history`, async ({ request }) => {
+    await record(request);
+    const staff = sessionOf(request) as { role: string; portal: string; id: string } | undefined;
+    if (staff?.portal !== 'verifier') return invalidToken();
+    const query = new URL(request.url).searchParams;
+    const results = query.get('result')?.split(',');
+    const reference = query.get('reference');
+    const template = query.get('templateId');
+    const createdBy = staff.role === 'verifier_admin' ? query.get('createdBy') : staff.id;
+    const visible = historyItems.filter(
+      (item) =>
+        (!createdBy || item.createdBy.id === createdBy) &&
+        (!results || results.includes(item.result)) &&
+        (!reference || item.reference.startsWith(reference)) &&
+        (!template || item.templateId === template),
+    );
+    const start = Number(query.get('cursor') ?? 0);
+    const limit = Number(query.get('limit') ?? HISTORY_LIMIT);
+    const end = start + limit;
+    return HttpResponse.json({
+      items: visible.slice(start, end),
+      nextCursor: end < visible.length ? String(end) : null,
+      serverTime: at(),
+    });
+  }),
+  http.get(`${API}/verifier/sessions/:id/events`, async ({ request, params }) => {
+    await record(request);
+    if (sessionOf(request)?.portal !== 'verifier') return invalidToken();
+    const events = historyEvents.get(params.id as string);
+    if (!events)
+      return HttpResponse.json(
+        errorBody('VERIFICATION_SESSION_NOT_FOUND', 'Verification session not found'),
+        { status: 404 },
+      );
+    return HttpResponse.json({ items: events });
+  }),
   http.get(`${API}/verifier/sessions/:id/status`, async ({ request, params }) => {
     await record(request);
     if (sessionOf(request)?.portal !== 'verifier') return invalidToken();
+    const finished = historyItems.find((x) => x.id === params.id);
+    if (finished) return HttpResponse.json(historyStatusOf(finished));
     const session = sessions.find((x) => x.sessionId === params.id);
     if (!session)
       return HttpResponse.json(
@@ -471,6 +560,9 @@ export function resetMockBackend() {
   history = HISTORY;
   templates = TEMPLATES;
   sessions.length = 0;
+  historyItems.length = 0;
+  historyEvents.clear();
+  historyCount = 0;
   serverOffsetMs = 0;
   keys = [key(KID, 'active')];
 }

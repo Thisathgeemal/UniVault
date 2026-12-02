@@ -112,8 +112,10 @@ test('live screen: the wallet declines; the portal shows it, and Active verifica
 
   await page.getByRole('link', { name: 'Active verifications' }).click();
   const ended = page.getByRole('region', { name: 'Ended in the last 24 hours' });
-  await expect(ended.getByRole('link').first()).toContainText('Declined');
-  await ended.getByRole('link').first().click();
+  // the session cards (the heading's "View all history" link is not one)
+  const card = ended.getByRole('listitem').getByRole('link').first();
+  await expect(card).toContainText('Declined');
+  await card.click();
   await expect(
     page.getByRole('heading', { level: 3, name: 'The holder declined to share' }),
   ).toBeVisible();

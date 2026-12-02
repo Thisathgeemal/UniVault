@@ -5,6 +5,7 @@
  *   <PortalLayout>          everything else: session required
  *     APP_ROUTES            each wrapped in RequireRole with the route's roles
  *     /sessions/:sessionId  a verification's live screen (below Active verifications; not in the menu)
+ *     /history/:sessionId   a finished verification (below Verification history; not in the menu)
  *     *                     404
  */
 import {
@@ -18,9 +19,10 @@ import {
 import { ShieldCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { RouteObject } from 'react-router';
-import { ComingSoonPage } from './pages/ComingSoonPage.js';
 import { ActiveSessionsPage } from './pages/ActiveSessionsPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
+import { HistoryDetailPage } from './pages/HistoryDetailPage.js';
+import { HistoryPage } from './pages/HistoryPage.js';
 import { LiveSessionPage } from './pages/LiveSessionPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { ProfilePage } from './pages/ProfilePage.js';
@@ -34,7 +36,7 @@ const PAGES: Record<RouteId, ReactNode> = {
   dashboard: <DashboardPage />,
   newVerification: <VerifyPage />,
   activeVerifications: <ActiveSessionsPage />,
-  verificationLog: <ComingSoonPage page="verificationLog" />,
+  verificationHistory: <HistoryPage />,
   requestTemplates: <TemplatesPage />,
   profile: <ProfilePage />,
   staff: <StaffPage />,
@@ -60,6 +62,15 @@ export function createRoutes(): RouteObject[] {
               element: (
                 <RequireRole roles={EVERYONE}>
                   <LiveSessionPage />
+                </RequireRole>
+              ),
+              errorElement: <RouteErrorPage />,
+            },
+            {
+              path: '/history/:sessionId',
+              element: (
+                <RequireRole roles={EVERYONE}>
+                  <HistoryDetailPage />
                 </RequireRole>
               ),
               errorElement: <RouteErrorPage />,

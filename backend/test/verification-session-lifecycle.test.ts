@@ -694,7 +694,7 @@ describe('GET /verifier/sessions/:id/status', () => {
 
 // ---------------------------------------------------------------------------
 describe('GET /verifier/sessions?status=active|recent', () => {
-  it('active: not final, own organisation, newest first, with who started it; recent: final in 24 hours', async () => {
+  it('active: not final, own organisation (an administrator: all of it), newest first, with who started it; recent: final in 24 hours', async () => {
     // a fresh organisation clock: everything before is long over
     now = new Date('2026-12-05T10:00:00.000Z');
     const start = now.getTime();
@@ -709,7 +709,7 @@ describe('GET /verifier/sessions?status=active|recent', () => {
     await cancel(c.sessionId);
     const shop = await opened(STAFF.shopOfficer, 'age-verification');
     at(3);
-    const active = await list('active');
+    const active = await list('active', STAFF.agencyAdmin);
     expect(active.status).toBe(200);
     expect(active.headers['cache-control']).toBe('no-store');
     const [officer] = await t.database.db
@@ -732,11 +732,16 @@ describe('GET /verifier/sessions?status=active|recent', () => {
       completedAt: null,
     });
     expect(active.body.serverTime).toBe(now.toISOString());
-    expect((await list()).body).toEqual(active.body); // active is the default
+    expect((await list(undefined, STAFF.agencyAdmin)).body).toEqual(active.body); // active is the default
 
-    const recent = await list('recent');
+    const recent = await list('recent', STAFF.agencyAdmin);
     expect(recent.body.sessions.map((s: { id: string }) => s.id)).toEqual([c.sessionId]);
     expect(recent.body.sessions[0]).toMatchObject({ state: 'cancelled', version: 2 });
+    // Decision 045: an officer sees only the sessions they started (b is the administrator's)
+    const ids = async (status: string) =>
+      ((await list(status)).body.sessions as { id: string }[]).map(({ id }) => id);
+    expect(await ids('active')).toEqual([a.sessionId]);
+    expect(await ids('recent')).toEqual([c.sessionId]);
     for (const body of [active.body, recent.body]) {
       const keys = keysOf(body);
       for (const forbidden of FORBIDDEN_KEYS) expect(keys).not.toContain(forbidden);
@@ -749,13 +754,15 @@ describe('GET /verifier/sessions?status=active|recent', () => {
 
     // a list expires what is over; recent keeps 24 hours
     at(400);
-    const afterEnd = await list('recent');
+    const afterEnd = await list('recent', STAFF.agencyAdmin);
     expect(afterEnd.body.sessions.map((s: { id: string }) => s.id)).toEqual(
       expect.arrayContaining([a.sessionId, b.sessionId, c.sessionId]),
     );
-    expect((await list('active')).body.sessions).toEqual([]);
+    expect((await list('active', STAFF.agencyAdmin)).body.sessions).toEqual([]);
     at(2 + 24 * 3600 + 1);
-    const nextDay = (await list('recent')).body.sessions.map((s: { id: string }) => s.id);
+    const nextDay = (await list('recent', STAFF.agencyAdmin)).body.sessions.map(
+      (s: { id: string }) => s.id,
+    );
     expect(nextDay).not.toContain(c.sessionId); // ended at +2 s
     expect(nextDay).toContain(a.sessionId); // expired at +300 s
   });

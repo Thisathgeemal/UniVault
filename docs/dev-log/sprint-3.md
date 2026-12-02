@@ -174,6 +174,35 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
   - `wallet/test/status-sync-ui.test.tsx` (History sharings)
   - `backend/test/wallet-verifier.test.ts`: the wallet's presentation passes the backend's `verifyPresentation()`
 
+### Wed 2 Dec (verification session history, part 1: backend and seed)
+
+- **Done:**
+  - **Scope rule** (Decision 045): administrators see every session of the organisation, officers only the ones they started. One condition (`visibleTo()`) on the lists, a session, its status, result, events, cancel and the history; a colleague's session is the same 404.
+  - **`GET /verifier/sessions/history`:** final sessions newest first. Filters `from` / `to` (ISO with offset, inclusive), `result` (accepted = verified), `templateId`, `reference` prefix, `createdBy` (administrators only), `limit` 1–100 (25). Keyset cursor on `(completed_at, id)`: base64url, read strictly, an edited one is `400 INVALID_CURSOR`. Credential type presented or requested. No claims.
+  - **`GET /verifier/sessions/:id/events`:** the status changes with fixed reason codes.
+  - **Migration 0020:** history indexes (organisation; organisation + staff), replacing 0018's. Their use is checked with `EXPLAIN`.
+  - **Seed:** `seed-data/verification-history.json` adds 30 synthetic final sessions of Lanka Talent Bridge over 30 days, with history and CHECK-safe results, no disclosures; idempotent.
+- **Found and fixed:**
+  - A cursor of JSON `null` gave a 500 (`Object.keys(null)`); now 400.
+  - The seed would have used an issuer-only `officer@` account of an organisation that also issues; it now takes verifier staff only.
+- **Next:** part 2, the portal's History page.
+- **Blockers:** None.
+- **Evidence:** `backend/test/verification-history.test.ts` (48), `backend/test/verification-session-lifecycle.test.ts` (lists under the scope rule).
+
+### Wed 2 Dec (verification session history, part 2: the verifier portal)
+
+- **Done:**
+  - **Verification history** (`/history`) replaces the "Coming soon" Verification log ([verifier-portal.md](../frontend/verifier-portal.md) §6.5).
+  - **Table:** date and time with "(+05:30)", reference link, template and version, credential type with "(requested)", result badges (Accepted … Cancelled) and Started by for administrators. Cards below 640 px.
+  - **Filters:** dates (day bounds with the offset), results, template, reference (debounced, from 4 characters) and Started by (administrators). All in the URL, with Clear filters.
+  - **Load more** with the cursor; count in a live region; skeleton, empty, error and Try again.
+  - **`/history/:id`:** header and the timeline with labels and reasons in words, View result for verified and rejected (aria-disabled until the result page exists), Back keeps the filters, not found.
+  - **Also:** "View all history" on Active verifications; `ViewResultButton` shared with the live screen; `fetchStaff` exported from portal-core; English and Sinhala.
+- **Decided:** Load more rather than Next / Previous (the keyset cursor goes forward only).
+- **Next:** the result page (with words for every reason code); screenshots ([s3-verification-history-guide.md](evidence/s3-verification-history-guide.md)); Sinhala review of `history.*`.
+- **Blockers:** None.
+- **Evidence:** `verifier-portal/test/history.test.tsx`, `verifier-portal/e2e/history.spec.ts`.
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.

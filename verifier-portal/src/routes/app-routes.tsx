@@ -7,8 +7,8 @@ import type { ParseKeys } from 'i18next';
 import {
   Activity,
   Building2,
-  ClipboardList,
   FileCheck2,
+  History,
   LayoutDashboard,
   ScanSearch,
   UserCog,
@@ -18,7 +18,7 @@ export type RouteId =
   | 'dashboard'
   | 'newVerification'
   | 'activeVerifications'
-  | 'verificationLog'
+  | 'verificationHistory'
   | 'requestTemplates'
   | 'profile'
   | 'staff';
@@ -51,10 +51,11 @@ export const APP_ROUTES: readonly AppRoute[] = [
     roles: EVERYONE,
   },
   {
-    id: 'verificationLog',
-    path: '/verifications',
-    labelKey: 'nav.verificationLog',
-    icon: ClipboardList,
+    id: 'verificationHistory',
+    // a finished verification's page is below it: /history/:sessionId (router.tsx; not a menu item)
+    path: '/history',
+    labelKey: 'nav.verificationHistory',
+    icon: History,
     roles: EVERYONE,
   },
   {

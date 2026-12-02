@@ -31,12 +31,12 @@ import {
   QrCode,
   STATUS_SET_CLASSES,
   Stepper,
-  Tooltip,
 } from '@univault/portal-ui';
 import { Clock, LoaderCircle, Maximize2, QrCode as QrIcon, RefreshCw, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { ViewResultButton } from './ViewResultButton.js';
 import {
   cancelSession,
   isTerminal,
@@ -427,15 +427,7 @@ function Result({
         <Button disabled={starting} onClick={onStartNew}>
           {t('verify.actions.startNew')}
         </Button>
-        {status.state === 'verified' ? (
-          <Tooltip content={t('verify.viewResultLater')}>
-            {(trigger) => (
-              <Button variant="secondary" aria-disabled="true" {...trigger}>
-                {t('verify.actions.viewResult')}
-              </Button>
-            )}
-          </Tooltip>
-        ) : null}
+        {status.state === 'verified' ? <ViewResultButton /> : null}
         {backLink}
       </div>
     </div>

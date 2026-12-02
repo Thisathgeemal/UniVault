@@ -204,13 +204,21 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **Found:** the stored nonce is only a hash, but crypto-core compares nonces in clear. Resolved without storing it: the key-binding JWT's own nonce is passed as the expected one only when its hash matches, so the comparison still happens after the
   signature check.
 
+### 2.20 Who may see past verifications
+
+- **What we do:** a verifier organisation's administrators see all of its verification sessions and their history; officers only the ones they started (Decision 045). One condition on every endpoint; anything else looks like it does not exist (404). The
+  history holds states, times, the template, the credential type and fixed reason codes, never a claim.
+- **Why:** least privilege and PDPA purpose limitation: an officer needs their own verifications to do their work, and a verification's outcome is personal data of the holder.
+- **Strengths:** one rule in one place, tested on every endpoint; administrators keep oversight; the history is paged by a keyset cursor (stable with equal times, indexed).
+- **Limitations:** two roles only (no auditor role, no teams or branches); a running session cannot be handed to a colleague; sessions and their history are not deleted yet. How other verifier products limit staff access: (verify).
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
 - Automated tests across all packages (backend 1218, issuer portal 529 plus 19 end-to-end, verifier portal 95 plus 10, their shared foundation 66, wallet 2128, crypto library 823, of which 259 are published RSA vectors, UI library 102 as of 1 Dec).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
-- 44 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
+- 45 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 
 ---
 

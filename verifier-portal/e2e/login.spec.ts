@@ -64,7 +64,7 @@ test('verifier officer: no Staff in the menu, and the page is not permitted', as
   await page.goto('/');
   await signIn(page, OFFICER);
   await expect(page.getByRole('heading', { level: 1, name: ORG })).toBeVisible();
-  await expect(nav(page).getByRole('link', { name: 'Verification log' })).toBeVisible();
+  await expect(nav(page).getByRole('link', { name: 'Verification history' })).toBeVisible();
   await expect(nav(page).getByRole('link', { name: 'Staff' })).toHaveCount(0);
   await page.goto('/staff');
   await expect(page.getByRole('heading', { name: 'Not permitted' })).toBeVisible();

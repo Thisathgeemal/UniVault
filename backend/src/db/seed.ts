@@ -12,6 +12,8 @@
  * A template that somebody has enabled or disabled stays as it is.
  * Credential records and offers are NOT seeded – they are created through the
  * issuance API, which signs them with the issuer's real key.
+ * If the data folder has verification-history.json (backend/seed-data has; the test fixtures do not), its SYNTHETIC
+ * final verification sessions are added too (seed-verification-history.ts, Decision 045), once.
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -19,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { findTemplate } from '@univault/claims-validation/templates';
 import { and, eq, inArray, isNull, notExists } from 'drizzle-orm';
 import { hashPassword } from '../lib/passwords.js';
+import { seedVerificationHistory, type SeedHistoryFile } from './seed-verification-history.js';
 import type { Db } from './client.js';
 import {
   holders,
@@ -76,6 +79,8 @@ export interface SeedResult {
   verifiers: number;
   /** Staff with no issuer role. */
   verifierStaff: number;
+  /** Synthetic final verification sessions (verification-history.json), new ones only. */
+  verificationSessions: number;
   staffLogins: { email: string; issuerPortal: string; verifierPortal: string }[];
 }
 
@@ -83,9 +88,19 @@ async function readJson<T>(dir: string, file: string): Promise<T> {
   return JSON.parse(await readFile(join(dir, file), 'utf8')) as T;
 }
 
+/** An optional file of the data folder: null when it is not there. */
+async function readOptionalJson<T>(dir: string, file: string): Promise<T | null> {
+  try {
+    return await readJson<T>(dir, file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 export async function seedDatabase(
   db: Db,
-  options: { dataDir?: string; staffPassword?: string } = {},
+  options: { dataDir?: string; staffPassword?: string; now?: Date } = {},
 ): Promise<SeedResult> {
   const dir = options.dataDir ?? SEED_DATA_DIR;
   const issuerFile = await readJson<{ _synthetic: true; issuers: SeedIssuer[] }>(
@@ -98,8 +113,18 @@ export async function seedDatabase(
   );
   const employees = await readJson<{ records: SeedRecord[] }>(dir, 'employees.json');
   const customers = await readJson<{ records: SeedRecord[] }>(dir, 'customers.json');
-  if (issuerFile._synthetic !== true || verifierFile._synthetic !== true)
+  const historyFile = await readOptionalJson<SeedHistoryFile>(dir, 'verification-history.json');
+  if (
+    issuerFile._synthetic !== true ||
+    verifierFile._synthetic !== true ||
+    (historyFile !== null && historyFile._synthetic !== true)
+  )
     throw new Error('Refusing to seed: data is not marked _synthetic');
+  const historyOwner =
+    historyFile &&
+    verifierFile.verifiers.find((v) => v.organisation_key === historyFile.organisation_key);
+  if (historyFile && !historyOwner)
+    throw new Error('Refusing to seed: the verification history belongs to no verifier');
   for (const { organisation_key, templates } of verifierFile.verifiers)
     for (const id of templates)
       if (!findTemplate(id))
@@ -304,12 +329,21 @@ export async function seedDatabase(
           .returning({ id: holders.id })
       : [];
 
+    const verificationSessions =
+      historyFile && historyOwner
+        ? await seedVerificationHistory(tx, historyFile, {
+            emailDomain: historyOwner.email_domain,
+            ...(options.now ? { now: options.now } : {}),
+          })
+        : 0;
+
     return {
       issuers: insertedIssuers.length,
       staff: insertedStaff.length,
       holders: insertedHolders.length,
       verifiers: insertedVerifiers.length,
       verifierStaff: insertedVerifierStaff.length,
+      verificationSessions,
       staffLogins: [
         ...staffRows.map((s) => ({
           email: s.email,

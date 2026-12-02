@@ -13,7 +13,7 @@ import { buttonVariants, EmptyState, formatCountdown, FullPageSpinner } from '@u
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { SessionList, SessionListItem } from '../api/sessions.js';
-import { sessionPath } from '../verify/session-states.js';
+import { HISTORY_PATH, sessionPath } from '../verify/session-states.js';
 import { StateBadge } from '../verify/StateBadge.js';
 import { useActiveVerificationSessions } from '../verify/use-active-sessions.js';
 
@@ -53,9 +53,17 @@ export function ActiveSessionsPage() {
           )}
         </section>
         <section aria-labelledby="sessions-recent" className="flex flex-col gap-3">
-          <h2 id="sessions-recent" className="text-h3 font-semibold">
-            {t('sessions.recent')}
-          </h2>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="sessions-recent" className="text-h3 font-semibold">
+              {t('sessions.recent')}
+            </h2>
+            <Link
+              to={HISTORY_PATH}
+              className="text-body-sm font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            >
+              {t('history.viewAll')}
+            </Link>
+          </div>
           {recent.isError ? (
             <QueryProblem
               title={t('sessions.loadFailed')}

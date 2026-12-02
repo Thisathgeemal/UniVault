@@ -97,6 +97,7 @@ src/
   services/verification-session-lifecycle.ts THE status transitions of sessions: table, conditional updates, lazy expiry (Decision 042)
   services/presentation-verification.ts      THE check of a presentation: five checks, reason codes, computeOutcome() (Decisions 043, 044)
   services/verification-results.service.ts   results, disclosures (accepted only, retention), the result view and its audit (Decision 043)
+  services/verification-history.ts           the history of final sessions (filters, keyset cursor) and a session's events (Decision 045)
   services/dashboard.service.ts    dashboard counts (one aggregate query) and recent activity
   db/schema.ts           Drizzle table definitions and relations
   db/client.ts           database connection (embedded PGlite or PostgreSQL server)
@@ -140,6 +141,8 @@ OpenID4VCI (own body parsers, OAuth errors) → JSON body (size-limited) → `/a
 | GET    | `/verifier/sessions?status=active\|recent`                                                                                     | Verifier login   | ✅ Implemented (Decision 042)                                                                                   |
 | GET    | `/verifier/sessions/:sessionId`                                                                                                | Verifier login   | ✅ Implemented                                                                                                  |
 | GET    | `/verifier/sessions/:sessionId/status`                                                                                         | Verifier login   | ✅ Implemented (`?sinceVersion` → 204; rate-limited per staff member)                                           |
+| GET    | `/verifier/sessions/history`                                                                                                   | Verifier login   | ✅ Implemented (Decision 045: filters, cursor; admin = organisation, officer = own)                             |
+| GET    | `/verifier/sessions/:sessionId/events`                                                                                         | Verifier login   | ✅ Implemented (status changes, reason codes only)                                                              |
 | GET    | `/verifier/sessions/:sessionId/result`                                                                                         | Verifier login   | ✅ Implemented (Decision 043: checks, claims of an accepted result until the retention ends; views audited)     |
 | POST   | `/verifier/sessions/:sessionId/cancel`                                                                                         | Verifier login   | ✅ Implemented                                                                                                  |
 | GET    | `/verifications/:handle/request`                                                                                               | Public           | ✅ Implemented (rate-limited)                                                                                   |

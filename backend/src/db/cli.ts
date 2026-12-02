@@ -145,7 +145,7 @@ async function main(): Promise<void> {
         const password = process.env.SEED_STAFF_PASSWORD || DEFAULT_SEED_PASSWORD;
         const result = await seedDatabase(database.db, { staffPassword: password });
         console.log(
-          `  seeded    ${result.issuers} issuers, ${result.staff} issuer staff, ${result.verifiers} verifiers, ${result.verifierStaff} verifier staff, ${result.holders} holders (new rows)`,
+          `  seeded    ${result.issuers} issuers, ${result.staff} issuer staff, ${result.verifiers} verifiers, ${result.verifierStaff} verifier staff, ${result.holders} holders, ${result.verificationSessions} synthetic verification sessions (new rows)`,
         );
         console.log('\nPortal logins (development only):');
         console.table(result.staffLogins);
