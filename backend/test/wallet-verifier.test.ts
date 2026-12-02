@@ -1,10 +1,12 @@
 /**
  * The WALLET's verifier code (wallet/src/verifier, unchanged) against the REAL backend over HTTP: platform key, signed
  * metadata, a signed request object, re-verification and rotation (Decision 039); a verification session started by
- * staff, scanned, fetched, verified and read (Decision 041).
+ * staff, scanned, fetched, verified and read (Decision 041); the wallet's sharing (src/verifier/share.ts: its claim choice, its
+ * presentation and KB-JWT signed by its own key manager, its sending) checked by the backend's verifyPresentation() (Decision 043).
  *
  * OPTIONAL like wallet-receive.test.ts: skipped with a message without the wallet's dependencies.
  */
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -12,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findTemplate } from '@univault/claims-validation/templates';
+import { decodeSdJwt } from '@univault/crypto-core';
 import { eq } from 'drizzle-orm';
 import type { Express } from 'express';
 import request from 'supertest';
@@ -20,6 +23,8 @@ import { createApp } from '../src/app.js';
 import { verificationSessions } from '../src/db/schema.js';
 import { createKeyStore, type KeyStore } from '../src/keys/key-store.js';
 import { hashBase64Url } from '../src/services/dpop-proof.js';
+import { loadCredentialSchemas } from '../src/services/credential-schemas.js';
+import { createCredentialsService } from '../src/services/credentials.service.js';
 import { createRequestObjectSigner } from '../src/services/request-object.js';
 import { createVerifierKeysService } from '../src/services/verifier-keys.service.js';
 import { createVerifierMetadataService } from '../src/services/verifier-metadata.service.js';
@@ -29,6 +34,46 @@ import { captureLogger, testConfig } from './helpers.js';
 import { WALLET_NOT_INSTALLED, walletInstalled } from './wallet-installed.js';
 
 vi.mock('../../wallet/src/config/app-info.ts', () => ({ privateHttpOffersAllowed: () => true }));
+// Only what needs a phone is replaced (as in wallet-receive.test.ts): the secure store and its randomness
+const secureStore = vi.hoisted(() => new Map<string, string>());
+vi.mock('../../wallet/node_modules/expo-secure-store/build/SecureStore.js', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
+  getItemAsync: async (key: string) => secureStore.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => void secureStore.set(key, value),
+  deleteItemAsync: async (key: string) => void secureStore.delete(key),
+}));
+vi.mock('../../wallet/src/lib/crypto-setup.ts', async () => {
+  const { randomBytes } = await import('node:crypto');
+  return { secureRandomBytes: (length: number) => new Uint8Array(randomBytes(length)) };
+});
+vi.mock('../../wallet/src/security/secure-items.ts', () => ({
+  SECURE_STORE_OPTIONS: {},
+  SECURE_STORE_PREFIX: 'univault.',
+  readSecureItem: async (key: string) => ({ state: 'ok', value: secureStore.get(key) ?? null }),
+}));
+
+interface WalletKeys {
+  createKey(purpose: 'credential'): Promise<{ kid: string }>;
+  getPublicJwk(kid: string): Promise<object>;
+}
+interface WalletShare {
+  claimsToShare(
+    query: unknown,
+    credential: { disclosed: ReadonlySet<string>; visible: ReadonlySet<string> },
+  ): string[] | null;
+  buildPresentation(input: {
+    sdJwt: string;
+    holderKid: string;
+    claimNames: readonly string[];
+    clientId: string;
+    nonce: string;
+  }): Promise<string>;
+  vpTokenOf(presentations: ReadonlyMap<string, string>): string;
+  sendPresentation(
+    request: { responseUri: string; state: string | null },
+    vpToken: string,
+  ): Promise<string>;
+}
 
 interface Identity {
   displayName: string;
@@ -60,7 +105,8 @@ interface WalletRequest {
         ok: true;
         request: {
           identity: Identity;
-          queries: { claims: { name: string; required: boolean }[]; vcts: string[] }[];
+          queries: { id: string; claims: { name: string; required: boolean }[]; vcts: string[] }[];
+          clientId: string;
           nonce: string;
           state: string;
           responseUri: string;
@@ -83,6 +129,8 @@ describe.skipIf(!walletInstalled)(title, () => {
   let store: KeyStore;
   let wallet: Wallet;
   let walletRequest: WalletRequest;
+  let walletKeys: WalletKeys;
+  let walletShare: WalletShare;
   let app: Express;
   let keys: ReturnType<typeof createVerifierKeysService>;
   const PASSPHRASE = 'wallet-verifier-passphrase';
@@ -128,12 +176,14 @@ describe.skipIf(!walletInstalled)(title, () => {
       { database: t.database, keyStore: store },
     );
     process.env.EXPO_PUBLIC_API_BASE_URL = `${origin}/api/v1`;
-    const load = (file: string): Promise<unknown> => {
+    const load = (file: string, folder = 'verifier'): Promise<unknown> => {
       const path = fileURLToPath(
-        new URL(`../../wallet/src/verifier/${file}.ts`, import.meta.url),
+        new URL(`../../wallet/src/${folder}/${file}.ts`, import.meta.url),
       ).replaceAll('\\', '/');
       return import(/* @vite-ignore */ path);
     };
+    walletKeys = (await load('keys', 'security')) as WalletKeys;
+    walletShare = (await load('share')) as WalletShare;
     wallet = (await load('verifier-identity')) as Wallet;
     walletRequest = {
       ...((await load('parse-request')) as Pick<WalletRequest, 'parseRequestLink'>),
@@ -256,6 +306,86 @@ describe.skipIf(!walletInstalled)(title, () => {
       outcome: { result: 'declined', reasonCode: 'access_denied' },
     });
     expect(await walletRequest.sendDecline(result.request)).toBe(false);
+  });
+
+  it("Share: the wallet's presentation passes the backend's verifyPresentation(): verified, the template's claims only; a second send is refused", async () => {
+    // A credential of the employer, bound to a key of the wallet's own key manager (as a redemption makes it)
+    const admin = await t.tokenFor(STAFF.employerAdmin);
+    const officer = await t.tokenFor(STAFF.employerOfficer);
+    expect(
+      (
+        await request(app)
+          .post('/api/v1/issuers/employer-a/keys')
+          .set('Authorization', `Bearer ${admin}`)
+      ).status,
+    ).toBe(201);
+    const employee = (
+      JSON.parse(
+        readFileSync(new URL('./fixtures/seed-data/employees.json', import.meta.url), 'utf8'),
+      ) as { records: { claims: Record<string, unknown> }[] }
+    ).records[0]!.claims;
+    const holder = await request(app)
+      .post('/api/v1/holders')
+      .set('Authorization', `Bearer ${officer}`)
+      .send({ claims: { ...employee, employee_id: 'WSHARE-00001' } });
+    const pending = await request(app)
+      .post('/api/v1/credentials')
+      .set('Authorization', `Bearer ${officer}`)
+      .send({ holderId: holder.body.id });
+    expect(pending.status).toBe(201);
+    const { kid } = await walletKeys.createKey('credential');
+    const signer = createCredentialsService(t.database.db, loadCredentialSchemas(), {
+      keyStore: store,
+      publicBaseUrl: origin,
+      now: () => new Date(),
+    });
+    const { sdJwt } = await signer.signCredential(
+      pending.body.id,
+      await walletKeys.getPublicJwk(kid),
+    );
+
+    // The wallet: scan, check, choose the claims, build, send
+    const { qrContent, sessionId, token } = await startSession(
+      STAFF.agencyOfficer,
+      'employment-verification',
+    );
+    const loaded = await walletRequest.loadVerificationRequest(scan(qrContent));
+    if (!loaded.ok) throw new Error(loaded.problem);
+    const [query] = loaded.request.queries;
+    const decoded = await decodeSdJwt(sdJwt);
+    const names = walletShare.claimsToShare(query, {
+      disclosed: new Set(decoded.disclosures.map(({ name }) => name)),
+      visible: new Set(Object.keys(decoded.payload)),
+    });
+    expect(names).toEqual(['full_name', 'employee_id', 'designation']);
+    const presentation = await walletShare.buildPresentation({
+      sdJwt,
+      holderKid: kid,
+      claimNames: names!,
+      clientId: loaded.request.clientId,
+      nonce: loaded.request.nonce,
+    });
+    const vpToken = walletShare.vpTokenOf(new Map([[query!.id, presentation]]));
+    expect(await walletShare.sendPresentation(loaded.request, vpToken)).toBe('shared');
+
+    const status = await request(app)
+      .get(`/api/v1/verifier/sessions/${sessionId}/status`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(status.body).toMatchObject({
+      state: 'verified',
+      outcome: { result: 'verified', reasonCode: null },
+    });
+    const result = await request(app)
+      .get(`/api/v1/verifier/sessions/${sessionId}/result`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(result.body.outcome).toBe('accepted');
+    expect(result.body.checks.map((c: { status: string }) => c.status)).toEqual(
+      Array(5).fill('passed'),
+    );
+    // JSONB keeps its own key order
+    expect(Object.keys(result.body.disclosedClaims).sort()).toEqual([...names!].sort());
+    // never twice: the verifier refuses a second answer, and the wallet does not call that shared
+    expect(await walletShare.sendPresentation(loaded.request, vpToken)).toBe('refused');
   });
 
   it('a cancelled session is gone for the wallet, and so is one fetched too often', async () => {

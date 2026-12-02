@@ -1,0 +1,186 @@
+# Checking a presentation (verifyPresentation)
+
+**Sprint:** S3 · **Requirements:** FR-VER-02, FR-VER-03, NFR-01, NFR-08 · **Decisions:**
+[043](../dev-log/decisions.md#decision-043-disclosed-attributes-are-stored-only-for-accepted-results-for-a-limited-retention-period),
+[044](../dev-log/decisions.md#decision-044-over-disclosure-fails-policy) (also 040, 042)
+**Code:** `backend/src/services/presentation-verification.ts` (THE check), `verification-results.service.ts` (storage, retention, result view), `verification-sessions.service.ts` (`receiveResponse()`), `claims-validation/src/templates.ts` (`expected`)
+**Migration:** `0019_verification_results.sql` · **Tests:** `backend/test/presentation-verification.test.ts` (every check, sub-check and rule with real crypto-core fixtures), `backend/test/verification-results.test.ts` (end to end, database rules, result endpoint)
+**API:** [verification-sessions-api.md](../api/verification-sessions-api.md) §3.1, §4.3
+
+A wallet answers a verification request with a `vp_token` (OpenID4VP 1.0 §8.1, the DCQL form: a JSON object of credential query ids, each with a list of presentations). Each presentation is an SD-JWT VC with the disclosures the holder chose and a
+key-binding JWT (RFC 9901, SD-JWT+KB). `verifyPresentation()` checks it in the request that brings it, then the session becomes `verified` or `rejected` with the first failure's reason.
+
+## 1. Input and output
+
+| Input            | From                                                                                                                        |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `vp_token`       | The wallet's form (never stored, never logged)                                                                              |
+| `template`       | The session's template id and version (`findTemplate()`)                                                                    |
+| `clientId`       | `verifierClientId()`: `verifier_attestation:<verifier identifier>`, the KB-JWT's `aud`                                      |
+| `nonceHash`      | The session's hash of the newest nonce (the nonce itself is only in the signed request)                                     |
+| `now`            | The injected clock                                                                                                          |
+| lookups (`deps`) | `findIssuer` (the `issuers` view), `findIssuerKey` (published keys, active or retired), `lookupStatus` (the status service) |
+
+Output: `{ outcome: "accepted" | "rejected", checks: [5], disclosedClaims, credentialType, issuerOrgId, firstFailureCode }`. Each check: `{ id, status: "passed" | "failed" | "not_checked", reasonCode, subChecks: [{ id, status, reasonCode }] }`.
+`disclosedClaims` only when accepted (the template's claims and their values); `credentialType` only once signature and integrity held; `firstFailureCode` = the reason of the first failed check in the order below. **Never a part of a token.**
+
+## 2. Rules
+
+- **Outcome:** ONE pure function, `computeOutcome(checks)`: `accepted` only if each of the five checks is there exactly once and `passed` (tested for all 3⁵ combinations and for missing, doubled or unknown checks).
+- **Dependency:** if `issuer_signature` or `credential_integrity` fails, the claims are not trusted and `policy` is `not_checked`. `holder_binding` and `revocation_status` still run where their input can be read (the status needs an issuer that `iss` names).
+- **Fail closed:** an exception inside a check fails that check with `internal_error` (never its message). A status lookup that fails is `status_unavailable`. An answer of a lookup that is no known status leaves the check `not_checked`, so the outcome is still
+  `rejected`.
+- **Several presentations:** each one is checked; per check the worst counts (failed > not_checked > passed). The policy allows exactly one per query.
+- **Sub-checks** are evaluated in order: those before the failing one `passed`, it `failed` with the reason, those after `not_checked`.
+
+## 3. The five checks
+
+### 3.1 `issuer_signature`
+
+| Sub-check    | Rule                                                                                                                                                               | Reason on failure                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| `algorithm`  | Header `alg` on the allow-list: `RS256` (`CLIENT_METADATA.sd-jwt_alg_values`); `none`, `HS256`, `ES256` … refused. A presentation that cannot be parsed fails here | `unsupported_algorithm`, `malformed_credential` |
+| `issuer`     | `iss` is exactly `issuerIdentifier(PUBLIC_BASE_URL, id)` and `id` is in the `issuers` view (an organisation with `can_issue`)                                      | `unknown_issuer`                                |
+| `issuer_key` | The header `kid` is a published key of that issuer (active or retired: older credentials stay valid after a rotation)                                              | `unknown_issuer_key`                            |
+| `signature`  | crypto-core `verifySdJwt()` with that JWK: RS256 signature and `kid` match                                                                                         | `invalid_signature`                             |
+
+The issuer is resolved before the algorithm is judged, so that the status can still be asked for (check 4). There is no "inactive" flag on organisations: one that may not issue (`can_issue = false`) is not in the `issuers` view and is as unknown as any other
+(the backend rule "look an issuer up in `issuers`").
+
+### 3.2 `credential_integrity`
+
+| Sub-check         | Rule                                                                                                                                                                                                      | Reason on failure                                                     |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `format`          | `<issuer JWT>~<disclosure>~…~<KB-JWT>`, header and payload JSON objects                                                                                                                                   | `malformed_credential`                                                |
+| `type`            | Header `typ` = `dc+sd-jwt` (one issuer key also signs status JWTs: a verifier of credentials must require it)                                                                                             | `invalid_typ`                                                         |
+| `disclosures`     | crypto-core `validateDisclosures()`: each one `[salt, name, value]`, its digest in `_sd`, no reserved name, no name that is also visible; no disclosure and no claim name twice; no digest twice in `_sd` | `invalid_disclosure`, `duplicate_disclosure`                          |
+| `vct`             | A non-empty string                                                                                                                                                                                        | `missing_vct`                                                         |
+| `validity_period` | `iat` a number, at most 60 s ahead; `nbf` (if any) at most 60 s ahead; `exp` (if any) not more than 60 s past                                                                                             | `invalid_issued_at`, `credential_not_yet_valid`, `credential_expired` |
+
+### 3.3 `holder_binding`
+
+crypto-core `verifyKeyBinding()` (RFC 9901 §7.3) on the same text. The key is the credential's `cnf.jwk` and nothing else.
+
+| Sub-check               | Rule                                                             | Reason on failure                                 |
+| ----------------------- | ---------------------------------------------------------------- | ------------------------------------------------- |
+| `key_binding`           | A KB-JWT is attached and is a JWS                                | `key_binding_missing`, `invalid_key_binding`      |
+| `holder_key`            | The credential has a usable `cnf.jwk` (EC P-256)                 | `holder_key_missing`                              |
+| `key_binding_header`    | `alg` ES256, `typ` `kb+jwt`, no `crit`                           | `unsupported_algorithm`, `wrong_key_binding_type` |
+| `key_binding_signature` | Signed by `cnf.jwk`                                              | `invalid_key_binding_signature`                   |
+| `key_binding_claims`    | `iat`, `aud`, `nonce`, `sd_hash` of the right types              | `invalid_key_binding`                             |
+| `sd_hash`               | SHA-256 of exactly the issuer JWT and disclosures that were sent | `sd_hash_mismatch`                                |
+| `audience`              | `aud` = the session's whole `client_id` (with its prefix)        | `wrong_audience`                                  |
+| `nonce`                 | `nonce` = the session's newest nonce                             | `wrong_nonce`                                     |
+| `freshness`             | `iat` at most 5 minutes old and at most 60 s ahead               | `key_binding_stale`, `key_binding_from_future`    |
+
+**The nonce is stored only as a hash.** The KB-JWT's own `nonce` is passed to `verifyKeyBinding()` as the expected one if (and only if) its SHA-256 equals the session's hash (constant-time); otherwise a random value that matches nothing. The comparison itself
+therefore still happens after the signature, inside crypto-core.
+
+**Replay:** a presentation made for one session carries that session's nonce (and `aud`); sent to any other session it fails `nonce`. Nonces are per fetch of the request (at most 3, the newest counts), and a session takes one answer: a second one is refused
+by the lifecycle (Decision 042). Tested end to end ("replay" in `verification-results.test.ts`).
+
+### 3.4 `revocation_status`
+
+`lookupStatus(issuerId, jti)` = the status service's `lookupMany()` for that one issuer: the same rule as the public status endpoints (`effectiveStatus()`, only signed credentials). **Inside the backend: no request, no record, no log line.** The issuer
+cannot learn who verified which credential, or when.
+
+| Status                  | Result                              |
+| ----------------------- | ----------------------------------- |
+| `valid`                 | passed                              |
+| `revoked`               | failed: `credential_revoked`        |
+| `superseded` (replaced) | failed: `credential_superseded`     |
+| `expired`               | failed: `credential_expired`        |
+| `unknown`               | failed: `credential_status_unknown` |
+| lookup error            | failed: `status_unavailable`        |
+
+A `jti` that is no UUID is `credential_status_unknown` without a lookup. UniVault has no "suspended" status; `superseded` is its closest equivalent. Not checked when `iss` names no UniVault issuer.
+
+### 3.5 `policy` (the session's template)
+
+| Sub-check         | Rule                                                                                                        | Reason on failure                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `presentations`   | Only the template's query id (`toDcqlQuery()`: the template id); exactly one presentation for it            | `unexpected_query`, `too_many_presentations` |
+| `credential_type` | `vct` is one of the template's `credentialTypes`                                                            | `wrong_vct`                                  |
+| `accepted_issuer` | `acceptedIssuers` is `any`, or names the issuer                                                             | `issuer_not_accepted`                        |
+| `required_claims` | Every required attribute is disclosed                                                                       | `missing_claim`                              |
+| `no_extra_claims` | **No disclosed claim beyond the template** (Decision 044): over-disclosure is refused, the extras discarded | `extra_claim`                                |
+| `claim_values`    | An attribute's `expected` value, if any: `age-verification` requires `age_over_18 === true`                 | `claim_value_not_accepted`                   |
+
+`expected` is a member of a template attribute (claims-validation `templates.ts`). It is not in the DCQL query: it changes what is accepted, never what is asked for, so it is stated for the released version 1 of age verification.
+
+## 4. Reason codes
+
+A fixed whitelist (`REASON_CODES`); each fits `^[a-z][a-z0-9_]{1,39}$` (the CHECKs of `outcome_reason_code` and `verification_results`).
+
+| Code                            | Check                            | Meaning                                                                          |
+| ------------------------------- | -------------------------------- | -------------------------------------------------------------------------------- |
+| `malformed_presentation`        | issuer_signature, integrity      | The `vp_token` is no DCQL answer (no JSON object of query ids with 1–10 strings) |
+| `malformed_credential`          | issuer_signature, integrity      | A presentation is no SD-JWT                                                      |
+| `unsupported_algorithm`         | issuer_signature, holder_binding | `alg` not allowed (issuer: RS256; KB-JWT: ES256)                                 |
+| `unknown_issuer`                | issuer_signature                 | `iss` names no UniVault issuer                                                   |
+| `unknown_issuer_key`            | issuer_signature                 | The issuer never published the `kid`                                             |
+| `invalid_signature`             | issuer_signature                 | The issuer's signature does not hold                                             |
+| `invalid_typ`                   | integrity                        | `typ` is not `dc+sd-jwt`                                                         |
+| `invalid_disclosure`            | integrity                        | A disclosure is malformed or not signed by the issuer (modified, foreign)        |
+| `duplicate_disclosure`          | integrity                        | A disclosure, claim name or `_sd` digest twice                                   |
+| `missing_vct`                   | integrity                        | No `vct`                                                                         |
+| `credential_expired`            | integrity, revocation_status     | `exp` past (60 s skew), or the status service says expired                       |
+| `credential_not_yet_valid`      | integrity                        | `nbf` ahead                                                                      |
+| `invalid_issued_at`             | integrity                        | `iat` missing or ahead                                                           |
+| `key_binding_missing`           | holder_binding                   | No KB-JWT                                                                        |
+| `invalid_key_binding`           | holder_binding                   | The KB-JWT or its claims cannot be read                                          |
+| `holder_key_missing`            | holder_binding                   | No usable `cnf.jwk`                                                              |
+| `wrong_key_binding_type`        | holder_binding                   | `typ` is not `kb+jwt`                                                            |
+| `invalid_key_binding_signature` | holder_binding                   | Not signed by the credential's holder key                                        |
+| `sd_hash_mismatch`              | holder_binding                   | Made for other disclosures                                                       |
+| `wrong_audience`                | holder_binding                   | Made for another verifier                                                        |
+| `wrong_nonce`                   | holder_binding                   | Made for another session (replay)                                                |
+| `key_binding_stale`             | holder_binding                   | More than 5 minutes old                                                          |
+| `key_binding_from_future`       | holder_binding                   | More than 60 s ahead                                                             |
+| `credential_revoked`            | revocation_status                | Revoked by its issuer                                                            |
+| `credential_superseded`         | revocation_status                | Replaced by a reissue                                                            |
+| `credential_status_unknown`     | revocation_status                | No status (unknown, never signed, another issuer's, `jti` no id)                 |
+| `status_unavailable`            | revocation_status                | The lookup failed                                                                |
+| `unexpected_query`              | policy                           | An answer to a query the request did not have                                    |
+| `too_many_presentations`        | policy                           | More than one presentation for the query                                         |
+| `wrong_vct`                     | policy                           | Another credential type than the template's                                      |
+| `issuer_not_accepted`           | policy                           | The template does not accept this issuer                                         |
+| `missing_claim`                 | policy                           | A required claim was not disclosed                                               |
+| `extra_claim`                   | policy                           | A claim beyond the template was disclosed (Decision 044)                         |
+| `claim_value_not_accepted`      | policy                           | A value is not the template's `expected` one (e.g. `age_over_18` false)          |
+| `internal_error`                | any                              | The check threw (fail closed)                                                    |
+
+The verifier portal has words for `invalid_signature`, `issuer_not_accepted`, `credential_revoked` and `credential_expired`; the other codes show its generic text until it gets its own words (part of the result page, next task).
+
+## 5. In the request (`receiveResponse()`)
+
+1. The form is read (`state` plus exactly one of `vp_token` / `error`); a malformed form is `400 invalid_request` and changes nothing.
+2. Transaction 1: the session (locked, after lazy expiry) must match `state` and be `request_retrieved` → `response_received`.
+3. `verifyPresentation()` **outside** a transaction (its lookups use the database; PGlite has one connection).
+4. Transaction 2: `response_received` → `verified` or `rejected` (`reasonCode` = `firstFailureCode`) and the result through `recordResult()`. If the session was cancelled or expired in between, that stays and nothing is kept.
+5. The wallet gets `200 {}` either way: which check failed is the verifier's business.
+
+## 6. What is stored
+
+| Table                       | What                                                                                                       | Rules (migration 0019)                                                                                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verification_results`      | Outcome, checks (ids, statuses, reason codes), first failure, credential type, issuer, time, retention end | CHECK: `accepted` ⇔ all five `passed` ⇔ no first failure ⇔ a retention end; the checks hold nothing but `id`, `status`, `reasonCode`, `subChecks`; append-only |
+| `verification_disclosures`  | The template's claims of an accepted result                                                                | Composite key `(session_id, outcome = 'accepted')` → only accepted results; deleted after `expires_at`                                                         |
+| `verification_result_views` | Staff member, session, NAMES of the claims shown, time                                                     | Names only (a CHECK); append-only                                                                                                                              |
+
+Never stored or logged: the `vp_token`, a presentation, a disclosure, the KB-JWT, the nonce, claim values in logs. Logs: session id, organisation, from / to, reason code; for a result view, ids, outcome and the number of claims.
+
+## 7. Retention
+
+`VERIFICATION_RESULT_RETENTION_HOURS` (default 24, 1–720): how long the disclosed claims of an accepted result are kept. They are deleted lazily: by every read of a result (`purgeExpiredDisclosures()` before the read) and when the backend starts
+(`server.ts`); there is no scheduler. The result without claims stays (`disclosuresExpired: true`). Rejected results never had claims.
+
+**Encryption at rest: future work.** The backend has no at-rest encryption helper (the key store keeps signing keys only), so the claims are plain JSONB for at most the retention period.
+
+## 8. Limitations
+
+- The wallet cannot send a presentation yet (its sharing screen is the next task): presentations come from tests and from the evidence guide.
+- No encrypted answer (`direct_post.jwt`), no `wallet_nonce` (see the API doc §7).
+- Issuer trust is "a UniVault issuer" (`acceptedIssuers: any` in every template); no trust lists, no X.509.
+- The status is UniVault's own per-credential status (Decision 013); IETF Token Status List is future work.
+- Results and sessions are not deleted; only the claims are.

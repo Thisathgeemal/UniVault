@@ -10,6 +10,7 @@ import type { CredentialsService } from '../services/credentials.service.js';
 import type { DashboardService } from '../services/dashboard.service.js';
 import type { HoldersService } from '../services/holders.service.js';
 import type { IssuerKeysService } from '../services/issuer-keys.service.js';
+import type { VerificationResultsService } from '../services/verification-results.service.js';
 import type { VerificationSessionsService } from '../services/verification-sessions.service.js';
 import type { TemplatesService } from '../services/templates.service.js';
 import type { VerifierKeysService } from '../services/verifier-keys.service.js';
@@ -19,7 +20,6 @@ import { credentialOffersRouter } from './credential-offers.routes.js';
 import { credentialSchemasRouter } from './credential-schemas.routes.js';
 import { credentialsRouter } from './credentials.routes.js';
 import { dashboardRouter } from './dashboard.routes.js';
-import { devVerificationRouter } from './dev-verification.routes.js';
 import { devRouter } from './dev.routes.js';
 import { healthRouter } from './health.routes.js';
 import { holdersRouter } from './holders.routes.js';
@@ -44,6 +44,7 @@ export interface ApiRouterDeps {
   verifierKeys?: VerifierKeysService;
   templates?: TemplatesService;
   verificationSessions?: VerificationSessionsService;
+  verificationResults?: VerificationResultsService;
   publicBaseUrl: string;
   auth: PortalAuthMiddleware;
   loginRateLimit: { max: number; windowMinutes: number };
@@ -52,9 +53,6 @@ export interface ApiRouterDeps {
   notificationStats: NotificationStats;
   /** Mount the development-only /dev routes (never true in production; see loadConfig). */
   devSimulateRedemption?: boolean;
-  /** Mount /dev/verification-sessions (never true in production; see loadConfig). */
-  devSimulateVerification?: boolean;
-  nodeEnv?: string;
   /** GET /verifier/sessions/:id/status per staff member and minute. */
   verifierStatusRateLimitMax: number;
 }
@@ -86,17 +84,6 @@ export function apiRouter(deps: ApiRouterDeps): Router {
   router.use('/credential-schemas', credentialSchemasRouter(issuer, deps.credentials));
   router.use('/dashboard', dashboardRouter(issuer, deps.dashboard));
   router.use('/credential-offers', credentialOffersRouter(issuer, deps.credentialOffers));
-  // Before /dev: that router's issuer login would refuse a verifier token
-  if (deps.devSimulateVerification && deps.verificationSessions) {
-    router.use(
-      '/dev/verification-sessions',
-      devVerificationRouter({
-        auth: deps.auth.verifier,
-        sessions: deps.verificationSessions,
-        nodeEnv: deps.nodeEnv ?? 'development',
-      }),
-    );
-  }
   if (deps.devSimulateRedemption && deps.credentials) {
     router.use('/dev', devRouter(issuer, deps.credentials));
   }
@@ -118,6 +105,7 @@ export function apiRouter(deps: ApiRouterDeps): Router {
       ...(deps.verifierProfiles ? { profiles: deps.verifierProfiles } : {}),
       ...(deps.templates ? { templates: deps.templates } : {}),
       ...(deps.verificationSessions ? { sessions: deps.verificationSessions } : {}),
+      ...(deps.verificationResults ? { results: deps.verificationResults } : {}),
       statusRateLimit: { max: deps.verifierStatusRateLimitMax, windowMinutes: 1 },
     }),
   );

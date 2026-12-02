@@ -3,6 +3,8 @@ export interface HeldCredential {
   id: string;
   jwk: object;
   privateKey: unknown;
+  /** The SD-JWT as issued (never print it). */
+  credential: string;
 }
 export interface TestConnection {
   ws: WebSocket;

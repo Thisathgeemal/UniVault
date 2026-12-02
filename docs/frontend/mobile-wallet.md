@@ -1265,7 +1265,7 @@ The pieces of section 30. Threat model and diagram: [verifier-identity.md](../se
 
 ## 30. Verification request (Decision 041)
 
-From the scanned (or pasted) code to the screen; **nothing can be shared yet** (Continue is a placeholder). Backend side: [verification-sessions-api.md](../api/verification-sessions-api.md).
+From the scanned (or pasted) code to the screen; Continue leads to the consent and sharing of §31. Backend side: [verification-sessions-api.md](../api/verification-sessions-api.md).
 
 ```mermaid
 sequenceDiagram
@@ -1280,7 +1280,7 @@ sequenceDiagram
     W->>W: attestation, signature, client_id, times, mode, response_uri, nonce, DCQL
     W->>W: which credentials answer? (names of claims only)
     W-->>H: who asks, what for, Required, credentials, time left
-    H->>W: Continue (placeholder) or Decline
+    H->>W: Continue (§31) or Decline
 ```
 
 | File                                   | What                                                                                                                                                                                                 |
@@ -1307,7 +1307,7 @@ sequenceDiagram
 | Answer           | 4xx: ended · 429, 5xx, no connection: network (Try again)                                                                                                        |             |
 
 **Screen:** `VerifierIdentityCard` (name in the holder's language, host, badge or warning, purpose, privacy policy); per query a card with the claims' names and **Required** / Optional (wallet's own labels, a claim in no `claim_sets` entry is not asked for); "The organisation
-that issued the credential is always shown too."; the matching credentials with their status, no values; time left. **Continue** only with a usable credential (valid or not checked yet) for every query and time left; otherwise "You don't have a matching credential." or "… is no longer valid …".
+that issued the credential is always shown too."; the matching credentials with their status, no values; time left. **Continue** only with a usable credential (valid or not checked yet) for every query and time left; otherwise "You don't have a credential that matches this request." or "… is no longer valid …", with Decline.
 
 - **A refusal names its check** (`RequestCheck`, `src/verifier/verifier-identity.ts`: a fixed code such as `attestation-key-unknown` or `response-uri-platform`, never an address, key or value). Development builds show it under a closed **Details**
   (`requestDetailsEnabled()`, inline `__DEV__`); release builds show the generic message only. Without a usable `EXPO_PUBLIC_API_BASE_URL` (`not-configured`) the screen says "UniVault can't check this request", not the identity error: the fault is the wallet's, not the organisation's (Sprint 3, Issue 4).
@@ -1320,3 +1320,62 @@ that issued the credential is always shown too."; the matching credentials with 
 - Not run on a phone yet. Sinhala texts need review.
 
 Evidence guide: [s3-verification-request-guide.md](../dev-log/evidence/s3-verification-request-guide.md).
+
+## 31. Sharing a credential (consent, presentation, history)
+
+After Continue (§30), on the same route (a route change would forget the request): **consent → Share = `authenticate()` → sending → outcome**. Backend side: `verifyPresentation()`
+([presentation-verification.md](../verification/presentation-verification.md)).
+
+```mermaid
+sequenceDiagram
+    actor H as Holder
+    participant W as Wallet
+    participant P as Platform (backend)
+    H->>W: Continue
+    W-->>H: consent: who asks (badge or warning, purpose), the credential, EXACTLY the claims and values
+    H->>W: Share
+    W->>H: authenticate() (biometric or PIN)
+    W->>W: request out of memory; createPresentation() (only those disclosures) + KB-JWT (aud, nonce, sd_hash), signed by the credential's key
+    W->>P: POST response_uri vp_token, state (form-encoded)
+    P-->>W: 200 {} (accepted or rejected alike) / 400
+    W->>W: history entry (claim names only)
+    W-->>H: "Shared with …" / expired / couldn't reach / unknown
+```
+
+| File                                       | What                                                                                                                                                                  |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/verifier/share.ts`                    | `claimsToShare()` (the verifier's preferred claim set the credential has; disclosures only), `buildPresentation()` (crypto-core), `vpTokenOf()`, `sendPresentation()` |
+| `src/verifier/pending-request.ts`          | `sharePendingRequest()`: takes the request out of memory at once, builds and sends, records the history; never throws                                                 |
+| `src/vault/vault.ts`, `record.ts`          | `recordShare()` / `shares()`: `ShareRecord` in the encrypted index (`shares`, at most 200): verifier names, time, credential types, **claim names**, result           |
+| `app/(tabs)/scan/request.tsx`              | Consent (`Consent`, `SharedClaims`), sending, `Outcome`                                                                                                               |
+| `app/(tabs)/history/index.tsx`, `[id].tsx` | Sharings in the History tab and their page                                                                                                                            |
+
+- **Matching** (`useVaultMatches()`, §30): the `vct` and every claim of a claim set; usable = valid or not checked yet. None: "You don't have a credential that matches this request." and Decline (sends `access_denied`). Several: a radio choice per query (type and issuer).
+- **Consent:** `VerifierIdentityCard` (verified badge, or the unverified warning; the purpose); per query the credential ("From your Employment credential, issued by …") and **exactly the claims that will be shared** with the wallet's labels and their values
+  (decrypted through `useVaultRecord()` only while shown, dropped on lock and leaving; ID numbers masked as everywhere); "Only these details will be shared."; Share, Decline, Back.
+- **Share requires `authenticate({ reason })`** (Decision 026): cancelled or failed → nothing is built or sent, the consent stays.
+- **Presentation** (crypto-core, nothing hand-rolled): `createPresentation(sdJwt, names)` with ONLY the chosen disclosures (a name the credential cannot disclose is an error, never left out), `createKeyBindingJwt()`: `typ` `kb+jwt`, `alg` ES256 (the holder key's), `iat` now,
+  `aud` = the request's whole `client_id` (with `verifier_attestation:`), its `nonce`, `sd_hash` (RFC 9901), signed by `sign(holderKid, …)` of the key manager (the credential's own key, §20). `vp_token` = `{ "<query id>": ["<presentation>"] }` (§8.1: a list).
+  Built in memory, sent, dropped.
+- **Sending:** `vp_token` and `state`, form-encoded, to the attested `response_uri` through `safeFetch()` (10 s). One more try **only when no answer came** (no response, or the time limit); never after any answer. The verifier refuses a second answer, so nothing is
+  shared twice.
+
+| How it ended                                                                               | Outcome    | Screen                                              | History   |
+| ------------------------------------------------------------------------------------------ | ---------- | --------------------------------------------------- | --------- |
+| 200                                                                                        | `shared`   | "Shared with <verifier>"                            | `shared`  |
+| 4xx (not 429) at the first try                                                             | `refused`  | "This request has expired or is no longer valid"    | `failed`  |
+| No connection at all (`useNoNetwork()`), an address refused, a key / vault / build failure | `not-sent` | "Couldn't reach the verifier", "Nothing was shared" | `failed`  |
+| No answer twice, a refusal of the second try, 429, 5xx, an answer that is no JSON          | `unknown`  | "Sharing status unknown" (ask the organisation)     | `unknown` |
+
+Whether the verifier ACCEPTED the presentation is not told to the wallet (the backend answers `200 {}` either way): "Shared" means delivered.
+
+- **History** (History tab): "Shared with …" / "Not shared with …" / "Maybe shared with …", the credential type and time; the page lists the claim **names** and says that values are never kept. A lock during sending loses the entry (the outcome is still shown).
+- **Never logged, stored or shown:** the `vp_token`, presentation, disclosures, KB-JWT, nonce, state, claim values (the dev-only Details show reason codes of request checks only). `recordShare()` refuses anything that is not a claim name. Tests search logs,
+  storage, vault files and the screen.
+- **Tested end to end** against the real backend: `backend/test/wallet-verifier.test.ts` builds the presentation with this code and the backend's `verifyPresentation()` accepts it (and refuses a second answer).
+- **Sinhala strings for review** (marked in `si.ts`, new on 2 Dec 2026): the whole `share` section, `history.shares.*`, `request.noMatch` (changed).
+- **Known limitations:**
+  - **A lock while sending loses that attempt's History entry.** The vault closes on every lock, so `recordShare()` cannot write; the outcome is still shown on the screen, and the verifier's side is unaffected (it has its own result).
+  - **"Shared" means delivered, not accepted.** The backend answers `200 {}` whether `verifyPresentation()` accepted or rejected the presentation, and the wallet is deliberately not told which (Decision 043): an outcome per check would help
+    only someone probing, and the verifier's decision is its own business. The holder learns the outcome from the organisation.
+  - Not run on a phone yet.

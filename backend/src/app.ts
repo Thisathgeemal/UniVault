@@ -46,6 +46,7 @@ import { createOpenId4VciService } from './services/openid4vci.service.js';
 import { createRequestObjectSigner } from './services/request-object.js';
 import { createStatusResponseService } from './services/status-response.js';
 import { createTemplatesService } from './services/templates.service.js';
+import { createVerificationResultsService } from './services/verification-results.service.js';
 import { createVerificationSessionsService } from './services/verification-sessions.service.js';
 import { createVerifierKeysService } from './services/verifier-keys.service.js';
 import { createVerifierMetadataService } from './services/verifier-metadata.service.js';
@@ -243,7 +244,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
         })
       : undefined;
   const verificationSessions =
-    deps.database && keyStore && templates && verifierMetadata
+    deps.database && keyStore && templates && verifierMetadata && credentialStatus
       ? createVerificationSessionsService(deps.database.db, {
           templates,
           signer: createRequestObjectSigner(deps.database.db, {
@@ -253,8 +254,18 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
             now,
           }),
           keyStore,
+          credentialStatus,
           publicBaseUrl: config.PUBLIC_BASE_URL,
           ttlSeconds: config.VERIFICATION_SESSION_TTL_SECONDS,
+          retentionHours: config.VERIFICATION_RESULT_RETENTION_HOURS,
+          now,
+        })
+      : undefined;
+  const verificationResults =
+    deps.database && templates && verificationSessions
+      ? createVerificationResultsService(deps.database.db, {
+          templates,
+          currentStatus: (staff, sessionId) => verificationSessions.currentState(staff, sessionId),
           now,
         })
       : undefined;
@@ -278,17 +289,6 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
         ],
       },
       'DEV_SIMULATE_REDEMPTION=true – development-only simulated redemption and expiry routes are enabled (remove in Sprint 2)',
-    );
-  }
-  // DEV ONLY (until verifyPresentation()): one warning when the app is built
-  const devSimulateVerification =
-    config.NODE_ENV !== 'production' &&
-    config.DEV_SIMULATE_VERIFICATION &&
-    verificationSessions !== undefined;
-  if (devSimulateVerification) {
-    logger.warn(
-      { routes: [`${API_PREFIX}/dev/verification-sessions/:sessionId/simulate-outcome`] },
-      'DEV_SIMULATE_VERIFICATION=true – development-only simulated verification outcomes are enabled',
     );
   }
   // 5. Routes: wallets first (they parse their own bodies), then JSON parsing for the API
@@ -362,13 +362,12 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       ...(verifierProfiles ? { verifierProfiles } : {}),
       ...(templates ? { templates } : {}),
       ...(verificationSessions ? { verificationSessions } : {}),
+      ...(verificationResults ? { verificationResults } : {}),
       statusRateLimit: {
         max: config.STATUS_RATE_LIMIT_MAX,
         windowMinutes: config.STATUS_RATE_LIMIT_WINDOW_MINUTES,
       },
       devSimulateRedemption,
-      devSimulateVerification,
-      nodeEnv: config.NODE_ENV,
       verifierStatusRateLimitMax: config.VERIFIER_STATUS_RATE_LIMIT_MAX,
     }),
   );

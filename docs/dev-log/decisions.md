@@ -57,6 +57,8 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [040](#decision-040-built-in-versioned-verification-templates-that-compile-to-dcql-per-organisation-enablement)                                                     | Built-in, versioned verification templates that compile to DCQL; per-organisation enablement                                                      | Tue 1 Dec 2026  | S3                       | Accepted                 | FR-VER-01, FR-VER-03, NFR-08                                  |
 | [041](#decision-041-verification-requests-by-reference-signed-with-a-verifier-attestation)                                                                          | Verification requests by reference, signed, with a verifier attestation                                                                           | Tue 1 Dec 2026  | S3                       | Accepted; amended by 042 | FR-VER-01, FR-VER-02, NFR-01, NFR-06, NFR-08                  |
 | [042](#decision-042-verifier-session-updates-use-short-polling)                                                                                                     | Verifier session updates use short polling; one enforced session lifecycle                                                                        | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-01, FR-VER-02, NFR-01, NFR-06                          |
+| [043](#decision-043-disclosed-attributes-are-stored-only-for-accepted-results-for-a-limited-retention-period)                                                       | Disclosed attributes are stored only for accepted results, for a limited retention period                                                         | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-VER-03, NFR-01, NFR-08                          |
+| [044](#decision-044-over-disclosure-fails-policy)                                                                                                                   | Over-disclosure fails policy                                                                                                                      | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-VER-03, NFR-08                                  |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -3333,7 +3335,7 @@ The verifier's screen and the holder's phone are two devices. OpenID4VP 1.0 (Fin
 
 - **Date:** Wed 2 Dec 2026
 - **Sprint:** S3
-- **Status:** Accepted (2 Dec 2026)
+- **Status:** Accepted (2 Dec 2026). Its dev-only simulate-outcome route was removed with [Decision 043](#decision-043-disclosed-attributes-are-stored-only-for-accepted-results-for-a-limited-retention-period) (`verifyPresentation()`)
 - **Requirements:** FR-VER-01, FR-VER-02, NFR-01, NFR-06
 - **Related:** Decision 041 (sessions; its computed `expired` is amended here), 034 (the wallets' WebSocket channel), 013 (computed expiry of credentials, unchanged); [verification-sessions-api.md](../api/verification-sessions-api.md) §2–§4
 - **Evidence:** `backend/test/verification-session-lifecycle.test.ts`, `dev-verification-routes.test.ts`, `wallet-verifier.test.ts` (decline end to end), `wallet/test/verification-request-ui.test.tsx`
@@ -3378,3 +3380,87 @@ expiry can arrive at the same moment.
 - The portal (part 2) moves from `GET /verifier/sessions/:id` to the status endpoint and shows `declined` and the outcome; until then a decline shows as "received".
 - `request_fetched` is renamed `request_retrieved` (migration 0018 maps old rows); the session view's `fetchedAt` is `requestRetrievedAt`.
 - **Future work:** Server-Sent Events for the waiting screen (with a broker once there is more than one backend process); a scheduled sweep if sessions must be closed without anybody reading them; deleting old sessions and their history.
+
+## Decision 043: Disclosed attributes are stored only for accepted results, for a limited retention period
+
+- **Date:** Wed 2 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (2 Dec 2026)
+- **Requirements:** FR-VER-02, FR-VER-03, NFR-01, NFR-08
+- **Related:** Decisions 042 (lifecycle; its dev-only route is removed here), 040 (templates), 044 (over-disclosure), 013 and 033 (credential status), 036 (issuers learn nothing of wallets); [presentation-verification.md](../verification/presentation-verification.md),
+  [verification-sessions-api.md](../api/verification-sessions-api.md) §3.1
+- **Evidence:** `backend/test/presentation-verification.test.ts`, `backend/test/verification-results.test.ts`
+
+### Context
+
+`verifyPresentation()` now checks a wallet's presentation in the request that brings it (five checks: issuer signature, credential integrity, holder binding, revocation status, policy; accepted only if all five pass). The verifier's staff need to see the
+outcome and, for an accepted presentation, the attributes the holder shared. Something has to be kept for that, and every kept attribute is personal data of a holder in a verifier's database (PDPA).
+
+### Options considered
+
+- **Keep nothing:** show the attributes once, in the answer to the request that brought them. The staff member is at the portal, not at the wallet's request: the portal would have to receive them by a push, and a reload would lose them.
+- **Keep everything** the presentation held, for good, as an audit trail: the most useful for disputes, the worst for data minimisation, and it would keep attributes of rejected and over-disclosing presentations that were never trusted or never asked for.
+- **Keep the result (codes only) for good, and the attributes of an ACCEPTED result for a limited time.**
+
+### Decision
+
+- **`verification_results`** (migration 0019): outcome, the five checks with statuses and reason codes ONLY, credential type, issuer, time. A database CHECK refuses an accepted result unless all five passed, and anything but ids, statuses and fixed codes in the
+  checks; append-only.
+- **`verification_disclosures`**: the TEMPLATE'S claims of an ACCEPTED result only (a composite foreign key with the result's fixed outcome makes disclosures of a rejected result impossible), until `VERIFICATION_RESULT_RETENTION_HOURS` (default 24, 1–720)
+  after the check. Deleted lazily: by every read of a result and when the backend starts (there is no scheduler). The result stays without them (`disclosuresExpired`).
+- **Rejected results keep no attribute**, not even the ones that were valid.
+- **Every view of a result is recorded** with the staff member and the NAMES of the claims shown (`verification_result_views`), never a value. Nothing of a claim, token, nonce or KB-JWT is ever logged.
+- **The status lookup is internal** (the status service's `lookupMany()`, one issuer): no request, no record, no log line; the issuer learns nothing of who verified whom, when (as Decision 036 for wallets).
+- **Fail closed:** an exception inside a check fails that check (`internal_error`); a failed status lookup is `status_unavailable`, never a pass.
+- The wallet gets `200 {}` for an accepted and a rejected presentation alike.
+- The dev-only simulate-outcome route of Decision 042 (`DEV_SIMULATE_VERIFICATION`) is removed.
+
+### Reason
+
+- **Data minimisation and storage limitation (PDPA):** what is kept is what the verifier asked for (the template), what was proven (accepted), for as long as the staff member plausibly needs it to act (a day by default).
+- **Rules in the database, not only in code:** "accepted only if all five passed" and "no attributes for a rejection" hold even for a future code path that forgets them.
+- **The audit trail stays:** outcome and reason codes are kept, and who looked at which attributes, without the attributes.
+- **No issuer-visible tracking:** a status check that issuers can observe would let an issuer learn where and when its credentials are used.
+
+### Consequences
+
+- After the retention period the portal can show only that a presentation was accepted and why, not what it said; a verifier that must keep evidence longer has to record it in its own system (outside UniVault).
+- Attributes are stored as plain JSONB: **encryption at rest is future work** (the backend has no at-rest encryption helper; the key store holds signing keys only).
+- Results and sessions are not deleted (backlog); retention applies to the attributes.
+- `response_received` lasts only while one request is being checked; the portal's "Checking response…" panel is seen only for a moment.
+- **Future work:** encryption of `verification_disclosures` with a key from the key store; a scheduled purge; a retention per organisation; the wallet's sharing screen (it cannot send a presentation yet).
+
+## Decision 044: Over-disclosure fails policy
+
+- **Date:** Wed 2 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (2 Dec 2026)
+- **Requirements:** FR-VER-02, FR-VER-03, NFR-08
+- **Related:** Decisions 040 (templates are what may be asked for), 043 (what is kept), 004 (data minimisation); [presentation-verification.md](../verification/presentation-verification.md) §3.5
+- **Evidence:** `backend/test/presentation-verification.test.ts` ("a claim beyond the template"), `backend/test/verification-results.test.ts` ("over-disclosure")
+
+### Context
+
+A presentation may disclose more claims than the template asked for: a faulty or malicious wallet, or a holder who shared everything. The verifier could ignore the extra claims and accept the rest, or refuse the presentation.
+
+### Options considered
+
+- **Accept, and drop the extra claims** before storing anything.
+- **Reject** the presentation (policy check failed, `extra_claim`) and keep nothing of it.
+
+### Decision
+
+- A disclosure of any claim that the session's template does not name **fails the policy check** (`extra_claim`); the presentation is rejected. The extra values (and, as for every rejection, all values) are discarded: never stored, returned or logged.
+- The policy check also requires the template's credential type (`wrong_vct`), an accepted issuer (`issuer_not_accepted`), exactly one presentation for the one query (`too_many_presentations`), every required claim (`missing_claim`) and expected values
+  (`claim_value_not_accepted`; age verification accepts only `age_over_18 = true`, stated in the template as `expected`).
+
+### Reason
+
+- **Data minimisation is the point of selective disclosure:** a verifier that quietly accepts more teaches wallets that over-sharing is harmless, and its staff would have seen (and the backend received) data it had no purpose for.
+- **A wallet that over-discloses is broken or not acting for the holder:** UniVault's wallet discloses exactly the DCQL query's claims; anything else is better refused than trusted.
+- **Clear for the holder and the verifier:** the outcome says why (`extra_claim`); dropping silently would hide a defect.
+
+### Consequences
+
+- A wallet that adds a claim (for example the whole credential) fails every verification until it is fixed; the reason is visible to the verifier's staff.
+- Optional template attributes (none today) may be disclosed; only claims outside the template fail.

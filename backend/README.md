@@ -61,7 +61,7 @@ src/
   routes/health.routes.ts             GET /health
   routes/auth.routes.ts               login, me, logout (login rate limit)
   routes/staff.routes.ts              issuer portal staff list (admin)
-  routes/verifier.routes.ts           verifier portal: profile, keys, templates and staff (Decisions 037, 039, 040)
+  routes/verifier.routes.ts           verifier portal: profile, keys, templates, sessions, results and staff (Decisions 037, 039–043)
   routes/issuers.routes.ts            issuers, JWKS, key generation
   routes/holders.routes.ts            holder records
   routes/credentials.routes.ts        credential issuance (pending), preview, list (q, sort, counts), get, revoke, reissue, reissue preview, events
@@ -73,7 +73,6 @@ src/
   routes/status.routes.ts             PUBLIC credential status (open CORS, rate limit, no-store)
   routes/issuer-status.routes.ts      PUBLIC signed batch status for wallets (POST <issuer>/status)
   routes/verifications.routes.ts      PUBLIC side of verification sessions: request_uri, response_uri (Decisions 041, 042)
-  routes/dev-verification.routes.ts   DEV ONLY simulated verification outcome (DEV_SIMULATE_VERIFICATION)
   services/issuer-keys.service.ts  key generation, rotation, JWKS publication
   services/holders.service.ts      holder records (schema-validated, issuer-scoped)
   services/credentials.service.ts  pending credentials, expiry rules, signCredential (SD-JWT),
@@ -96,6 +95,8 @@ src/
   services/request-object.ts              signRequestObject() with the platform's attestation
   services/verification-sessions.service.ts  verification sessions and their request objects (Decision 041)
   services/verification-session-lifecycle.ts THE status transitions of sessions: table, conditional updates, lazy expiry (Decision 042)
+  services/presentation-verification.ts      THE check of a presentation: five checks, reason codes, computeOutcome() (Decisions 043, 044)
+  services/verification-results.service.ts   results, disclosures (accepted only, retention), the result view and its audit (Decision 043)
   services/dashboard.service.ts    dashboard counts (one aggregate query) and recent activity
   db/schema.ts           Drizzle table definitions and relations
   db/client.ts           database connection (embedded PGlite or PostgreSQL server)
@@ -139,10 +140,10 @@ OpenID4VCI (own body parsers, OAuth errors) → JSON body (size-limited) → `/a
 | GET    | `/verifier/sessions?status=active\|recent`                                                                                     | Verifier login   | ✅ Implemented (Decision 042)                                                                                   |
 | GET    | `/verifier/sessions/:sessionId`                                                                                                | Verifier login   | ✅ Implemented                                                                                                  |
 | GET    | `/verifier/sessions/:sessionId/status`                                                                                         | Verifier login   | ✅ Implemented (`?sinceVersion` → 204; rate-limited per staff member)                                           |
+| GET    | `/verifier/sessions/:sessionId/result`                                                                                         | Verifier login   | ✅ Implemented (Decision 043: checks, claims of an accepted result until the retention ends; views audited)     |
 | POST   | `/verifier/sessions/:sessionId/cancel`                                                                                         | Verifier login   | ✅ Implemented                                                                                                  |
 | GET    | `/verifications/:handle/request`                                                                                               | Public           | ✅ Implemented (rate-limited)                                                                                   |
-| POST   | `/verifications/:handle/response`                                                                                              | Public           | ✅ Implemented: presentation → `response_received`, error → `declined` (checking the presentation: next task)   |
-| POST   | `/dev/verification-sessions/:sessionId/simulate-outcome`                                                                       | Verifier login   | DEV ONLY (`DEV_SIMULATE_VERIFICATION=true`), until `verifyPresentation()`                                       |
+| POST   | `/verifications/:handle/response`                                                                                              | Public           | ✅ Implemented: presentation checked at once → `verified` / `rejected`, error → `declined`                      |
 | GET    | `/.well-known/univault-verifier/api/v1/verifiers/:id` (no prefix)                                                              | Public           | ✅ Implemented (JSON, or signed)                                                                                |
 | GET    | `/.well-known/univault-platform` (no prefix)                                                                                   | Public           | ✅ Implemented                                                                                                  |
 | GET    | `/issuers`                                                                                                                     | Public           | ✅ Implemented                                                                                                  |

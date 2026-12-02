@@ -661,6 +661,7 @@ describe('verifierRouter guards (the router built directly, with stand-ins)', ()
     keys: {},
     templates: {},
     sessions: {},
+    results: {},
   } as never;
   /** `setsVerifier`: what the portal's requireAuth does when it lets a request through. */
   function build(options: { setsVerifier: boolean; services: boolean }) {

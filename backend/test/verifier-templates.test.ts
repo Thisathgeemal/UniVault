@@ -106,6 +106,8 @@ describe('GET /verifier/templates', () => {
           label: schemas.metadata('KYCCredential').display.claims.age_over_18,
           required: true,
           reason: { en: expect.any(String), si: expect.any(String) },
+          // the only value accepted (Decision 043): shown to staff, not part of the query
+          expected: true,
         },
       ],
       acceptedIssuers: 'any',

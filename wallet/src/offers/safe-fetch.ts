@@ -65,6 +65,11 @@ export interface SafeRequest {
   accept?: 'json' | 'jwt' | 'oauth-authz-req+jwt';
   /** Default MAX_RESPONSE_BYTES. */
   maxBytes?: number;
+  /**
+   * Called as soon as the server's response arrives, whatever is then made of it: the caller knows the request got an
+   * answer (sharing never repeats one that did). Not called when no response came (no connection, the time limit).
+   */
+  onAnswer?: () => void;
 }
 
 export type SafeResponse =
@@ -133,6 +138,7 @@ export async function safeFetch(url: string, request: SafeRequest): Promise<Safe
       redirect: 'error',
       signal: controller.signal,
     });
+    request.onAnswer?.();
     // a second line of defence, should a fetch implementation ignore `redirect`
     const landed = response.url ? AUTHORITY.exec(response.url) : null;
     const origin = landed && `${landed[1]}://${landed[2]}${landed[3] ?? ''}`.toLowerCase();

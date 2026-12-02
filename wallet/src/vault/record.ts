@@ -104,12 +104,38 @@ export interface StatusChange {
 /** The oldest are dropped. */
 export const MAX_HISTORY = 200;
 
+/** How a sharing ended, as the wallet knows it (src/verifier/share.ts): `unknown` = it may have arrived. */
+export type ShareResult = 'shared' | 'failed' | 'unknown';
+export const SHARE_RESULTS: readonly ShareResult[] = ['shared', 'failed', 'unknown'];
+
+/**
+ * A credential shared with (or an attempt to share with) a verifier: an entry of the History tab. The NAMES of the
+ * claims only, never a value, a token or a nonce. Kept in the encrypted index, on this phone only.
+ */
+export interface ShareRecord {
+  /** 16 random bytes in hex. */
+  id: string;
+  /** The verifier's names, as the platform vouched for them when it was shared. */
+  verifierName: string;
+  verifierNameSi: string | null;
+  /** ISO 8601, the phone's clock. */
+  at: string;
+  credentialTypes: CredentialTypeKey[];
+  claimNames: string[];
+  result: ShareResult;
+}
+
+export const MAX_SHARES = 200;
+const MAX_SHARED_CLAIMS = 50;
+
 export interface VaultIndex {
   /** Grows by one with every save; compared with the counter in the secure store. */
   indexVersion: number;
   entries: IndexEntry[];
   /** Oldest first. */
   history: StatusChange[];
+  /** Oldest first. */
+  shares: ShareRecord[];
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -211,6 +237,36 @@ const isChange = (value: unknown): value is StatusChange =>
   isInstant(value.at) &&
   typeof value.seen === 'boolean';
 
+const CLAIM_NAME = /^[A-Za-z0-9_]{1,100}$/;
+
+const isShare = (value: unknown): value is ShareRecord =>
+  isObject(value) &&
+  isText(value.id) &&
+  isText(value.verifierName) &&
+  (value.verifierNameSi === null || isText(value.verifierNameSi)) &&
+  isInstant(value.at) &&
+  Array.isArray(value.credentialTypes) &&
+  value.credentialTypes.length > 0 &&
+  value.credentialTypes.every(isType) &&
+  Array.isArray(value.claimNames) &&
+  value.claimNames.length <= MAX_SHARED_CLAIMS &&
+  value.claimNames.every((name) => typeof name === 'string' && CLAIM_NAME.test(name)) &&
+  (SHARE_RESULTS as readonly unknown[]).includes(value.result);
+
+/** The known members only. */
+export const shareOf = (value: ShareRecord): ShareRecord => ({
+  id: value.id,
+  verifierName: value.verifierName,
+  verifierNameSi: value.verifierNameSi,
+  at: value.at,
+  credentialTypes: [...value.credentialTypes],
+  claimNames: [...value.claimNames],
+  result: value.result,
+});
+
+/** Whether a name may be kept in a share record (a claim's name, nothing that could be a value). */
+export const isClaimName = (name: string): boolean => CLAIM_NAME.test(name);
+
 function isEntry(value: unknown): value is IndexEntry {
   return (
     isObject(value) &&
@@ -251,15 +307,29 @@ export function parseIndex(text: string): VaultIndex {
   if (!value.entries.every(isEntry)) throw new VaultRecordUnreadable();
   const history = value.history ?? []; // none before 30 Nov 2026
   if (!Array.isArray(history) || !history.every(isChange)) throw new VaultRecordUnreadable();
-  return { indexVersion: value.indexVersion, entries: value.entries, history };
+  const shares = value.shares ?? []; // none before 2 Dec 2026
+  if (!Array.isArray(shares) || !shares.every(isShare)) throw new VaultRecordUnreadable();
+  return {
+    indexVersion: value.indexVersion,
+    entries: value.entries,
+    history,
+    shares: shares.map(shareOf),
+  };
 }
 
 export const serializeIndex = (
   indexVersion: number,
   entries: readonly IndexEntry[],
   history: readonly StatusChange[] = [],
+  shares: readonly ShareRecord[] = [],
 ): string =>
-  JSON.stringify({ v: 1, indexVersion, entries, ...(history.length > 0 ? { history } : {}) });
+  JSON.stringify({
+    v: 1,
+    indexVersion,
+    entries,
+    ...(history.length > 0 ? { history } : {}),
+    ...(shares.length > 0 ? { shares } : {}),
+  });
 
 /**
  * The status to keep after an answer. FINAL STATES STAY: revoked is never changed again, replaced only to

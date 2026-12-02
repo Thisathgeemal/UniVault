@@ -16,6 +16,7 @@ import { createInProcessStatusEvents } from './events/status-events.js';
 import { keyStoreFromConfig } from './keys/key-store.js';
 import { checkIssuerKeysAtStartup } from './keys/startup-check.js';
 import { createLogger } from './lib/logger.js';
+import { purgeExpiredDisclosures } from './services/verification-results.service.js';
 
 function readConfig(): AppConfig {
   try {
@@ -44,6 +45,12 @@ if (config.DB_AUTO_MIGRATE) {
     logger.info({ applied: migrations.applied }, 'Database migrations applied');
 }
 logger.info(`Database connected (${database.driver})`);
+{
+  // Disclosed claims of verifications past their retention (Decision 043; also deleted lazily on every read). Without
+  // migrations the table may not be there yet: then there is nothing to delete
+  const purged = await purgeExpiredDisclosures(database.db, new Date()).catch(() => null);
+  if (purged) logger.info({ purged }, 'Expired verification disclosures deleted');
+}
 
 // Issuer signing keys: load and check every active key before accepting requests (Decision 014).
 // Strict (always in production): any failure stops the server here, before listening.

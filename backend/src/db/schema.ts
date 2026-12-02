@@ -1,6 +1,6 @@
 /**
  * Drizzle ORM table definitions – typed access to the tables created by
- * migrations/0001–0017. The SQL migrations are the source of truth for
+ * migrations/0001–0019. The SQL migrations are the source of truth for
  * structure and constraints; test/db/schema.test.ts checks the two match.
  */
 import { relations } from 'drizzle-orm';
@@ -406,6 +406,69 @@ export const verificationSessionEvents = pgTable('verification_session_events', 
   toStatus: text('to_status').$type<VerificationSessionState>().notNull(),
   reasonCode: text('reason_code'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A check of a presentation as stored: ids, statuses and reason codes only (a CHECK of migration 0019). */
+export interface StoredCheck {
+  id:
+    'issuer_signature' | 'credential_integrity' | 'holder_binding' | 'revocation_status' | 'policy';
+  status: 'passed' | 'failed' | 'not_checked';
+  reasonCode: string | null;
+  subChecks: {
+    id: string;
+    status: 'passed' | 'failed' | 'not_checked';
+    reasonCode: string | null;
+  }[];
+}
+
+/**
+ * The result of checking a presentation (migration 0019, Decision 043). Accepted exactly when all five checks passed
+ * (a CHECK); never a claim. Append-only.
+ */
+export const verificationResults = pgTable('verification_results', {
+  sessionId: uuid('session_id')
+    .primaryKey()
+    .references(() => verificationSessions.id),
+  organisationId: text('organisation_id')
+    .notNull()
+    .references(() => organisations.id),
+  outcome: text('outcome').$type<'accepted' | 'rejected'>().notNull(),
+  checks: jsonb('checks').$type<StoredCheck[]>().notNull(),
+  firstFailureCode: text('first_failure_code'),
+  credentialType: text('credential_type'),
+  issuerOrgId: text('issuer_org_id').references(() => organisations.id),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }).notNull(),
+  /** When the disclosed claims are (or were) deleted; accepted results only. */
+  retentionExpiresAt: timestamp('retention_expires_at', { withTimezone: true }),
+});
+
+/** The template's claims of an ACCEPTED result, until expires_at (then deleted lazily). */
+export const verificationDisclosures = pgTable('verification_disclosures', {
+  sessionId: uuid('session_id').primaryKey(),
+  /** Always 'accepted': with session_id the key of the result (only an accepted one can have disclosures). */
+  outcome: text('outcome').$type<'accepted'>().notNull().default('accepted'),
+  organisationId: text('organisation_id')
+    .notNull()
+    .references(() => organisations.id),
+  claims: jsonb('claims').$type<Record<string, unknown>>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+});
+
+/** Who looked at a result, and the NAMES of the claims shown. Append-only. */
+export const verificationResultViews = pgTable('verification_result_views', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sessionId: uuid('session_id')
+    .notNull()
+    .references(() => verificationResults.sessionId),
+  organisationId: text('organisation_id')
+    .notNull()
+    .references(() => organisations.id),
+  staffId: uuid('staff_id')
+    .notNull()
+    .references(() => organisationStaff.id),
+  claimNames: text('claim_names').array().notNull(),
+  viewedAt: timestamp('viewed_at', { withTimezone: true }).notNull(),
 });
 
 /** PUBLIC signing keys (ES256) of the platform: they sign the metadata of verifiers. */

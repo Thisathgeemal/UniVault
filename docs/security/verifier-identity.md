@@ -126,7 +126,21 @@ the first `keys:init` with verifiers. A key in a retired state verifies nothing:
 - The wallet's answer is not stored or logged; of an error answer only an OpenID4VP error code from a whitelist is kept (`wallet_error` otherwise). The audit (`verification_session_events`) has ids, states, that code and the time.
 - The status endpoint is rate limited per staff member (120 a minute).
 
-## 7. Limitations
+## 7. Checking presentations (Decisions 043 and 044)
+
+[presentation-verification.md](../verification/presentation-verification.md) has every check; the security properties:
+
+- **Replay protection:** every key-binding JWT must carry the session's newest nonce (stored only as a hash; compared after the signature by crypto-core) and the verifier's whole `client_id` as `aud`, and be at most 5 minutes old. A presentation made for one
+  session fails `wrong_nonce` in any other (tested end to end). A session takes one answer: the lifecycle refuses a second one (Decision 042).
+- **Fail closed:** accepted only if all five checks passed (`computeOutcome()`, and a database CHECK on `verification_results`). An exception inside a check fails it (`internal_error`); a status lookup that fails is `status_unavailable`; claims that failed signature
+  or integrity are never compared with the template (`policy` not checked).
+- **No issuer-visible tracking:** the revocation status is looked up inside the backend (the status service, one issuer, one id): no request to a status endpoint, no record, no log line. The issuer cannot learn where, when or by whom its credentials are
+  verified. The wallet is told `200 {}` whatever the outcome.
+- **What is kept:** the result as codes only; the template's claims of an accepted result for `VERIFICATION_RESULT_RETENTION_HOURS` (24); nothing of a rejected one; over-disclosure is refused (Decision 044). Every view of a result is recorded with claim names,
+  never values. Claims, tokens, KB-JWTs and nonces are never logged (tests capture the logs).
+- **Algorithms:** issuer `RS256` only (an allow-list; `none` and symmetric algorithms refused), key-binding `ES256` only; `typ` `dc+sd-jwt` and `kb+jwt` required.
+
+## 8. Limitations
 
 - **UniVault is the trust anchor.** One organisation decides, without a legal framework, published criteria, appeal, or audit. EU wallets are to rely on trust lists and access certificates of relying parties, kept by states; see
   [comparison-notes.md](../thesis/comparison-notes.md) §2.16.
@@ -137,3 +151,4 @@ the first `keys:init` with verifiers. A key in a retired state verifies nothing:
 - The registration number is not checked against anything by software, and may change without a new verification.
 - The operator's name in the events is what was typed; access to the server is what counts.
 - A profile has no version: two administrators who save at once do not notice.
+- Disclosed claims are kept in plain JSONB for the retention period: encryption at rest is future work (§7).

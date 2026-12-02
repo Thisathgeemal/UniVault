@@ -1,0 +1,896 @@
+/**
+ * verifyPresentation() (Decision 043, docs/verification/presentation-verification.md): the five checks, their sub-checks
+ * and reason codes, the dependency and fail-closed rules, and computeOutcome(). Real fixtures from crypto-core (RS256
+ * issuer keys, ES256 holder keys, SD-JWTs, presentations, key-binding JWTs); the lookups are injected. Every rejected
+ * case asserts which check failed and the statuses of the other four.
+ */
+import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { findTemplate, type VerificationTemplate } from '@univault/claims-validation/templates';
+import {
+  bytesToBase64Url,
+  createKeyBindingJwt,
+  createPresentation,
+  createSdJwt,
+  generateIssuerKeys,
+  type IssuerKeyPair,
+} from '@univault/crypto-core/node';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { hashBase64Url } from '../src/services/dpop-proof.js';
+import {
+  CHECK_IDS,
+  computeOutcome,
+  REASON_CODES,
+  SUB_CHECKS,
+  verifyPresentation,
+  type CheckStatus,
+  type LookedUpStatus,
+  type PresentationContext,
+  type PresentationDeps,
+  type PresentationVerification,
+} from '../src/services/presentation-verification.js';
+
+const BASE = 'https://univault.example';
+const CLIENT_ID = `verifier_attestation:${BASE}/api/v1/verifiers/agency-a`;
+const NONCE = 'session-nonce-0123456789abcdefghijklmnop';
+const NOW = new Date('2026-12-02T08:00:00.000Z');
+const NOW_S = NOW.getTime() / 1000;
+const DAY = 86_400;
+const EMPLOYMENT_VCT = 'urn:univault:vct:EmploymentCredential:1';
+const KYC_VCT = 'urn:univault:vct:KYCCredential:1';
+const CREDENTIAL_ID = '6f1c1c55-2c4a-4f57-9a43-0f0d9a4f0001';
+
+const employee = (
+  JSON.parse(
+    readFileSync(new URL('./fixtures/seed-data/employees.json', import.meta.url), 'utf8'),
+  ) as { records: { claims: Record<string, unknown> }[] }
+).records[0]!.claims;
+const customer = (
+  JSON.parse(
+    readFileSync(new URL('./fixtures/seed-data/customers.json', import.meta.url), 'utf8'),
+  ) as { records: { claims: Record<string, unknown> }[] }
+).records[0]!.claims;
+
+interface Holder {
+  jwk: { kty: 'EC'; crv: 'P-256'; x: string; y: string };
+  sign: (data: Uint8Array) => Uint8Array;
+}
+function newHolder(): Holder {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const { x, y } = publicKey.export({ format: 'jwk' }) as { x: string; y: string };
+  return {
+    jwk: { kty: 'EC', crv: 'P-256', x, y },
+    sign: (data) =>
+      new Uint8Array(
+        sign('sha256', data, { key: privateKey as KeyObject, dsaEncoding: 'ieee-p1363' }),
+      ),
+  };
+}
+
+let employer: IssuerKeyPair;
+let bank: IssuerKeyPair;
+let other: IssuerKeyPair;
+const holder = newHolder();
+const stranger = newHolder();
+beforeAll(async () => {
+  [employer, bank, other] = await Promise.all([
+    generateIssuerKeys(),
+    generateIssuerKeys(),
+    generateIssuerKeys(),
+  ]);
+});
+
+const template = (id: string) => findTemplate(id)!;
+const EMPLOYMENT = () => template('employment-verification');
+const KYC = () => template('kyc-verification');
+const AGE = () => template('age-verification');
+
+function deps(overrides: Partial<PresentationDeps> & { statuses?: LookedUpStatus } = {}) {
+  const { statuses = 'valid', ...rest } = overrides;
+  const calls: string[] = [];
+  const value: PresentationDeps = {
+    publicBaseUrl: BASE,
+    findIssuer: async (id) => (['employer-a', 'bank-a'].includes(id) ? { id } : null),
+    findIssuerKey: async (issuerId, kid) => {
+      const key = issuerId === 'employer-a' ? employer : issuerId === 'bank-a' ? bank : null;
+      return key && key.kid === kid ? key.publicJwk : null;
+    },
+    lookupStatus: async (issuerId, credentialId) => {
+      calls.push(`${issuerId}/${credentialId}`);
+      return statuses;
+    },
+    ...rest,
+  };
+  return { value, calls };
+}
+
+const context = (t: VerificationTemplate, over: Partial<PresentationContext> = {}) => ({
+  template: t,
+  clientId: CLIENT_ID,
+  nonceHash: hashBase64Url(NONCE),
+  now: NOW,
+  ...over,
+});
+
+interface CredentialOptions {
+  issuer?: 'employer-a' | 'bank-a' | string;
+  /** The key that signs (default: the issuer's). */
+  signingKey?: IssuerKeyPair;
+  /** The kid in the header (default: the signing key's). */
+  kid?: string;
+  claims?: Record<string, unknown>;
+  envelope?: Record<string, unknown>;
+  disclosable?: string[];
+  typ?: string;
+  holderJwk?: Holder['jwk'] | null;
+}
+
+async function credential(kind: 'employment' | 'kyc', options: CredentialOptions = {}) {
+  const issuerId = options.issuer ?? (kind === 'employment' ? 'employer-a' : 'bank-a');
+  const key = options.signingKey ?? (kind === 'employment' ? employer : bank);
+  const claims = options.claims ?? (kind === 'employment' ? employee : customer);
+  return createSdJwt(
+    {
+      iss: `${BASE}/api/v1/issuers/${issuerId}`,
+      vct: kind === 'employment' ? EMPLOYMENT_VCT : KYC_VCT,
+      iat: NOW_S - DAY,
+      exp: NOW_S + 365 * DAY,
+      jti: CREDENTIAL_ID,
+      ...options.envelope,
+      ...claims,
+    },
+    options.disclosable ?? Object.keys(claims),
+    { kid: options.kid ?? key.kid, privateKey: key.privateKeyPem },
+    {
+      holderJwk: options.holderJwk === undefined ? holder.jwk : options.holderJwk,
+      ...(options.typ ? { typ: options.typ } : {}),
+    },
+  );
+}
+
+interface PresentOptions {
+  aud?: string;
+  nonce?: string;
+  iat?: number;
+  signer?: Holder;
+  /** The KB-JWT is made over this presentation instead (sd_hash). */
+  kbOver?: string;
+  noKb?: boolean;
+}
+async function present(sdJwt: string, names: string[], options: PresentOptions = {}) {
+  const presentation = createPresentation(sdJwt, names);
+  if (options.noKb) return presentation;
+  const kb = await createKeyBindingJwt({
+    presentation: options.kbOver ?? presentation,
+    aud: options.aud ?? CLIENT_ID,
+    nonce: options.nonce ?? NONCE,
+    iat: options.iat ?? NOW_S - 5,
+    sign: (options.signer ?? holder).sign,
+  });
+  return presentation + kb;
+}
+
+const vp = (queryId: string, ...presentations: string[]) =>
+  JSON.stringify({ [queryId]: presentations });
+const statuses = (result: PresentationVerification): CheckStatus[] =>
+  result.checks.map((c) => c.status);
+const reasonOf = (result: PresentationVerification, id: string) =>
+  result.checks.find((c) => c.id === id)!.reasonCode;
+
+/** A happy employment presentation: names asked for by the template. */
+const employmentNames = ['full_name', 'employee_id', 'designation'];
+const kycNames = [
+  'full_name',
+  'id_document_type',
+  'id_document_number',
+  'date_of_birth',
+  'nationality',
+  'permanent_address',
+];
+
+const P = 'passed' as const;
+const F = 'failed' as const;
+const N = 'not_checked' as const;
+
+// ---------------------------------------------------------------------------
+describe('accepted: every check passed, per template', () => {
+  it('employment: the template’s claims, the type and the issuer', async () => {
+    const token = await present(await credential('employment'), employmentNames);
+    const { value, calls } = deps();
+    const result = await verifyPresentation(
+      vp('employment-verification', token),
+      context(EMPLOYMENT()),
+      value,
+    );
+    expect(result).toEqual({
+      outcome: 'accepted',
+      checks: expect.any(Array),
+      disclosedClaims: {
+        full_name: employee.full_name,
+        employee_id: employee.employee_id,
+        designation: employee.designation,
+      },
+      credentialType: EMPLOYMENT_VCT,
+      issuerOrgId: 'employer-a',
+      firstFailureCode: null,
+    });
+    expect(statuses(result)).toEqual([P, P, P, P, P]);
+    for (const check of result.checks) {
+      expect(check.reasonCode).toBeNull();
+      expect(check.subChecks.map((s) => s.id)).toEqual([...SUB_CHECKS[check.id]]);
+      expect(check.subChecks.every((s) => s.status === 'passed')).toBe(true);
+    }
+    expect(calls).toEqual([`employer-a/${CREDENTIAL_ID}`]);
+  });
+
+  it('KYC: all six claims', async () => {
+    const token = await present(await credential('kyc'), kycNames);
+    const result = await verifyPresentation(
+      vp('kyc-verification', token),
+      context(KYC()),
+      deps().value,
+    );
+    expect(result.outcome).toBe('accepted');
+    expect(Object.keys(result.disclosedClaims!).sort()).toEqual([...kycNames].sort());
+    expect(result.disclosedClaims!.date_of_birth).toBe(customer.date_of_birth);
+  });
+
+  it('age: age_over_18 = true, and nothing else', async () => {
+    const token = await present(await credential('kyc'), ['age_over_18']);
+    const result = await verifyPresentation(
+      vp('age-verification', token),
+      context(AGE()),
+      deps().value,
+    );
+    expect(result.outcome).toBe('accepted');
+    expect(result.disclosedClaims).toEqual({ age_over_18: true });
+    expect(result.credentialType).toBe(KYC_VCT);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('issuer_signature', () => {
+  it('signed by another key under the issuer’s kid: invalid_signature; the claims are not trusted', async () => {
+    const forged = await credential('employment', { signingKey: other, kid: employer.kid });
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(forged, employmentNames)),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([F, P, P, P, N]);
+    expect(result).toMatchObject({
+      outcome: 'rejected',
+      firstFailureCode: 'invalid_signature',
+      disclosedClaims: null,
+      credentialType: null,
+      issuerOrgId: 'employer-a',
+    });
+    expect(result.checks[0]!.subChecks.map((s) => s.status)).toEqual([P, P, P, F]);
+  });
+
+  it('a kid the issuer never published: unknown_issuer_key', async () => {
+    const result = await verifyPresentation(
+      vp(
+        'employment-verification',
+        await present(await credential('employment', { signingKey: other }), employmentNames),
+      ),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([F, P, P, P, N]);
+    expect(reasonOf(result, 'issuer_signature')).toBe('unknown_issuer_key');
+  });
+
+  it.each([
+    ['an issuer UniVault does not know', `${BASE}/api/v1/issuers/stranger`],
+    [
+      'an organisation that may not issue (not in the issuers view)',
+      `${BASE}/api/v1/issuers/agency-a`,
+    ],
+    ['another platform', 'https://elsewhere.example/api/v1/issuers/employer-a'],
+    ['an iss with a path below the issuer', `${BASE}/api/v1/issuers/employer-a/x`],
+  ])('%s: unknown_issuer; status not checked (nobody to ask)', async (_label, iss) => {
+    const sdJwt = await credential('employment', { envelope: { iss } });
+    const { value, calls } = deps();
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(sdJwt, employmentNames)),
+      context(EMPLOYMENT()),
+      value,
+    );
+    expect(statuses(result)).toEqual([F, P, P, N, N]);
+    expect(result).toMatchObject({ firstFailureCode: 'unknown_issuer', issuerOrgId: null });
+    expect(calls).toEqual([]);
+  });
+
+  it.each(['HS256', 'none', 'ES256', undefined])(
+    'alg %s is not on the allow-list: unsupported_algorithm',
+    async (alg) => {
+      const sdJwt = await credential('employment');
+      const [jwt, ...rest] = sdJwt.split('~');
+      const [, payload, signature] = jwt!.split('.');
+      const header = bytesToBase64Url(
+        new TextEncoder().encode(JSON.stringify({ alg, typ: 'dc+sd-jwt', kid: employer.kid })),
+      );
+      const tampered = [`${header}.${payload}.${signature}`, ...rest].join('~');
+      const result = await verifyPresentation(
+        vp('employment-verification', await present(tampered, employmentNames)),
+        context(EMPLOYMENT()),
+        deps().value,
+      );
+      expect(statuses(result)).toEqual([F, P, P, P, N]);
+      expect(reasonOf(result, 'issuer_signature')).toBe('unsupported_algorithm');
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------
+describe('credential_integrity', () => {
+  /** Re-encodes one disclosure with another value: its digest is no longer in _sd. */
+  const modify = (token: string, name: string, value: unknown) =>
+    token
+      .split('~')
+      .map((part, index) => {
+        if (index === 0) return part;
+        try {
+          const decoded = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as unknown[];
+          if (Array.isArray(decoded) && decoded[1] === name)
+            return Buffer.from(JSON.stringify([decoded[0], name, value])).toString('base64url');
+        } catch {
+          /* the KB-JWT */
+        }
+        return part;
+      })
+      .join('~');
+
+  it('a modified disclosure: invalid_disclosure, and the KB-JWT no longer covers the presentation', async () => {
+    const token = await present(await credential('employment'), employmentNames);
+    const result = await verifyPresentation(
+      vp('employment-verification', modify(token, 'designation', 'Chief Executive')),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, F, F, P, N]);
+    expect(reasonOf(result, 'credential_integrity')).toBe('invalid_disclosure');
+    expect(reasonOf(result, 'holder_binding')).toBe('sd_hash_mismatch');
+    expect(result.firstFailureCode).toBe('invalid_disclosure');
+  });
+
+  it('a disclosure of another credential added (and signed over by the holder): invalid_disclosure', async () => {
+    const mine = createPresentation(await credential('employment'), employmentNames);
+    const foreign = createPresentation(await credential('employment'), ['nic_number']).split(
+      '~',
+    )[1]!;
+    const presentation = `${mine}${foreign}~`;
+    const kb = await createKeyBindingJwt({
+      presentation,
+      aud: CLIENT_ID,
+      nonce: NONCE,
+      iat: NOW_S,
+      sign: holder.sign,
+    });
+    const result = await verifyPresentation(
+      vp('employment-verification', presentation + kb),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, F, P, P, N]);
+    expect(reasonOf(result, 'credential_integrity')).toBe('invalid_disclosure');
+  });
+
+  it('the same disclosure twice: duplicate_disclosure', async () => {
+    const presentation = createPresentation(await credential('employment'), employmentNames);
+    const parts = presentation.split('~');
+    const doubled = [...parts.slice(0, -1), parts[1]!, ''].join('~');
+    const kb = await createKeyBindingJwt({
+      presentation: doubled,
+      aud: CLIENT_ID,
+      nonce: NONCE,
+      iat: NOW_S,
+      sign: holder.sign,
+    });
+    const result = await verifyPresentation(
+      vp('employment-verification', doubled + kb),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, F, P, P, N]);
+    expect(reasonOf(result, 'credential_integrity')).toBe('duplicate_disclosure');
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['expired more than 60 s ago', { exp: NOW_S - 61 }, 'credential_expired'],
+    ['an exp that is no number', { exp: 'soon' }, 'credential_expired'],
+    [
+      'not valid before a time more than 60 s ahead',
+      { nbf: NOW_S + 61 },
+      'credential_not_yet_valid',
+    ],
+    ['an nbf that is no number', { nbf: 'now' }, 'credential_not_yet_valid'],
+    ['issued more than 60 s in the future', { iat: NOW_S + 61 }, 'invalid_issued_at'],
+    ['without iat', { iat: undefined }, 'invalid_issued_at'],
+    ['without vct', { vct: undefined }, 'missing_vct'],
+  ])('%s: %s', async (_label, envelope, reason) => {
+    const sdJwt = await credential('employment', { envelope });
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(sdJwt, employmentNames)),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, F, P, P, N]);
+    expect(reasonOf(result, 'credential_integrity')).toBe(reason);
+  });
+
+  it('within the 60 s of clock skew: still valid', async () => {
+    const sdJwt = await credential('employment', {
+      envelope: { exp: NOW_S - 59, nbf: NOW_S + 59, iat: NOW_S + 59 },
+    });
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(sdJwt, employmentNames)),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(result.outcome).toBe('accepted');
+  });
+
+  it('another typ than dc+sd-jwt (e.g. a status JWT’s key): invalid_typ', async () => {
+    const sdJwt = await credential('employment', { typ: 'univault-status+jwt' });
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(sdJwt, employmentNames)),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, F, P, P, N]);
+    expect(reasonOf(result, 'credential_integrity')).toBe('invalid_typ');
+  });
+
+  it('a presentation that is no SD-JWT: malformed_credential, nothing else can be read', async () => {
+    const result = await verifyPresentation(
+      vp('employment-verification', 'eyJhbGciOiJSUzI1NiJ9.e30.c2ln'),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([F, F, F, N, N]);
+    expect(result.firstFailureCode).toBe('malformed_credential');
+    expect(reasonOf(result, 'credential_integrity')).toBe('malformed_credential');
+    expect(reasonOf(result, 'holder_binding')).toBe('invalid_key_binding');
+  });
+
+  it('an issuer JWT whose header is no JSON: malformed_credential', async () => {
+    const sdJwt = await credential('employment');
+    const notJson = Buffer.from('not json').toString('base64url');
+    const broken = `${notJson}.${sdJwt.slice(sdJwt.indexOf('.') + 1)}`;
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(broken, employmentNames)),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([F, F, P, N, N]);
+    expect(result.firstFailureCode).toBe('malformed_credential');
+  });
+
+  it('a digest twice in _sd (so one disclosure could count twice): duplicate_disclosure', async () => {
+    const sdJwt = await credential('employment');
+    const [jwt, ...rest] = sdJwt.split('~');
+    const [head, body, signature] = jwt!.split('.');
+    const payload = JSON.parse(Buffer.from(body!, 'base64url').toString('utf8')) as {
+      _sd: string[];
+    };
+    payload._sd.push(payload._sd[0]!);
+    const doubled = [
+      `${head}.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.${signature}`,
+      ...rest,
+    ].join('~');
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(doubled, employmentNames)),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([F, F, P, P, N]);
+    expect(reasonOf(result, 'issuer_signature')).toBe('invalid_signature');
+    expect(reasonOf(result, 'credential_integrity')).toBe('duplicate_disclosure');
+  });
+
+  it.each([
+    ['no JSON', 'eyJ.x.y~'],
+    ['a list', '["a"]'],
+    ['no queries', '{}'],
+    ['a query without presentations', '{"employment-verification":[]}'],
+    ['a query id that is not one', '{"a b":["x"]}'],
+    ['a presentation that is no string', '{"employment-verification":[1]}'],
+    ['more than ten presentations', JSON.stringify({ q: Array(11).fill('x~') })],
+    ['null', 'null'],
+  ])('vp_token: %s → malformed_presentation', async (_label, vpToken) => {
+    const result = await verifyPresentation(vpToken, context(EMPLOYMENT()), deps().value);
+    expect(statuses(result)).toEqual([F, F, N, N, N]);
+    expect(result).toMatchObject({
+      outcome: 'rejected',
+      firstFailureCode: 'malformed_presentation',
+      disclosedClaims: null,
+      credentialType: null,
+      issuerOrgId: null,
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('holder_binding', () => {
+  const run = async (options: PresentOptions, ctx: Partial<PresentationContext> = {}) =>
+    verifyPresentation(
+      vp(
+        'employment-verification',
+        await present(await credential('employment'), employmentNames, options),
+      ),
+      context(EMPLOYMENT(), ctx),
+      deps().value,
+    );
+
+  it.each<[string, PresentOptions, Partial<PresentationContext>, string, string]>([
+    ['no KB-JWT', { noKb: true }, {}, 'key_binding_missing', 'key_binding'],
+    [
+      'signed by another key',
+      { signer: stranger },
+      {},
+      'invalid_key_binding_signature',
+      'key_binding_signature',
+    ],
+    [
+      'for another verifier',
+      { aud: `verifier_attestation:${BASE}/api/v1/verifiers/phone-shop-a` },
+      {},
+      'wrong_audience',
+      'audience',
+    ],
+    [
+      'aud without the client identifier prefix',
+      { aud: `${BASE}/api/v1/verifiers/agency-a` },
+      {},
+      'wrong_audience',
+      'audience',
+    ],
+    ['another nonce', { nonce: 'another-nonce-0123456789abcdefghijk' }, {}, 'wrong_nonce', 'nonce'],
+    [
+      'a session whose request was never fetched (no nonce)',
+      {},
+      { nonceHash: null },
+      'wrong_nonce',
+      'nonce',
+    ],
+    ['made more than 5 minutes ago', { iat: NOW_S - 301 }, {}, 'key_binding_stale', 'freshness'],
+    [
+      'made more than 60 s in the future',
+      { iat: NOW_S + 61 },
+      {},
+      'key_binding_from_future',
+      'freshness',
+    ],
+  ])('%s: %s', async (_label, options, ctx, reason, sub) => {
+    const result = await run(options, ctx);
+    expect(statuses(result)).toEqual([P, P, F, P, P]);
+    expect(reasonOf(result, 'holder_binding')).toBe(reason);
+    const subs = result.checks[2]!.subChecks;
+    const at = subs.findIndex((s) => s.id === sub);
+    expect(subs[at]).toEqual({ id: sub, status: 'failed', reasonCode: reason });
+    expect(subs.slice(0, at).every((s) => s.status === 'passed')).toBe(true);
+    expect(subs.slice(at + 1).every((s) => s.status === 'not_checked')).toBe(true);
+    expect(result.firstFailureCode).toBe(reason);
+  });
+
+  it('within the limits (5 min old, 60 s ahead): bound', async () => {
+    expect((await run({ iat: NOW_S - 300 })).outcome).toBe('accepted');
+    expect((await run({ iat: NOW_S + 60 })).outcome).toBe('accepted');
+  });
+
+  it('sd_hash over other disclosures than were sent: sd_hash_mismatch', async () => {
+    const sdJwt = await credential('employment');
+    const other = createPresentation(sdJwt, ['full_name']);
+    const result = await run({ kbOver: other });
+    expect(statuses(result)).toEqual([P, P, F, P, P]);
+    expect(reasonOf(result, 'holder_binding')).toBe('sd_hash_mismatch');
+  });
+
+  it('a credential without cnf: holder_key_missing', async () => {
+    const sdJwt = await credential('employment', { holderJwk: null });
+    const presentation = createPresentation(sdJwt, employmentNames);
+    const result = await verifyPresentation(
+      vp('employment-verification', `${presentation}eyJhbGciOiJFUzI1NiJ9.e30.c2ln`),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, P, F, P, P]);
+    expect(reasonOf(result, 'holder_binding')).toBe('holder_key_missing');
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['typ jwt', { typ: 'JWT', alg: 'ES256' }, 'wrong_key_binding_type'],
+    ['alg RS256', { typ: 'kb+jwt', alg: 'RS256' }, 'unsupported_algorithm'],
+  ])('a KB-JWT with %s: %s', async (_label, header, reason) => {
+    const presentation = createPresentation(await credential('employment'), employmentNames);
+    const kb = await createKeyBindingJwt({
+      presentation,
+      aud: CLIENT_ID,
+      nonce: NONCE,
+      iat: NOW_S,
+      sign: holder.sign,
+    });
+    const [, body, signature] = kb.split('.');
+    const head = bytesToBase64Url(new TextEncoder().encode(JSON.stringify(header)));
+    const result = await verifyPresentation(
+      vp('employment-verification', `${presentation}${head}.${body}.${signature}`),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, P, F, P, P]);
+    expect(reasonOf(result, 'holder_binding')).toBe(reason);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('revocation_status (looked up internally)', () => {
+  it.each<[LookedUpStatus, string]>([
+    ['revoked', 'credential_revoked'],
+    ['superseded', 'credential_superseded'],
+    ['expired', 'credential_expired'],
+    ['unknown', 'credential_status_unknown'],
+  ])('%s: failed with %s', async (status, reason) => {
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(await credential('employment'), employmentNames)),
+      context(EMPLOYMENT()),
+      deps({ statuses: status }).value,
+    );
+    expect(statuses(result)).toEqual([P, P, P, F, P]);
+    expect(result).toMatchObject({
+      outcome: 'rejected',
+      firstFailureCode: reason,
+      disclosedClaims: null,
+    });
+  });
+
+  it('the lookup fails: status_unavailable (fail closed)', async () => {
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(await credential('employment'), employmentNames)),
+      context(EMPLOYMENT()),
+      deps({
+        lookupStatus: () => Promise.reject(new Error('database is down')),
+      }).value,
+    );
+    expect(statuses(result)).toEqual([P, P, P, F, P]);
+    expect(result.firstFailureCode).toBe('status_unavailable');
+  });
+
+  it('an answer that is no status at all: not checked, so never accepted', async () => {
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(await credential('employment'), employmentNames)),
+      context(EMPLOYMENT()),
+      deps({ lookupStatus: async () => 'maybe' as LookedUpStatus }).value,
+    );
+    expect(statuses(result)).toEqual([P, P, P, N, P]);
+    expect(result.outcome).toBe('rejected');
+  });
+
+  it('a jti that is no credential id: credential_status_unknown, nothing looked up', async () => {
+    const { value, calls } = deps();
+    const result = await verifyPresentation(
+      vp(
+        'employment-verification',
+        await present(
+          await credential('employment', { envelope: { jti: "1' or 1=1" } }),
+          employmentNames,
+        ),
+      ),
+      context(EMPLOYMENT()),
+      value,
+    );
+    expect(statuses(result)).toEqual([P, P, P, F, P]);
+    expect(reasonOf(result, 'revocation_status')).toBe('credential_status_unknown');
+    expect(calls).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('policy (the session’s template)', () => {
+  it('another credential type: wrong_vct', async () => {
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(await credential('kyc'), ['full_name'])),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, P, P, P, F]);
+    expect(reasonOf(result, 'policy')).toBe('wrong_vct');
+  });
+
+  it('a required claim left out: missing_claim', async () => {
+    const result = await verifyPresentation(
+      vp(
+        'employment-verification',
+        await present(await credential('employment'), ['full_name', 'employee_id']),
+      ),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, P, P, P, F]);
+    expect(reasonOf(result, 'policy')).toBe('missing_claim');
+  });
+
+  it('a claim beyond the template (over-disclosure): extra_claim; nothing of it is returned', async () => {
+    const result = await verifyPresentation(
+      vp(
+        'employment-verification',
+        await present(await credential('employment'), [...employmentNames, 'nic_number']),
+      ),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, P, P, P, F]);
+    expect(reasonOf(result, 'policy')).toBe('extra_claim');
+    expect(result.disclosedClaims).toBeNull();
+    expect(JSON.stringify(result)).not.toContain(String(employee.nic_number));
+  });
+
+  it('age_over_18 = false: claim_value_not_accepted', async () => {
+    const minor = { ...customer, age_over_18: false };
+    const result = await verifyPresentation(
+      vp(
+        'age-verification',
+        await present(await credential('kyc', { claims: minor }), ['age_over_18']),
+      ),
+      context(AGE()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, P, P, P, F]);
+    expect(reasonOf(result, 'policy')).toBe('claim_value_not_accepted');
+  });
+
+  it('an issuer the template does not accept: issuer_not_accepted', async () => {
+    const onlyBank = { ...EMPLOYMENT(), acceptedIssuers: ['bank-a'] };
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(await credential('employment'), employmentNames)),
+      context(onlyBank),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, P, P, P, F]);
+    expect(reasonOf(result, 'policy')).toBe('issuer_not_accepted');
+  });
+
+  it('two presentations for the one query: too_many_presentations (each one still checked)', async () => {
+    const sdJwt = await credential('employment');
+    const token = await present(sdJwt, employmentNames);
+    const { value, calls } = deps();
+    const result = await verifyPresentation(
+      vp('employment-verification', token, token),
+      context(EMPLOYMENT()),
+      value,
+    );
+    expect(statuses(result)).toEqual([P, P, P, P, F]);
+    expect(reasonOf(result, 'policy')).toBe('too_many_presentations');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('several presentations: one bad one fails the check for all', async () => {
+    const good = await present(await credential('employment'), employmentNames);
+    const bad = await present(await credential('employment'), employmentNames, {
+      signer: stranger,
+    });
+    const result = await verifyPresentation(
+      vp('employment-verification', good, bad),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, P, F, P, F]);
+    expect(reasonOf(result, 'holder_binding')).toBe('invalid_key_binding_signature');
+  });
+
+  it('an answer to another query as well, or to another query only: unexpected_query', async () => {
+    const token = await present(await credential('employment'), employmentNames);
+    const unexpected = await verifyPresentation(
+      JSON.stringify({ 'employment-verification': [token], extra: [token] }),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(reasonOf(unexpected, 'policy')).toBe('unexpected_query');
+    const elsewhere = await verifyPresentation(
+      vp('other', token),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(reasonOf(elsewhere, 'policy')).toBe('unexpected_query');
+  });
+
+  it('policy is not checked when the signature or the integrity failed (the claims are not trusted)', async () => {
+    const result = await verifyPresentation(
+      vp(
+        'employment-verification',
+        await present(await credential('kyc', { signingKey: other, kid: bank.kid }), ['full_name']),
+      ),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([F, P, P, P, N]);
+    expect(result.checks[4]!.subChecks.every((s) => s.status === 'not_checked')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('fail closed: an exception inside a check fails it with internal_error', () => {
+  it('the issuer key lookup throws', async () => {
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(await credential('employment'), employmentNames)),
+      context(EMPLOYMENT()),
+      deps({ findIssuerKey: () => Promise.reject(new Error('boom: secret-ish text')) }).value,
+    );
+    expect(statuses(result)).toEqual([F, P, P, P, N]);
+    expect(result.firstFailureCode).toBe('internal_error');
+    expect(JSON.stringify(result)).not.toContain('boom');
+  });
+
+  it('the issuer lookup throws: no issuer, so the status is not checked either', async () => {
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(await credential('employment'), employmentNames)),
+      context(EMPLOYMENT()),
+      deps({ findIssuer: () => Promise.reject(new Error('down')) }).value,
+    );
+    expect(statuses(result)).toEqual([F, P, P, N, N]);
+    expect(reasonOf(result, 'issuer_signature')).toBe('internal_error');
+  });
+
+  it('the key-binding check throws (no client_id to compare with)', async () => {
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(await credential('employment'), employmentNames)),
+      context(EMPLOYMENT(), { clientId: '' }),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, P, F, P, P]);
+    expect(reasonOf(result, 'holder_binding')).toBe('internal_error');
+  });
+
+  it('the policy check throws (a broken template)', async () => {
+    const broken = { ...EMPLOYMENT(), attributes: undefined } as unknown as VerificationTemplate;
+    const result = await verifyPresentation(
+      vp('employment-verification', await present(await credential('employment'), employmentNames)),
+      context(broken),
+      deps().value,
+    );
+    expect(statuses(result)).toEqual([P, P, P, P, F]);
+    expect(reasonOf(result, 'policy')).toBe('internal_error');
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('computeOutcome()', () => {
+  const all: CheckStatus[] = ['passed', 'failed', 'not_checked'];
+  const combinations = (n: number): CheckStatus[][] =>
+    n === 0 ? [[]] : combinations(n - 1).flatMap((rest) => all.map((s) => [s, ...rest]));
+
+  it('every one of the 3^5 combinations: accepted only when all five passed', () => {
+    const combos = combinations(5);
+    expect(combos).toHaveLength(243);
+    for (const combo of combos) {
+      const checks = CHECK_IDS.map((id, i) => ({ id, status: combo[i]! }));
+      expect(computeOutcome(checks)).toBe(
+        combo.every((s) => s === 'passed') ? 'accepted' : 'rejected',
+      );
+    }
+  });
+
+  it('a check missing, twice, or an unknown one: rejected even if every status passed', () => {
+    const passed = (id: string) => ({ id, status: 'passed' as const });
+    expect(computeOutcome([])).toBe('rejected');
+    expect(computeOutcome(CHECK_IDS.slice(0, 4).map(passed) as never)).toBe('rejected');
+    expect(
+      computeOutcome([...CHECK_IDS.slice(0, 4), 'issuer_signature'].map(passed) as never),
+    ).toBe('rejected');
+    expect(computeOutcome([...CHECK_IDS, 'extra'].map(passed) as never)).toBe('rejected');
+    expect(computeOutcome([...CHECK_IDS.slice(0, 4), 'other'].map(passed) as never)).toBe(
+      'rejected',
+    );
+    expect(computeOutcome(CHECK_IDS.map(passed) as never)).toBe('accepted');
+  });
+});
+
+describe('reason codes', () => {
+  it('are a fixed list of short codes (they fit the database CHECKs), each used once', () => {
+    expect(new Set(REASON_CODES).size).toBe(REASON_CODES.length);
+    for (const code of REASON_CODES) expect(code).toMatch(/^[a-z][a-z0-9_]{1,39}$/);
+    for (const subs of Object.values(SUB_CHECKS))
+      for (const sub of subs) expect(sub).toMatch(/^[a-z][a-z0-9_]{1,39}$/);
+  });
+});

@@ -1,10 +1,11 @@
 /**
  * The verification request screen on the REAL app/ tree: from the scanned or pasted code to who asks, what for and
- * which credentials could answer; no match, expiry, problems, Continue (placeholder), Decline; memory only, cleared on
- * every lock.
+ * which credentials could answer; no match, expiry, problems, consent and Share (authentication, the presentation, every
+ * outcome, the history), Decline; memory only, cleared on every lock.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { act, screen, userEvent, waitFor } from '@testing-library/react-native';
+import { act, screen, userEvent, waitFor, within } from '@testing-library/react-native';
+import { decodeDisclosures, verifyKeyBinding } from '@univault/crypto-core';
 import { useCameraPermissions } from 'expo-camera';
 import { renderRouter } from 'expo-router/testing-library';
 import { join } from 'node:path';
@@ -17,6 +18,7 @@ import { ROUTES } from '../src/navigation/routes';
 import { getPublicJwk } from '../src/security/keys';
 import type { NewVaultRecord, StatusCache } from '../src/vault/record';
 import * as vault from '../src/vault/vault';
+import { VaultRecordUnreadable } from '../src/vault/errors';
 import {
   clearPendingRequest,
   declineRequest,
@@ -204,7 +206,10 @@ describe('a genuine request', () => {
 describe('which credentials could answer', () => {
   it('none: says so, and Continue is off', async () => {
     await ready();
-    expect(screen.getByText('You don’t have a matching credential.')).toBeOnTheScreen();
+    expect(
+      screen.getByText('You don’t have a credential that matches this request.'),
+    ).toBeOnTheScreen();
+    expect(screen.getByTestId('request-decline')).toBeEnabled();
     expect(screen.getByTestId('request-continue')).toBeDisabled();
   });
 
@@ -382,17 +387,6 @@ describe('problems: never a name', () => {
 
 // ---------------------------------------------------------------------------
 describe('Continue, Decline, expiry', () => {
-  it('Continue shares nothing yet, says so, and sends nothing', async () => {
-    await stored();
-    const u = user();
-    await ready();
-    const asked = world.asked.length;
-    await u.press(screen.getByTestId('request-continue'));
-    expect(await screen.findByText(en.request.notYet)).toBeOnTheScreen();
-    expect(screen.getByTestId('request-verifier')).toBeOnTheScreen();
-    expect(world.asked).toHaveLength(asked);
-  });
-
   it('Decline forgets it, goes back to the scanner and tells the verifier access_denied, nothing else', async () => {
     const u = user();
     await ready();
@@ -433,6 +427,274 @@ describe('Continue, Decline, expiry', () => {
 });
 
 // ---------------------------------------------------------------------------
+describe('consent and Share', () => {
+  const EXTRA = { ...CLAIMS, department: 'Zyx Secret Department', nic_number: '199912345678' };
+  async function toConsent(u: ReturnType<typeof user>, changes?: Changes) {
+    await ready(changes);
+    await u.press(screen.getByTestId('request-continue'));
+    await screen.findByTestId('share-consent', {}, SLOW);
+    await screen.findByTestId('share-claims-employment-verification', {}, SLOW);
+  }
+  async function enterPin(u: ReturnType<typeof user>) {
+    await screen.findByTestId('pin-prompt');
+    for (const digit of TEST_PIN) await u.press(screen.getByTestId(`pin-pad-key-${digit}`));
+  }
+  const vpTokenOf = (body: string) =>
+    JSON.parse(new URLSearchParams(body).get('vp_token')!) as Record<string, string[]>;
+
+  it('shows who asks and EXACTLY the claims that will be shared, with their values; nothing else', async () => {
+    await stored({}, { claims: EXTRA });
+    const u = user();
+    await toConsent(u);
+    expect(screen.getByText(en.share.consentTitle)).toBeOnTheScreen();
+    expect(screen.getByText(en.verifier.verified)).toBeOnTheScreen();
+    const card = within(screen.getByTestId('share-claims-employment-verification'));
+    expect(screen.getAllByTestId(/^share-claim-/).map((row) => row.props.testID)).toEqual([
+      'share-claim-full_name',
+      'share-claim-employee_id',
+      'share-claim-designation',
+    ]);
+    expect(card.getByText(CLAIMS.full_name)).toBeOnTheScreen();
+    expect(card.getByText(CLAIMS.designation)).toBeOnTheScreen();
+    expect(screen.getByText(/From your Employment credential, issued by/)).toBeOnTheScreen();
+    expect(screen.getByText(en.share.onlyThese)).toBeOnTheScreen();
+    expect(shown()).not.toContain(EXTRA.department);
+    expect(shown()).not.toContain(EXTRA.nic_number);
+    // Back returns to the request
+    await u.press(screen.getByTestId('share-back'));
+    expect(await screen.findByTestId('request-continue')).toBeOnTheScreen();
+  });
+
+  it('Share asks for authentication; cancelled: nothing is built or sent, the consent stays', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    expect(await screen.findByText(en.share.authReason)).toBeOnTheScreen();
+    await u.press(screen.getByTestId('pin-prompt-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('pin-prompt')).toBeNull());
+    expect(screen.getByTestId('share-consent')).toBeOnTheScreen();
+    expect(world.posted).toHaveLength(0);
+    expect(getPendingRequest()?.phase).toBe('ready');
+  });
+
+  it('Share: only the requested disclosures and a KB-JWT for this verifier and request, form-encoded; "Shared with …"; the history keeps names only', async () => {
+    await stored({}, { claims: EXTRA });
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByText(`Shared with ${NAME}`)).toBeOnTheScreen();
+    expect(getPendingRequest()).toBeNull();
+    expect(world.posted).toHaveLength(1);
+    const [post] = world.posted;
+    expect(post!.url).toBe(RESPONSE_URI);
+    expect(post!.type).toBe('application/x-www-form-urlencoded');
+    expect(new URLSearchParams(post!.body).get('state')).toBe(STATE);
+    const answer = vpTokenOf(post!.body);
+    expect(Object.keys(answer)).toEqual(['employment-verification']);
+    const [presentation] = answer['employment-verification']!;
+    expect(decodeDisclosures(presentation!).disclosures.map(({ name }) => name)).toEqual([
+      'full_name',
+      'employee_id',
+      'designation',
+    ]);
+    expect(
+      verifyKeyBinding(presentation!, {
+        expectedAud: CLIENT_ID,
+        expectedNonce: NONCE,
+        now: Math.floor(Date.now() / 1000),
+        maxAgeSeconds: 300,
+      }).valid,
+    ).toBe(true);
+    // the history: verifier, type, claim names; never a value
+    vault.openVault();
+    const [entry] = await vault.shares();
+    expect(entry).toMatchObject({
+      verifierName: NAME,
+      credentialTypes: ['EmploymentCredential'],
+      claimNames: ['full_name', 'employee_id', 'designation'],
+      result: 'shared',
+    });
+    expect(JSON.stringify(entry)).not.toContain(CLAIMS.full_name);
+    await u.press(screen.getByTestId('share-done'));
+    expect(screen).toHavePathname(ROUTES.scan);
+  });
+
+  it.each<[string, Answer | Error, string, number]>([
+    [
+      '400: expired or no longer valid, nothing technical',
+      { status: 400, text: '{"error":"invalid_request"}' },
+      'share-refused',
+      1,
+    ],
+    [
+      'a server error: the status is unknown, not sent again',
+      { status: 500, text: '{}' },
+      'share-unknown',
+      1,
+    ],
+    [
+      'no connection: one more try, then unknown',
+      new TypeError('Network request failed'),
+      'share-unknown',
+      2,
+    ],
+  ])('%s', async (_label, reply, testID, posts) => {
+    await stored();
+    world.answers[RESPONSE_URI] = reply;
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    expect(await screen.findByTestId(testID, {}, SLOW)).toBeOnTheScreen();
+    expect(world.posted).toHaveLength(posts);
+    expect(within(screen.getByTestId(testID)).queryByText(/400|500|invalid_request/)).toBeNull();
+  });
+
+  it('no network at all: nothing is sent, "Couldn’t reach the verifier, nothing was shared"', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    const { mockSet } = jest.requireMock<{ mockSet: (state?: object) => void }>(
+      '@react-native-community/netinfo',
+    );
+    await act(async () =>
+      mockSet({ type: 'none', isConnected: false, isInternetReachable: false }),
+    );
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    expect(await screen.findByTestId('share-not-sent', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByText(en.share.notSentTitle)).toBeOnTheScreen();
+    expect(world.posted).toHaveLength(0);
+    await act(async () => mockSet());
+  });
+
+  it('several matching credentials: the holder picks one, and its claims are shown and shared', async () => {
+    await stored({}, { claims: { ...CLAIMS, designation: 'Zyx First Post' } });
+    const second = await stored({}, { claims: { ...CLAIMS, designation: 'Zyx Second Post' } });
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    expect(screen.getByTestId('share-choose-employment-verification')).toBeOnTheScreen();
+    await u.press(screen.getByTestId(`share-option-${second}`));
+    expect(await screen.findByText('Zyx Second Post', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.queryByText('Zyx First Post')).toBeNull();
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    await screen.findByTestId('share-shared', {}, SLOW);
+    const [presentation] = vpTokenOf(world.posted[0]!.body)['employment-verification']!;
+    const values = decodeDisclosures(presentation!).disclosures.map(({ value }) => value);
+    expect(values).toContain('Zyx Second Post');
+    expect(values).not.toContain('Zyx First Post');
+  });
+
+  it('Decline from the consent: access_denied, nothing shared', async () => {
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-decline'));
+    expect(screen).toHavePathname(ROUTES.scan);
+    await waitFor(() => expect(world.posted).toHaveLength(1));
+    expect(world.posted[0]!.body).toBe(`error=access_denied&state=${STATE}`);
+  });
+
+  it('in Sinhala: the outcome names the verifier by its Sinhala name', async () => {
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await act(async () => void (await i18n.changeLanguage('si')));
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByText('ලංකා ටැලන්ට් බ්‍රිජ් සමඟ බෙදා ගත්තා')).toBeOnTheScreen();
+  });
+
+  it('a language the wallet does not have: claim labels fall back to English', async () => {
+    await stored();
+    const u = user();
+    await ready();
+    await act(async () => void (await i18n.changeLanguage('de')));
+    expect(await screen.findByTestId('request-claim-full_name', {}, SLOW)).toHaveProp(
+      'accessibilityLabel',
+      'Full name, Required',
+    );
+    await u.press(screen.getByTestId('request-continue'));
+    expect(await screen.findByTestId('share-claim-full_name', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByText('Full name')).toBeOnTheScreen();
+  });
+
+  it.each<[string, () => void]>([
+    [
+      'cannot be read any more',
+      () => void jest.spyOn(vault, 'get').mockRejectedValue(new VaultRecordUnreadable()),
+    ],
+    ['was removed meanwhile', () => void jest.spyOn(vault, 'get').mockResolvedValue(null)],
+  ])('the chosen credential %s: says so, and nothing is shown or sent', async (_label, breakIt) => {
+    await stored();
+    const u = user();
+    await ready();
+    breakIt();
+    await u.press(screen.getByTestId('request-continue'));
+    expect(await screen.findByText(en.share.unreadable, {}, SLOW)).toBeOnTheScreen();
+    expect(shown()).not.toContain(CLAIMS.employee_id);
+    expect(world.posted).toHaveLength(0);
+  });
+
+  it('the request forgotten while the holder authenticates: nothing is built or sent', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    await act(async () => clearPendingRequest()); // what a lock or leaving does
+    await enterPin(u);
+    expect(await screen.findByTestId('request-none', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.queryByTestId('share-sending')).toBeNull();
+    expect(world.posted).toHaveLength(0);
+  });
+
+  it('a lock on the consent forgets the request and the values', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    await setAppState('background');
+    await setAppState('active');
+    expect(getPendingRequest()).toBeNull();
+    expect(shown()).not.toContain(CLAIMS.employee_id);
+  });
+
+  it('nothing secret in logs, storage or on the screen after sharing (nonce, presentation, values)', async () => {
+    const logged: string[] = [];
+    for (const level of ['log', 'info', 'debug'] as const)
+      jest.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        logged.push(args.map(String).join(' '));
+      });
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    await screen.findByTestId('share-shared', {}, SLOW);
+    const [presentation] = vpTokenOf(world.posted[0]!.body)['employment-verification']!;
+    const kept = JSON.stringify([
+      logged,
+      screen.toJSON(),
+      (AsyncStorage.setItem as jest.Mock).mock.calls,
+      (AsyncStorage.multiSet as jest.Mock).mock.calls,
+      [...secureStore.entries()],
+      documentFiles(),
+    ]);
+    for (const secret of [NONCE, STATE, presentation!.slice(-40), CLAIMS.employee_id])
+      expect(kept).not.toContain(secret);
+  });
+});
+
 describe('in memory only', () => {
   it('Back and another tab forget it', async () => {
     const u = user();

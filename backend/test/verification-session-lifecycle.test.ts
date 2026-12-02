@@ -376,7 +376,7 @@ describe('the transition table', () => {
 
 // ---------------------------------------------------------------------------
 describe('the wallet’s answer (response_uri, direct_post)', () => {
-  it('a presentation: 200 {}, response_received; nothing of it is stored, logged or returned', async () => {
+  it('a presentation: 200 {}, response_received, then checked in the same request (this one is no credential: rejected); nothing of it is stored, logged or returned', async () => {
     const { sessionId, answerPath, state } = await retrieved();
     later(20);
     const res = await answer(answerPath, { vp_token: VP_TOKEN, state });
@@ -386,23 +386,33 @@ describe('the wallet’s answer (response_uri, direct_post)', () => {
     expect(res.headers['cache-control']).toBe('no-store');
     const row = await rowOf(sessionId);
     expect(row).toMatchObject({
-      status: 'response_received',
-      version: 3,
+      status: 'rejected',
+      version: 4,
       responseReceivedAt: now,
-      completedAt: null,
-      outcomeReasonCode: null,
+      completedAt: now,
+      outcomeReasonCode: 'malformed_credential',
     });
-    expect((await eventsOf(sessionId)).map((e) => [e.fromStatus, e.toStatus])).toEqual([
-      [null, 'pending'],
-      ['pending', 'request_retrieved'],
-      ['request_retrieved', 'response_received'],
+    // the last two at the same instant of the test clock: any order
+    const history = (await eventsOf(sessionId)).map((e) => [
+      e.fromStatus,
+      e.toStatus,
+      e.reasonCode,
     ]);
+    expect(history).toHaveLength(4);
+    expect(history).toEqual(
+      expect.arrayContaining([
+        [null, 'pending', null],
+        ['pending', 'request_retrieved', null],
+        ['request_retrieved', 'response_received', null],
+        ['response_received', 'rejected', 'malformed_credential'],
+      ]),
+    );
     const stored = JSON.stringify([row, await eventsOf(sessionId)]);
     for (const secret of ['secret-payload', 'secret-disclosure', 'kb.jwt', state])
       expect(logged.join('')).not.toContain(secret);
     for (const secret of ['secret-payload', 'secret-disclosure', 'kb.jwt'])
       expect(stored).not.toContain(secret);
-    expect(logged.join('')).toContain('"to":"response_received"');
+    expect(logged.join('')).toContain('"to":"rejected"');
   });
 
   it('a decline (access_denied): declined with that code; the description is neither kept nor logged', async () => {
@@ -452,17 +462,32 @@ describe('the wallet’s answer (response_uri, direct_post)', () => {
     ['an empty state', () => ({ vp_token: VP_TOKEN, state: '' })],
     ['neither presentation nor error', (state) => ({ state })],
     ['both', (state) => ({ vp_token: VP_TOKEN, error: 'access_denied', state })],
-    ['a vp_token that is no JSON', (state) => ({ vp_token: 'eyJ.x.y~', state })],
-    ['a vp_token that is a list', (state) => ({ vp_token: '["a"]', state })],
-    ['a vp_token without queries', (state) => ({ vp_token: '{}', state })],
-    ['a vp_token with no presentation', (state) => ({ vp_token: '{"employment":[]}', state })],
-    ['a vp_token with another id', (state) => ({ vp_token: '{"a b":["x"]}', state })],
-  ])('malformed (%s): invalid_request, nothing changes', async (_label, form) => {
+    ['a vp_token of one character', (state) => ({ vp_token: 'x', state })],
+  ])('malformed form (%s): invalid_request, nothing changes', async (_label, form) => {
     const { sessionId, answerPath, state } = await retrieved();
     const before = await rowOf(sessionId);
     refused(await answer(answerPath, form(state)), 'The response is malformed');
     expect(await rowOf(sessionId)).toEqual(before);
   });
+
+  it.each([
+    ['no JSON', 'eyJ.x.y~'],
+    ['a list', '["a"]'],
+    ['no queries', '{}'],
+    ['a query with no presentation', '{"employment":[]}'],
+    ['another kind of id', '{"a b":["x"]}'],
+  ])(
+    'a vp_token that is no DCQL answer (%s): the session is rejected with malformed_presentation, 200 {}',
+    async (_label, vpToken) => {
+      const { sessionId, answerPath, state } = await retrieved();
+      const res = await answer(answerPath, { vp_token: vpToken, state });
+      expect([res.status, res.body]).toEqual([200, {}]);
+      expect(await rowOf(sessionId)).toMatchObject({
+        status: 'rejected',
+        outcomeReasonCode: 'malformed_presentation',
+      });
+    },
+  );
 
   it('not form-encoded, too large, or a malformed address: refused, nothing changes', async () => {
     const { sessionId, answerPath, state } = await retrieved();
@@ -755,8 +780,13 @@ describe('POST /verifier/sessions/:id/cancel', () => {
       const session = await opened();
       if (from !== 'pending') await request(t.app).get(session.path);
       const state = (await rowOf(session.sessionId)).state;
+      // A wallet's answer is checked in its own request: only the lifecycle can hold a session here
       if (from === 'response_received')
-        await answer(session.answerPath, { vp_token: VP_TOKEN, state });
+        await createSessionLifecycle(t.database.db, { now: () => now }).transition(
+          { sessionId: session.sessionId },
+          'response_received',
+          { set: { responseReceivedAt: now } },
+        );
       expect((await rowOf(session.sessionId)).status).toBe(from);
       const res = await cancel(session.sessionId);
       expect(res.status).toBe(200);

@@ -24,6 +24,11 @@ module.exports = {
   setupFilesAfterEnv: ['<rootDir>/test/setup.ts'],
   // Windows + coverage: a cold first run (empty transform cache) can exceed Jest's 5 s default.
   testTimeout: 30000,
+  // At most 4 test files at once, as the backend and the portals (Sprint 2, Issue 18; Sprint 3, Issue 5). Jest's default
+  // (CPU threads − 1 = 15 on the development laptop) starts 15 React Native test environments that starve each other:
+  // 2–3 random tests then hit the 30 s limit, a different set each run, and every one passes alone. A fixed number, not
+  // a percentage, so the run behaves the same on any machine; never answer such a timeout with a longer timeout.
+  maxWorkers: 4,
   // Fresh call history for every test (implementations stay): no call counts leak between tests.
   clearMocks: true,
   modulePaths: ['<rootDir>/node_modules'],

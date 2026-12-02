@@ -3,8 +3,20 @@
  * AsyncStorage, the vault, logs or errors (test/verification-request.test.tsx searches for it). Forgotten on every lock
  * (PendingOfferLock), when the screen is left and when it is declined; whatever is still running is aborted.
  * Decline also tells the verifier (`access_denied`, OpenID4VP 1.0 §8.5) in the background: see declineRequest().
+ * Share (sharePendingRequest(), after authenticate()) takes the request out of here at once, builds the presentation in
+ * memory, sends it and drops it.
  */
+import { decodeSdJwt } from '@univault/crypto-core';
+import type { CredentialTypeKey } from '../credentials/types';
+import * as vault from '../vault/vault';
 import type { RequestLink } from './parse-request';
+import {
+  buildPresentation,
+  claimsToShare,
+  sendPresentation,
+  vpTokenOf,
+  type ShareOutcome,
+} from './share';
 import {
   loadVerificationRequest,
   sendDecline,
@@ -72,6 +84,93 @@ export function declineRequest(): Promise<boolean> {
   if (!declined) return Promise.resolve(false);
   const { responseUri, state } = declined;
   return sendDecline({ responseUri, state });
+}
+
+/** The credential the holder chose for one query of the request. */
+export interface ShareChoice {
+  queryId: string;
+  credentialId: string;
+}
+
+export interface ShareSummary {
+  outcome: ShareOutcome;
+  /** The verifier's names, for "Shared with …". */
+  verifierName: string;
+  verifierNameSi: string | null;
+}
+
+/** The share record's result for an outcome. */
+const RESULTS = {
+  shared: 'shared',
+  refused: 'failed',
+  'not-sent': 'failed',
+  unknown: 'unknown',
+} as const;
+
+/**
+ * Shares the shown request: ONLY after authenticate() succeeded. The request leaves this module at once (a second tap,
+ * a lock or leaving cannot send it twice). For each query, the chosen credential's claims of the verifier's preferred
+ * set are disclosed (claimsToShare()), nothing else; the presentations are built and sent, then dropped. The outcome is
+ * recorded in the History (claim names only). `offline`: the phone has no connection at all, so nothing is sent.
+ * Never throws.
+ */
+export async function sharePendingRequest(
+  choices: readonly ShareChoice[],
+  { offline = false, now = Date.now }: { offline?: boolean; now?: () => number } = {},
+): Promise<ShareSummary | null> {
+  const request = pending?.phase === 'ready' ? pending.request : null;
+  if (!request) return null;
+  clearPendingRequest();
+  const { identity } = request;
+  const types: CredentialTypeKey[] = [];
+  const names: string[] = [];
+  let outcome: ShareOutcome;
+  try {
+    const presentations = new Map<string, string>();
+    for (const query of request.queries) {
+      const choice = choices.find((c) => c.queryId === query.id);
+      const record = choice ? await vault.get(choice.credentialId) : null;
+      if (!record) throw new Error('no credential');
+      const { payload, disclosures } = await decodeSdJwt(record.sdJwt);
+      const claimNames = claimsToShare(query, {
+        disclosed: new Set(disclosures.map(({ name }) => name)),
+        visible: new Set(Object.keys(payload)),
+      });
+      if (!claimNames) throw new Error('does not answer');
+      types.push(record.credentialType);
+      names.push(...claimNames);
+      presentations.set(
+        query.id,
+        await buildPresentation({
+          sdJwt: record.sdJwt,
+          holderKid: record.holderKid,
+          claimNames,
+          clientId: request.clientId,
+          nonce: request.nonce,
+          now: now(),
+        }),
+      );
+    }
+    outcome = offline ? 'not-sent' : await sendPresentation(request, vpTokenOf(presentations));
+  } catch {
+    outcome = 'not-sent'; // a key, the vault or crypto-core refused: nothing left the phone (no message: it could quote)
+  } finally {
+    for (const choice of choices) vault.forget(choice.credentialId);
+  }
+  try {
+    await vault.recordShare({
+      verifierName: identity.displayName,
+      verifierNameSi: identity.displayNameSi,
+      at: new Date(now()).toISOString(),
+      credentialTypes:
+        types.length > 0 ? types : request.queries.flatMap((q) => q.types.slice(0, 1)),
+      claimNames: [...new Set(names)],
+      result: RESULTS[outcome],
+    });
+  } catch {
+    // locked meanwhile: the entry is lost, the outcome is still shown
+  }
+  return { outcome, verifierName: identity.displayName, verifierNameSi: identity.displayNameSi };
 }
 
 /** For useSyncExternalStore. */

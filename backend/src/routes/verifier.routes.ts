@@ -7,6 +7,7 @@ import type { Db } from '../db/client.js';
 import { AppError } from '../lib/errors.js';
 import { getValidated, validate } from '../middleware/validate.js';
 import { listPortalStaff } from '../services/organisation-staff.service.js';
+import type { VerificationResultsService } from '../services/verification-results.service.js';
 import type { VerificationSessionsService } from '../services/verification-sessions.service.js';
 import type { TemplatesService } from '../services/templates.service.js';
 import type { VerifierKeysService } from '../services/verifier-keys.service.js';
@@ -105,6 +106,7 @@ export const sessionBody = z.strictObject({ templateId: z.string().min(1).max(60
  *   GET   /sessions?status=active|recent          not final / final in the last 24 h (at most 50; Decision 042)
  *   GET   /sessions/:id       any verifier role   the session for the QR page
  *   GET   /sessions/:id/status[?sinceVersion=N]   for the waiting screen; 204 while the version is N; rate limited per user
+ *   GET   /sessions/:id/result                    the checked presentation (Decision 043); 409 until there is one
  *   POST  /sessions/:id/cancel                    only while not final; the request_uri is refused after it
  *   GET   /staff    verifier_admin      staff with a role in the verifier portal; read-only
  */
@@ -116,6 +118,7 @@ export function verifierRouter(deps: {
   keys?: VerifierKeysService;
   templates?: TemplatesService;
   sessions?: VerificationSessionsService;
+  results?: VerificationResultsService;
   publicBaseUrl: string;
   /** Polls of GET /sessions/:id/status per staff member (VERIFIER_STATUS_RATE_LIMIT_MAX, default SESSION_STATUS_RATE_LIMIT). */
   statusRateLimit: { max: number; windowMinutes: number };
@@ -126,7 +129,14 @@ export function verifierRouter(deps: {
     next();
   });
   const service = () => {
-    if (!deps.profiles || !deps.db || !deps.keys || !deps.templates || !deps.sessions)
+    if (
+      !deps.profiles ||
+      !deps.db ||
+      !deps.keys ||
+      !deps.templates ||
+      !deps.sessions ||
+      !deps.results
+    )
       throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Verifier service is not available');
     return {
       profiles: deps.profiles,
@@ -134,6 +144,7 @@ export function verifierRouter(deps: {
       keys: deps.keys,
       templates: deps.templates,
       sessions: deps.sessions,
+      results: deps.results,
     };
   };
   const staffOf = (req: { verifier?: VerifierSession }) => {
@@ -287,6 +298,28 @@ export function verifierRouter(deps: {
       );
       if (status === 'unchanged') res.status(204).end();
       else res.json(status);
+    },
+  );
+
+  // The result of a checked presentation (Decision 043): own organisation, 409 until there is one; every view is
+  // recorded with the NAMES of the claims shown. The claims themselves are never logged.
+  router.get(
+    '/sessions/:sessionId/result',
+    validate({ params: verificationSessionParams }),
+    async (req, res) => {
+      const staff = staffOf(req);
+      const result = await service().results.get(staff, sessionOf(res));
+      req.log?.info(
+        {
+          organisationId: staff.organisation.id,
+          staffId: staff.id,
+          sessionId: result.sessionId,
+          outcome: result.outcome,
+          claims: result.disclosedClaims ? Object.keys(result.disclosedClaims).length : 0,
+        },
+        'Verification result viewed',
+      );
+      res.json(result);
     },
   );
 

@@ -14,16 +14,19 @@ import { STATUS_PRESENTATION, walletStatusFromBackend } from '../../../src/crede
 import { SAMPLE_HISTORY } from '../../../src/fixtures/sample-data';
 import { formatDate, formatDateTime } from '../../../src/lib/format';
 import { ROUTES } from '../../../src/navigation/routes';
-import { useVaultHistory } from '../../../src/vault/use-vault';
+import type { ShareRecord } from '../../../src/vault/record';
+import { useVaultHistory, useVaultShares } from '../../../src/vault/use-vault';
 
 /**
- * History tab root: the status changes of the holder's credentials (the encrypted index of the vault; only on
- * this phone), newest first. Development builds also show samples of what comes later (received, shared).
+ * History tab root: what the holder shared with verifiers (claim NAMES only) and the status changes of their credentials
+ * (the encrypted index of the vault; only on this phone), newest first. Development builds also show samples.
  */
 export default function HistoryScreen() {
   const { t, i18n } = useTranslation();
   const router = useRouter();
   const { data, reload } = useVaultHistory();
+  const { data: shareData } = useVaultShares();
+  const shares = shareData.state === 'ready' ? shareData.value : [];
 
   if (data.state === 'loading') {
     return (
@@ -43,7 +46,7 @@ export default function HistoryScreen() {
       </Screen>
     );
   }
-  if (data.value.length === 0 && !sampleDataEnabled()) {
+  if (data.value.length === 0 && shares.length === 0 && !sampleDataEnabled()) {
     return (
       <Screen testID="history-screen">
         <EmptyState
@@ -57,6 +60,17 @@ export default function HistoryScreen() {
 
   return (
     <Screen testID="history-screen">
+      {shares.length > 0 ? (
+        <Card testID="history-shares">
+          {shares.map((share) => (
+            <ShareItem
+              key={share.id}
+              share={share}
+              onPress={() => router.push(ROUTES.historyEntry(share.id))}
+            />
+          ))}
+        </Card>
+      ) : null}
       {data.value.length > 0 ? (
         <Card testID="history-changes">
           {data.value.map((change) => {
@@ -99,5 +113,30 @@ export default function HistoryScreen() {
         </>
       ) : null}
     </Screen>
+  );
+}
+
+const SHARE_ICONS = {
+  shared: 'share-outline',
+  failed: 'close-circle-outline',
+  unknown: 'help-circle-outline',
+} as const;
+
+/** A sharing: with whom, which credential, when. Never a value (there is none to show). */
+function ShareItem({ share, onPress }: { share: ShareRecord; onPress: () => void }) {
+  const { t, i18n } = useTranslation();
+  const verifier =
+    i18n.language === 'si' && share.verifierNameSi ? share.verifierNameSi : share.verifierName;
+  return (
+    <ListItem
+      testID={`history-${share.id}`}
+      icon={SHARE_ICONS[share.result]}
+      title={t(`history.shares.${share.result}`, { verifier })}
+      subtitle={t('history.shares.subtitle', {
+        type: share.credentialTypes.map((type) => t(`credentialTypes.${type}`)).join(', '),
+        time: formatDateTime(share.at, i18n.language),
+      })}
+      onPress={onPress}
+    />
   );
 }

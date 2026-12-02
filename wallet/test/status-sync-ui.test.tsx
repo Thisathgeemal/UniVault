@@ -441,6 +441,105 @@ describe('History', () => {
     expect(screen.queryByTestId('history-sample-history-1')).toBeNull();
   });
 
+  it('sharings: who, which credential, when, how it ended; the page lists the claim NAMES only', async () => {
+    jest.spyOn(appInfo, 'sampleDataEnabled').mockReturnValue(false);
+    vault.openVault();
+    const at = '2026-12-03T05:00:00.000Z';
+    const shared = await vault.recordShare({
+      verifierName: 'Zyx Verifier',
+      verifierNameSi: null,
+      at,
+      credentialTypes: ['EmploymentCredential'],
+      claimNames: ['full_name', 'designation'],
+      result: 'shared',
+    });
+    await vault.recordShare({
+      verifierName: 'Zyx Other',
+      verifierNameSi: null,
+      at,
+      credentialTypes: ['KYCCredential'],
+      claimNames: [],
+      result: 'unknown',
+    });
+    vault.closeVault();
+    await openApp(ROUTES.history);
+    const list = within(await screen.findByTestId('history-shares', {}, SLOW));
+    expect(list.getByText('Shared with Zyx Verifier')).toBeOnTheScreen();
+    expect(list.getByText('Maybe shared with Zyx Other')).toBeOnTheScreen();
+    const u = user();
+    await u.press(screen.getByTestId(`history-${shared.id}`));
+    expect(screen).toHavePathname(ROUTES.historyEntry(shared.id));
+    const page = within(await screen.findByTestId('history-share', {}, SLOW));
+    for (const text of [
+      'Zyx Verifier',
+      'Employment credential',
+      formatDateTime(at, 'en'),
+      'Shared',
+    ])
+      expect(page.getByText(text)).toBeOnTheScreen();
+    expect(screen.getByTestId('history-claim-full_name')).toBeOnTheScreen();
+    expect(screen.getByTestId('history-claim-designation')).toBeOnTheScreen();
+    expect(screen.getByText(en.history.shares.namesOnly)).toBeOnTheScreen();
+  });
+
+  async function shareOf(entry: Partial<Parameters<typeof vault.recordShare>[0]> = {}) {
+    vault.openVault();
+    const record = await vault.recordShare({
+      verifierName: 'Zyx Verifier',
+      verifierNameSi: 'සයික්ස් සත්‍යාපකයා',
+      at: '2026-12-02T05:00:00.000Z',
+      credentialTypes: ['EmploymentCredential'],
+      claimNames: [],
+      result: 'failed',
+      ...entry,
+    });
+    vault.closeVault();
+    return record;
+  }
+
+  it('sharings in Sinhala: the Sinhala name in the list and on the page; no details: no list of names', async () => {
+    jest.spyOn(appInfo, 'sampleDataEnabled').mockReturnValue(false);
+    const share = await shareOf();
+    await openApp(ROUTES.history);
+    await screen.findByTestId('history-shares', {}, SLOW);
+    await act(async () => void (await i18n.changeLanguage('si')));
+    const list = within(screen.getByTestId('history-shares'));
+    expect(list.getByText('සයික්ස් සත්‍යාපකයා සමඟ බෙදා නොගත්තා')).toBeOnTheScreen();
+    await user().press(screen.getByTestId(`history-${share.id}`));
+    const page = within(await screen.findByTestId('history-share', {}, SLOW));
+    expect(page.getByText('සයික්ස් සත්‍යාපකයා')).toBeOnTheScreen();
+    expect(page.getByText(si.history.shares.results.failed)).toBeOnTheScreen();
+    expect(screen.queryByTestId('history-share-claims')).toBeNull();
+    await act(async () => void (await i18n.changeLanguage('en')));
+  });
+
+  it('a sharing’s page in a language the wallet does not have: English labels, the verifier’s own name', async () => {
+    jest.spyOn(appInfo, 'sampleDataEnabled').mockReturnValue(false);
+    const share = await shareOf({
+      verifierNameSi: null,
+      claimNames: ['full_name'],
+      result: 'shared',
+    });
+    await openApp(ROUTES.historyEntry(share.id));
+    await screen.findByTestId('history-share', {}, SLOW);
+    await act(async () => void (await i18n.changeLanguage('de')));
+    const page = within(screen.getByTestId('history-share'));
+    expect(page.getByText('Zyx Verifier')).toBeOnTheScreen();
+    expect(
+      within(screen.getByTestId('history-share-claims')).getByText('Full name'),
+    ).toBeOnTheScreen();
+    await act(async () => void (await i18n.changeLanguage('en')));
+  });
+
+  it('an entry that is not in the history (neither a sharing nor a change): not found, back to the list', async () => {
+    jest.spyOn(appInfo, 'sampleDataEnabled').mockReturnValue(false);
+    await shareOf();
+    await openApp(ROUTES.historyEntry('not-an-entry'));
+    expect(await screen.findByText(en.history.notFoundTitle, {}, SLOW)).toBeOnTheScreen();
+    await user().press(screen.getByRole('button', { name: en.history.backToList }));
+    expect(screen).toHavePathname(ROUTES.history);
+  });
+
   it('cannot be opened: an error with a retry', async () => {
     jest.spyOn(vault, 'history').mockRejectedValueOnce(new vault.VaultStoreError());
     await openApp(ROUTES.history);

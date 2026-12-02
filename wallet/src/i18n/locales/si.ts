@@ -349,6 +349,30 @@ export const si: Messages = {
     backToScanner: 'ස්කෑනරය වෙත ආපසු',
   },
   // needs native-speaker review (every text of this block, 1 Dec 2026)
+  // needs native-speaker review (new on 2 Dec 2026: the whole share section)
+  share: {
+    consentTitle: 'ඔබ බෙදා ගන්නා දේ පරීක්ෂා කරන්න',
+    choose: 'අක්තපත්‍රයක් තෝරන්න',
+    chooseOption: '{{issuer}} නිකුත් කළ {{type}}',
+    from: '{{issuer}} නිකුත් කළ ඔබගේ {{type}} වෙතින්',
+    onlyThese: 'මෙම විස්තර පමණක් බෙදා ගනු ලැබේ.',
+    loading: 'ඔබගේ අක්තපත්‍රය විවෘත කරමින්…',
+    unreadable: 'මෙම අක්තපත්‍රය කියවිය නොහැකි විය. කිසිවක් බෙදා නොගත්තේය.',
+    share: 'බෙදා ගන්න',
+    back: 'ආපසු',
+    authReason: 'මෙම විස්තර බෙදා ගැනීමට එය ඔබ බව තහවුරු කරන්න',
+    sending: 'බෙදා ගනිමින්…',
+    sharedTitle: '{{verifier}} සමඟ බෙදා ගත්තා',
+    sharedBody: 'ඔබ දුටු විස්තර පමණක් බෙදා ගත්තා.',
+    done: 'අවසන්',
+    refusedTitle: 'මෙම ඉල්ලීම කල් ඉකුත් වී හෝ තවදුරටත් වලංගු නොවේ',
+    refusedMessage: 'කිසිවක් බෙදා නොගත්තේය. නව QR කේතයක් සඳහා ආයතනයෙන් විමසන්න.',
+    notSentTitle: 'සත්‍යාපකයා වෙත ළඟා විය නොහැකි විය',
+    notSentMessage: 'කිසිවක් බෙදා නොගත්තේය. ඔබගේ සම්බන්ධතාවය පරීක්ෂා කර QR කේතය නැවත ස්කෑන් කරන්න.',
+    unknownTitle: 'බෙදා ගැනීමේ තත්ත්වය නොදනී',
+    unknownMessage:
+      '{{verifier}} ඔබගේ විස්තර ලැබුණාදැයි අපට තහවුරු කළ නොහැකි විය. එය ලැබුණාදැයි ආයතනයෙන් විමසන්න.',
+  },
   request: {
     title: 'සත්‍යාපන ඉල්ලීම',
     checking: 'ඉල්ලන්නේ කවුරුන්දැයි පරීක්ෂා කරමින්…',
@@ -358,7 +382,7 @@ export const si: Messages = {
     optional: 'විකල්පයි',
     issuerShown: 'අක්තපත්‍රය නිකුත් කළ ආයතනය ද සැමවිටම පෙන්වයි.',
     yours: 'ඔබගේ අක්තපත්‍ර',
-    noMatch: 'ඔබ සතුව ගැළපෙන අක්තපත්‍රයක් නැත.',
+    noMatch: 'මෙම ඉල්ලීමට ගැළපෙන අක්තපත්‍රයක් ඔබ සතුව නැත.',
     unusable: 'ඔබගේ ගැළපෙන අක්තපත්‍රය තවදුරටත් වලංගු නොවන බැවින් එය භාවිත කළ නොහැක.',
     vaultFailed: 'ඔබගේ අක්තපත්‍ර කියවිය නොහැකි විය. කිසිවක් බෙදා නොගත්තේය.',
     timeLeft: 'ඉතිරි කාලය: {{time}}',
@@ -368,7 +392,6 @@ export const si: Messages = {
     continue: 'ඉදිරියට',
     decline: 'ප්‍රතික්ෂේප කරන්න',
     declined: 'ප්‍රතික්ෂේප කරන ලදී. කිසිවක් බෙදා නොගත්තේය.',
-    notYet: 'බෙදා ගැනීම තවම කළ නොහැක. කිසිවක් බෙදා නොගත්තේය.',
     noneTitle: 'පෙන්වීමට ඉල්ලීමක් නැත',
     noneMessage: 'ඉල්ලීම තවදුරටත් මෙම දුරකථනයේ තබා නැත. QR කේතය නැවත ස්කෑන් කරන්න.',
     ended: {
@@ -581,6 +604,21 @@ export const si: Messages = {
     loadFailed: 'ඔබේ ඉතිහාසය විවෘත කළ නොහැකි විය. කරුණාකර නැවත උත්සාහ කරන්න.',
     // needs native-speaker review
     viewCredential: 'අක්තපත්‍රය බලන්න',
+    // needs native-speaker review (new on 2 Dec 2026)
+    shares: {
+      shared: '{{verifier}} සමඟ බෙදා ගත්තා',
+      failed: '{{verifier}} සමඟ බෙදා නොගත්තා',
+      unknown: '{{verifier}} සමඟ බෙදා ගත්තා විය හැක',
+      subtitle: '{{type}} · {{time}}',
+      claims: 'විස්තර',
+      result: 'ප්‍රතිඵලය',
+      results: {
+        shared: 'බෙදා ගත්තා',
+        failed: 'කිසිවක් බෙදා නොගත්තේය',
+        unknown: 'එය ලැබුණාදැයි නොදනී',
+      },
+      namesOnly: 'මෙහි තබා ගන්නේ විස්තරවල නම් පමණි, ඒවායේ අගයන් කිසිවිටෙකත් නොවේ.',
+    },
     detailPlaceholder: 'බෙදා ගත් දේ සහ කා සමඟද යන්න නිවැරදිව මෙහි දිස්වේ.',
     notFoundTitle: 'ක්‍රියාකාරකම හමු නොවීය',
     notFoundMessage: 'මෙම සටහන ඔබගේ ඉතිහාසයේ නැත.',

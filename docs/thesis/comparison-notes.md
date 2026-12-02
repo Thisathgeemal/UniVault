@@ -190,13 +190,27 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **Found (first scan on a phone, 2 Dec):** a wallet without its own platform address showed every genuine request as "We can't confirm who is asking", blaming the organisation for a fault of the wallet's setup. Now the wallet says it cannot check the request, and every refusal carries a fixed code
   of the failed check, shown only in development builds (Sprint 3, Issue 4). Strength: fault-finding without logging anything of the request. Limitation: a release build still shows one generic message for every untrusted request, on purpose.
 
+### 2.19 Checking a presentation and keeping the result
+
+- **What we do:** `verifyPresentation()` checks every answer in the request that brings it: five checks (issuer signature, credential integrity, holder binding, revocation status, the template's policy), each with sub-checks and one fixed reason code; accepted
+  only if all five passed, by one pure function and a database rule (Decisions 043, 044). A failed signature or integrity check leaves the policy unchecked (the claims are not trusted); any exception fails its check (fail closed).
+- **What is kept:** the result as codes only; the template's claims of an ACCEPTED presentation for 24 hours by default (`VERIFICATION_RESULT_RETENTION_HOURS`), then deleted; nothing of a rejected one; each view of a result is recorded with claim names, not
+  values. Over-disclosure (a claim the template did not ask for) is refused, not silently dropped.
+- **Why:** data minimisation and storage limitation (PDPA) as the default, not a setting; the rules are also database constraints, so a future code path cannot keep a rejected presentation's attributes or call a partly checked one accepted.
+- **Strengths:** replay into another session fails the nonce (tested end to end); the status is looked up inside the backend, so the issuer learns nothing of where and when its credentials are used; the wallet is told the same `200 {}` whatever the outcome;
+  one checklist of reason codes for staff and logs; every rejected case in the tests asserts the other checks' statuses too.
+- **Limitations:** attributes are stored unencrypted during the retention period (encryption at rest is future work); issuer trust is "any UniVault issuer" (no trust lists); per-credential status rather than a status list (Decision 013); the wallet cannot
+  present yet (an evidence script acts as a wallet); no encrypted answers. Whether other verifiers keep disclosed attributes, and for how long: (verify).
+- **Found:** the stored nonce is only a hash, but crypto-core compares nonces in clear. Resolved without storing it: the key-binding JWT's own nonce is passed as the expected one only when its hash matches, so the comparison still happens after the
+  signature check.
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")
 
 - Automated tests across all packages (backend 1218, issuer portal 529 plus 19 end-to-end, verifier portal 95 plus 10, their shared foundation 66, wallet 2128, crypto library 823, of which 259 are published RSA vectors, UI library 102 as of 1 Dec).
 - Tests that caught real defects: a database rule that blocked revoking unredeemed credentials, a date-dependent test, a swapped issuer key file, QR modules too small to scan, an SQL check that let NULL through, and an app-lock bypass.
-- 41 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
+- 44 recorded design decisions with options considered, plus a daily development log and screenshot evidence for every task.
 
 ---
 

@@ -110,6 +110,10 @@ export function createTemplatesService(
   };
 
   return {
+    /** A template (any version) with the labels of the schema files: for a verification's result. */
+    describe: (template: VerificationTemplate): DescribedTemplate =>
+      describeTemplate(template, schemas),
+
     /** Every built-in template (newest version), with whether the staff member's organisation uses it. */
     list: (staff: VerifierSession): Promise<OrganisationTemplate[]> =>
       Promise.all(currentTemplates(all).map((template) => view(staff.organisation.id, template))),

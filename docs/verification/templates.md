@@ -18,6 +18,7 @@ A built-in, versioned list of claims for one purpose. Verifiers choose a templat
 | `attributes`      | Claim path, required or optional, and the reason (English and Sinhala); the **label** is the schema's |
 | `acceptedIssuers` | `any` (any UniVault issuer of the type), or issuer ids                                                |
 | `issuerLabel`     | Only where the issuer is part of the answer ("Employer")                                              |
+| `expected`        | Of an attribute: the only value accepted (checked by the policy check, not in the DCQL query)         |
 
 ## 2. The templates
 
@@ -57,6 +58,8 @@ Purpose: to check that a person is 18 or older, without the date of birth. Crede
 | Over 18   | `age_over_18` | Yes      | The only thing that has to be known: 18 or older, yes or no |
 
 The **Employment credential has neither `age_over_18` nor a date of birth**, so only the KYC credential answers. A test fails when another schema gets the claim and is not listed. `age_over_18` can be `false`: the verifier reads the value.
+The attribute has `expected: true` (2 Dec 2026): `verifyPresentation()`'s policy check refuses `false` (`claim_value_not_accepted`,
+[presentation-verification.md](presentation-verification.md) §3.5). It changes what is accepted, not what is asked for, so version 1 states it; it is not in the DCQL query.
 
 **Left out of all templates (data minimisation, tested):** `department`, `portrait`, `mobile_number`, `occupation`. Nationality was added on 1 Dec, before v1 was used; from the first use on, asking for more needs a new id (section 4).
 
@@ -131,6 +134,13 @@ the issuers' RS256 is not in its minimum set of algorithms (§7: ES256; an ecosy
 - A new version asks for the same or less (tested). Asking for **more needs a new id**: organisations enabled the old one for what it asked then.
 - Enabling concerns the id; requests use the newest version and must store id and version (next task).
 - The backend checks every template against the schema files when it starts, and does not start with a claim that a schema does not have, that is not selectively disclosable, or that has no label in both languages.
+
+### 4.1 Changelog
+
+| Date       | Template              | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 Dec 2026 | all three, v1         | Released.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 2 Dec 2026 | `age-verification` v1 | Gained the value rule `age_over_18 = true` (`expected: true` on the attribute; checked by the policy check of `verifyPresentation()`, `claim_value_not_accepted`). **No new version:** a version records what is ASKED for, and this asks for exactly the same claim (the DCQL query is unchanged, a test checks it); it only states what the template's purpose already meant (18 or older), so organisations that enabled v1 enabled this. A new version would also have left sessions of v1 accepting `false`. |
 
 ## 5. Enabling
 

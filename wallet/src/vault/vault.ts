@@ -47,15 +47,19 @@ import {
   writeVaultFile,
 } from './files';
 import {
+  isClaimName,
   isComplete,
   MAX_HISTORY,
+  MAX_SHARES,
   nextStatus,
   parseIndex,
   parseRecord,
   serializeIndex,
+  shareOf,
   summaryOf,
   type IndexEntry,
   type NewVaultRecord,
+  type ShareRecord,
   type StatusCache,
   type StatusChange,
   type StoredSummary,
@@ -215,7 +219,7 @@ async function loadIndex(key: AESEncryptionKey): Promise<VaultIndex> {
   } catch {
     // damaged: rebuilt
   }
-  if (index === null) return { indexVersion: counter, entries: [], history: [] };
+  if (index === null) return { indexVersion: counter, entries: [], history: [], shares: [] };
   if (index.indexVersion < counter || index.indexVersion > counter + 1) throw new VaultRolledBack();
   if (index.indexVersion !== counter) await writeCounter(index.indexVersion);
   return index;
@@ -227,12 +231,13 @@ async function saveIndex(
   previous: VaultIndex,
   entries: readonly IndexEntry[],
   history: readonly StatusChange[] = previous.history,
+  shares: readonly ShareRecord[] = previous.shares,
 ): Promise<VaultIndex> {
   const indexVersion = previous.indexVersion + 1;
-  const content = await seal(key, INDEX_ID, serializeIndex(indexVersion, entries, history));
+  const content = await seal(key, INDEX_ID, serializeIndex(indexVersion, entries, history, shares));
   await writeVaultFile(INDEX_ID, content, { replace: true });
   await writeCounter(indexVersion);
-  return { indexVersion, entries: [...entries], history: [...history] };
+  return { indexVersion, entries: [...entries], history: [...history], shares: [...shares] };
 }
 
 const entryOf = (
@@ -508,6 +513,39 @@ export function history(): Promise<StatusChange[]> {
     const key = await readKey();
     return key ? [...(await loadIndex(key)).history].reverse() : [];
   });
+}
+
+/** What the holder shared (or tried to), newest first. */
+export function shares(): Promise<ShareRecord[]> {
+  return whileOpen(async () => {
+    const key = await readKey();
+    return key ? [...(await loadIndex(key)).shares].reverse() : [];
+  });
+}
+
+/**
+ * Adds a sharing to the history (claim NAMES only: a record with anything else is refused as a programming error).
+ * Needs the vault open; a lock first loses the entry (VaultLockedError).
+ */
+export async function recordShare(entry: Omit<ShareRecord, 'id'>): Promise<ShareRecord> {
+  if (!entry.claimNames.every(isClaimName)) throw new TypeError('claim names only');
+  const record = shareOf({ ...entry, id: bytesToHex(secureRandomBytes(16)) });
+  await whileOpen(
+    async () => {
+      const key = await requireOrCreateKey();
+      const index = await loadIndex(key);
+      await saveIndex(
+        key,
+        index,
+        index.entries,
+        index.history,
+        [...index.shares, record].slice(-MAX_SHARES),
+      );
+    },
+    { committed: true },
+  );
+  changed('statuses');
+  return record;
 }
 
 /** The holder was told about these changes: they are no news any more. */

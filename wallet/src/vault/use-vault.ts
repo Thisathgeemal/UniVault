@@ -123,6 +123,9 @@ export const useVaultList = () => useUnlocked(vault.list);
 /** The History tab's entries: the status changes, newest first. */
 export const useVaultHistory = () => useUnlocked(vault.history);
 
+/** The History tab's sharings (claim names only), newest first. */
+export const useVaultShares = () => useUnlocked(vault.shares);
+
 /** For a card that also works outside a navigator (Diagnostics). */
 export const useVaultListWhileMounted = () => useUnlocked(vault.list, useWhileMounted);
 

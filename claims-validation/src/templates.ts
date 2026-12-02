@@ -24,6 +24,12 @@ export interface TemplateAttribute {
   required: boolean;
   /** Why it is asked for. */
   reason: TemplateText;
+  /**
+   * The only value the verifier accepts (checked by whoever checks a presentation: the policy check of
+   * verifyPresentation(), docs/verification/presentation-verification.md). Not in the DCQL query: it changes what is
+   * accepted, never what is asked for, so it may be stated for a released version.
+   */
+  expected?: string | number | boolean;
 }
 
 export interface VerificationTemplate {
@@ -159,6 +165,8 @@ export const VERIFICATION_TEMPLATES: readonly VerificationTemplate[] = [
           en: 'The only thing that has to be known: 18 or older, yes or no.',
           si: 'දැනගත යුතු එකම දේ: වයස අවුරුදු 18 හෝ ඊට වැඩිද යන්න.',
         },
+        // age_over_18 may be false (Decision 005): a holder under 18 answers truthfully and is refused
+        expected: true,
       },
     ],
     acceptedIssuers: 'any',

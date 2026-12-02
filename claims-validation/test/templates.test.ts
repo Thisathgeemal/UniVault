@@ -132,6 +132,15 @@ describe('the built-in templates', () => {
     expect(schemas.EmploymentCredential.claims).not.toContain('date_of_birth');
   });
 
+  it('age verification accepts only age_over_18 = true; the expected value is not in the query', () => {
+    const age = findTemplate('age-verification')!;
+    expect(age.attributes.map((a) => [a.path[0], a.expected])).toEqual([['age_over_18', true]]);
+    expect(JSON.stringify(toDcqlQuery(age))).not.toContain('expected');
+    // no other template restricts a value
+    for (const t of VERIFICATION_TEMPLATES.filter((x) => x.id !== 'age-verification'))
+      expect(t.attributes.every((a) => a.expected === undefined)).toBe(true);
+  });
+
   it('no template asks for department, portrait, mobile_number or occupation (data minimisation)', () => {
     for (const t of VERIFICATION_TEMPLATES)
       for (const claim of ['department', 'portrait', 'mobile_number', 'occupation'])

@@ -9,6 +9,8 @@
  * - Every change of status goes through verification-session-lifecycle.ts (one transition table, conditional updates,
  *   lazy expiry, version, history). The answer (vp_token) is neither stored nor logged; of an error answer only a
  *   whitelisted OpenID4VP error code is kept.
+ * - A presentation is checked in the same request (verifyPresentation(), Decision 043): response_received, then
+ *   verified or rejected with the first failure's reason code, and the result (verification-results.service.ts).
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import {
@@ -16,17 +18,27 @@ import {
   toDcqlQuery,
   type TemplateText,
 } from '@univault/claims-validation/templates';
+import type { IssuerPublicJwk } from '@univault/crypto-core/node';
 import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { VerifierSession } from '../auth/auth-service.js';
 import type { Db } from '../db/client.js';
-import { organisationStaff, verificationSessions, type VerificationSession } from '../db/schema.js';
+import {
+  issuerKeys,
+  issuers,
+  organisationStaff,
+  verificationSessions,
+  type VerificationSession,
+} from '../db/schema.js';
 import { PLATFORM_KEY_OWNER, verifierKeyOwner, type KeyStore } from '../keys/key-store.js';
 import { AppError } from '../lib/errors.js';
 import { verificationUri, verifierClientId } from '../lib/issuer-identifier.js';
+import type { CredentialStatusService } from './credential-status.js';
 import { hashBase64Url } from './dpop-proof.js';
+import { verifyPresentation, type PresentationDeps } from './presentation-verification.js';
 import type { RequestObjectSigner } from './request-object.js';
 import type { TemplatesService } from './templates.service.js';
+import { recordResult } from './verification-results.service.js';
 import {
   ACTIVE_STATES,
   createSessionLifecycle,
@@ -62,9 +74,6 @@ export const WALLET_ERROR_CODES = [
 export const WALLET_ERROR_OTHER = 'wallet_error';
 export const walletErrorCode = (error: string): string =>
   (WALLET_ERROR_CODES as readonly string[]).includes(error) ? error : WALLET_ERROR_OTHER;
-
-/** Reason of a simulated outcome (dev only) unless the caller names one. */
-export const DEV_SIMULATED_REASON = 'dev_simulated';
 
 /** Recent = final in the last 24 hours; lists show at most 50. */
 export const RECENT_HOURS = 24;
@@ -151,19 +160,6 @@ const responseForm = z
     error_description: z.string().max(1000).optional(),
   })
   .refine((form) => (form.vp_token === undefined) !== (form.error === undefined));
-const vpToken = z.record(
-  z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
-  z.array(z.string().min(1)).min(1).max(10),
-);
-const wellFormedVpToken = (text: string): boolean => {
-  try {
-    const value: unknown = JSON.parse(text);
-    const parsed = vpToken.safeParse(value);
-    return parsed.success && Object.keys(parsed.data).length > 0;
-  } catch {
-    return false; // the parser's message would quote the text
-  }
-};
 const sameState = (a: string, b: string) =>
   a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -175,13 +171,43 @@ export function createVerificationSessionsService(
     templates: TemplatesService;
     signer: RequestObjectSigner;
     keyStore: KeyStore;
+    /** The status of a presented credential, looked up internally (nothing an issuer can see is written). */
+    credentialStatus: CredentialStatusService;
     publicBaseUrl: string;
     ttlSeconds: number;
+    /** VERIFICATION_RESULT_RETENTION_HOURS: how long the claims of an accepted result are kept. */
+    retentionHours: number;
     now: () => Date;
+    /** Tests only: other lookups for verifyPresentation() (fail closed). */
+    presentationDeps?: Partial<PresentationDeps>;
   },
 ) {
   const { publicBaseUrl, now } = options;
   const lifecycle = createSessionLifecycle(db, { now });
+  /** The lookups of verifyPresentation(): issuers only through the `issuers` view, keys active or retired. */
+  const presentationDeps: PresentationDeps = {
+    publicBaseUrl,
+    async findIssuer(issuerId) {
+      const [issuer] = await db
+        .select({ id: issuers.id })
+        .from(issuers)
+        .where(eq(issuers.id, issuerId));
+      return issuer ?? null;
+    },
+    async findIssuerKey(issuerId, kid) {
+      const [key] = await db
+        .select({ publicJwk: issuerKeys.publicJwk })
+        .from(issuerKeys)
+        .where(and(eq(issuerKeys.issuerId, issuerId), eq(issuerKeys.kid, kid)));
+      return key ? (key.publicJwk as unknown as IssuerPublicJwk) : null;
+    },
+    async lookupStatus(issuerId, credentialId, at) {
+      // The same rule as the public endpoints, without a request: no log, no record, nothing an issuer can see
+      const [entry] = await options.credentialStatus.lookupMany(issuerId, [credentialId], at);
+      return entry!.status;
+    },
+    ...options.presentationDeps,
+  };
   const templateName = (row: VerificationSession) =>
     findTemplate(row.templateId, row.templateVersion)?.name ?? null;
 
@@ -276,6 +302,11 @@ export function createVerificationSessionsService(
         ...view(row, createdAt),
         qrContent: `openid4vp://?client_id=${clientId}&request_uri=${requestUri}`,
       };
+    },
+
+    /** The status of a session of the staff member's organisation (after its lazy expiry), or 404. */
+    async currentState(staff: VerifierSession, sessionId: string): Promise<SessionState> {
+      return (await ownSession(staff, sessionId)).status;
     },
 
     /** For the QR page: own organisation only. */
@@ -420,19 +451,19 @@ export function createVerificationSessionsService(
     /**
      * A direct_post answer (OpenID4VP 1.0 §8.2). `form` is the parsed body; nothing of it is stored or logged.
      *   error (§8.5)  → declined, with the error code if it is on the whitelist, else WALLET_ERROR_OTHER
-     *   vp_token      → response_received
+     *   vp_token      → response_received, checked at once (verifyPresentation()), then verified or rejected with the
+     *                   first failure's reason code (a vp_token that is not a DCQL answer: malformed_presentation)
      * A session that is unknown, not waiting for an answer, ended or over is refused and stays as it is (after its lazy
-     * expiry). Never throws for anything a wallet sends.
+     * expiry). Never throws for anything a wallet sends. Whether the presentation was accepted is the verifier's
+     * business: the wallet gets the same answer either way.
      */
     async receiveResponse(handle: string, form: unknown): Promise<ResponseResult> {
       const parsed = responseForm.safeParse(form);
       if (!parsed.success)
         return { ok: false, error: 'invalid_request', description: RESPONSE_MALFORMED };
       const answer = parsed.data;
-      if (answer.vp_token !== undefined && !wellFormedVpToken(answer.vp_token))
-        return { ok: false, error: 'invalid_request', description: RESPONSE_MALFORMED };
 
-      return lifecycle.withSession(
+      const received = await lifecycle.withSession(
         { handleHash: hashBase64Url(handle) },
         async ({ row, at, transition }): Promise<ResponseResult> => {
           const refused = (sessionId?: string): ResponseResult => ({
@@ -448,36 +479,47 @@ export function createVerificationSessionsService(
               ? await transition('declined', { reasonCode: walletErrorCode(answer.error) })
               : await transition('response_received', { set: { responseReceivedAt: at } });
           if (!result.ok) return refused(row.id);
-          // TODO(verifyPresentation, Sprint 3 "checking the presentation"): verify the vp_token here (issuer
-          // signature, accepted issuers, holder binding with this session's nonce and client_id, the template's
-          // claims, status) and move the session to verified or rejected with a fixed reason code. Until then it
-          // stays in response_received; POST /dev/verification-sessions/:id/simulate-outcome stands in (dev only).
           return { ok: true, session: result.session, from: result.from };
         },
       );
-    },
+      if (!received.ok || answer.vp_token === undefined) return received;
 
-    /**
-     * DEVELOPMENT ONLY (dev.routes.ts): what verifyPresentation() will do, so the portal can be shown. Own organisation
-     * only; only from response_received.
-     */
-    async simulateOutcome(
-      staff: VerifierSession,
-      sessionId: string,
-      outcome: 'verified' | 'rejected',
-      reasonCode: string = DEV_SIMULATED_REASON,
-    ): Promise<SessionStatusView> {
-      await ownSession(staff, sessionId); // the route checked reasonCode (REASON_CODE)
-      const result = await lifecycle.transition({ sessionId }, outcome, { reasonCode });
-      if (result.ok) return statusView(result.session, now());
-      /* v8 ignore next -- the session was found just before; only a deletion in between could get here */
-      if (result.reason === 'not-found') throw sessionNotFound();
-      throw new AppError(
-        409,
-        'VERIFICATION_SESSION_STATE_CONFLICT',
-        'This verification is not waiting for a check of its answer',
-        { status: result.session.status },
+      // Outside the transaction: the lookups use the database (PGlite has one connection)
+      const session = received.session;
+      const template = findTemplate(session.templateId, session.templateVersion);
+      /* v8 ignore next -- a session is only created for a known template (assertTemplateEnabled) */
+      if (!template) throw new Error('verification session without a known template');
+      const verification = await verifyPresentation(
+        answer.vp_token,
+        {
+          template,
+          clientId: verifierClientId(publicBaseUrl, session.organisationId),
+          nonceHash: session.nonceHash,
+          now: now(),
+        },
+        presentationDeps,
       );
+      const finished = await lifecycle.withSession(
+        { sessionId: session.id },
+        async ({ tx, at, transition }) => {
+          const result = await transition(
+            verification.outcome === 'accepted' ? 'verified' : 'rejected',
+            verification.firstFailureCode ? { reasonCode: verification.firstFailureCode } : {},
+          );
+          // Cancelled (or expired) while it was being checked: that stays, and nothing is kept
+          /* v8 ignore next -- not-found: the session was there a moment ago */
+          if (!result.ok) return result.reason === 'not-allowed' ? result.session : session;
+          await recordResult(tx, {
+            sessionId: session.id,
+            organisationId: session.organisationId,
+            verification,
+            at,
+            retentionHours: options.retentionHours,
+          });
+          return result.session;
+        },
+      );
+      return { ok: true, session: finished, from: received.from };
     },
   };
 }

@@ -115,8 +115,8 @@ export function createTestClient({
       json: { credential_configuration_id: 'EmploymentCredential', proofs: { jwt: [proof] } },
     });
     if (res.status !== 200) throw new Error(`the credential was not issued (HTTP ${res.status})`);
-    keep(res.body.credentials[0].credential);
-    return { id: credentialId, jwk, privateKey };
+    const credential = keep(res.body.credentials[0].credential);
+    return { id: credentialId, jwk, privateKey, credential };
   }
   /** The issuer's OpenID4VCI metadata: where the events and the status are. */
   const metadata = async () =>

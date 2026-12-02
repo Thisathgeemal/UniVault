@@ -140,6 +140,40 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `verifier-portal/test/verify.test.tsx`, `session-status.test.tsx`, `sessions-page.test.tsx`, `e2e/verify.spec.ts`.
 
+### Wed 2 Dec (checking presentations and the verification result API)
+
+- **Done:** `verifyPresentation()` (`backend/src/services/presentation-verification.ts`, [presentation-verification.md](../verification/presentation-verification.md)): five checks (issuer signature on an RS256 allow-list with the issuer from the `issuers` view and
+  its key by kid; credential integrity with crypto-core's disclosure check, `typ`, `vct` and times with 60 s skew; holder binding with crypto-core's KB-JWT check against the session's `client_id` and nonce hash, 5 min / 60 s; revocation status looked up inside the
+  backend; the template's policy), fixed sub-checks and 35 reason codes, fail closed, `computeOutcome()`. Wired into `receiveResponse()`: `response_received` → `verified` / `rejected` (first failure's reason) in the same request, the wallet told `200 {}` either way;
+  a `vp_token` that is no DCQL answer is rejected with `malformed_presentation`. Migration **0019** (results as codes only, CHECK accepted ⇔ all five passed; disclosures of accepted results only, `VERIFICATION_RESULT_RETENTION_HOURS` 24, purged lazily and at start-up;
+  view audit with claim names). `GET /verifier/sessions/:id/result` (404 for another organisation, 409 without a result, `no-store`). Template attribute `expected` (age verification: `age_over_18 === true`). The dev-only simulate-outcome route, its flag, warning and
+  test are removed. `scripts/evidence/s3-present.mjs` acts as a wallet for the evidence guide (receives a credential through OpenID4VCI, answers a QR code's request). Tests: `presentation-verification.test.ts` (72: every check and reason with real crypto-core
+  fixtures, every rejected case with the other checks' statuses, all 243 outcome combinations) and `verification-results.test.ts` (19: per template end to end, replay into another session, revoked, superseded, over-disclosure, the result endpoint, retention, the
+  database rules, logs without claims, tokens or nonces).
+- **Decided:** Decision 043 (disclosed attributes only for accepted results, for a limited time; status lookup internal; fail closed) and Decision 044 (over-disclosure fails the policy check).
+- **Next:** the wallet's presentation screen; the portal's result page behind "View result" with words for the new reason codes; screenshots ([s3-verification-waiting-guide.md](evidence/s3-verification-waiting-guide.md) 6, 7 and 18).
+- **Blockers:** None.
+- **Evidence:** `backend/test/presentation-verification.test.ts`, `backend/test/verification-results.test.ts`, `backend/test/verification-session-lifecycle.test.ts`.
+
+### Wed 2 Dec (the wallet shares a credential)
+
+- **Done:** Continue now leads to a **consent** step on the same route ([mobile-wallet.md](../frontend/mobile-wallet.md) §31). It shows:
+  - who asks, with the verified badge or the unverified warning, and the purpose;
+  - a choice when several credentials match;
+  - exactly the claims that will be shared, with labels and values;
+  - "Only these details will be shared".
+
+  **Share** requires `authenticate()`, then builds the presentation in memory with crypto-core: only the chosen disclosures, plus a KB-JWT with `aud` = the whole `client_id`, the request's nonce, and `sd_hash`, signed by the credential's own key. `vp_token` and `state` are posted form-encoded. The wallet retries once only when no answer came. Outcomes: shared / expired or no longer valid / couldn't reach the verifier / status unknown. The History tab records the verifier, type, time, claim **names** and the result (`shares` in the encrypted index). The "Sharing isn't available yet" stub is gone. `request.noMatch` now reads "You don't have a credential that matches this request."
+
+- **Found and fixed:** the first version of `vpTokenOf()` sent each presentation as a string instead of a one-element list (OpenID4VP §8.1). The new end-to-end test caught it (the backend rejected it as `malformed_presentation`).
+- **Next:** run it on a phone; the portal's result page behind "View result"; screenshots ([s3-verification-request-guide.md](evidence/s3-verification-request-guide.md) 16–20); Sinhala review of `share.*` and `history.shares.*`.
+- **Blockers:** None.
+- **Evidence:**
+  - `wallet/test/share.test.ts`
+  - `wallet/test/verification-request-ui.test.tsx` ("consent and Share")
+  - `wallet/test/status-sync-ui.test.tsx` (History sharings)
+  - `backend/test/wallet-verifier.test.ts`: the wallet's presentation passes the backend's `verifyPresentation()`
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
@@ -220,3 +254,12 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Cause:** setup, made worse by the code. There was no `wallet/.env`, so `EXPO_PUBLIC_API_BASE_URL` was not set when Metro started (`expo start -c`): the served bundle had only `EXPO_PUBLIC_PROJECT_ROOT`. Without its own platform the wallet refuses every request (`not-configured`), and the request screen showed that
   like a request it could not trust. All checks of the backend's real data passed; with `http://192.168.1.3:4000/api/v1` the same wallet code identified Lanka Talent Bridge; with `localhost` it is `untrusted` (`client_id` and `request_uri` are on the LAN address).
 - **Resolution:** `wallet/.env` with `EXPO_PUBLIC_API_BASE_URL=http://192.168.1.3:4000/api/v1` (the backend's `PUBLIC_BASE_URL` + `/api/v1`), then Metro restarted with `-c`. In the code: `not-configured` has its own message and development builds show the failed check under Details.
+
+### Issue 5: Random wallet test timeouts in full coverage runs (2 Dec 2026)
+
+- **Problem:** full runs of `npm run test:coverage` in `wallet/` failed 2–3 tests on the 30 s limit (UI kit, PIN check, Language screen); a different set each run, every one passed alone, on mains power (so not Issue 17's battery throttling).
+- **Cause:** the same as Sprint 2 Issue 18 in the backend and the portals: Jest's default worker count is CPU threads − 1 (15 on the development laptop), so 15 React Native test environments with coverage instrumentation ran at once and starved
+  each other. A run with `--maxWorkers=2` passed.
+- **Resolution:** `maxWorkers: 4` in `wallet/jest.config.js` (the repository's convention: a fixed number in the test configuration, as `backend/vitest.config.ts` and both portals' `vite.config.ts`; a fixed number behaves the same on any machine, a percentage
+  would not). No per-test timeout was raised and no test skipped. The backend already has the limit (fast project 4, heavy one file at a time) and its full runs on 2 Dec were clean, so it is unchanged.
+- **Evidence:** a clean full `npm run test:coverage` in `wallet/` afterwards (see the entry of the day).

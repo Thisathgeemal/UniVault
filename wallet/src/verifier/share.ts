@@ -1,0 +1,121 @@
+/**
+ * Sharing: the answer to a verification request (OpenID4VP 1.0 §8.1–§8.2, RFC 9901). docs/frontend/mobile-wallet.md §31.
+ *
+ *   claimsToShare()      which claims of a credential answer a query: the verifier's preferred claim set that the
+ *                        credential has (DCQL §6.4.1), disclosed claims only, never one more
+ *   buildPresentation()  crypto-core's createPresentation() (ONLY those disclosures) + createKeyBindingJwt() (typ kb+jwt,
+ *                        ES256, iat now, aud = the request's whole client_id, its nonce, sd_hash) signed by the credential's
+ *                        own holder key (src/security/keys.ts)
+ *   sendPresentation()   vp_token and state, form-encoded, to the attested response_uri; one more try after a failure of
+ *                        the network only, never after an answer
+ *
+ * The presentation, the KB-JWT, the nonce and every value exist only in memory while this runs: nothing here logs,
+ * stores or returns them (except the presentation to its caller, who sends and drops it). The caller authenticates the
+ * holder first (authenticate(), Decision 026).
+ */
+import { createKeyBindingJwt, createPresentation } from '@univault/crypto-core';
+import { privateHttpOffersAllowed } from '../config/app-info';
+import { safeFetch } from '../offers/safe-fetch';
+import { sign } from '../security/keys';
+import type { CredentialQuery } from './dcql';
+import type { VerificationRequest } from './verification-request';
+
+/**
+ * How sending ended:
+ *   shared    the verifier took it (200)
+ *   refused   the verifier refused it at once (4xx): expired, cancelled or already answered. Nothing was shared
+ *   unknown   it may or may not have arrived (no answer after it was sent, a server error, or a refusal of the
+ *             second try): the holder is not told it failed
+ *   not-sent  it certainly did not leave the phone
+ */
+export type ShareOutcome = 'shared' | 'refused' | 'unknown' | 'not-sent';
+
+/** Once, and once more after a failure of the network. */
+export const SEND_ATTEMPTS = 2;
+
+/**
+ * The claims to disclose for a query: the first claim set (the verifier's preferred) whose claims the credential has,
+ * as disclosures or always visible. Only the disclosures of that set are returned (the visible ones go anyway). null
+ * when no set fits (the credential does not answer the query).
+ */
+export function claimsToShare(
+  query: CredentialQuery,
+  credential: { disclosed: ReadonlySet<string>; visible: ReadonlySet<string> },
+): string[] | null {
+  const has = (name: string) => credential.disclosed.has(name) || credential.visible.has(name);
+  const set = query.sets.find((names) => names.every(has));
+  return set ? set.filter((name) => credential.disclosed.has(name)) : null;
+}
+
+export interface PresentationInput {
+  /** The stored credential (issuer JWT and every disclosure, ending with "~"). */
+  sdJwt: string;
+  /** The key of its cnf. */
+  holderKid: string;
+  claimNames: readonly string[];
+  clientId: string;
+  nonce: string;
+  /** ms; default now. */
+  now?: number;
+}
+
+/** The SD-JWT+KB to send. Throws (crypto-core's PresentationError, HolderKeyError) without quoting anything. */
+export async function buildPresentation(input: PresentationInput): Promise<string> {
+  const presentation = createPresentation(input.sdJwt, input.claimNames);
+  const kbJwt = await createKeyBindingJwt({
+    presentation,
+    aud: input.clientId,
+    nonce: input.nonce,
+    iat: Math.floor((input.now ?? Date.now()) / 1000),
+    sign: (data) => sign(input.holderKid, data),
+  });
+  return presentation + kbJwt;
+}
+
+/** OpenID4VP 1.0 §8.1: the DCQL answer, a LIST of presentations per credential query (here always one). */
+export const vpTokenOf = (presentations: ReadonlyMap<string, string>): string =>
+  JSON.stringify(
+    Object.fromEntries(
+      [...presentations].map(([queryId, presentation]) => [queryId, [presentation]]),
+    ),
+  );
+
+/**
+ * Sends the answer. Never throws and never repeats a request that got an answer: only one that got none (no response
+ * at all, or the time limit) is sent once more. A refusal of that second try means the first one may have arrived.
+ */
+export async function sendPresentation(
+  request: Pick<VerificationRequest, 'responseUri' | 'state'>,
+  vpToken: string,
+  options: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
+): Promise<ShareOutcome> {
+  const form = new URLSearchParams({ vp_token: vpToken });
+  if (request.state !== null) form.set('state', request.state);
+  const body = form.toString();
+  for (let attempt = 1; attempt <= SEND_ATTEMPTS; attempt += 1) {
+    if (options.signal?.aborted) return attempt === 1 ? 'not-sent' : 'unknown';
+    let answered = false; // the server's response came, whatever safeFetch then made of it
+    const response = await safeFetch(request.responseUri, {
+      allowPrivateHttp: privateHttpOffersAllowed(),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+      maxBytes: 4096,
+      fetchImpl: options.fetchImpl,
+      signal: options.signal,
+      onAnswer: () => {
+        answered = true;
+      },
+    });
+    if (response.ok) {
+      if (response.status === 200) return 'shared';
+      const refused = response.status >= 400 && response.status < 500 && response.status !== 429;
+      return refused && attempt === 1 ? 'refused' : 'unknown';
+    }
+    // the address was checked when the request was loaded; refused here = never sent
+    if (response.reason === 'malformed' || response.reason === 'insecure-issuer') return 'not-sent';
+    if (answered || response.reason === 'too-large') return 'unknown';
+    // no answer at all: try once more (the verifier refuses a second answer, so nothing is shared twice)
+  }
+  return 'unknown';
+}
