@@ -27,6 +27,7 @@ import {
   DisclosureCipherError,
   openClaims,
   sealClaims,
+  storedKid,
 } from '../src/services/disclosure-cipher.js';
 import type { PresentationVerification } from '../src/services/presentation-verification.js';
 import { sealDisclosures } from '../src/services/verification-results.service.js';
@@ -160,6 +161,25 @@ describe('the cipher: AES-256-GCM, a random IV per value, the session id as asso
     ['an empty value', ''],
   ])('%s is a format error, never a crash', (_label, stored) => {
     expect(reasonOf(() => openClaims(stored, SESSION_A, key))).toBe('format');
+  });
+
+  it('authenticated content that is not a claims object is a content error', () => {
+    for (const value of [[1, 2], null, 'text'])
+      expect(
+        reasonOf(() =>
+          openClaims(
+            sealClaims(value as unknown as Record<string, unknown>, SESSION_A, key),
+            SESSION_A,
+            key,
+          ),
+        ),
+      ).toBe('content');
+  });
+
+  it('storedKid(): the kid of a stored value, null for a malformed one', () => {
+    expect(storedKid(sealClaims(CLAIMS, SESSION_A, key))).toBe(key.kid);
+    expect(storedKid(JSON.stringify(CLAIMS))).toBeNull();
+    expect(storedKid('')).toBeNull();
   });
 
   it('the error says why in a word, never a value', () => {
@@ -360,7 +380,7 @@ describe('migration 0021: plaintext rows are deleted, plaintext can no longer be
         ).rows[0]!.n;
       expect(await count()).toBe(1);
       const applied = await runMigrations(database);
-      expect(applied.applied).toEqual(['0021_verification_disclosures_encrypted.sql']);
+      expect(applied.applied[0]).toBe('0021_verification_disclosures_encrypted.sql');
       expect(await count()).toBe(0);
       const columns = (await database.db.execute(
         sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'verification_disclosures' ORDER BY column_name`,

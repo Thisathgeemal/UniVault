@@ -19,6 +19,7 @@ export type DisclosureErrorCode =
   | 'RESERVED_CLAIM_NAME'
   | 'DUPLICATE_DISCLOSURE'
   | 'DUPLICATE_CLAIM_NAME'
+  | 'DUPLICATE_DIGEST'
   | 'CLAIM_NAME_CONFLICT'
   | 'DISCLOSURE_NOT_IN_SD'
   | 'UNSUPPORTED_HASH_ALGORITHM';
@@ -111,6 +112,10 @@ export function validateDisclosures(
     });
     return { valid: false, disclosures, errors, undisclosedDigests: sd };
   }
+
+  // RFC 9901 §7.1: a digest appears at most once (two equal digests would let one disclosure count twice)
+  if (new Set(sd).size !== sd.length)
+    errors.push({ index: -1, code: 'DUPLICATE_DIGEST', message: 'A digest appears twice in _sd' });
 
   const seenDigests = new Set<string>();
   const seenNames = new Set<string>();

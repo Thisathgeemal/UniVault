@@ -6,6 +6,9 @@
  *   npm run db:reset     DELETE all data and recreate (development only)
  *   npm run keys:init    generate a signing key for every issuer and verifier, and the platform, without one
  *   npm run keys:rotate-platform   a new platform key (the old one is retired)
+ *   npm run keys:rotate-data-key   a new verification data key; every stored value re-encrypted (Decision 055;
+ *                        the backend must be stopped, file mode only; re-runnable after a crash)
+ *   npm run keys:compromise -- <issuerId> <kid>   a RETIRED issuer key is never trusted again (Decision 058)
  *   npm run org:verify -- <organisationId> [--by <name>]     UniVault vouches for a verifier's identity
  *   npm run org:unverify -- <organisationId> [--by <name>]   and takes it back (docs/security/verifier-identity.md)
  *   npm run keys:bundle  write the active encrypted keys as ISSUER_KEYS_BUNDLE to
@@ -30,6 +33,7 @@ import {
   keyStoreFromConfig,
   VERIFICATION_DATA_KEY,
 } from '../keys/key-store.js';
+import { rotateVerificationDataKey } from '../services/data-key-rotation.js';
 import { createIssuerKeysService } from '../services/issuer-keys.service.js';
 import { createVerifierKeysService } from '../services/verifier-keys.service.js';
 import { printable, setVerification } from '../services/verifier-profile.service.js';
@@ -114,6 +118,16 @@ async function inspect(database: Database): Promise<void> {
   );
 }
 
+/** Whether a backend answers on this port (any HTTP answer counts); 1.5 s at most. */
+async function backendIsRunning(port: number): Promise<boolean> {
+  try {
+    await fetch(`http://127.0.0.1:${port}/api/v1/health`, { signal: AbortSignal.timeout(1500) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function main(): Promise<void> {
   const command = process.argv[2];
   const config = loadConfig();
@@ -131,6 +145,13 @@ async function main(): Promise<void> {
     const dir = resolve(config.DATABASE_URL.slice(PGLITE_PREFIX.length));
     await rm(dir, { recursive: true, force: true });
     console.log(`Deleted ${dir}`);
+  }
+
+  if (command === 'rotate-data-key' && (await backendIsRunning(config.PORT))) {
+    // PGlite is single-process, and a running backend would go on encrypting with the old key
+    throw new Error(
+      `The backend answers on port ${config.PORT}: stop it (every instance) before npm run keys:rotate-data-key.`,
+    );
   }
 
   const database = await createDatabase(config.DATABASE_URL);
@@ -206,6 +227,52 @@ async function main(): Promise<void> {
         }).generateForPlatform();
         console.log(`  generated platform kid ${key.kid} (retired ${key.retiredKid ?? 'none'})`);
         console.log('Restart the server if it runs: it checks its keys at start-up.');
+        break;
+      }
+      case 'rotate-data-key': {
+        await migrate(database);
+        const report = await rotateVerificationDataKey({
+          db: database.db,
+          keyStore: keyStoreFromConfig(database.db, config),
+          now: () => new Date(),
+          onBatch: ({ batch, reencrypted }) =>
+            console.log(`  batch ${batch}: ${reencrypted} value(s) re-encrypted so far`),
+        });
+        // kids name keys, they are no key material; never a value or a key
+        console.log(
+          `  ${report.resumed ? 'resumed' : 'started'} rotation: kid ${report.previousKid.slice(0, 6)}… → ${report.newKid.slice(0, 6)}…`,
+        );
+        console.log(
+          `  re-encrypted ${report.reencrypted}, purged ${report.purged} expired, left ${report.unreadable} unreadable (already shown as unavailable)`,
+        );
+        console.log(
+          `  the old key is kept as data-verification.${report.previousKid}.retired.key.json (older backups stay readable)`,
+        );
+        console.log(
+          'In env mode (ISSUER_KEY_SOURCE=env) run npm run keys:bundle -- --force and update ISSUER_KEYS_BUNDLE.',
+        );
+        break;
+      }
+      case 'compromise-key': {
+        const [issuerId, kid] = process.argv.slice(3);
+        if (!issuerId || !kid) {
+          console.log('Usage: npm run keys:compromise -- <issuerId> <kid>');
+          process.exitCode = 1;
+          break;
+        }
+        await migrate(database);
+        const result = await createIssuerKeysService(database.db, {
+          keyStore: keyStoreFromConfig(database.db, config),
+          publicBaseUrl: config.PUBLIC_BASE_URL,
+        }).markCompromised(issuerId, kid, new Date());
+        const messages = {
+          compromised: `  marked ${issuerId} key ${kid} as compromised: its credentials are refused, it is no longer published`,
+          already: `  ${issuerId} key ${kid} was already marked compromised`,
+          active: `  ${issuerId} key ${kid} is the ACTIVE key: rotate it first (issuer portal → Issuer keys, or POST /issuers/${issuerId}/keys), then mark it`,
+          unknown: `  ${issuerId} has no key ${kid}`,
+        } as const;
+        console.log(messages[result]);
+        if (result === 'active' || result === 'unknown') process.exitCode = 1;
         break;
       }
       case 'org-verify':
@@ -306,7 +373,7 @@ async function main(): Promise<void> {
       }
       default:
         console.log(
-          'Usage: tsx src/db/cli.ts <migrate | seed | inspect | reset | keys | rotate-platform | bundle | org-verify | org-unverify | seed-demo | holder-set>',
+          'Usage: tsx src/db/cli.ts <migrate | seed | inspect | reset | keys | rotate-platform | rotate-data-key | compromise-key | bundle | org-verify | org-unverify | seed-demo | holder-set>',
         );
         process.exitCode = 1;
     }

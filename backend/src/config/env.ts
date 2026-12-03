@@ -95,6 +95,10 @@ const envSchema = z
     VERIFIER_STATUS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(120),
     // How long the disclosed claims of an accepted verification are kept (hours; then deleted lazily, Decision 043)
     VERIFICATION_RESULT_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),
+    // How often the disclosed claims past their retention are deleted by the timer (minutes; Decision 054)
+    VERIFICATION_PURGE_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1440).default(60),
+    // How old status data may be before a presentation's revocation check fails with status_stale (seconds; Decision 057)
+    STATUS_MAX_AGE_SECONDS: z.coerce.number().int().min(1).max(86400).default(300),
     // DEVELOPMENT ONLY (TEMPORARY, remove in Sprint 2): mount /api/v1/dev/credentials/:id/
     // simulate-redemption (signs a pending credential with a throwaway wallet key) and
     // simulate-expiry (moves a valid credential's expiry into the past)

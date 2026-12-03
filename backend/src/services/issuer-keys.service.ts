@@ -11,7 +11,7 @@
  *   signed with the old key must keep verifying until they expire.
  */
 import type { IssuerPublicJwk } from '@univault/crypto-core/node';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import type { KeyStore } from '../keys/key-store.js';
 import { issuerKeys, issuers } from '../db/schema.js';
@@ -41,11 +41,13 @@ export interface SigningKeyInfo {
   status: 'active' | 'retired';
   createdAt: string;
   retiredAt: string | null;
+  /** Marked compromised (Decision 058): left out of the published key set; its credentials are refused. */
+  compromisedAt: string | null;
 }
 
 export interface SigningKeyList {
   issuerId: string;
-  /** The published key set: every key below, the retired ones too. */
+  /** The published key set: every key below, the retired ones too, except a compromised one. */
   jwksUri: string;
   metadataUri: string;
   keys: SigningKeyInfo[];
@@ -66,6 +68,15 @@ export interface IssuerKeysService {
   generateKey(issuerId: string): Promise<GeneratedKeyInfo>;
   /** Issuers that have no active signing key yet. */
   issuersWithoutActiveKey(): Promise<string[]>;
+  /**
+   * npm run keys:compromise (Decision 058): a RETIRED key is never trusted again. Refuses an active key (rotate first)
+   * and an unknown one; marking twice keeps the first time.
+   */
+  markCompromised(
+    issuerId: string,
+    kid: string,
+    at: Date,
+  ): Promise<'compromised' | 'already' | 'active' | 'unknown'>;
 }
 
 export function issuerNotFound(issuerId: string): AppError {
@@ -121,7 +132,10 @@ export function createIssuerKeysService(
           `Issuer "${issuerId}" has not published a signing key yet`,
         );
       }
-      return { keys: rows.map((r) => toPublicJwk(r.publicJwk)) };
+      // a compromised key is not published: wallets and verifiers that read the JWKS stop trusting it
+      return {
+        keys: rows.filter((r) => r.compromisedAt === null).map((r) => toPublicJwk(r.publicJwk)),
+      };
     },
 
     async listSigningKeys(issuerId) {
@@ -137,6 +151,7 @@ export function createIssuerKeysService(
           status: r.status,
           createdAt: r.createdAt.toISOString(),
           retiredAt: r.retiredAt?.toISOString() ?? null,
+          compromisedAt: r.compromisedAt?.toISOString() ?? null,
         })),
       };
     },
@@ -180,6 +195,29 @@ export function createIssuerKeysService(
         if (!(await isPublished(keyPair.kid))) await keyPair.discard();
         throw err;
       }
+    },
+
+    async markCompromised(issuerId, kid, at) {
+      const [key] = await db
+        .select({ status: issuerKeys.status, compromisedAt: issuerKeys.compromisedAt })
+        .from(issuerKeys)
+        .where(and(eq(issuerKeys.issuerId, issuerId), eq(issuerKeys.kid, kid)));
+      if (!key) return 'unknown';
+      if (key.status === 'active') return 'active';
+      if (key.compromisedAt) return 'already';
+      const marked = await db
+        .update(issuerKeys)
+        .set({ compromisedAt: at })
+        .where(
+          and(
+            eq(issuerKeys.issuerId, issuerId),
+            eq(issuerKeys.kid, kid),
+            eq(issuerKeys.status, 'retired'),
+            isNull(issuerKeys.compromisedAt),
+          ),
+        )
+        .returning({ kid: issuerKeys.kid });
+      return marked.length === 1 ? 'compromised' : 'already';
     },
 
     async issuersWithoutActiveKey() {

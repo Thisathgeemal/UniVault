@@ -28,7 +28,7 @@ import {
   type StoredCheck,
 } from '../db/schema.js';
 import { AppError } from '../lib/errors.js';
-import { openClaims, sealClaims } from './disclosure-cipher.js';
+import { openClaims, sealClaims, storedKid } from './disclosure-cipher.js';
 import type { Check, PresentationVerification } from './presentation-verification.js';
 import type { TemplatesService } from './templates.service.js';
 import { isTerminal, type SessionState } from './verification-session-lifecycle.js';
@@ -167,6 +167,8 @@ export function createVerificationResultsService(
     currentStatus: (staff: VerifierSession, sessionId: string) => Promise<SessionState>;
     /** The key store's VERIFICATION_DATA_KEY (getDataKey()). */
     dataKey: () => Promise<DataKey>;
+    /** A data key by its kid (a retired one after a rotation, Decision 055); the active one is `dataKey`. */
+    dataKeyByKid?: (kid: string) => Promise<DataKey | null>;
     now: () => Date;
   },
 ) {
@@ -217,7 +219,12 @@ export function createVerificationResultsService(
       let decryptionFailed = false;
       if (accepted && disclosure?.ciphertext) {
         try {
-          claims = openClaims(disclosure.ciphertext, sessionId, await options.dataKey());
+          const active = await options.dataKey();
+          const kid = storedKid(disclosure.ciphertext);
+          // encrypted with another key (before a rotation, e.g. a restored backup): that key if it is still kept
+          const key =
+            kid && kid !== active.kid ? ((await options.dataKeyByKid?.(kid)) ?? active) : active;
+          claims = openClaims(disclosure.ciphertext, sessionId, key);
         } catch {
           // Another key, a value moved or changed (DisclosureCipherError), or no data key (KeyStoreError):
           // unavailable, never a crash

@@ -265,9 +265,22 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **Why:** a database dump or backup should not show citizens' attributes (PDPA, security of processing); an unbounded answer is a denial-of-service lever on the verifier; staff need to see why a verification failed to act on it.
 - **Strengths:** a value moved to another session or changed fails authentication and is shown as "unavailable" (audited), never as another person's data; the database refuses plaintext (a CHECK on the format); production refuses to start without the key; limits are
   checked before any signature; the reason words are tested against the backend's list, so a new code cannot reach staff without words.
-- **Limitations:** protects data at rest only (a running backend with the passphrase can decrypt); one data key, no rotation command (a new key makes stored values unavailable, 24 h at most); no KMS/HSM; the purge runs on reads and start-up, not on a schedule;
+- **Limitations:** protects data at rest only (a running backend with the passphrase can decrypt); the data key is rotated offline (`keys:rotate-data-key`, Decision 055: a short downtime); no KMS/HSM; the purge runs on reads, at start-up and hourly (Decision 054);
   the 5 s limit cannot stop work already started (its result is dropped); Sinhala texts not reviewed by a native speaker. How other verifiers protect stored presentation data, and whether they bound answers: (verify).
 - **Found:** the response endpoint had no limits on queries, disclosures or nesting and no time limit (sprint-3.md Issue 7); fixed before release.
+
+### 2.26 The verification engine: RFC 9901 in full, RS256 bound to the key, key windows, fresh status
+
+- **What we do:** one engine (`verifyPresentation()`) does all ten steps of the verification story in five checks with 38 fixed reason codes. Issuer signatures are RS256 only, `crit` refused, the algorithm bound to the key type (Decision 056). A retired issuer key is trusted only for
+  credentials issued while it was active; a compromised key (an operator command) is refused for everything and leaves the JWKS (Decision 058). Disclosures are processed as RFC 9901 §7.1 requires a verifier to, nested and array elements included, with a 16-character minimum
+  salt and SD-JWT VC's never-disclosed envelope claims (Decision 059). A status must be live or at most 300 s old (Decision 057).
+- **Why:** the verifier is where a forged or replayed credential must stop; the audit against the ten steps found gaps in five of them.
+- **Strengths:** a negative matrix of more than 50 attacks and edge cases, each asserting the exact check, sub-check and reason and the other four checks' statuses; an independent implementation (`@meeco/sd-jwt`) issues credentials (nested, arrays, decoys) that UniVault
+  verifies, and judges the same tampered presentations the same way (no disagreement); mutation testing of the engine (Stryker); a benchmark (median under 3 ms per verification on a laptop, without the database).
+- **Limitations:** RS256, not the ES256 of the OpenID4VC High Assurance Interoperability Profile (HAIP; future work); no lower bound on a key's window (a thief chooses `iat`, so only the compromise mark helps after a theft, and only from the moment it is set); the
+  freshness rule is untested in production because UniVault's own lookup is always live; salt length is no measure of entropy (Meeco's default salts, 16 characters from `Math.random()`, pass). Whether other wallets' verifiers process nested disclosures and status freshness the same way:
+  (verify).
+- **Found:** a duplicate digest in `_sd` made crypto-core's `verifySdJwt()` throw (sprint-3.md Issue 8); fixed.
 
 ---
 

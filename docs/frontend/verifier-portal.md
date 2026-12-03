@@ -176,7 +176,7 @@ live screen: a link to the result page that carries where it came from). Back re
 | Other messages | Rejected: details are not shown. After the retention: "deleted after the retention period". Unavailable (`disclosuresUnavailable`, e.g. not decryptable, Decision 050): "These details are unavailable."                                  |
 | States         | Loading (spinner); 404 / 400: "Result not found"; 409: "No result yet" with a link to the live screen; any other failure: an error with **Try again** (two automatic retries first, none for 404 / 409)                                   |
 
-**Reason words: ONE module.** `reason-texts.ts` has `CHECK_IDS`, `SUB_CHECKS`, `REASON_GROUPS` (each of the backend's 35 codes under the check that uses it first; `internal_error` under `any`), `reasonTextKey()` and `reasonText(t, code)` (unknown or empty → `reasons.generic`). The words are
+**Reason words: ONE module.** `reason-texts.ts` has `CHECK_IDS`, `SUB_CHECKS`, `REASON_GROUPS` (each of the backend's 38 codes under the check that uses it first; `internal_error` under `any`), `reasonTextKey()` and `reasonText(t, code)` (unknown or empty → `reasons.generic`). The words are
 the top-level `reasons.*` of `en.ts` / `si.ts`. The result page, the live screen and the history timeline use it; the old `verify.reasons`, `reasonKey()`, `KNOWN_REASONS` and the development-only `dev_simulated` words are gone. `test/reason-texts.test.ts` reads the backend's
 `REASON_CODES`, `CHECK_IDS` and sub-checks from its source file and fails for a code without words in both languages, or a word without a code.
 
@@ -197,7 +197,8 @@ issuer portal (Decision 024). Placeholders use `ComingSoon`: a badge, a title an
 `unknownTemplate`, `reconnecting`, `notFound.*`, `qrNotShown.*`, `actions.startNew`, `actions.viewResult`, `actions.backToList`, `steps.*`, `badges.*` (8), `states.*` (8 titles and messages; `request_retrieved.message`, `response_received.*`,
 `verified.*`, `rejected.*`, `declined.*` and `expired.*` are new or changed); the whole `sessions` section (12). New on 2 Dec 2026 (Decision 045): `nav.verificationHistory` and the whole `history` section (columns, results,
 filters, counts, empty and error texts, the detail page, the timeline labels, the declined reasons). New on 3 Dec 2026 (Decision 050, the result page): the whole top-level `reasons` section (35 codes and `generic`, replacing `verify.reasons` and
-`verify.viewResultLater`) and the whole `result` section (banner, states, check names, "passed" sentences, sub-check names, shared-details texts).
+`verify.viewResultLater`) and the whole `result` section (banner, states, check names, "passed" sentences, sub-check names, shared-details texts). New on 3 Dec 2026 (Task 10, Decisions 057 and 058): `reasons.issuer_signature.issuer_key_revoked`,
+`reasons.issuer_signature.issuer_key_not_active`, `reasons.revocation_status.status_stale` and `result.checks.sub.status_fresh`.
 
 ## 8. Security and hosting
 

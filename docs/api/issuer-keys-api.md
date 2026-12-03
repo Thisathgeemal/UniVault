@@ -57,6 +57,9 @@ format (RFC 7517), so any verifier can fetch them without logging in.
 - `kid` is the RFC 7638 thumbprint of the key. Each credential's header carries
   the `kid` of the key that signed it.
 - The **active** key comes first, followed by **retired** keys, newest first.
+- A key marked **compromised** (`npm run keys:compromise`, Decision 058) is left out: wallets
+  and verifiers stop trusting it. UniVault's verifier refuses its credentials
+  (`issuer_key_revoked`).
 
 **Errors:**
 
@@ -92,11 +95,28 @@ the JWKS. Both links are public documents.
   "jwksUri": "http://localhost:4000/api/v1/issuers/employer-a/keys",
   "metadataUri": "http://localhost:4000/.well-known/jwt-vc-issuer/api/v1/issuers/employer-a",
   "keys": [
-    { "kid": "…", "alg": "RS256", "status": "active", "createdAt": "…", "retiredAt": null },
-    { "kid": "…", "alg": "RS256", "status": "retired", "createdAt": "…", "retiredAt": "…" }
+    {
+      "kid": "…",
+      "alg": "RS256",
+      "status": "active",
+      "createdAt": "…",
+      "retiredAt": null,
+      "compromisedAt": null
+    },
+    {
+      "kid": "…",
+      "alg": "RS256",
+      "status": "retired",
+      "createdAt": "…",
+      "retiredAt": "…",
+      "compromisedAt": "…"
+    }
   ]
 }
 ```
+
+`compromisedAt` (migration 0022, Decision 058): when the key was marked compromised, else `null`;
+only ever set on a retired key, and final.
 
 401 without login; 403 for an officer or another issuer's admin.
 

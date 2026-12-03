@@ -17,7 +17,8 @@ const ENV_FILE = /^\.env(\..+)?$/i;
 const KEY_EXT = new Set(['.pem', '.key']);
 const BUNDLE_FILE = /\.bundle\.b64$/i;
 // The key store's data keys (Decision 050): encrypted with the passphrase, but still secret
-const DATA_KEY_FILE = /^data-[a-z0-9-]+\.key\.json$/i;
+// data-<name>.key.json, and during / after a rotation data-<name>.next.key.json and data-<name>.<kid>.retired.key.json
+const DATA_KEY_FILE = /^data-[a-z0-9-]+(\.[A-Za-z0-9_-]+)*\.key\.json$/i;
 const MAX_SCAN_BYTES = 2 * 1024 * 1024;
 
 // Built from parts so this file never matches itself

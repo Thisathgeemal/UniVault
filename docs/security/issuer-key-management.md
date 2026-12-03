@@ -61,7 +61,16 @@ any other source file loads, decrypts, generates or saves a private key.
    one becomes `retired`. The key store then clears the issuer's cache entry and loads (and
    checks) the new key.
 6. **Retire:** retired public keys stay in the JWKS so older credentials still verify. Their
-   private keys are no longer loaded or used.
+   private keys are no longer loaded or used. A verifier accepts a retired key only for
+   credentials issued while it was active (`iat` ≤ `retired_at` + 60 s, else
+   `issuer_key_not_active`; Decision 058).
+7. **Compromise:** if a key may have been stolen, rotate it first, then
+   `npm run keys:compromise -- <issuerId> <kid>` (migration 0022, `issuer_keys.compromised_at`,
+   only on a retired key; a trigger makes the mark final). The key leaves the published JWKS and
+   `verifyPresentation()` refuses every credential it signed (`issuer_key_revoked`), whatever
+   its `iat`: a thief can choose `iat`. Reissue the legitimate credentials of that key. The
+   command prints the result only (`compromised`, `already`, refused for the `active` key or an
+   `unknown` kid).
 
 ## 4. Key sources (`ISSUER_KEY_SOURCE`)
 

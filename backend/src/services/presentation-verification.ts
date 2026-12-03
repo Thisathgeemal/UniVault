@@ -3,13 +3,16 @@
  * RFC 9901). docs/verification/presentation-verification.md describes every check, sub-check and reason code.
  *
  * Five checks, in this order, each `passed`, `failed` or `not_checked` with one reason code from REASON_CODES:
- *   1 issuer_signature      RS256 on the allow-list, `iss` = a UniVault issuer (the `issuers` view), its key by kid,
- *                           the signature (crypto-core verifySdJwt)
- *   2 credential_integrity  well-formed, `typ` dc+sd-jwt, every disclosure in `_sd` and none twice (crypto-core
- *                           validateDisclosures), `vct`, iat / nbf / exp with 60 s of clock skew
+ *   1 issuer_signature      RS256 on the allow-list and no `crit`, `iss` = a UniVault issuer (the `issuers` view), its
+ *                           RSA key by kid (active, or retired after iat; never a compromised one), the signature
+ *                           (crypto-core verifySdJwt)
+ *   2 credential_integrity  well-formed, `typ` dc+sd-jwt, RFC 9901 disclosure processing (crypto-core
+ *                           processDisclosures: nested and array elements, each referenced once, salts of 16+), no
+ *                           envelope claim disclosed, `vct`, iat / nbf / exp with 60 s of clock skew
  *   3 holder_binding        the key-binding JWT (crypto-core verifyKeyBinding): typ kb+jwt, signed by cnf.jwk, aud =
  *                           the session's client_id, nonce = the session's, iat 5 min old at most, sd_hash
- *   4 revocation_status     the credential's status, looked up inside the backend (no request, no record, no log)
+ *   4 revocation_status     the credential's status, looked up inside the backend (no request, no record, no log),
+ *                           and fresh: live, or checked at most STATUS_MAX_AGE_SECONDS ago
  *   5 policy                the session's template: type, accepted issuer, one presentation, every required claim,
  *                           NO claim beyond the template (= one of its claim sets, Decision 047), expected values
  *
@@ -25,13 +28,13 @@ import type { VerificationTemplate } from '@univault/claims-validation/templates
 import {
   base64UrlToBytes,
   ISSUER_KEY_ALG,
+  processDisclosures,
   SD_JWT_VC_TYP,
-  validateDisclosures,
   verifyKeyBinding,
   verifySdJwt,
-  type DecodedDisclosure,
   type IssuerPublicJwk,
   type KeyBindingErrorCode,
+  type ProcessDisclosureErrorCode,
 } from '@univault/crypto-core/node';
 import { issuerIdentifier } from '../lib/issuer-identifier.js';
 import { hashBase64Url } from './dpop-proof.js';
@@ -61,7 +64,7 @@ export const SUB_CHECKS = {
     'nonce',
     'freshness',
   ],
-  revocation_status: ['status'],
+  revocation_status: ['status', 'status_fresh'],
   policy: [
     'presentations',
     'credential_type',
@@ -83,6 +86,8 @@ export const REASON_CODES = [
   'unsupported_algorithm',
   'unknown_issuer',
   'unknown_issuer_key',
+  'issuer_key_revoked',
+  'issuer_key_not_active',
   'invalid_signature',
   'invalid_typ',
   'invalid_disclosure',
@@ -105,6 +110,7 @@ export const REASON_CODES = [
   'credential_superseded',
   'credential_status_unknown',
   'status_unavailable',
+  'status_stale',
   'too_many_presentations',
   'unexpected_query',
   'wrong_vct',
@@ -157,21 +163,63 @@ export interface PresentationContext {
 
 /** Credential status as the backend's status service answers it for one issuer. */
 export type LookedUpStatus = 'valid' | 'expired' | 'revoked' | 'superseded' | 'unknown';
+/**
+ * Where a status came from (Decision 057): `live` = read from the issuer's records now (UniVault's own lookup);
+ * `cached` = an earlier answer kept by the verifier; `signed_list` = a signed status statement or list.
+ */
+export type StatusSource = 'live' | 'cached' | 'signed_list';
+export interface StatusLookup {
+  status: LookedUpStatus;
+  source: StatusSource;
+  /** When the status was true: for `live` the lookup itself; for the others when it was read or signed. */
+  checkedAt: Date;
+}
+
+/** An issuer's published key with what decides whether it may still be trusted (Decision 058). */
+export interface IssuerKeyRecord {
+  jwk: IssuerPublicJwk;
+  /** null while active; for a retired key, when it stopped signing. */
+  activeUntil: Date | null;
+  /** Marked compromised (`npm run keys:compromise`): never trusted again, whatever a credential's iat. */
+  compromised: boolean;
+}
 
 /** The lookups (database, in the backend). Each may throw: that fails its check (fail closed). */
 export interface PresentationDeps {
   publicBaseUrl: string;
   /** A UniVault issuer (the `issuers` view: organisations with can_issue) by id; null if there is none. */
   findIssuer: (issuerId: string) => Promise<{ id: string } | null>;
-  /** A published key (active or retired) of that issuer by kid; null if there is none. */
-  findIssuerKey: (issuerId: string, kid: string) => Promise<IssuerPublicJwk | null>;
+  /** A published key (active, retired or compromised) of that issuer by kid; null if there is none. */
+  findIssuerKey: (issuerId: string, kid: string) => Promise<IssuerKeyRecord | null>;
   /** The credential's status, internally: nothing an issuer can see is written. */
-  lookupStatus: (issuerId: string, credentialId: string, at: Date) => Promise<LookedUpStatus>;
+  lookupStatus: (issuerId: string, credentialId: string, at: Date) => Promise<StatusLookup>;
+  /** STATUS_MAX_AGE_SECONDS: how old a status that is not `live` may be (default 300). */
+  statusMaxAgeSeconds?: number;
 }
 
 /** Issuer signatures UniVault accepts (CLIENT_METADATA's sd-jwt_alg_values). */
 export const ISSUER_ALG_ALLOW_LIST: readonly string[] = [ISSUER_KEY_ALG];
+/**
+ * Clock skew allowed on every time comparison (credential iat / nbf / exp, KB-JWT iat, a retired key's end, a status's
+ * checkedAt): 60 s, as RFC 9901 §7.3 leaves to the verifier. Phones' clocks are a few seconds off; one minute is far below
+ * every lifetime it is applied to (5 min KB-JWT, 5 min status, a year of credential).
+ */
 export const CLOCK_SKEW_SECONDS = 60;
+/** How old a status that is not looked up live may be (Decision 057; the config's STATUS_MAX_AGE_SECONDS). */
+export const STATUS_MAX_AGE_SECONDS = 300;
+/**
+ * Claims SD-JWT VC (draft-ietf-oauth-sd-jwt-vc §3.2.2.2) forbids to disclose selectively: the verifier must read them from
+ * the signed payload itself.
+ */
+export const NEVER_DISCLOSED_CLAIMS: readonly string[] = [
+  'iss',
+  'nbf',
+  'exp',
+  'cnf',
+  'vct',
+  'vct#integrity',
+  'status',
+];
 /** How old a key-binding JWT may be. */
 export const KEY_BINDING_MAX_AGE_SECONDS = 300;
 /** Of one query; the DCQL answer form (OpenID4VP 1.0 §8.1) allows several. */
@@ -380,11 +428,19 @@ const isTime = (value: unknown): value is number =>
 // ---------------------------------------------------------------------------
 // The checks of one presentation
 
+/** What the disclosures made of the payload (credential_integrity passed). */
+interface Disclosed {
+  /** The payload with every disclosure in place (RFC 9901 §7.1). */
+  claims: Record<string, unknown>;
+  /** Top-level claims with at least one disclosure (also one nested inside them): what the holder chose to show. */
+  roots: Set<string>;
+}
+
 interface Evaluated {
   checks: Record<Exclude<CheckId, 'policy'>, Check>;
   parsed: Parsed | null;
   issuerId: string | null;
-  disclosed: DecodedDisclosure[];
+  disclosed: Disclosed | null;
 }
 
 async function issuerSignature(
@@ -407,12 +463,33 @@ async function issuerSignature(
         ? await deps.findIssuer(candidate)
         : null;
     issuerId = issuer?.id ?? null;
+    // RS256 only (Decision 056): `none`, HS*, ES*, PS* and anything else are refused before a key is looked at. A
+    // `crit` header names extensions UniVault does not implement: RFC 7515 §4.1.11 requires refusing the JWS
     if (typeof header.alg !== 'string' || !ISSUER_ALG_ALLOW_LIST.includes(header.alg))
       return sequence('issuer_signature', 'algorithm', 'unsupported_algorithm');
+    if (header.crit !== undefined)
+      return sequence('issuer_signature', 'algorithm', 'unsupported_algorithm');
     if (!issuer) return sequence('issuer_signature', 'issuer', 'unknown_issuer');
-    const jwk =
-      typeof header.kid === 'string' ? await deps.findIssuerKey(issuer.id, header.kid) : null;
-    if (!jwk) return sequence('issuer_signature', 'issuer_key', 'unknown_issuer_key');
+    const key =
+      typeof header.kid === 'string' && header.kid !== ''
+        ? await deps.findIssuerKey(issuer.id, header.kid)
+        : null;
+    if (!key) return sequence('issuer_signature', 'issuer_key', 'unknown_issuer_key');
+    if (key.compromised) return sequence('issuer_signature', 'issuer_key', 'issuer_key_revoked');
+    // The algorithm is bound to the key type: an RS256 header with an EC or oct key (alg confusion) is refused, and so is a
+    // key that names another algorithm
+    const { jwk } = key;
+    if (jwk.kty !== 'RSA' || (jwk.alg !== undefined && jwk.alg !== header.alg))
+      return sequence('issuer_signature', 'issuer_key', 'unsupported_algorithm');
+    // A retired key signed only until it was retired: a credential issued after that is refused (Decision 058). Its
+    // earlier credentials stay valid; a stolen key is handled by marking it compromised, not by this window (a thief
+    // chooses iat)
+    if (key.activeUntil !== null) {
+      const { iat } = payload;
+      const until = Math.floor(key.activeUntil.getTime() / 1000) + CLOCK_SKEW_SECONDS;
+      if (!isTime(iat) || iat > until)
+        return sequence('issuer_signature', 'issuer_key', 'issuer_key_not_active');
+    }
     const verified = await verifySdJwt(token, jwk, {
       currentDate: Math.floor(now.getTime() / 1000),
       clockSkewSeconds: CLOCK_SKEW_SECONDS,
@@ -426,31 +503,40 @@ async function issuerSignature(
   return { check: result, issuerId };
 }
 
+/** processDisclosures() codes that mean "the same thing twice"; every other one is invalid_disclosure. */
+const DUPLICATE_CODES: ReadonlySet<ProcessDisclosureErrorCode> = new Set([
+  'DUPLICATE_DISCLOSURE',
+  'DUPLICATE_DIGEST',
+  'DUPLICATE_CLAIM_NAME',
+  'CLAIM_NAME_CONFLICT',
+]);
+
 function credentialIntegrity(
   parsed: Parsed | null,
   now: Date,
-): { check: Check; disclosed: DecodedDisclosure[] } {
-  let disclosed: DecodedDisclosure[] = [];
+): { check: Check; disclosed: Disclosed | null } {
+  let disclosed: Disclosed | null = null;
   const run = (): Check => {
     if (!parsed) return sequence('credential_integrity', 'format', 'malformed_credential');
     const { header, payload, disclosures } = parsed;
     if (header.typ !== SD_JWT_VC_TYP)
       return sequence('credential_integrity', 'type', 'invalid_typ');
-    const validation = validateDisclosures(disclosures, payload);
-    const error = validation.errors[0];
-    if (error) {
-      const duplicate =
-        error.code === 'DUPLICATE_DISCLOSURE' || error.code === 'DUPLICATE_CLAIM_NAME';
+    // RFC 9901 §7.1 in full (Decision 059): nested and array-element disclosures, decoys, each disclosure referenced
+    // exactly once, no digest twice, no reserved name, no plain claim disclosed again, salts of MIN_SALT_LENGTH or more
+    const processed = processDisclosures(disclosures, payload);
+    const error = processed.errors[0];
+    if (error)
       return sequence(
         'credential_integrity',
         'disclosures',
-        duplicate ? 'duplicate_disclosure' : 'invalid_disclosure',
+        DUPLICATE_CODES.has(error.code) ? 'duplicate_disclosure' : 'invalid_disclosure',
       );
-    }
-    // every digest of _sd at most once: two equal digests would let one disclosure count twice
-    const sd = Array.isArray(payload._sd) ? payload._sd : [];
-    if (new Set(sd).size !== sd.length)
-      return sequence('credential_integrity', 'disclosures', 'duplicate_disclosure');
+    if (
+      processed.disclosures.some(
+        (d) => d.path.length === 1 && NEVER_DISCLOSED_CLAIMS.includes(d.name!),
+      )
+    )
+      return sequence('credential_integrity', 'disclosures', 'invalid_disclosure');
     if (typeof payload.vct !== 'string' || payload.vct === '')
       return sequence('credential_integrity', 'vct', 'missing_vct');
     const at = Math.floor(now.getTime() / 1000);
@@ -461,14 +547,17 @@ function credentialIntegrity(
       return sequence('credential_integrity', 'validity_period', 'credential_not_yet_valid');
     if (exp !== undefined && (!isTime(exp) || at - CLOCK_SKEW_SECONDS >= exp))
       return sequence('credential_integrity', 'validity_period', 'credential_expired');
-    disclosed = validation.disclosures;
+    disclosed = {
+      claims: processed.claims,
+      roots: new Set(processed.disclosures.map((d) => String(d.path[0]))),
+    };
     return sequence('credential_integrity', null);
   };
   try {
     return { check: run(), disclosed };
   } catch {
     /* v8 ignore next -- crypto-core reports, it does not throw, for anything a wallet can send */
-    return { check: internalError('credential_integrity'), disclosed: [] };
+    return { check: internalError('credential_integrity'), disclosed: null };
   }
 }
 
@@ -541,16 +630,38 @@ async function revocationStatus(
   const { jti } = parsed.payload;
   if (typeof jti !== 'string' || !UUID.test(jti))
     return check('revocation_status', { status: 'credential_status_unknown' });
-  let status: LookedUpStatus;
+  let lookup: StatusLookup;
   try {
-    status = await deps.lookupStatus(issuerId, jti, now);
+    lookup = await deps.lookupStatus(issuerId, jti, now);
   } catch {
     return check('revocation_status', { status: 'status_unavailable' });
   }
-  return check('revocation_status', {
+  const { status } = lookup;
+  if (status !== 'valid')
     // anything that is not a known status (a broken lookup) has no reason: not_checked, so never accepted
-    status: status === 'valid' ? 'passed' : STATUS_REASONS[status],
+    return check('revocation_status', { status: STATUS_REASONS[status] });
+  return check('revocation_status', {
+    status: 'passed',
+    status_fresh: freshness(lookup, deps, now),
   });
+}
+
+/**
+ * Decision 057: a `live` status is fresh by definition; any other must have been true at most statusMaxAgeSeconds ago
+ * (and not in the future beyond the skew). A revoked status is final and needs no freshness: only `valid` is checked.
+ */
+function freshness(
+  lookup: StatusLookup,
+  deps: PresentationDeps,
+  now: Date,
+): CheckStatus | ReasonCode {
+  if (lookup.source === 'live') return 'passed';
+  const checkedAt = lookup.checkedAt.getTime();
+  const maxAgeMs = (deps.statusMaxAgeSeconds ?? STATUS_MAX_AGE_SECONDS) * 1000;
+  const age = now.getTime() - checkedAt;
+  return Number.isFinite(checkedAt) && age <= maxAgeMs && age >= -CLOCK_SKEW_SECONDS * 1000
+    ? 'passed'
+    : 'status_stale';
 }
 
 async function evaluate(
@@ -609,7 +720,7 @@ function policyOf(
       : 'issuer_not_accepted';
   if (results.accepted_issuer !== 'passed') return check('policy', results);
 
-  const names = new Set(only!.disclosed.map((d) => d.name));
+  const { claims, roots: names } = only!.disclosed!;
   const asked = new Set(template.attributes.map(({ path }) => path[0]));
   results.required_claims = template.attributes
     .filter((a) => a.required)
@@ -623,10 +734,9 @@ function policyOf(
   // "matches exactly one claim set" needs no sub-check and no reason code of its own (presentation-verification.md §3.5).
   results.no_extra_claims = [...names].every((name) => asked.has(name)) ? 'passed' : 'extra_claim';
   if (results.no_extra_claims !== 'passed') return check('policy', results);
-  const values = new Map(only!.disclosed.map((d) => [d.name, d.value]));
   results.claim_values = template.attributes.every(
     ({ path, expected }) =>
-      expected === undefined || !values.has(path[0]) || values.get(path[0]) === expected,
+      expected === undefined || !names.has(path[0]) || claims[path[0]] === expected,
   )
     ? 'passed'
     : 'claim_value_not_accepted';
@@ -721,10 +831,11 @@ export async function verifyPresentation(
   const disclosedClaims =
     outcome === 'accepted'
       ? Object.fromEntries(
-          context.template.attributes.flatMap(({ path }) => {
-            const disclosure = first!.disclosed.find((d) => d.name === path[0]);
-            return disclosure ? [[path[0], disclosure.value]] : [];
-          }),
+          context.template.attributes.flatMap(({ path }) =>
+            first!.disclosed!.roots.has(path[0])
+              ? [[path[0], first!.disclosed!.claims[path[0]]]]
+              : [],
+          ),
         )
       : null;
   return {

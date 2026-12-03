@@ -51,6 +51,7 @@ describe('migrations', () => {
       '0019_verification_results.sql',
       '0020_verification_history_indexes.sql',
       '0021_verification_disclosures_encrypted.sql',
+      '0022_issuer_key_compromise.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -112,6 +113,7 @@ describe('migrations', () => {
         '0019_verification_results.sql',
         '0020_verification_history_indexes.sql',
         '0021_verification_disclosures_encrypted.sql',
+        '0022_issuer_key_compromise.sql',
       ],
     });
   });
@@ -515,6 +517,8 @@ describe('migration 0013 (organisations that issue and/or verify)', () => {
   const CREDENTIAL = '66666666-0000-4000-8000-000000000003';
   const OFFER = '66666666-0000-4000-8000-000000000004';
   /** Every table with data, before and after: the columns that existed before it. */
+  /** Columns migrations after 0013 add to these tables (0022: issuer_keys.compromised_at). */
+  const ADDED_AFTER_0013: Record<string, string[]> = { issuer_keys: ['compromised_at'] };
   const UNCHANGED = [
     'issuer_keys',
     'holders',
@@ -579,7 +583,16 @@ describe('migration 0013 (organisations that issue and/or verify)', () => {
 
   it.each(UNCHANGED)('%s: every row, id and reference is what it was', async (table) => {
     expect(before[table]!.length).toBeGreaterThan(0);
-    expect(await all(table)).toEqual(before[table]);
+    // columns that LATER migrations add (runMigrations applies them too) are null on old rows
+    const later = ADDED_AFTER_0013[table] ?? [];
+    const now = (await all(table)).map((row) => {
+      for (const column of later) {
+        expect(row[column]).toBeNull();
+        delete row[column];
+      }
+      return row;
+    });
+    expect(now).toEqual(before[table]);
   });
 
   it('issuers: the same rows with the same ids, all of them issuing and none verifying', async () => {

@@ -32,7 +32,7 @@ export const SUB_CHECKS = {
     'nonce',
     'freshness',
   ],
-  revocation_status: ['status'],
+  revocation_status: ['status', 'status_fresh'],
   policy: [
     'presentations',
     'credential_type',
@@ -52,6 +52,8 @@ export const REASON_GROUPS = {
     'unsupported_algorithm',
     'unknown_issuer',
     'unknown_issuer_key',
+    'issuer_key_revoked',
+    'issuer_key_not_active',
     'invalid_signature',
   ],
   credential_integrity: [
@@ -80,6 +82,7 @@ export const REASON_GROUPS = {
     'credential_superseded',
     'credential_status_unknown',
     'status_unavailable',
+    'status_stale',
   ],
   policy: [
     'too_many_presentations',

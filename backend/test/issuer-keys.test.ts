@@ -239,6 +239,7 @@ describe('key rotation', () => {
           status: 'active',
           createdAt: expect.any(String),
           retiredAt: null,
+          compromisedAt: null,
         },
         {
           kid: oldKid,
@@ -246,6 +247,7 @@ describe('key rotation', () => {
           status: 'retired',
           createdAt: expect.any(String),
           retiredAt: expect.any(String),
+          compromisedAt: null,
         },
       ],
     });

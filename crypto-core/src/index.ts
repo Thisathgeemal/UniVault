@@ -3,6 +3,7 @@ export * from './common/constants.js';
 export * from './common/hash.js';
 export * from './common/decode.js';
 export * from './common/disclosures.js';
+export * from './common/sd-jwt-claims.js';
 export * from './common/jwk-thumbprint.js';
 export * from './common/base64url.js';
 export * from './common/rs256.js';

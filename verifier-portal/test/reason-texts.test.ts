@@ -29,9 +29,9 @@ const listOf = (name: string) => {
 const SINHALA = /[඀-෿]/;
 
 describe('the reason codes', () => {
-  it('are exactly the backend’s REASON_CODES (35), each once', () => {
+  it('are exactly the backend’s REASON_CODES (38), each once', () => {
     const backend = listOf('REASON_CODES');
-    expect(backend).toHaveLength(35);
+    expect(backend).toHaveLength(38);
     expect([...REASON_CODES].sort()).toEqual([...backend].sort());
     expect(new Set(REASON_CODES).size).toBe(REASON_CODES.length);
   });

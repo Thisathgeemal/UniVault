@@ -263,6 +263,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
           credentialStatus,
           publicBaseUrl: config.PUBLIC_BASE_URL,
           ttlSeconds: config.VERIFICATION_SESSION_TTL_SECONDS,
+          statusMaxAgeSeconds: config.STATUS_MAX_AGE_SECONDS,
           retentionHours: config.VERIFICATION_RESULT_RETENTION_HOURS,
           now,
           ...(deps.verification?.presentationDeps
@@ -279,6 +280,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
           templates,
           currentStatus: (staff, sessionId) => verificationSessions.currentState(staff, sessionId),
           dataKey: () => keyStore!.getDataKey(VERIFICATION_DATA_KEY),
+          dataKeyByKid: (kid) => keyStore!.findDataKey(VERIFICATION_DATA_KEY, kid),
           now,
         })
       : undefined;

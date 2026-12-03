@@ -68,6 +68,12 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [051](#decision-051-the-verification-session-id-is-a-label-not-a-secret)                                                                                            | The verification session id is a label, not a secret                                                                                              | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-01, NFR-02                                             |
 | [052](#decision-052-three-fetches-of-a-request_uri-the-newest-nonce-counts-a-photographed-qr-is-an-accepted-denial-of-service-risk)                                 | Three fetches of a request_uri, the newest nonce counts; a photographed QR is an accepted denial-of-service risk                                  | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-01, NFR-02                                             |
 | [053](#decision-053-limits-on-a-wallets-answer-and-a-5-s-time-limit-on-checking-it-both-fail-closed)                                                                | Limits on a wallet's answer and a 5 s time limit on checking it, both fail closed                                                                 | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-02, NFR-05                                     |
+| [054](#decision-054-the-retention-purge-also-runs-on-a-schedule)                                                                                                    | The retention purge also runs on a schedule                                                                                                       | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-03, NFR-08                                             |
+| [055](#decision-055-the-verification-data-key-is-rotated-offline-in-batches-old-keys-retired-not-deleted)                                                           | The verification data key is rotated offline in batches; old keys retired, not deleted                                                            | Thu 3 Dec 2026  | S3                       | Accepted                 | NFR-08                                                        |
+| [056](#decision-056-issuer-signatures-are-rs256-only-the-algorithm-is-bound-to-the-key-type-haip-es256-is-future-work)                                              | Issuer signatures are RS256 only, the algorithm is bound to the key type; HAIP ES256 is future work                                               | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-01                                             |
+| [057](#decision-057-a-credential-status-must-be-fresh-live-or-at-most-status_max_age_seconds-old)                                                                      | A credential status must be fresh: live, or at most STATUS_MAX_AGE_SECONDS old                                                                    | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-REV-03                                          |
+| [058](#decision-058-issuer-key-validity-windows-and-compromised-keys)                                                                                               | Issuer key validity windows and compromised keys                                                                                                  | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-01                                             |
+| [059](#decision-059-full-rfc-9901-disclosure-processing-in-the-verifier-and-a-16-character-minimum-salt)                                                            | Full RFC 9901 disclosure processing in the verifier and a 16-character minimum salt                                                               | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-01                                             |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -3831,3 +3837,183 @@ A public endpoint must cost a bounded amount of memory and CPU per request and a
 
 - A genuine answer over a limit is rejected (none of UniVault's credentials come close: a real Employment answer is ~3 KB).
 - A database slower than 5 s rejects valid answers; the holder can share again in a new verification.
+
+## Decision 054: The retention purge also runs on a schedule
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026)
+- **Requirements:** FR-VER-03, NFR-08
+- **Related:** Decisions 043, 050; [presentation-verification.md](../verification/presentation-verification.md) §7
+- **Evidence:** `backend/test/disclosure-purge.test.ts`
+
+### Context
+
+The disclosed claims of an accepted result were deleted lazily: on every result read and at start-up. A backend that runs for days without anyone opening a result kept expired (encrypted) claims longer than the 24 h promised.
+
+### Decision
+
+`startDisclosurePurge()` (`backend/src/services/disclosure-purge.ts`, started in `server.ts` after the key check) runs `purgeExpiredDisclosures()` every `VERIFICATION_PURGE_INTERVAL_MINUTES` (default 60, 1–1440). The timer is `unref`'d, runs never overlap (a run in progress is
+reused), a failure is logged as a warning with the error class only and the next run tries again; shutdown stops it and waits for a running purge before the database closes. The lazy purges stay.
+
+### Reason
+
+The retention promise should not depend on traffic. One timer in the process is enough for one backend; no job queue.
+
+### Consequences
+
+- Expired claims live at most retention + one interval (25 h by default).
+- Several backend processes would each run it (harmless: the DELETE is idempotent).
+
+## Decision 055: The verification data key is rotated offline in batches; old keys retired, not deleted
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026)
+- **Requirements:** NFR-08
+- **Related:** Decision 050; [verification-data-encryption.md](../security/verification-data-encryption.md) §5
+- **Evidence:** `backend/test/data-key-rotation.test.ts`
+
+### Context
+
+Decision 050 encrypts disclosed claims with one data key and listed rotation as future work.
+
+### Decision
+
+`npm run keys:rotate-data-key` (file mode only; `409 KEY_ROTATION_UNSUPPORTED_IN_ENV_MODE` otherwise), with the backend STOPPED (the CLI probes `/api/v1/health` on `PORT` and refuses if it answers):
+
+1. the key store writes a new key (new kid) as `data-verification.next.key.json` (or reuses the one of a run that stopped half-way);
+2. expired values are purged, then every value not under the new kid is re-encrypted in batches of 100, each batch in one transaction, each row updated only if it is still what was read;
+3. the old key is kept as `data-verification.<kid>.retired.key.json` and the new one replaces the active file.
+
+A value under the active, the next or a retired key is readable at every moment (`findDataKey(name, kid)`); a crash at any point is resumed by running the command again. Values that decrypt under no key are left and counted. The command prints counts and kid prefixes only.
+A retired key file can be deleted by hand once no backup that needs it is kept.
+
+### Reason
+
+Offline rotation keeps the running backend simple (one active key, no dual-write); batches and conditional updates make it crash-safe; keeping the old key keeps older database backups readable.
+
+### Consequences
+
+- A short downtime per rotation; the data are small (claims of the last 24 h).
+- Env (bundle) mode cannot rotate: make a new bundle after rotating in file mode.
+
+## Decision 056: Issuer signatures are RS256 only, the algorithm is bound to the key type; HAIP ES256 is future work
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026)
+- **Requirements:** FR-VER-02, NFR-01
+- **Related:** Decisions 006, 007, 030; [presentation-verification.md](../verification/presentation-verification.md) §3.1
+- **Evidence:** `backend/test/presentation-negative-matrix.test.ts`
+
+### Context
+
+The verification-engine task text said issuer signatures "must be ES256 (HAIP)" and RS256 refused. UniVault's issuers sign with RS256 (Decision 007), the wallet checks RS256 (Decision 030) and the Jira story wording says RS256. Changing the issuer algorithm now would invalidate every
+issued credential and the wallet's verifier in the last week of the MVP sprint.
+
+### Decision
+
+- The issuer allow-list stays **`RS256` only** (`ISSUER_ALG_ALLOW_LIST`, `CLIENT_METADATA.sd-jwt_alg_values`); the Jira wording is correct for UniVault. `none`, `HS*`, `ES*`, `PS*` and anything else fail `issuer_signature/algorithm` with `unsupported_algorithm`.
+- A `crit` header in the issuer JWT is refused (RFC 7515 §4.1.11: UniVault implements no extension).
+- **The algorithm is bound to the key:** the key found by `kid` must be `kty: RSA`, and a key that names an `alg` must name RS256; otherwise `issuer_signature/issuer_key` fails with `unsupported_algorithm` (alg confusion: an RS256 header with an EC or oct key, or HMAC with the public key).
+- A missing or empty `kid` is `unknown_issuer_key`.
+- The KB-JWT stays ES256 only (Decision 007).
+- **Future work:** ES256 issuer keys for HAIP (OpenID4VC High Assurance Interoperability Profile) conformance, with both algorithms on the allow-list during a migration.
+
+### Reason
+
+Keeping the working, tested algorithm is the safe choice in the MVP sprint; the allow-list and the key-type binding close the classic JOSE attacks whatever the algorithm.
+
+### Consequences
+
+- UniVault does not meet HAIP's ES256 requirement (documented as a limitation).
+
+## Decision 057: A credential status must be fresh: live, or at most STATUS_MAX_AGE_SECONDS old
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026)
+- **Requirements:** FR-VER-02, FR-REV-03
+- **Related:** Decisions 013, 033; [presentation-verification.md](../verification/presentation-verification.md) §3.4
+- **Evidence:** `backend/test/presentation-negative-matrix.test.ts`
+
+### Context
+
+The status lookup answered a status only. A verifier that used a cached answer or a signed status list could accept a credential revoked since; the engine could not tell.
+
+### Decision
+
+- `lookupStatus()` returns `{ status, source: "live" | "cached" | "signed_list", checkedAt }`. UniVault's own lookup reads the issuer's records at the moment of the check: `live`.
+- `revocation_status` has a second sub-check, **`status_fresh`**: `live` passes; otherwise `now − checkedAt ≤ STATUS_MAX_AGE_SECONDS` (default 300, 1–86400) and `checkedAt` not more than 60 s in the future, else **`status_stale`** (new reason code).
+- Only a `valid` status needs freshness: revoked and superseded are final, so a stale "revoked" still fails `status` with `credential_revoked`.
+
+### Reason
+
+A status is a fact at a time; accepting it needs an upper bound on its age. 300 s matches the lifetime of the signed batch status (Decision 033) and of a KB-JWT.
+
+### Consequences
+
+- Today the sub-check always passes in production (the lookup is live); it is the rule a cache or a Token Status List (future work) must meet.
+- Portal words for `status_stale` and `status_fresh` (en, si; si to be reviewed).
+
+## Decision 058: Issuer key validity windows and compromised keys
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026)
+- **Requirements:** FR-VER-02, NFR-01
+- **Related:** Decision 014; migration `0022_issuer_key_compromise.sql`; [issuer-key-management.md](../security/issuer-key-management.md); [presentation-verification.md](../verification/presentation-verification.md) §3.1
+- **Evidence:** `backend/test/issuer-key-compromise.test.ts`, `backend/test/verification-issuer-keys.test.ts`, `backend/test/presentation-negative-matrix.test.ts`
+
+### Context
+
+A retired issuer key stayed trusted for any credential, and there was no way to say a key was stolen.
+
+### Decision
+
+- **Window:** a retired key signed only until `retired_at`: a credential whose `iat` is later (60 s skew) fails `issuer_signature/issuer_key` with **`issuer_key_not_active`**. Credentials it signed while active keep verifying.
+- No lower bound (`iat ≥ created_at`): whoever holds a key chooses `iat`, so it would add no protection, and key rows are dated by the real clock while tests inject theirs.
+- **Compromise:** `npm run keys:compromise -- <issuerId> <kid>` sets `issuer_keys.compromised_at` (migration 0022: only on a retired key, at or after `created_at`; a trigger makes the mark final). A compromised key fails every credential, whatever its `iat`, with **`issuer_key_revoked`**, and is
+  left out of the published JWKS (wallets stop trusting it too). The active key must be rotated first.
+
+### Reason
+
+A thief sets `iat` inside the active window, so only an explicit compromise mark protects after a theft; the window catches misuse after a planned rotation.
+
+### Consequences
+
+- Marking a key compromised rejects every credential it signed, legitimate ones too: the issuer must reissue them.
+- The key list (`GET /issuers/:id/signing-keys`) gains `compromisedAt`.
+
+## Decision 059: Full RFC 9901 disclosure processing in the verifier and a 16-character minimum salt
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026)
+- **Requirements:** FR-VER-02, NFR-01
+- **Related:** Decisions 003, 044; [presentation-verification.md](../verification/presentation-verification.md) §3.2
+- **Evidence:** `crypto-core/test/sd-jwt-claims.test.ts`, `backend/test/presentation-negative-matrix.test.ts`, `backend/test/presentation-interop.test.ts`
+
+### Context
+
+The verifier used `validateDisclosures()`, made for UniVault's own flat credentials: top-level object-property disclosures only. Nested and array-element disclosures (allowed by RFC 9901) failed closed, `_sd_alg` absent was refused when there were disclosures, any `_sd_alg` passed
+when there were none, a one-character salt passed, and a selectively disclosed `vct` or `cnf` was not refused.
+
+### Decision
+
+- crypto-core **`processDisclosures()`** (`sd-jwt-claims.ts`) does RFC 9901 §7.1 for a verifier: object-property disclosures from `_sd` at any level (recursive), array-element disclosures from `{"...": digest}`, decoys allowed; every disclosure referenced exactly once, no
+  digest twice anywhere, no reserved name (`_sd`, `...`, `_sd_alg`), no disclosed name that is a plain claim of the same object, `_sd_alg` absent or `sha-256` (top level only), strict UTF-8; prototype-safe.
+- **Minimum salt length `MIN_SALT_LENGTH` = 16 characters** (UniVault makes 22: 16 random bytes; RFC 9901 §9.3 asks for 128 bits).
+- SD-JWT VC: `iss`, `nbf`, `exp`, `cnf`, `vct`, `vct#integrity`, `status` must not be disclosed selectively (`NEVER_DISCLOSED_CLAIMS`): `invalid_disclosure`.
+- Duplicates (disclosure, digest, name, plain + disclosed) are `duplicate_disclosure`, everything else `invalid_disclosure`. The policy reads the processed claims: a disclosure counts for its top-level claim (a nested one inside a claim not asked for is `extra_claim`).
+- `validateDisclosures()` now also refuses a digest twice in `_sd` (`DUPLICATE_DIGEST`): before, `verifySdJwt()` passed such a credential to `@sd-jwt/core`, which threw.
+
+### Reason
+
+A verifier must accept what the standard allows and refuse what it forbids; failing closed on valid nested credentials of other issuers would block interoperability, accepting malformed ones would weaken integrity.
+
+### Consequences
+
+- UniVault's own credentials are unchanged (flat). Credentials of other SD-JWT implementations verify (checked with `@meeco/sd-jwt`).
+- A salt of 16 characters from a weak generator still passes (length is no entropy measure); Meeco's default salts are exactly 16 characters from `Math.random()`.

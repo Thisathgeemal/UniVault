@@ -42,7 +42,11 @@ import { AppError } from '../lib/errors.js';
 import { verificationUri, verifierClientId } from '../lib/issuer-identifier.js';
 import type { CredentialStatusService } from './credential-status.js';
 import { hashBase64Url } from './dpop-proof.js';
-import { verifyPresentationWithin, type PresentationDeps } from './presentation-verification.js';
+import {
+  STATUS_MAX_AGE_SECONDS,
+  verifyPresentationWithin,
+  type PresentationDeps,
+} from './presentation-verification.js';
 import type { RequestObjectSigner } from './request-object.js';
 import type { TemplatesService } from './templates.service.js';
 import { recordResult, sealDisclosures } from './verification-results.service.js';
@@ -205,6 +209,8 @@ export function createVerificationSessionsService(
     /** VERIFICATION_RESULT_RETENTION_HOURS: how long the claims of an accepted result are kept. */
     retentionHours: number;
     now: () => Date;
+    /** STATUS_MAX_AGE_SECONDS (Decision 057): how old a status that is not live may be. */
+    statusMaxAgeSeconds?: number;
     /** Tests only: other lookups for verifyPresentation() (fail closed). */
     presentationDeps?: Partial<PresentationDeps>;
     /** Tests only: the time limit of a check (default VERIFICATION_TIMEOUT_MS). */
@@ -226,16 +232,28 @@ export function createVerificationSessionsService(
     },
     async findIssuerKey(issuerId, kid) {
       const [key] = await db
-        .select({ publicJwk: issuerKeys.publicJwk })
+        .select({
+          publicJwk: issuerKeys.publicJwk,
+          retiredAt: issuerKeys.retiredAt,
+          compromisedAt: issuerKeys.compromisedAt,
+        })
         .from(issuerKeys)
         .where(and(eq(issuerKeys.issuerId, issuerId), eq(issuerKeys.kid, kid)));
-      return key ? (key.publicJwk as unknown as IssuerPublicJwk) : null;
+      return key
+        ? {
+            jwk: key.publicJwk as unknown as IssuerPublicJwk,
+            activeUntil: key.retiredAt,
+            compromised: key.compromisedAt !== null,
+          }
+        : null;
     },
     async lookupStatus(issuerId, credentialId, at) {
-      // The same rule as the public endpoints, without a request: no log, no record, nothing an issuer can see
+      // The same rule as the public endpoints, without a request: no log, no record, nothing an issuer can see. Read
+      // from the issuer's own records at this moment: `live` (Decision 057)
       const [entry] = await options.credentialStatus.lookupMany(issuerId, [credentialId], at);
-      return entry!.status;
+      return { status: entry!.status, source: 'live', checkedAt: at };
     },
+    statusMaxAgeSeconds: options.statusMaxAgeSeconds ?? STATUS_MAX_AGE_SECONDS,
     ...options.presentationDeps,
   };
   const templateName = (row: VerificationSession) =>

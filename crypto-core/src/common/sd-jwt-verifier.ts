@@ -316,7 +316,16 @@ export async function verifySdJwtWith(
         ? Disclosure.fromArray([d.salt, d.name, d.value], { digest: d.digest, encoded: d.encoded })
         : Disclosure.fromEncodeSync(d.encoded, { hasher: sha256Hasher, alg: SD_HASH_ALG }),
     );
-    result.claims = await getClaims<Record<string, unknown>>(payload, disclosures, sha256Hasher);
+    try {
+      result.claims = await getClaims<Record<string, unknown>>(payload, disclosures, sha256Hasher);
+    } catch {
+      // defence in depth: the checks above refuse what the library refuses, so this is not reached; if it were, the
+      // promise "never throws for a bad token" still holds
+      /* v8 ignore next 3 */
+      add('disclosures', 'fail', 'The disclosures cannot be processed', 'MALFORMED_DISCLOSURE');
+      result.valid = false;
+      result.errors = [...result.errors, 'MALFORMED_DISCLOSURE'];
+    }
   }
   return result;
 }

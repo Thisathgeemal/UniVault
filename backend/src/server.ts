@@ -16,6 +16,7 @@ import { createInProcessStatusEvents } from './events/status-events.js';
 import { keyStoreFromConfig } from './keys/key-store.js';
 import { checkIssuerKeysAtStartup } from './keys/startup-check.js';
 import { createLogger } from './lib/logger.js';
+import { startDisclosurePurge } from './services/disclosure-purge.js';
 import { purgeExpiredDisclosures } from './services/verification-results.service.js';
 
 function readConfig(): AppConfig {
@@ -67,6 +68,13 @@ if (!keyCheck.ok) {
   process.exit(1);
 }
 
+// The scheduled purge (Decision 054): hourly by default, in addition to the start-up and lazy purges
+const disclosurePurge = startDisclosurePurge({
+  db: database.db,
+  intervalMinutes: config.VERIFICATION_PURGE_INTERVAL_MINUTES,
+  logger,
+});
+
 const statusEvents = createInProcessStatusEvents();
 const app = createApp(config, logger, { database, keyStore, statusEvents });
 
@@ -107,10 +115,14 @@ function shutdown(signal: string): void {
   // server.close() waits for open sockets, so the WebSockets are closed too
   void eventsServer.close();
   server.close(() => {
-    void database.close().finally(() => {
-      logger.info('Server stopped');
-      process.exit(0);
-    });
+    // the purge first: a run in progress finishes before the database closes
+    void disclosurePurge
+      .stop()
+      .then(() => database.close())
+      .finally(() => {
+        logger.info('Server stopped');
+        process.exit(0);
+      });
   });
   // Force exit if connections do not close in time
   setTimeout(() => process.exit(1), 10_000).unref();

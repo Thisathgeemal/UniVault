@@ -46,7 +46,7 @@ import {
   scrypt,
   type KeyObject,
 } from 'node:crypto';
-import { chmod, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   computeEcJwkThumbprint,
@@ -91,6 +91,11 @@ export const VERIFICATION_DATA_KEY = 'verification';
 export const dataKeyOwner = (name: string): string => `data:${name}`;
 /** File of a data key in ISSUER_KEYS_DIR (git-ignored like the folder). */
 export const dataKeyFileName = (name: string): string => `data-${name}.key.json`;
+/** The new key while a rotation is in progress (Decision 055): `data-<name>.next.key.json`. */
+export const nextDataKeyFileName = (name: string): string => `data-${name}.next.key.json`;
+/** A retired key, kept so older backups stay readable: `data-<name>.<kid>.retired.key.json`. */
+export const retiredDataKeyFileName = (name: string, kid: string): string =>
+  `data-${name}.${kid}.retired.key.json`;
 const DATA_KEY_NAME = /^[a-z][a-z0-9-]{0,30}$/;
 const DATA_KID = /^[A-Za-z0-9_-]{22}$/;
 /** scrypt of the passphrase for a data key file (N 2^15: one derivation per process and key). */
@@ -198,6 +203,21 @@ export interface KeyStore {
   getDataKey(name: string): Promise<DataKey>;
   /** keys:init: makes the data key file if there is none (file mode only). */
   ensureDataKey(name: string): Promise<'created' | 'exists'>;
+  /**
+   * A data key by its kid: the active one, the one of a rotation in progress, or a retired one (file mode; env mode:
+   * the active one only). null when there is none. For values encrypted before a rotation (Decision 055).
+   */
+  findDataKey(name: string, kid: string): Promise<DataKey | null>;
+  /**
+   * Starts (or resumes) a rotation of a data key (file mode only): makes `data-<name>.next.key.json` if there is none.
+   * `resumed`: it was already there (an earlier run stopped half-way).
+   */
+  beginDataKeyRotation(name: string): Promise<{ active: DataKey; next: DataKey; resumed: boolean }>;
+  /**
+   * Ends a rotation: the active key is kept as a retired file, then the new key becomes the active one (one rename,
+   * atomic). Safe to repeat after a crash at any point. Returns the retired kid, or null when no rotation was open.
+   */
+  finishDataKeyRotation(name: string): Promise<{ retiredKid: string; activeKid: string } | null>;
 }
 
 export interface KeyStoreOptions {
@@ -483,7 +503,10 @@ export function createKeyStore(options: KeyStoreOptions): KeyStore {
   const dataKeyPath = (name: string) => join(options.keysDir, dataKeyFileName(name));
 
   /** A new data key file (mode 0600, never over an existing one). Returns false when one appeared meanwhile. */
-  const writeDataKeyFile = async (name: string): Promise<boolean> => {
+  const writeDataKeyFile = async (
+    name: string,
+    path: string = dataKeyPath(name),
+  ): Promise<boolean> => {
     const owner = dataKeyOwner(name);
     if (!options.passphrase) throw new KeyStoreError('KEY_DECRYPT_FAILED', owner, '(new)');
     const kid = randomBytes(16).toString('base64url');
@@ -502,7 +525,7 @@ export function createKeyStore(options: KeyStoreOptions): KeyStore {
       ciphertext: sealed.toString('base64url'),
     });
     try {
-      await writeFile(dataKeyPath(name), `${content}\n`, { mode: 0o600, flag: 'wx' });
+      await writeFile(path, `${content}\n`, { mode: 0o600, flag: 'wx' });
       return true;
     } catch (err) {
       if (isCode(err, 'EEXIST')) return false;
@@ -557,6 +580,29 @@ export function createKeyStore(options: KeyStoreOptions): KeyStore {
     }
   };
 
+  /** The content of a data key file at `path`; null when there is none. */
+  const readKeyFileAt = async (name: string, path: string): Promise<string | null> => {
+    try {
+      return await readFile(path, 'utf8');
+    } catch (err) {
+      if (isCode(err, 'ENOENT')) return null;
+      throw new KeyStoreError('KEY_SOURCE_INVALID', dataKeyOwner(name), '(file)');
+    }
+  };
+  const fileModeOnly = (what: string) => {
+    if (options.source === 'env') {
+      throw new AppError(
+        409,
+        'KEY_ROTATION_UNSUPPORTED_IN_ENV_MODE',
+        `Keys are loaded from ISSUER_KEYS_BUNDLE (ISSUER_KEY_SOURCE=env): ${what} locally in file mode, then npm run keys:bundle.`,
+      );
+    }
+  };
+  const checkName = (name: string) => {
+    if (!DATA_KEY_NAME.test(name))
+      throw new KeyStoreError('KEY_SOURCE_INVALID', 'data:?', '(name)');
+  };
+
   const loadDataKey = async (name: string): Promise<DataKey> => {
     if (!DATA_KEY_NAME.test(name))
       throw new KeyStoreError('KEY_SOURCE_INVALID', 'data:?', '(name)');
@@ -569,32 +615,102 @@ export function createKeyStore(options: KeyStoreOptions): KeyStore {
     return openDataKeyFile(name, content);
   };
 
+  const getDataKey = (name: string): Promise<DataKey> => {
+    let loading = dataKeys.get(name);
+    if (!loading) {
+      loading = loadDataKey(name);
+      dataKeys.set(name, loading);
+      // A failure is not cached: the next call tries again (e.g. after keys:init)
+      loading.catch(() => dataKeys.delete(name));
+    }
+    return loading;
+  };
+
   return {
     source: options.source,
 
-    getDataKey(name) {
-      let loading = dataKeys.get(name);
-      if (!loading) {
-        loading = loadDataKey(name);
-        dataKeys.set(name, loading);
-        // A failure is not cached: the next call tries again (e.g. after keys:init)
-        loading.catch(() => dataKeys.delete(name));
-      }
-      return loading;
-    },
+    getDataKey,
 
     async ensureDataKey(name) {
-      if (options.source === 'env') {
-        throw new AppError(
-          409,
-          'KEY_ROTATION_UNSUPPORTED_IN_ENV_MODE',
-          'Keys are loaded from ISSUER_KEYS_BUNDLE (ISSUER_KEY_SOURCE=env): make the data key locally with npm run keys:init, then npm run keys:bundle.',
-        );
-      }
-      if (!DATA_KEY_NAME.test(name))
-        throw new KeyStoreError('KEY_SOURCE_INVALID', 'data:?', '(name)');
+      fileModeOnly('make the data key with npm run keys:init');
+      checkName(name);
       if ((await readDataKeyFile(name, 'file')) !== null) return 'exists';
       return (await writeDataKeyFile(name)) ? 'created' : 'exists';
+    },
+
+    async findDataKey(name, kid) {
+      checkName(name);
+      if (!DATA_KID.test(kid)) return null;
+      const active = await getDataKey(name).catch(() => null);
+      if (active?.kid === kid) return active;
+      if (options.source === 'env') return null;
+      // the active file again: a rotation by another process may have replaced it (then it is cached anew)
+      const current = await readDataKeyFile(name, 'file');
+      if (current !== null) {
+        const key = await openDataKeyFile(name, current);
+        if (key.kid === kid) {
+          dataKeys.set(name, Promise.resolve(key));
+          return key;
+        }
+      }
+      for (const path of [
+        join(options.keysDir, nextDataKeyFileName(name)),
+        join(options.keysDir, retiredDataKeyFileName(name, kid)),
+      ]) {
+        const content = await readKeyFileAt(name, path);
+        if (content === null) continue;
+        const key = await openDataKeyFile(name, content);
+        if (key.kid === kid) return key;
+      }
+      return null;
+    },
+
+    async beginDataKeyRotation(name) {
+      fileModeOnly('rotate the data key with npm run keys:rotate-data-key');
+      checkName(name);
+      const activeContent = await readDataKeyFile(name, 'file');
+      if (activeContent === null)
+        throw new KeyStoreError('KEY_NOT_FOUND', dataKeyOwner(name), '(none)');
+      const active = await openDataKeyFile(name, activeContent);
+      const nextPath = join(options.keysDir, nextDataKeyFileName(name));
+      const created = await writeDataKeyFile(name, nextPath);
+      const nextContent = await readKeyFileAt(name, nextPath);
+      /* v8 ignore next -- written just above, or already there */
+      if (nextContent === null)
+        throw new KeyStoreError('KEY_NOT_FOUND', dataKeyOwner(name), '(next)');
+      return { active, next: await openDataKeyFile(name, nextContent), resumed: !created };
+    },
+
+    async finishDataKeyRotation(name) {
+      fileModeOnly('rotate the data key with npm run keys:rotate-data-key');
+      checkName(name);
+      const nextPath = join(options.keysDir, nextDataKeyFileName(name));
+      const nextContent = await readKeyFileAt(name, nextPath);
+      if (nextContent === null) return null;
+      const next = await openDataKeyFile(name, nextContent);
+      const activeContent = await readDataKeyFile(name, 'file');
+      /* v8 ignore next -- beginDataKeyRotation() needs an active key; nothing removes it */
+      if (activeContent === null)
+        throw new KeyStoreError('KEY_NOT_FOUND', dataKeyOwner(name), '(none)');
+      const active = await openDataKeyFile(name, activeContent);
+      // 1. keep the old key (never over an existing file: a repeated run finds it there)
+      try {
+        await writeFile(
+          join(options.keysDir, retiredDataKeyFileName(name, active.kid)),
+          activeContent,
+          {
+            mode: 0o600,
+            flag: 'wx',
+          },
+        );
+      } catch (err) {
+        if (!isCode(err, 'EEXIST'))
+          throw new KeyStoreError('KEY_SOURCE_INVALID', dataKeyOwner(name), active.kid);
+      }
+      // 2. the new key becomes the active one: one rename over the old file (atomic)
+      await rename(nextPath, dataKeyPath(name));
+      dataKeys.delete(name);
+      return { retiredKid: active.kid, activeKid: next.kid };
     },
 
     async init(initOptions = {}) {

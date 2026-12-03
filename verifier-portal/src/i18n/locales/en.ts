@@ -150,6 +150,10 @@ export const en = {
         'The credential or the wallet’s proof was signed with a method that is not allowed.',
       unknown_issuer: 'The credential was not issued by an organisation known to UniVault.',
       unknown_issuer_key: 'The issuer never published the key this credential was signed with.',
+      issuer_key_revoked:
+        'The key this credential was signed with has been withdrawn by the issuer as compromised.',
+      issuer_key_not_active:
+        'The credential was signed with an issuer key after that key had been retired.',
       invalid_signature: 'The credential’s signature is not valid.',
     },
     credential_integrity: {
@@ -179,6 +183,7 @@ export const en = {
       credential_superseded: 'The credential has been replaced by a newer one.',
       credential_status_unknown: 'The issuer has no status for this credential.',
       status_unavailable: 'The credential’s status could not be checked. Try again later.',
+      status_stale: 'The credential’s status is too old to rely on. Try again later.',
     },
     policy: {
       too_many_presentations: 'More than one credential was shared for this check.',
@@ -266,6 +271,7 @@ export const en = {
         nonce: 'Made for this request',
         freshness: 'Made just now',
         status: 'Status with the issuer',
+        status_fresh: 'Status checked recently',
         presentations: 'One credential for the request',
         credential_type: 'Credential type',
         accepted_issuer: 'Accepted issuer',

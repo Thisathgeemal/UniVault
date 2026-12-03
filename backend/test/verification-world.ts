@@ -125,7 +125,7 @@ export async function createVerificationWorld(
             const [entry] = await createCredentialStatusService(t.database.db, {
               now: () => live.now,
             }).lookupMany(issuerId, [credentialId], at);
-            return entry!.status;
+            return { status: entry!.status, source: 'live' as const, checkedAt: at };
           },
         },
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, sign } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   decodeDisclosure,
@@ -193,6 +193,37 @@ describe('tampered disclosures are rejected', () => {
       _sd_alg: 'sha-256',
     });
     expect(r.errors[0]?.code).toBe('CLAIM_NAME_CONFLICT');
+  });
+
+  it('rejects a digest listed twice in _sd (RFC 9901 §7.1)', () => {
+    const d = enc(['salt-eeeeeeeeeeeeeeeeee', 'full_name', 'Name']);
+    const r = validateDisclosures([d], {
+      _sd: [disclosureDigest(d), disclosureDigest(d)],
+      _sd_alg: 'sha-256',
+    });
+    expect(r.valid).toBe(false);
+    expect(r.errors[0]).toEqual(expect.objectContaining({ index: -1, code: 'DUPLICATE_DIGEST' }));
+  });
+
+  it('verifySdJwt: a correctly signed credential with a digest twice in _sd is refused, never thrown', async () => {
+    const d = enc(['salt-ffffffffffffffffff', 'full_name', 'Name']);
+    const header = enc({ alg: 'RS256', typ: 'dc+sd-jwt', kid: issuer.kid });
+    const payload = enc({
+      iss: 'https://issuer.example',
+      _sd_alg: 'sha-256',
+      _sd: [disclosureDigest(d), disclosureDigest(d)],
+    });
+    const signature = sign(
+      'sha256',
+      Buffer.from(`${header}.${payload}`),
+      issuer.privateKeyPem,
+    ).toString('base64url');
+    const result = await verifySdJwt(`${header}.${payload}.${signature}~${d}~`, issuer.publicJwk, {
+      requireHolderBinding: false,
+    });
+    expect(result.valid).toBe(false);
+    expect(result.errors).toContain('DUPLICATE_DIGEST');
+    expect(result.checks.find((c) => c.name === 'signature')?.status).toBe('pass');
   });
 
   it.each(['_sd', '...', '_sd_alg'])('rejects the reserved claim name "%s"', (name) => {

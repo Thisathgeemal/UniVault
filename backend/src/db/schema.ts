@@ -104,6 +104,8 @@ export const issuerKeys = pgTable('issuer_keys', {
   status: issuerKeyStatus('status').notNull().default('active'),
   ...timestamps,
   retiredAt: timestamp('retired_at', { withTimezone: true }),
+  /** Migration 0022 (Decision 058): never trusted again; only a retired key, and final. */
+  compromisedAt: timestamp('compromised_at', { withTimezone: true }),
 });
 
 export const organisationStaff = pgTable('organisation_staff', {

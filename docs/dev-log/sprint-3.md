@@ -335,6 +335,22 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** the tests above, `scripts/evidence/s3-db-encrypted.mjs`.
 
+### Thu 3 Dec (SD-JWT presentation verification engine: audit, RFC 9901 hardening, freshness, negative and interop tests)
+
+- **Done:**
+  - **Carried over:** scheduled retention purge (`VERIFICATION_PURGE_INTERVAL_MINUTES`, default 60, stopped on shutdown; Decision 054); `npm run keys:rotate-data-key` (new kid, batches in transactions, conditional updates, old key kept as a retired file, crash-safe and re-runnable,
+    refuses while the backend answers on `PORT`; Decision 055). The repository-integrity follow-up (`backend/src/keys/` was ignored) was done before this entry.
+  - **Audit** of the ten Jira steps against the five checks (presentation-verification.md §0): steps 1, 5, 6, 7, 10 compliant; gaps in 2, 3, 4, 8, 9, all fixed. The task text asked for ES256 issuer signatures; kept **RS256** (the Jira wording; Decision 056, HAIP ES256 = future work).
+  - **Hardening:** `crit` refused and the algorithm bound to the key type (Decision 056); key validity windows and compromised keys, migration 0022, `npm run keys:compromise` (Decision 058, new codes `issuer_key_revoked`, `issuer_key_not_active`); crypto-core `processDisclosures()`
+    (nested and array-element disclosures, each referenced once, salts of 16+, `_sd_alg` rules, envelope claims never disclosed; Decision 059); `status_fresh` with `{ status, source, checkedAt }` and `STATUS_MAX_AGE_SECONDS` (Decision 057, new code `status_stale`).
+    38 reason codes; portal words en + si. **Issue 8:** a digest twice in `_sd` made `verifySdJwt()` throw.
+  - **Tests:** the negative matrix (`presentation-negative-matrix.test.ts`: every case asserts check, sub-check, reason and the other four statuses), interop with `@meeco/sd-jwt` 1.3.2 (backend dev dependency, both directions, nested and array elements; no disagreement),
+    key compromise (service, JWKS, trigger, end to end), crypto-core `sd-jwt-claims.test.ts`; Stryker on the engine (not in the normal test script). Test matrix: `docs/verification/verification-test-matrix.md`.
+  - **Evidence scripts:** `scripts/evidence/s3-verify-benchmark.mjs` (N = 200: median 2.8 ms on the development laptop) and `s3-attack-demo.mjs` (one valid + 8 attacks, all rejected); guide `docs/dev-log/evidence/s3-verification-engine-guide.md`.
+- **Next:** screenshots of the guide; Sinhala review of the three new reasons and `status_fresh`.
+- **Blockers:** None.
+- **Evidence:** the tests and scripts above.
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
@@ -456,3 +472,11 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Resolution:** `parseVpToken()` checks length (200 000), queries (5), disclosures (64) and JSON depth (16, one pass that skips strings) before any signature → `malformed_presentation`; `verifyPresentationWithin()` rejects with `internal_error` after
   5 s (fail closed). No new reason code. Decision 053.
 - **Tests:** `backend/test/verification-response-limits.test.ts` (each limit at and over its value, a 30 000-deep bracket bomb, a slow issuer lookup).
+
+### Issue 8: A digest twice in `_sd` made the issuer check throw (3 Dec 2026)
+
+- **Problem:** found by the negative matrix. A correctly signed credential whose `_sd` listed one digest twice gave `issuer_signature` = `internal_error` instead of judging the signature. Still rejected (fail closed), but with the wrong reason, and crypto-core's
+  `verifySdJwt()` broke its promise never to throw for a bad token.
+- **Cause:** `validateDisclosures()` did not refuse a duplicate digest (the backend checked it separately); `verifySdJwt()` then counted the credential valid and handed it to `@sd-jwt/core`'s `getClaims()`, which threw.
+- **Resolution:** `validateDisclosures()` refuses it (`DUPLICATE_DIGEST`); `verifySdJwt()` also guards `getClaims()`. The engine now uses `processDisclosures()` (Decision 059). The wallet's `createPresentation()` refuses such a credential too.
+- **Tests:** `crypto-core/test/disclosures.test.ts` (both functions), the matrix row "a digest twice in _sd".

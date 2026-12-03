@@ -105,6 +105,18 @@ describe('check:secrets', () => {
       () => '{"v":1}',
       'data key file',
     ],
+    [
+      'the new data key of a rotation (Decision 055)',
+      'data-verification.next.key.json',
+      () => '{"v":1}',
+      'data key file',
+    ],
+    [
+      'a retired data key (Decision 055)',
+      'data-verification.AbCdEfGhIjKlMnOpQrSt_-.retired.key.json',
+      () => '{"v":1}',
+      'data key file',
+    ],
     ['a .pem file', 'throwaway.pem', () => 'not really a key', 'key or certificate file'],
     ['a .env file', '.env', () => 'JWT_SECRET=x', 'environment file'],
   ])(

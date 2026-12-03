@@ -97,11 +97,13 @@ function deps(overrides: Partial<PresentationDeps> & { statuses?: LookedUpStatus
     findIssuer: async (id) => (['employer-a', 'bank-a'].includes(id) ? { id } : null),
     findIssuerKey: async (issuerId, kid) => {
       const key = issuerId === 'employer-a' ? employer : issuerId === 'bank-a' ? bank : null;
-      return key && key.kid === kid ? key.publicJwk : null;
+      return key && key.kid === kid
+        ? { jwk: key.publicJwk, activeUntil: null, compromised: false }
+        : null;
     },
-    lookupStatus: async (issuerId, credentialId) => {
+    lookupStatus: async (issuerId, credentialId, at) => {
       calls.push(`${issuerId}/${credentialId}`);
-      return statuses;
+      return { status: statuses, source: 'live', checkedAt: at };
     },
     ...rest,
   };
@@ -473,8 +475,9 @@ describe('credential_integrity', () => {
   });
 
   it('a digest twice in _sd (so one disclosure could count twice): duplicate_disclosure', async () => {
-    const sdJwt = await credential('employment');
-    const [jwt, ...rest] = sdJwt.split('~');
+    // crypto-core's createPresentation() refuses such a credential (a wallet never presents one): doubled afterwards
+    const presentation = createPresentation(await credential('employment'), employmentNames);
+    const [jwt, ...rest] = presentation.split('~');
     const [head, body, signature] = jwt!.split('.');
     const payload = JSON.parse(Buffer.from(body!, 'base64url').toString('utf8')) as {
       _sd: string[];
@@ -484,8 +487,15 @@ describe('credential_integrity', () => {
       `${head}.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.${signature}`,
       ...rest,
     ].join('~');
+    const kb = await createKeyBindingJwt({
+      presentation: doubled,
+      aud: CLIENT_ID,
+      nonce: NONCE,
+      iat: NOW_S - 5,
+      sign: holder.sign,
+    });
     const result = await verifyPresentation(
-      vp('employment-verification', await present(doubled, employmentNames)),
+      vp('employment-verification', doubled + kb),
       context(EMPLOYMENT()),
       deps().value,
     );
@@ -665,7 +675,13 @@ describe('revocation_status (looked up internally)', () => {
     const result = await verifyPresentation(
       vp('employment-verification', await present(await credential('employment'), employmentNames)),
       context(EMPLOYMENT()),
-      deps({ lookupStatus: async () => 'maybe' as LookedUpStatus }).value,
+      deps({
+        lookupStatus: async (_i, _c, at) => ({
+          status: 'maybe' as LookedUpStatus,
+          source: 'live',
+          checkedAt: at,
+        }),
+      }).value,
     );
     expect(statuses(result)).toEqual([P, P, P, N, P]);
     expect(result.outcome).toBe('rejected');
