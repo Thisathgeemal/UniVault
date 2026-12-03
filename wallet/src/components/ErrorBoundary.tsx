@@ -7,6 +7,8 @@ interface ErrorBoundaryProps {
   children: ReactNode;
   /** Called with the error name only (never the message: it may contain data). */
   onError?: (errorName: string) => void;
+  /** Replaces the generic fallback (e.g. the request flow's "nothing was shared"); gets the retry. */
+  fallback?: (retry: () => void) => ReactNode;
 }
 
 interface ErrorBoundaryState {
@@ -46,6 +48,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   private readonly retry = () => this.setState({ hasError: false });
 
   override render() {
-    return this.state.hasError ? <ErrorFallback onRetry={this.retry} /> : this.props.children;
+    if (!this.state.hasError) return this.props.children;
+    return this.props.fallback ? (
+      this.props.fallback(this.retry)
+    ) : (
+      <ErrorFallback onRetry={this.retry} />
+    );
   }
 }

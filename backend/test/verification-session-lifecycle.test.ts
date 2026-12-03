@@ -15,13 +15,14 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   organisationStaff,
+  VERIFICATION_SESSION_STATES,
   verificationSessionEvents,
   verificationSessions,
   type VerificationSession,
 } from '../src/db/schema.js';
 import { createApp } from '../src/app.js';
 import { createKeyStore } from '../src/keys/key-store.js';
-import { verificationsRouter } from '../src/routes/verifications.routes.js';
+import { responseBody, verificationsRouter } from '../src/routes/verifications.routes.js';
 import { hashBase64Url } from '../src/services/dpop-proof.js';
 import {
   ACTIVE_STATES,
@@ -375,13 +376,28 @@ describe('the transition table', () => {
 });
 
 // ---------------------------------------------------------------------------
+describe('responseBody(): what the holder is told (Decision 049)', () => {
+  it.each(VERIFICATION_SESSION_STATES)('%s', (status) => {
+    const expected =
+      status === 'verified'
+        ? { univault_outcome: 'accepted' }
+        : status === 'rejected'
+          ? { univault_outcome: 'rejected' }
+          : {};
+    // a decline, or a session cancelled / expired while it was checked: nothing to tell
+    expect(responseBody({ status })).toEqual(expected);
+  });
+});
+
+// ---------------------------------------------------------------------------
 describe('the wallet’s answer (response_uri, direct_post)', () => {
-  it('a presentation: 200 {}, response_received, then checked in the same request (this one is no credential: rejected); nothing of it is stored, logged or returned', async () => {
+  it('a presentation: 200 { univault_outcome }, response_received, then checked in the same request (this one is no credential: rejected); nothing of it is stored, logged or returned', async () => {
     const { sessionId, answerPath, state } = await retrieved();
     later(20);
     const res = await answer(answerPath, { vp_token: VP_TOKEN, state });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({});
+    expect(res.body).toEqual({ univault_outcome: 'rejected' }); // never the reason (malformed_credential)
+    expect(res.text).not.toContain('malformed');
     expect(res.headers['content-type']).toMatch(/^application\/json/);
     expect(res.headers['cache-control']).toBe('no-store');
     const row = await rowOf(sessionId);
@@ -422,7 +438,7 @@ describe('the wallet’s answer (response_uri, direct_post)', () => {
       error_description: 'holder said no – private words',
       state,
     });
-    expect([res.status, res.body]).toEqual([200, {}]);
+    expect([res.status, res.body]).toEqual([200, {}]); // a decline has no outcome to tell (Decision 049)
     expect(await rowOf(sessionId)).toMatchObject({
       status: 'declined',
       outcomeReasonCode: 'access_denied',
@@ -477,11 +493,11 @@ describe('the wallet’s answer (response_uri, direct_post)', () => {
     ['a query with no presentation', '{"employment":[]}'],
     ['another kind of id', '{"a b":["x"]}'],
   ])(
-    'a vp_token that is no DCQL answer (%s): the session is rejected with malformed_presentation, 200 {}',
+    'a vp_token that is no DCQL answer (%s): the session is rejected with malformed_presentation, 200 rejected without the reason',
     async (_label, vpToken) => {
       const { sessionId, answerPath, state } = await retrieved();
       const res = await answer(answerPath, { vp_token: vpToken, state });
-      expect([res.status, res.body]).toEqual([200, {}]);
+      expect([res.status, res.body]).toEqual([200, { univault_outcome: 'rejected' }]);
       expect(await rowOf(sessionId)).toMatchObject({
         status: 'rejected',
         outcomeReasonCode: 'malformed_presentation',

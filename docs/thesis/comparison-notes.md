@@ -246,6 +246,17 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **Others:** the EUDI Wallet Architecture and Reference Framework and the OpenID4VC High Assurance Interoperability Profile (HAIP) are understood to expect user authentication (and possibly a WSCA / secure element) before each presentation (verify); not checked against
   the texts.
 
+### 2.24 Telling the holder the verifier's outcome
+
+- **What we do:** the verifier's 200 answer to a presentation carries `univault_outcome`: `accepted` or `rejected`, never a reason (a UniVault extension parameter, Decision 049). The wallet shows "Accepted by …" or "Not accepted by … Contact the verifier if you think
+  this is wrong."; without the parameter (another verifier) "Shared with …", meaning delivered.
+- **Why:** the holder is the data subject and should know whether the disclosure they authorised was accepted; a reason per check would be an oracle for testing forged presentations, so it stays with the verifier's staff.
+- **Strengths:** one bit, from the session state alone (a reason cannot leak into it); strict parsing in the wallet; works with verifiers that send nothing.
+- **Limitations:** not standard: only UniVault's verifier sends it and only UniVault's wallet reads it; a rejected holder learns that, not why.
+- **Others (all to verify):** OpenID4VP 1.0 §8.2 gives the response endpoint only `redirect_uri`, so a same-device verifier usually shows the outcome on its own web page after the redirect; in cross-device flows the outcome is normally shown on the verifier's
+  screen, not in the wallet. The EUDI reference wallet and verifier are understood to follow this (the wallet shows that the data was sent). Wallets that keep a transaction log (EUDI ARF) record that a presentation happened, not whether it was accepted. Not checked
+  against the texts or the apps.
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")

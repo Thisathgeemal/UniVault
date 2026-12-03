@@ -1405,9 +1405,9 @@ sequenceDiagram
     W->>H: authenticateForShare(): biometric or PIN, every share (§31.2)
     W->>W: request out of memory; createPresentation() (only those disclosures) + KB-JWT (aud, nonce, sd_hash), signed by the credential's key
     W->>P: POST response_uri vp_token, state (form-encoded)
-    P-->>W: 200 {} (accepted or rejected alike) / 400
+    P-->>W: 200 { univault_outcome: accepted | rejected } / 400
     W->>W: history entry (claim names only)
-    W-->>H: "Shared with …" / expired / couldn't reach / unknown
+    W-->>H: "Accepted by …" / "Not accepted by …" / "Shared with …" / expired / couldn't reach / unknown
 ```
 
 | File                                       | What                                                                                                                                                                                                            |
@@ -1421,6 +1421,14 @@ sequenceDiagram
 - **Matching** (`useVaultMatches()`, §30, local, no network): the `vct` and every **required** claim (optional ones may be missing); usable = valid or not checked yet. None: "You don't have a credential that matches this request." and Decline (sends `access_denied`). Several: a radio choice per query (type and issuer).
 - **Consent:** `VerifierIdentityCard` (verified badge, or the unverified warning) and the purpose (§30.1); per query the credential ("From your Employment credential, issued by …") and **only the claims asked for**, required ones with their values, optional ones
   behind a switch that is **off** (§31.1) (values decrypted through `useVaultRecord()` only while shown, dropped on lock and leaving; ID numbers masked as everywhere); "Other details in this credential won't be shared."; "You're sharing X of Y requested details"; Share, Decline, Back.
+- **A credential that becomes invalid during consent** (revoked or replaced by the live status channel, expired, deleted; sprint-3.md Issue 6): the consent's options are live, and the chosen credential is taken from them each time (`matchFor()`), never assumed.
+  - It left the options and **others remain**: its choice is cleared, "This credential is no longer valid. Choose another." is shown for that query (an alert), the remaining credentials are offered with none selected (even a single one), its optional claims count as off,
+    and Share is disabled until the holder chooses.
+  - **None remain** for a query: the review screen's existing no-match state ("can't be used", Continue off) with Decline.
+  - A credential that was not chosen disappears from the choice; nothing else changes.
+  - **After Share** (during the authorisation): Share uses the choices as they are when the check comes back; a gone choice ends the proof, nothing is built or sent, the consent shows the notice. **Right before signing**, `sharePendingRequest()` checks every chosen
+    credential's status again (`USABLE_STATUSES`: valid or not checked yet); one that is no longer usable returns `{ gone }`: nothing built, signed or sent, no History entry, the request goes back into memory (not after a lock or leaving) and the consent asks for another choice.
+  - **Error boundary** around the request flow (review and consent): a render error shows "Something went wrong. Nothing was shared." with Scan again, never the error. Sending runs outside it.
 - **Share requires `authenticate({ reason })`** (Decision 026): cancelled or failed → nothing is built or sent, the consent stays.
 - **Presentation** (crypto-core, nothing hand-rolled): before anything is signed, every query's claims (required + the optional ones turned on) are checked to be exactly one of its claim sets (`claimsToShare()` → `isClaimSet()`); otherwise the outcome is
   `mismatch` ("These details can't be shared together", nothing built, signed or sent; cannot happen with the claim sets §30 accepts). `createPresentation(sdJwt, names)` with ONLY the chosen disclosures (a name the credential cannot disclose is an error, never left out), `createKeyBindingJwt()`: `typ` `kb+jwt`, `alg` ES256 (the holder key's), `iat` now,
@@ -1429,27 +1437,32 @@ sequenceDiagram
 - **Sending:** `vp_token` and `state`, form-encoded, to the attested `response_uri` through `safeFetch()` (10 s). One more try **only when no answer came** (no response, or the time limit); never after any answer. The verifier refuses a second answer, so nothing is
   shared twice.
 
-| How it ended                                                                               | Outcome    | Screen                                                         | History   |
-| ------------------------------------------------------------------------------------------ | ---------- | -------------------------------------------------------------- | --------- |
-| 200                                                                                        | `shared`   | "Shared with <verifier>"                                       | `shared`  |
-| 4xx (not 429) at the first try                                                             | `refused`  | "This request has expired or is no longer valid"               | `failed`  |
-| No connection at all (`useNoNetwork()`), an address refused, a key / vault / build failure | `not-sent` | "Couldn't reach the verifier", "Nothing was shared"            | `failed`  |
-| No answer twice, a refusal of the second try, 429, 5xx, an answer that is no JSON          | `unknown`  | "Sharing status unknown" (ask the organisation)                | `unknown` |
-| The chosen claims are no claim set (or a required one is missing)                          | `mismatch` | "These details can't be shared together", "Nothing was shared" | `failed`  |
+| How it ended                                                                                | Outcome    | Screen                                                                           | History    |
+| ------------------------------------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------- | ---------- |
+| 200 with `{ "univault_outcome": "accepted" }`                                               | `accepted` | "Accepted by <verifier>"                                                         | `accepted` |
+| 200 with `{ "univault_outcome": "rejected" }`                                               | `rejected` | "Not accepted by <verifier>", "Contact the verifier if you think this is wrong." | `rejected` |
+| 200 without a readable outcome (`{}`, another value, another type, a non-UniVault verifier) | `shared`   | "Shared with <verifier>" (delivered, outcome unknown)                            | `shared`   |
+| 4xx (not 429) at the first try                                                              | `refused`  | "This request has expired or is no longer valid"                                 | `failed`   |
+| No connection at all (`useNoNetwork()`), an address refused, a key / vault / build failure  | `not-sent` | "Couldn't reach the verifier", "Nothing was shared"                              | `failed`   |
+| No answer twice, a refusal of the second try, 429, 5xx, an answer that is no JSON           | `unknown`  | "Sharing status unknown" (ask the organisation)                                  | `unknown`  |
+| The chosen claims are no claim set (or a required one is missing)                           | `mismatch` | "These details can't be shared together", "Nothing was shared"                   | `failed`   |
 
-Whether the verifier ACCEPTED the presentation is not told to the wallet (the backend answers `200 {}` either way): "Shared" means delivered.
+**The verifier's outcome (Decision 049, amending 043):** the backend's 200 answer says `accepted` or `rejected` in the UniVault extension parameter `univault_outcome`, never why. `holderOutcomeOf()` reads it strictly: only those two exact strings count, anything else is "delivered, outcome unknown" (`shared`). The rejected screen points to the verifier; which check failed is only for the verifier's staff.
 
-- **History** (History tab): "Shared with …" / "Not shared with …" / "Maybe shared with …", the credential type and time; the page lists the **names of the claims actually shared** (an optional claim left off is not in it; none after a failure before sending) and says that values are never kept. A lock during sending loses the entry (the outcome is still shown).
+- **History** (History tab): "Accepted by …" / "Not accepted by …" / "Shared with …" (delivered, outcome unknown) / "Not shared with …" / "Maybe shared with …", the credential type and time; the page lists the **names of the claims actually shared** (an optional claim left off is not in it; none after a failure before sending) and says that values are never kept. A lock during sending loses the entry (the outcome is still shown).
 - **Never logged, stored or shown:** the `vp_token`, presentation, disclosures, KB-JWT, nonce, state, claim values (the dev-only Details show reason codes of request checks only). `recordShare()` refuses anything that is not a claim name. Tests search logs,
   storage, vault files and the screen.
 - **Tested end to end** against the real backend: `backend/test/wallet-verifier.test.ts` builds the presentation with this code and the backend's `verifyPresentation()` accepts it (and refuses a second answer).
 - **Sinhala strings for review** (marked in `si.ts`, new on 2 Dec 2026): the whole `share` section, `history.shares.*`, `request.noMatch` (changed).
 - **Sinhala strings for review** (new on 3 Dec 2026, Decision 047): `share.onlyThese` (changed), `share.required`, `share.optional`, `share.requiredSpoken`, `share.optionalSpoken`, `share.optionalHint`, `share.optionalOff`, `share.notInCredential`, `share.summary`,
   `share.mismatchTitle`, `share.mismatchMessage`.
+- **Sinhala strings for review** (new on 3 Dec 2026, Decision 049): `share.acceptedTitle`, `share.acceptedBody`, `share.rejectedTitle`, `share.rejectedMessage`, `history.shares.accepted`, `history.shares.rejected`, `history.shares.results.accepted`,
+  `history.shares.results.rejected`, `history.shares.results.shared` (changed).
+- **Sinhala strings for review** (new on 3 Dec 2026, Issue 6): `share.noLongerValid`, `request.crashTitle`, `request.crashMessage`.
 - **Known limitations:**
   - **A lock while sending loses that attempt's History entry.** The vault closes on every lock, so `recordShare()` cannot write; the outcome is still shown on the screen, and the verifier's side is unaffected (it has its own result).
-  - **"Shared" means delivered, not accepted.** The backend answers `200 {}` whether `verifyPresentation()` accepted or rejected the presentation, and the wallet is deliberately not told which (Decision 043): an outcome per check would help
-    only someone probing, and the verifier's decision is its own business. The holder learns the outcome from the organisation.
+  - **The holder learns accepted or not, never why** (Decision 049; until 3 Dec 2026 the wallet was told nothing, Decision 043). A reason per check would help only someone probing forged presentations; the holder asks the verifier. A verifier that is not
+    UniVault (no `univault_outcome`) leaves the wallet at "Shared with …", which means delivered, not accepted. History entries written before 3 Dec 2026 are all `shared`.
   - Not run on a phone yet.
 
 ### 31.1 Choosing optional claims (3 Dec 2026, Decision 047)
@@ -1530,3 +1543,24 @@ protection is the key manager's gate, not encryption.
 - **Sinhala strings for review** (new on 3 Dec 2026, Decision 048): `share.authPrompt_one`, `share.authPrompt_other`, `share.authCancelled`, `share.authLockedOut`, `share.authExpired`, `share.authNoPin`, `share.reenableTitle`, `share.reenableBody`, `share.reenableAction`
   (`share.authReason` removed).
 - Evidence guide: [s3-share-auth-guide.md](../dev-log/evidence/s3-share-auth-guide.md). Not run on a phone yet; Sinhala not reviewed.
+
+### 31.3 The verifier's outcome and presentation conformance (3 Dec 2026, Decision 049)
+
+| Step                       | Code                                                                                                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Choose the claims          | `share.ts` `claimsToShare()`                                                                                                                                       |
+| Build the presentation     | `share.ts` `buildPresentation()` → crypto-core `createPresentation()` + `createKeyBindingJwt()`, signed by `keys.ts` `signKeyBinding()` with the AuthProof (§31.2) |
+| `vp_token`                 | `share.ts` `vpTokenOf()`                                                                                                                                           |
+| Send                       | `share.ts` `sendPresentation()` (`safeFetch()`, one more try only without an answer)                                                                               |
+| Read the outcome           | `share.ts` `holderOutcomeOf()` (strict)                                                                                                                            |
+| Orchestration, history, UI | `pending-request.ts` `sharePendingRequest()`, vault `recordShare()`, `request.tsx` `OutcomeState`                                                                  |
+| Backend                    | `verifications.routes.ts` POST → `receiveResponse()` → `verifyPresentation()` → `recordResult()`; `responseBody()` builds `univault_outcome`                       |
+
+- **Screens:** accepted, "Accepted by <verifier>" (a success state, "Only the details you saw were shared, and <verifier> accepted them."); rejected, "Not accepted by <verifier>" with "Contact the verifier if you think this is wrong." (an error state, no reason);
+  no readable outcome, "Shared with <verifier>" as before. History stores `accepted`, `rejected` or `shared` and shows the same words.
+- **Conformance test** (`test/presentation-conformance.test.ts`, node:crypto only, not crypto-core): only the chosen disclosures, byte for byte as issued; the issuer JWT unchanged; a `~` right before the KB-JWT; the KB header exactly `{ typ: "kb+jwt", alg: "ES256" }`;
+  `iat` now, `aud` = the whole `client_id`, `nonce`, `sd_hash` recomputed; the signature verifies with the credential's `cnf.jwk` (not with another key); `vp_token` = `{ <query id>: [presentation] }`; the form body has exactly `vp_token` and `state`.
+- **Independent verification** (`test/presentation-interop.test.ts`): `@meeco/sd-jwt` 1.3.2 (Apache-2.0, no dependencies; a **dev dependency only**, imported by no file in `src/` or `app/`, and not in the exported bundle) accepts the wallet's presentation (issuer signature,
+  disclosures, KB signature and `sd_hash`; `aud` and `nonce` read from its `decodeSDJWT()`, as the library does not check them) and refuses the same 13 forgeries as UniVault's own verifier. **No disagreement found.** `@sd-jwt/core` was not used: crypto-core
+  ships it, so it is not independent. Decoded view: `node scripts/evidence/s3-decode-presentation.mjs` (synthetic keys and claims).
+- Evidence guide: [s3-presentation-guide.md](../dev-log/evidence/s3-presentation-guide.md). Not run on a phone yet; Sinhala not reviewed.

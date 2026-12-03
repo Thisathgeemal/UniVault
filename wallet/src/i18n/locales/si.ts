@@ -387,9 +387,15 @@ export const si: Messages = {
     reenableBody:
       'ඔබේ දුරකථනයේ ජෛවමිතික දත්ත වෙනස් වූ නිසා UniVault ජෛවමිතික අගුළු හැරීම අක්‍රිය කර ඔබේ PIN අංකය ඉල්ලුවේය. ආරක්ෂක සැකසීම් තුළ ඔබට එය නැවත සක්‍රිය කළ හැක.',
     reenableAction: 'ආරක්ෂක සැකසීම් විවෘත කරන්න',
+    noLongerValid: 'මෙම අක්තපත්‍රය තවදුරටත් වලංගු නොවේ. වෙනත් එකක් තෝරන්න.', // needs native-speaker review,
     sending: 'බෙදා ගනිමින්…',
     sharedTitle: '{{verifier}} සමඟ බෙදා ගත්තා',
     sharedBody: 'ඔබ දුටු විස්තර පමණක් බෙදා ගත්තා.',
+    // needs native-speaker review (Decision 049)
+    acceptedTitle: '{{verifier}} විසින් පිළිගන්නා ලදී',
+    acceptedBody: 'ඔබ දුටු විස්තර පමණක් බෙදා ගත් අතර {{verifier}} ඒවා පිළිගත්තේය.',
+    rejectedTitle: '{{verifier}} විසින් පිළිගනු නොලැබීය',
+    rejectedMessage: 'මෙය වැරදි යැයි ඔබ සිතන්නේ නම් සත්‍යාපකයා අමතන්න.',
     done: 'අවසන්',
     refusedTitle: 'මෙම ඉල්ලීම කල් ඉකුත් වී හෝ තවදුරටත් වලංගු නොවේ',
     refusedMessage: 'කිසිවක් බෙදා නොගත්තේය. නව QR කේතයක් සඳහා ආයතනයෙන් විමසන්න.',
@@ -415,6 +421,8 @@ export const si: Messages = {
     'age-verification': { v1: 'ඔබ වයස අවුරුදු 18 හෝ ඊට වැඩි බව තහවුරු කරන්න' },
   },
   request: {
+    crashTitle: 'යම් දෙයක් වැරදී ඇත', // needs native-speaker review,
+    crashMessage: 'කිසිවක් බෙදා නොගත්තේය. ඔබට තවමත් බෙදා ගැනීමට අවශ්‍ය නම් QR කේතය නැවත ස්කෑන් කරන්න.', // needs native-speaker review,
     title: 'සත්‍යාපන ඉල්ලීම',
     checking: 'ඉල්ලන්නේ කවුරුන්දැයි පරීක්ෂා කරමින්…',
     asksFor: 'ඉල්ලන්නේ: {{type}}',
@@ -657,6 +665,8 @@ export const si: Messages = {
     viewCredential: 'අක්තපත්‍රය බලන්න',
     // needs native-speaker review (new on 2 Dec 2026)
     shares: {
+      accepted: '{{verifier}} විසින් පිළිගන්නා ලදී', // needs native-speaker review (Decision 049)
+      rejected: '{{verifier}} විසින් පිළිගනු නොලැබීය', // needs native-speaker review (Decision 049)
       shared: '{{verifier}} සමඟ බෙදා ගත්තා',
       failed: '{{verifier}} සමඟ බෙදා නොගත්තා',
       unknown: '{{verifier}} සමඟ බෙදා ගත්තා විය හැක',
@@ -664,7 +674,10 @@ export const si: Messages = {
       claims: 'විස්තර',
       result: 'ප්‍රතිඵලය',
       results: {
-        shared: 'බෙදා ගත්තා',
+        // needs native-speaker review (Decision 049)
+        accepted: 'බෙදා ගත් අතර පිළිගන්නා ලදී',
+        rejected: 'බෙදා ගත් නමුත් පිළිගනු නොලැබීය',
+        shared: 'ලැබුණි; ප්‍රතිඵලය නොදනී',
         failed: 'කිසිවක් බෙදා නොගත්තේය',
         unknown: 'එය ලැබුණාදැයි නොදනී',
       },

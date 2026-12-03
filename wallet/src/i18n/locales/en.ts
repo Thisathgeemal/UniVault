@@ -262,9 +262,15 @@ export const en = {
     reenableBody:
       'Your phone’s biometrics changed, so UniVault turned biometric unlock off and asked for your PIN. You can turn it on again in Security settings.',
     reenableAction: 'Open Security settings',
+    noLongerValid: 'This credential is no longer valid. Choose another.',
     sending: 'Sharing…',
     sharedTitle: 'Shared with {{verifier}}',
     sharedBody: 'Only the details you saw were shared.',
+    /** The verifier's own answer (Decision 049): accepted or not, never why. */
+    acceptedTitle: 'Accepted by {{verifier}}',
+    acceptedBody: 'Only the details you saw were shared, and {{verifier}} accepted them.',
+    rejectedTitle: 'Not accepted by {{verifier}}',
+    rejectedMessage: 'Contact the verifier if you think this is wrong.',
     done: 'Done',
     refusedTitle: 'This request has expired or is no longer valid',
     refusedMessage: 'Nothing was shared. Ask the organisation for a new QR code.',
@@ -287,6 +293,8 @@ export const en = {
     'age-verification': { v1: 'Confirm you are 18 or older' },
   },
   request: {
+    crashTitle: 'Something went wrong',
+    crashMessage: 'Nothing was shared. Scan the QR code again if you still want to share.',
     title: 'Verification request',
     checking: 'Checking who is asking…',
     asksFor: 'Asks for: {{type}}',
@@ -468,6 +476,8 @@ export const en = {
     loadFailed: 'Your history could not be opened. Please try again.',
     viewCredential: 'View credential',
     shares: {
+      accepted: 'Accepted by {{verifier}}',
+      rejected: 'Not accepted by {{verifier}}',
       shared: 'Shared with {{verifier}}',
       failed: 'Not shared with {{verifier}}',
       unknown: 'Maybe shared with {{verifier}}',
@@ -475,7 +485,9 @@ export const en = {
       claims: 'Details',
       result: 'Result',
       results: {
-        shared: 'Shared',
+        accepted: 'Shared and accepted',
+        rejected: 'Shared, not accepted',
+        shared: 'Delivered; the outcome is not known',
         failed: 'Nothing was shared',
         unknown: 'Not known whether it arrived',
       },

@@ -25,13 +25,35 @@ import type { VerificationRequest } from './verification-request';
 
 /**
  * How sending ended:
- *   shared    the verifier took it (200)
+ *   accepted  the verifier took it (200) and says its check accepted it (`univault_outcome`, Decision 049)
+ *   rejected  the verifier took it (200) and says its check did not accept it (never why)
+ *   shared    the verifier took it (200) without a readable outcome: delivered, outcome unknown
  *   refused   the verifier refused it at once (4xx): expired, cancelled or already answered. Nothing was shared
  *   unknown   it may or may not have arrived (no answer after it was sent, a server error, or a refusal of the
  *             second try): the holder is not told it failed
  *   not-sent  it certainly did not leave the phone
  */
-export type ShareOutcome = 'shared' | 'refused' | 'unknown' | 'not-sent';
+export type ShareOutcome = 'accepted' | 'rejected' | 'shared' | 'refused' | 'unknown' | 'not-sent';
+
+/** The UniVault extension parameter of the verifier's 200 answer (Decision 049). */
+export const HOLDER_OUTCOME_PARAMETER = 'univault_outcome';
+
+/**
+ * Reads the outcome from the verifier's 200 body, strictly: a JSON object whose `univault_outcome` is exactly
+ * "accepted" or "rejected". Anything else (no body, not JSON, not an object, the member missing, another value or
+ * type) is `shared`: delivered, outcome unknown. Other members are ignored. Never throws, never logs the body.
+ */
+export function holderOutcomeOf(text: string): 'accepted' | 'rejected' | 'shared' {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return 'shared';
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'shared';
+  const outcome = (body as Record<string, unknown>)[HOLDER_OUTCOME_PARAMETER];
+  return outcome === 'accepted' || outcome === 'rejected' ? outcome : 'shared';
+}
 
 /** Once, and once more after a failure of the network. */
 export const SEND_ATTEMPTS = 2;
@@ -128,7 +150,7 @@ export async function sendPresentation(
       },
     });
     if (response.ok) {
-      if (response.status === 200) return 'shared';
+      if (response.status === 200) return holderOutcomeOf(response.text);
       const refused = response.status >= 400 && response.status < 500 && response.status !== 429;
       return refused && attempt === 1 ? 'refused' : 'unknown';
     }

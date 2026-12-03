@@ -117,6 +117,8 @@ export default function HistoryScreen() {
 }
 
 const SHARE_ICONS = {
+  accepted: 'checkmark-circle-outline',
+  rejected: 'alert-circle-outline',
   shared: 'share-outline',
   failed: 'close-circle-outline',
   unknown: 'help-circle-outline',

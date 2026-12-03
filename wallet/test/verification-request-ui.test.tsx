@@ -22,6 +22,7 @@ import { getPublicJwk } from '../src/security/keys';
 import { PIN_ATTEMPTS_KEY, PIN_VERIFIER_KEY } from '../src/security/pin';
 import type { NewVaultRecord, StatusCache } from '../src/vault/record';
 import * as vault from '../src/vault/vault';
+import * as purpose from '../src/verifier/purpose';
 import * as verificationRequest from '../src/verifier/verification-request';
 import { VaultRecordUnreadable } from '../src/vault/errors';
 import {
@@ -52,7 +53,7 @@ import {
   type Changes,
 } from './request-helpers';
 import { osPrompt, secureStore, TEST_PIN } from './setup-state';
-import { documentFiles, newRecord, readRaw, STATUS, writeRaw } from './vault-helpers';
+import { documentFiles, newRecord, readRaw, SECRETS, STATUS, writeRaw } from './vault-helpers';
 
 const APP_DIR = join(__dirname, '..', 'app');
 const SLOW = { timeout: 8000 };
@@ -1195,6 +1196,280 @@ describe('authorisation of every share (Decision 048)', () => {
   });
 });
 
+describe('a credential that becomes invalid while the consent is open (device bug, 3 Dec 2026)', () => {
+  const OPTIONAL = { payload: { dcql_query: optionalDcql() } };
+  async function toConsent(u: ReturnType<typeof user>, changes?: Changes) {
+    await ready(changes);
+    await u.press(screen.getByTestId('request-continue'));
+    await screen.findByTestId('share-consent', {}, SLOW);
+    await screen.findByTestId('share-claims-employment-verification', {}, SLOW);
+  }
+  async function enterPin(u: ReturnType<typeof user>) {
+    await screen.findByTestId('pin-prompt');
+    for (const digit of TEST_PIN) await u.press(screen.getByTestId(`pin-pad-key-${digit}`));
+  }
+  /** What the live status channel does when the issuer revokes a credential. */
+  const revoke = (id: string) =>
+    act(async () => {
+      await vault.applyStatuses([
+        {
+          id,
+          credentialId: SECRETS.credentialId,
+          issuerId: SECRETS.issuerId,
+          value: 'revoked',
+          checkedAt: new Date().toISOString(),
+        },
+      ]);
+    });
+  const notice = () => screen.queryByTestId('share-no-longer-employment-verification');
+  /** The disclosed values of the share that was sent. */
+  const sentValues = () => {
+    const vpToken = new URLSearchParams(world.posted[0]!.body).get('vp_token')!;
+    const [presentation] = (JSON.parse(vpToken) as Record<string, string[]>)[
+      'employment-verification'
+    ]!;
+    return decodeDisclosures(presentation!).disclosures.map(({ value }) => value);
+  };
+  async function two() {
+    const first = await stored({}, { claims: { ...CLAIMS, designation: 'Zyx First Post' } });
+    const second = await stored({}, { claims: { ...CLAIMS, designation: 'Zyx Second Post' } });
+    return { first, second };
+  }
+
+  it('REGRESSION: the chosen credential is revoked, others remain: no crash; the choice is cleared, "no longer valid", Share off until another is chosen', async () => {
+    const { first, second } = await two();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    expect(screen.getByText('Zyx First Post')).toBeOnTheScreen(); // the first is chosen
+    await revoke(first);
+    expect(await screen.findByTestId('share-no-longer-employment-verification')).toHaveTextContent(
+      en.share.noLongerValid,
+    );
+    expect(screen.queryByTestId('share-claims-employment-verification')).toBeNull();
+    expect(screen.queryByText('Zyx First Post')).toBeNull();
+    expect(screen.queryByTestId(`share-option-${first}`)).toBeNull();
+    // the remaining one is offered (even as the only option), nothing pre-selected
+    expect(screen.getByTestId(`share-option-${second}`)).toHaveProp('accessibilityState', {
+      checked: false,
+    });
+    expect(screen.getByTestId('share-confirm')).toBeDisabled();
+    await u.press(screen.getByTestId(`share-option-${second}`));
+    expect(await screen.findByText('Zyx Second Post', {}, SLOW)).toBeOnTheScreen();
+    expect(notice()).toBeNull();
+    expect(screen.getByTestId('share-confirm')).toBeEnabled();
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    await screen.findByTestId('share-shared', {}, SLOW);
+    expect(world.posted).toHaveLength(1);
+    expect(sentValues()).toContain('Zyx Second Post');
+    expect(sentValues()).not.toContain('Zyx First Post');
+  });
+
+  it('the only credential is revoked: back to the existing no-match state with Decline; nothing sent', async () => {
+    const id = await stored();
+    const sent = declines();
+    const u = user();
+    await toConsent(u);
+    await revoke(id);
+    expect(await screen.findByTestId('request-unusable-employment-verification')).toBeOnTheScreen();
+    expect(screen.queryByTestId('share-consent')).toBeNull();
+    expect(screen.getByTestId('request-continue')).toBeDisabled();
+    expect(world.posted).toHaveLength(0);
+    await u.press(screen.getByTestId('request-decline'));
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(world.posted.every(({ body }) => !body.includes('vp_token'))).toBe(true);
+  });
+
+  it('revoked while the holder is confirming (PIN prompt open): nothing built or sent, back on the consent with the notice', async () => {
+    const { first, second } = await two();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const minted = jest.spyOn(authProof, 'endAuthProof');
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    await revoke(first);
+    for (const digit of TEST_PIN) await u.press(screen.getByTestId(`pin-pad-key-${digit}`));
+    await waitFor(() => expect(screen.queryByTestId('pin-prompt')).toBeNull());
+    expect(await screen.findByTestId('share-no-longer-employment-verification')).toBeOnTheScreen();
+    expect(screen.getByTestId('share-consent')).toBeOnTheScreen();
+    expect(world.posted).toHaveLength(0); // no network call to the verifier
+    expect(minted).toHaveBeenCalled(); // the proof is ended, not left lying around
+    expect(getPendingRequest()?.phase).toBe('ready');
+    expect(screen.getByTestId(`share-option-${second}`)).toBeOnTheScreen();
+    vault.openVault();
+    expect(await vault.shares()).toEqual([]);
+  });
+
+  it('revoked after the authorisation, just before signing (the re-check): nothing sent, back on the consent with the notice', async () => {
+    const { first, second } = await two();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    // the vault already says revoked when the share reads the credential; the screen has not heard yet
+    const read = vault.get;
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    jest.spyOn(vault, 'get').mockImplementation(async (id) => {
+      await held; // "Sharing…" stays up meanwhile, so the consent is mounted afresh afterwards
+      const record = await read(id);
+      return record && id === first
+        ? { ...record, status: { value: 'revoked', checkedAt: new Date().toISOString() } }
+        : record;
+    });
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    expect(await screen.findByTestId('share-sending', {}, SLOW)).toBeOnTheScreen();
+    jest.mocked(vault.get).mockClear();
+    await act(async () => release());
+    expect(
+      await screen.findByTestId('share-no-longer-employment-verification', {}, SLOW),
+    ).toBeOnTheScreen();
+    expect(world.posted).toHaveLength(0);
+    expect(screen.queryByTestId(`share-option-${first}`)).toBeNull();
+    expect(screen.getByTestId('share-confirm')).toBeDisabled();
+    // the holder chooses the other one and shares it (a new authorisation)
+    await u.press(screen.getByTestId(`share-option-${second}`));
+    await screen.findByText('Zyx Second Post', {}, SLOW);
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    await screen.findByTestId('share-shared', {}, SLOW);
+    expect(world.posted).toHaveLength(1);
+  });
+
+  it('a credential that was NOT chosen is revoked: nothing changes for the holder', async () => {
+    const { second } = await two();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await revoke(second);
+    await waitFor(() => expect(screen.queryByTestId(`share-option-${second}`)).toBeNull());
+    expect(notice()).toBeNull();
+    expect(screen.getByText('Zyx First Post')).toBeOnTheScreen();
+    expect(screen.getByTestId('share-confirm')).toBeEnabled();
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    await screen.findByTestId('share-shared', {}, SLOW);
+    expect(sentValues()).toContain('Zyx First Post');
+  });
+
+  it('the optional claims turned on for the revoked credential are off again (summary and the next choice)', async () => {
+    const { first, second } = await two();
+    const u = user();
+    await toConsent(u, OPTIONAL);
+    await u.press(screen.getByTestId('share-toggle-designation'));
+    expect(screen.getByTestId('share-summary')).toHaveTextContent(
+      'You’re sharing 3 of 4 requested details',
+    );
+    await revoke(first);
+    await screen.findByTestId('share-no-longer-employment-verification');
+    expect(screen.getByTestId('share-summary')).toHaveTextContent(
+      'You’re sharing 2 of 4 requested details',
+    );
+    await u.press(screen.getByTestId(`share-option-${second}`));
+    await waitFor(() =>
+      expect(screen.getByTestId('share-toggle-designation')).toHaveProp('accessibilityState', {
+        checked: false,
+        disabled: false,
+      }),
+    );
+    expect(screen.queryByText('Zyx Second Post')).toBeNull();
+  });
+
+  it('Sinhala: the notice in Sinhala', async () => {
+    const { first } = await two();
+    const u = user();
+    await toConsent(u);
+    await act(async () => void (await i18n.changeLanguage('si')));
+    await revoke(first);
+    expect(await screen.findByTestId('share-no-longer-employment-verification')).toHaveTextContent(
+      si.share.noLongerValid,
+    );
+  });
+
+  it('a render error in the request flow: "Something went wrong", nothing shared, a way back to the scanner', async () => {
+    await stored();
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const sent = declines();
+    jest.spyOn(purpose, 'purposeKey').mockImplementation(() => {
+      throw new Error('render failure');
+    });
+    const u = user();
+    await scan();
+    expect(await screen.findByTestId('request-crashed', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByText(en.request.crashTitle)).toBeOnTheScreen();
+    expect(screen.getByText(en.request.crashMessage)).toBeOnTheScreen();
+    expect(shown()).not.toContain('render failure');
+    await u.press(screen.getByText(en.scan.again));
+    expect(await screen.findByTestId('scan-screen')).toBeOnTheScreen();
+    expect(world.posted).toHaveLength(0);
+    expect(sent).not.toHaveBeenCalled();
+    expect(getPendingRequest()).toBeNull();
+    consoleError.mockRestore();
+  });
+});
+
+describe('the verifier’s outcome (Decision 049)', () => {
+  async function shareWith(text: string, language?: 'si') {
+    await stored();
+    world.answers[RESPONSE_URI] = { text };
+    const u = user();
+    await ready();
+    await u.press(screen.getByTestId('request-continue'));
+    await screen.findByTestId('share-claims-employment-verification', {}, SLOW);
+    if (language) await act(async () => void (await i18n.changeLanguage(language)));
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    for (const digit of TEST_PIN) await u.press(screen.getByTestId(`pin-pad-key-${digit}`));
+    return u;
+  }
+
+  it('accepted: "Accepted by <verifier>"; the History says so too', async () => {
+    const u = await shareWith('{"univault_outcome":"accepted"}');
+    expect(await screen.findByTestId('share-accepted', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByText(`Accepted by ${NAME}`)).toBeOnTheScreen();
+    expect(
+      screen.getByText(`Only the details you saw were shared, and ${NAME} accepted them.`),
+    ).toBeOnTheScreen();
+    await u.press(screen.getByTestId('tab-history'));
+    expect(await screen.findByText(`Accepted by ${NAME}`, {}, SLOW)).toBeOnTheScreen();
+  });
+
+  it('rejected: "Not accepted by <verifier>" and whom to contact; no reason; History "Not accepted"', async () => {
+    const u = await shareWith('{"univault_outcome":"rejected"}');
+    expect(await screen.findByTestId('share-rejected', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByText(`Not accepted by ${NAME}`)).toBeOnTheScreen();
+    expect(screen.getByText(en.share.rejectedMessage)).toBeOnTheScreen();
+    expect(screen.queryByTestId('share-shared')).toBeNull();
+    await u.press(screen.getByText(en.share.done));
+    await u.press(screen.getByTestId('tab-history'));
+    expect(await screen.findByText(`Not accepted by ${NAME}`, {}, SLOW)).toBeOnTheScreen();
+    expect((await vault.shares())[0]?.result).toBe('rejected');
+  });
+
+  it.each(['{}', '{"univault_outcome":"pending"}', 'not json'])(
+    'no readable outcome (%s): "Shared with <verifier>" as before (delivered, outcome unknown)',
+    async (text) => {
+      await shareWith(text);
+      expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
+      expect(screen.getByText(`Shared with ${NAME}`)).toBeOnTheScreen();
+    },
+  );
+
+  it('in Sinhala: both outcomes name the verifier by its Sinhala name', async () => {
+    await shareWith('{"univault_outcome":"rejected"}', 'si');
+    expect(await screen.findByTestId('share-rejected', {}, SLOW)).toBeOnTheScreen();
+    expect(
+      screen.getByText(si.share.rejectedTitle.replace('{{verifier}}', 'ලංකා ටැලන්ට් බ්‍රිජ්')),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(si.share.rejectedMessage)).toBeOnTheScreen();
+  });
+});
+
+// ---------------------------------------------------------------------------
 describe('in memory only', () => {
   it('Back and another tab forget it', async () => {
     const u = user();

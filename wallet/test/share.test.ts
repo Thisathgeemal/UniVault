@@ -26,6 +26,7 @@ import {
 import {
   buildPresentation,
   claimsToShare,
+  holderOutcomeOf,
   SEND_ATTEMPTS,
   sendPresentation,
   vpTokenOf,
@@ -248,6 +249,43 @@ describe('buildPresentation()', () => {
 });
 
 // ---------------------------------------------------------------------------
+describe('the verifier’s outcome (univault_outcome, Decision 049)', () => {
+  it.each([
+    ['accepted', '{"univault_outcome":"accepted"}', 'accepted'],
+    ['rejected', '{"univault_outcome":"rejected"}', 'rejected'],
+    ['other members are ignored', '{"univault_outcome":"accepted","x":1}', 'accepted'],
+    ['missing: delivered, outcome unknown', '{}', 'shared'],
+    ['an unknown value', '{"univault_outcome":"verified"}', 'shared'],
+    ['another letter case', '{"univault_outcome":"Accepted"}', 'shared'],
+    ['not a string', '{"univault_outcome":true}', 'shared'],
+    ['an array', '["accepted"]', 'shared'],
+    ['null', 'null', 'shared'],
+    ['a bare string', '"accepted"', 'shared'],
+    ['malformed JSON', '{"univault_outcome":', 'shared'],
+    ['no body', '', 'shared'],
+  ])('%s', (_label, body, expected) => {
+    expect(holderOutcomeOf(body)).toBe(expected);
+  });
+
+  it.each([
+    ['{"univault_outcome":"accepted"}', 'accepted'],
+    ['{"univault_outcome":"rejected"}', 'rejected'],
+    ['{"univault_outcome":"maybe"}', 'shared'],
+    ['not json', 'shared'],
+  ])('sendPresentation(): a 200 with %s → %s', async (body, expected) => {
+    const fetchImpl = jest.fn(
+      async () =>
+        new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    ) as unknown as typeof fetch;
+    expect(
+      await sendPresentation({ responseUri: RESPONSE_URI, state: STATE }, '{"q":["p"]}', {
+        fetchImpl,
+      }),
+    ).toBe(expected);
+  });
+});
+
+// ---------------------------------------------------------------------------
 describe('sendPresentation()', () => {
   const REQUEST = { responseUri: RESPONSE_URI, state: STATE };
   type Reply = number | Error | 'hang' | 'html';
@@ -356,6 +394,10 @@ describe('sendPresentation()', () => {
 });
 
 // ---------------------------------------------------------------------------
+/** The outcome of a share that ran (null: refused before anything, or a credential is gone). */
+const outcomeOf = (summary: Awaited<ReturnType<typeof sharePendingRequest>>) =>
+  summary && 'outcome' in summary ? summary.outcome : null;
+
 describe('sharePendingRequest() and the share history', () => {
   let world: RequestWorld;
   async function readyRequest(changes?: ConstructorParameters<typeof RequestWorld>[0]) {
@@ -404,6 +446,28 @@ describe('sharePendingRequest() and the share history', () => {
     expect(world.posted).toHaveLength(1);
   });
 
+  it.each([
+    ['{"univault_outcome":"accepted"}', 'accepted'],
+    ['{"univault_outcome":"rejected"}', 'rejected'],
+    ['{}', 'shared'],
+  ] as const)(
+    'the verifier answers %s: outcome and history result %s (claim names kept for each)',
+    async (text, expected) => {
+      const id = await storedCredential();
+      await readyRequest();
+      world.answers[RESPONSE_URI] = { text };
+      const summary = await sharePendingRequest(proof(), [
+        { queryId: 'employment-verification', credentialId: id },
+      ]);
+      expect(outcomeOf(summary)).toBe(expected);
+      const [entry] = await vault.shares();
+      expect(entry).toMatchObject({
+        result: expected,
+        claimNames: ['full_name', 'employee_id', 'designation'],
+      });
+    },
+  );
+
   it('offline: nothing is sent; failed in the history', async () => {
     const id = await storedCredential();
     await readyRequest();
@@ -412,36 +476,33 @@ describe('sharePendingRequest() and the share history', () => {
       [{ queryId: 'employment-verification', credentialId: id }],
       { offline: true },
     );
-    expect(summary?.outcome).toBe('not-sent');
+    expect(outcomeOf(summary)).toBe('not-sent');
     expect(world.posted).toHaveLength(0);
     expect((await vault.shares())[0]).toMatchObject({ result: 'failed' });
   });
 
-  it('a credential that is gone: not sent; one that does not answer: mismatch, nothing built; both failed', async () => {
+  it('a credential that is gone (deleted): nothing built or sent, no history, the request is back for another choice; one that does not answer: mismatch, nothing built, failed', async () => {
     await readyRequest();
     vault.openVault();
     expect(
-      (
-        await sharePendingRequest(proof(), [
-          { queryId: 'employment-verification', credentialId: 'gone' },
-        ])
-      )?.outcome,
-    ).toBe('not-sent');
+      await sharePendingRequest(proof(), [
+        { queryId: 'employment-verification', credentialId: 'gone' },
+      ]),
+    ).toEqual({ gone: ['gone'] });
+    expect(getPendingRequest()).toMatchObject({ phase: 'ready' });
+    expect(await vault.shares()).toEqual([]);
     const partial = await vault.put(await credential({ full_name: 'Zyx Only Name' }));
     await readyRequest();
     expect(
-      (
+      outcomeOf(
         await sharePendingRequest(proof(), [
           { queryId: 'employment-verification', credentialId: partial },
-        ])
-      )?.outcome,
+        ]),
+      ),
     ).toBe('mismatch');
     expect(world.posted).toHaveLength(0);
     const entries = await vault.shares();
-    expect(entries.map((e) => [e.result, e.claimNames])).toEqual([
-      ['failed', []],
-      ['failed', []],
-    ]);
+    expect(entries.map((e) => [e.result, e.claimNames])).toEqual([['failed', []]]);
   });
 
   it('optional claims: the presentation has exactly the required and the chosen disclosures; the history their names', async () => {
@@ -465,14 +526,14 @@ describe('sharePendingRequest() and the share history', () => {
         },
       ]);
     };
-    expect((await share())?.outcome).toBe('shared');
+    expect(outcomeOf(await share())).toBe('shared');
     expect(disclosed()).toEqual(['full_name', 'employee_id']);
-    expect((await share(['work_location']))?.outcome).toBe('shared');
+    expect(outcomeOf(await share(['work_location']))).toBe('shared');
     expect(disclosed()).toEqual(['full_name', 'employee_id', 'work_location']);
-    expect((await share(['designation', 'work_location']))?.outcome).toBe('shared');
+    expect(outcomeOf(await share(['designation', 'work_location']))).toBe('shared');
     expect(disclosed()).toEqual(['full_name', 'employee_id', 'designation', 'work_location']);
     // never department, which nobody asked for
-    expect((await share(['department']))?.outcome).toBe('shared');
+    expect(outcomeOf(await share(['department']))).toBe('shared');
     expect(disclosed()).toEqual(['full_name', 'employee_id']);
     expect((await vault.shares()).map((entry) => entry.claimNames)).toEqual([
       ['full_name', 'employee_id'],
@@ -493,6 +554,75 @@ describe('sharePendingRequest() and the share history', () => {
     expect((await vault.shares()).map((e) => e.result)).toEqual(['unknown', 'failed']);
   });
 
+  it.each([
+    ['revoked', { value: 'revoked', checkedAt: '2026-12-03T05:00:00.000Z' }],
+    ['superseded', { value: 'superseded', checkedAt: '2026-12-03T05:00:00.000Z' }],
+  ] as const)(
+    'the chosen credential is %s by the time it is read (re-checked before signing): nothing built or sent, no history, the request is back',
+    async (_name, status) => {
+      vault.openVault();
+      const id = await vault.put(await credential(), status);
+      await readyRequest();
+      world.answers[RESPONSE_URI] = { text: '{}' };
+      const used = proof();
+      expect(
+        await sharePendingRequest(used, [{ queryId: 'employment-verification', credentialId: id }]),
+      ).toEqual({ gone: [id] });
+      expect(world.posted).toHaveLength(0);
+      expect(await vault.shares()).toEqual([]);
+      expect(getPendingRequest()).toMatchObject({ phase: 'ready' });
+      // the proof is used up: the same one cannot share now
+      expect(
+        await sharePendingRequest(used, [{ queryId: 'employment-verification', credentialId: id }]),
+      ).toBeNull();
+    },
+  );
+
+  it('no choice for a query: nothing built or sent (not-sent), failed in the history', async () => {
+    await storedCredential();
+    await readyRequest();
+    expect(
+      outcomeOf(
+        await sharePendingRequest(proof(), [{ queryId: 'another-query', credentialId: 'x' }]),
+      ),
+    ).toBe('not-sent');
+    expect(world.posted).toHaveLength(0);
+    expect((await vault.shares())[0]).toMatchObject({ result: 'failed', claimNames: [] });
+  });
+
+  it('expired by the time it is read: gone as well', async () => {
+    vault.openVault();
+    const id = await vault.put({ ...(await credential()), expiresAt: '2020-01-01T00:00:00.000Z' });
+    await readyRequest();
+    expect(
+      await sharePendingRequest(proof(), [
+        { queryId: 'employment-verification', credentialId: id },
+      ]),
+    ).toEqual({ gone: [id] });
+    expect(world.posted).toHaveLength(0);
+  });
+
+  it('gone, but the request was forgotten meanwhile (a lock or leaving): it is NOT put back', async () => {
+    vault.openVault();
+    const id = await vault.put(await credential(), {
+      value: 'revoked',
+      checkedAt: '2026-12-03T05:00:00.000Z',
+    });
+    await readyRequest();
+    const read = vault.get;
+    jest.spyOn(vault, 'get').mockImplementation(async (credentialId) => {
+      clearPendingRequest(); // e.g. PendingOfferLock on a lock
+      return read(credentialId);
+    });
+    expect(
+      await sharePendingRequest(proof(), [
+        { queryId: 'employment-verification', credentialId: id },
+      ]),
+    ).toEqual({ gone: [id] });
+    expect(getPendingRequest()).toBeNull();
+    expect(world.posted).toHaveLength(0);
+  });
+
   it('locked while sending: the outcome is still returned, the entry is lost', async () => {
     const id = await storedCredential();
     await readyRequest();
@@ -501,7 +631,7 @@ describe('sharePendingRequest() and the share history', () => {
       { queryId: 'employment-verification', credentialId: id },
     ]);
     vault.closeVault();
-    expect((await sharing)?.outcome).toBe('not-sent'); // the vault was locked before the credential was read
+    expect(outcomeOf(await sharing)).toBe('not-sent'); // the vault was locked before the credential was read
   });
 
   it('recordShare() refuses anything that is not a claim name', async () => {

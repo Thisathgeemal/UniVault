@@ -10,6 +10,7 @@ import { ZodError, type z } from 'zod';
 import { AppError } from '../lib/errors.js';
 import { OAuthError } from '../lib/oauth-error.js';
 import { getValidated, validate } from '../middleware/validate.js';
+import type { VerificationSession } from '../db/schema.js';
 import {
   RESPONSE_MALFORMED,
   RESPONSE_NOT_AVAILABLE,
@@ -25,6 +26,26 @@ export const RESPONSE_BODY_LIMIT = '256kb';
 const ROUTE = '/api/v1/verifications/:handle';
 /** Any case, as Express matches it. */
 const VERIFICATION_PATH = /^\/api\/v1\/verifications\/[^/]+(?:\/(request|response))?\/?$/i;
+/**
+ * The UniVault extension parameter of the response endpoint's 200 body (Decision 049, verification-sessions-api.md §4.3): the
+ * outcome of a processed presentation, for the holder (the data subject). ONLY `accepted` or `rejected`: never a reason
+ * code, a check or any other detail, which would turn the endpoint into an oracle for forged presentations.
+ */
+export const HOLDER_OUTCOME_PARAMETER = 'univault_outcome';
+export type HolderOutcome = 'accepted' | 'rejected';
+
+/**
+ * The 200 body: `{ univault_outcome }` when a presentation was checked (the session is now verified or rejected), `{}`
+ * otherwise (a decline, or a session cancelled or expired while it was checked: nothing to tell).
+ */
+export function responseBody(session: Pick<VerificationSession, 'status'>): {
+  [HOLDER_OUTCOME_PARAMETER]?: HolderOutcome;
+} {
+  if (session.status === 'verified') return { [HOLDER_OUTCOME_PARAMETER]: 'accepted' };
+  if (session.status === 'rejected') return { [HOLDER_OUTCOME_PARAMETER]: 'rejected' };
+  return {};
+}
+
 /** What logs show instead of the URL (the handle opens the request), or null for another path. */
 export function verificationRouteTemplate(path: string): string | null {
   const match = VERIFICATION_PATH.exec(path);
@@ -35,7 +56,9 @@ export function verificationRouteTemplate(path: string): string | null {
  * The PUBLIC side of verification sessions, for wallets (OpenID4VP 1.0, Decisions 041 and 042). No login.
  *   GET  /api/v1/verifications/:handle/request    the signed request object (request_uri)
  *   POST /api/v1/verifications/:handle/response   the answer (response_uri, direct_post, §8.2): a presentation or an
- *                                                 error (§8.5); 200 {} or an OAuth error (400 invalid_request)
+ *                                                 error (§8.5); 200 { univault_outcome } for a checked
+ *                                                 presentation (Decision 049), 200 {} for a decline, or an OAuth
+ *                                                 error (400 invalid_request)
  *
  * Mounted before the API's JSON parser. Only the response route reads a body: form-encoded, at most
  * RESPONSE_BODY_LIMIT, never logged or stored (only a whitelisted error code is kept). HEAD is refused, because Express
@@ -112,7 +135,7 @@ export function verificationsRouter(deps: {
         },
         'Verification response received',
       );
-      res.status(200).json({});
+      res.status(200).json(responseBody(session));
     },
     responseErrors,
   );

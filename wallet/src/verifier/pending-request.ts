@@ -7,6 +7,7 @@
  * builds the presentation in memory, sends it and drops it.
  */
 import { decodeSdJwt } from '@univault/crypto-core';
+import { displayStatus, USABLE_STATUSES } from '../credentials/status';
 import type { CredentialTypeKey } from '../credentials/types';
 import { checkAuthProof, endAuthProof, type AuthProof } from '../security/auth-proof';
 import * as vault from '../vault/vault';
@@ -42,6 +43,8 @@ export const REQUEST_EXPIRY_MARGIN_MS = 5_000;
 let pending: PendingRequest | null = null;
 let link: RequestLink | null = null;
 let running: AbortController | null = null;
+/** Counts every replacement or clearing of the request, so a share can tell whether it may put its request back. */
+let epoch = 0;
 const listeners = new Set<() => void>();
 
 function set(next: PendingRequest | null): void {
@@ -52,6 +55,7 @@ function set(next: PendingRequest | null): void {
 
 /** Fetches and checks the request of a scanned code; a running one is dropped. */
 export function startRequest(next: RequestLink): void {
+  epoch += 1;
   running?.abort();
   const controller = new AbortController();
   running = controller;
@@ -72,6 +76,7 @@ export function startRequest(next: RequestLink): void {
  * the request screen says so, with the failed check for development builds. Nothing is fetched.
  */
 export function showNotConfigured(): void {
+  epoch += 1;
   running?.abort();
   running = null;
   link = null;
@@ -86,6 +91,7 @@ export function retryRequest(): void {
 export const getPendingRequest = (): PendingRequest | null => pending;
 
 export function clearPendingRequest(): void {
+  epoch += 1;
   running?.abort();
   running = null;
   link = null;
@@ -119,6 +125,15 @@ export interface ShareChoice {
  */
 export type ShareResult = ShareOutcome | 'mismatch';
 
+/**
+ * A chosen credential is no longer usable (revoked, replaced, expired or deleted since the consent showed it): nothing
+ * was built, signed or sent, no History entry; the request is back in memory (unless it was forgotten meanwhile) and
+ * the consent asks for another choice. `gone` = the vault ids of those credentials.
+ */
+export interface CredentialsGone {
+  gone: readonly string[];
+}
+
 export interface ShareSummary {
   outcome: ShareResult;
   /** The verifier's names, for "Shared with …". */
@@ -128,6 +143,8 @@ export interface ShareSummary {
 
 /** The share record's result for an outcome. */
 const RESULTS = {
+  accepted: 'accepted',
+  rejected: 'rejected',
   shared: 'shared',
   refused: 'failed',
   'not-sent': 'failed',
@@ -137,6 +154,13 @@ const RESULTS = {
 
 class Mismatch extends Error {}
 
+/** Thrown inside sharePendingRequest(): a chosen credential cannot be shared any more. */
+class Gone extends Error {
+  constructor(readonly ids: readonly string[]) {
+    super('credential no longer usable');
+  }
+}
+
 /**
  * Shares the shown request: ONLY with the AuthProof that authenticateForShare() made for THIS request (Decision 048):
  * a proof for another nonce, expired or used is refused before anything happens (null; the request stays, nothing is
@@ -145,30 +169,40 @@ class Mismatch extends Error {}
  * the holder turned on are disclosed (claimsToShare()), nothing else. Every query's claims are checked against its claim
  * sets BEFORE anything is signed (`mismatch`: nothing built or sent); then the presentations are built and sent, then
  * dropped. The outcome is recorded in the History (the names of the claims actually shared only). `offline`: the phone has no connection at all, so nothing is sent.
+ * The status of every chosen credential is checked again right before anything is signed (the live channel may have
+ * revoked one while the holder was confirming): one that is no longer usable gives `CredentialsGone`.
  * Never throws.
  */
 export async function sharePendingRequest(
   proof: AuthProof,
   choices: readonly ShareChoice[],
   { offline = false, now = Date.now }: { offline?: boolean; now?: () => number } = {},
-): Promise<ShareSummary | null> {
+): Promise<ShareSummary | CredentialsGone | null> {
   const request = pending?.phase === 'ready' ? pending.request : null;
   if (!request || checkAuthProof(proof, request.nonce, now()) !== null) {
     endAuthProof(proof);
     return null;
   }
   clearPendingRequest();
+  const cleared = epoch;
   const { identity } = request;
   const types: CredentialTypeKey[] = [];
   const names: string[] = [];
   let outcome: ShareResult;
+  let gone: readonly string[] | null = null;
   try {
     // 1. what each query gets, all checked before anything is signed
     const planned = [];
+    const missing: string[] = [];
     for (const query of request.queries) {
       const choice = choices.find((c) => c.queryId === query.id);
-      const record = choice ? await vault.get(choice.credentialId) : null;
-      if (!record) throw new Error('no credential');
+      if (!choice) throw new Error('no credential');
+      const record = await vault.get(choice.credentialId);
+      // deleted, or no longer valid: checked again here, just before signing
+      if (!record || !USABLE_STATUSES.includes(displayStatus(record, now()))) {
+        missing.push(choice.credentialId);
+        continue;
+      }
       const { payload, disclosures } = await decodeSdJwt(record.sdJwt);
       const claimNames = claimsToShare(
         query,
@@ -176,11 +210,12 @@ export async function sharePendingRequest(
           disclosed: new Set(disclosures.map(({ name }) => name)),
           visible: new Set(Object.keys(payload)),
         },
-        new Set(choice!.optional ?? []),
+        new Set(choice.optional ?? []),
       );
       if (!claimNames) throw new Mismatch();
       planned.push({ query, record, claimNames });
     }
+    if (missing.length > 0) throw new Gone(missing);
     // 2. built, then sent
     const presentations = new Map<string, string>();
     for (const { query, record, claimNames } of planned) {
@@ -201,6 +236,11 @@ export async function sharePendingRequest(
     }
     outcome = offline ? 'not-sent' : await sendPresentation(request, vpTokenOf(presentations));
   } catch (error) {
+    if (error instanceof Gone) {
+      // nothing built or sent (the proof is ended below); back on the consent unless a lock or leaving forgot it
+      if (epoch === cleared) set({ phase: 'ready', request });
+      gone = error.ids;
+    }
     // a key, the vault or crypto-core refused: nothing left the phone (no message: it could quote)
     outcome = error instanceof Mismatch ? 'mismatch' : 'not-sent';
     names.length = 0; // nothing was shared
@@ -208,6 +248,7 @@ export async function sharePendingRequest(
     endAuthProof(proof); // single use: nothing left of it for another share
     for (const choice of choices) vault.forget(choice.credentialId);
   }
+  if (gone) return { gone };
   try {
     await vault.recordShare({
       verifierName: identity.displayName,

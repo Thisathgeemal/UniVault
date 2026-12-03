@@ -166,7 +166,8 @@ The verifier portal has words for `invalid_signature`, `issuer_not_accepted`, `c
 2. Transaction 1: the session (locked, after lazy expiry) must match `state` and be `request_retrieved` → `response_received`.
 3. `verifyPresentation()` **outside** a transaction (its lookups use the database; PGlite has one connection).
 4. Transaction 2: `response_received` → `verified` or `rejected` (`reasonCode` = `firstFailureCode`) and the result through `recordResult()`. If the session was cancelled or expired in between, that stays and nothing is kept.
-5. The wallet gets `200 {}` either way: which check failed is the verifier's business.
+5. The wallet gets `200 { "univault_outcome": "accepted" }` (now `verified`) or `200 { "univault_outcome": "rejected" }` (now `rejected`), built from the session state alone by `responseBody()` (Decision 049, amending 043; API doc §4.3).
+   Never a reason code or a check: which check failed is the verifier's business, and telling the sender would be an oracle for forged presentations. `{}` if the session was cancelled or expired meanwhile.
 
 ## 6. What is stored
 
@@ -187,7 +188,8 @@ Never stored or logged: the `vp_token`, a presentation, a disclosure, the KB-JWT
 
 ## 8. Limitations
 
-- The wallet cannot send a presentation yet (its sharing screen is the next task): presentations come from tests and from the evidence guide.
+- **Checked against an independent implementation:** the wallet's presentations are verified by `@meeco/sd-jwt` 1.3.2 (a wallet dev dependency, not in the app) as well as by crypto-core, and both refuse the same 13 forgeries (`wallet/test/presentation-interop.test.ts`; script
+  `scripts/evidence/s3-decode-presentation.mjs`). No disagreement found. Meeco does not check `aud` or `nonce` itself: a verifier using it compares them from `decodeSDJWT()`. `@sd-jwt/core` was not used for this: crypto-core depends on it, so it is not independent.
 - No encrypted answer (`direct_post.jwt`), no `wallet_nonce` (see the API doc §7).
 - Issuer trust is "a UniVault issuer" (`acceptedIssuers: any` in every template); no trust lists, no X.509.
 - The status is UniVault's own per-credential status (Decision 013); IETF Token Status List is future work.

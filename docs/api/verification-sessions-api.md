@@ -42,7 +42,7 @@ sequenceDiagram
     alt the holder shares
         W->>B: POST response_uri vp_token, state
         B->>B: → response_received; verifyPresentation()<br/>→ verified | rejected, result stored
-        B-->>W: 200 {} (either way)
+        B-->>W: 200 { univault_outcome: accepted | rejected }
     else the holder declines
         W->>B: POST response_uri error=access_denied, state
         B-->>W: 200 {}; → declined
@@ -316,14 +316,24 @@ only, while the session is `request_retrieved`. Once an answer came, or the sess
 
 `application/x-www-form-urlencoded`, at most 256 KB (`RESPONSE_BODY_LIMIT`), at most 10 parameters; the only route that reads a body. Exactly one of:
 
-| Parameters                                        | Result                                                                         |
-| ------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `vp_token`, `state`                               | `request_retrieved` → `response_received` → `verified` \| `rejected`; `200 {}` |
-| `error`, `state` (`error_description` is ignored) | `request_retrieved` → `declined`, reason = the whitelisted code; `200 {}`      |
+| Parameters                                        | Result                                                                                                                       |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `vp_token`, `state`                               | `request_retrieved` → `response_received` → `verified` \| `rejected`; `200 { "univault_outcome": "accepted" \| "rejected" }` |
+| `error`, `state` (`error_description` is ignored) | `request_retrieved` → `declined`, reason = the whitelisted code; `200 {}`                                                    |
 
 - `vp_token` is checked at once by `verifyPresentation()` ([presentation-verification.md](../verification/presentation-verification.md)): the DCQL answer form (§8.1: a JSON object of query ids, each with 1 to 10 presentations), then the five checks.
-  One that is not a DCQL answer is **rejected** with `malformed_presentation` (the session ends; `200 {}`), not refused. Never stored, never logged.
-- **The wallet gets `200 {}` whether the presentation was accepted or rejected:** the outcome is the verifier's business, and telling the wallet which check failed would help nobody but someone probing.
+  One that is not a DCQL answer is **rejected** with `malformed_presentation` (the session ends; `200 { "univault_outcome": "rejected" }`), not refused. Never stored, never logged.
+- **`univault_outcome` (a UniVault extension parameter, Decision 049; amends Decision 043):** the 200 answer to a `vp_token` carries the outcome for the holder, who is the data subject:
+
+  | Session after the check                                             | Body                                 |
+  | ------------------------------------------------------------------- | ------------------------------------ |
+  | `verified`                                                          | `{ "univault_outcome": "accepted" }` |
+  | `rejected`                                                          | `{ "univault_outcome": "rejected" }` |
+  | anything else (a session cancelled or expired while it was checked) | `{}`                                 |
+
+  It never carries a reason code, a check name or any other detail: telling the sender which check failed would make the endpoint an oracle for forging presentations. The verifier's staff see the reasons (§3.1). A decline (`error=…`) still gets `200 {}`: nothing was checked.
+  OpenID4VP 1.0 §8.2 has the endpoint answer `200` with a JSON object and defines only `redirect_uri` in it; a wallet that does not know the extra member should simply not use it, as with the request's `univault_purpose` (how other wallets treat it: not tested, verify). Built by `responseBody()` in `verifications.routes.ts`; read by the wallet's `holderOutcomeOf()` (strict: anything but these two exact strings is "outcome unknown").
+
 - `state` must be the session's (constant-time comparison). OpenID4VP does not require a wallet to send it with an error (§8.5); UniVault requires it on every answer (§14.3.2: the verifier SHOULD check it), and the wallet sends it.
 - **Refusals** (OpenID4VP defines no error answer of the response endpoint; UniVault uses RFC 6749 §5.2's format): `400 { "error": "invalid_request", "error_description": … }` with one of two fixed texts: `The response is malformed` (body, parameters, `vp_token`
   not form-encoded, unknown charset) or `This request is not available` (unknown or malformed address, wrong `state`, request never fetched, an answer already came, cancelled, final, or over: **the state does not change**, except that an overdue session is
@@ -363,4 +373,4 @@ Unknown, expired, cancelled, answered, declined, used up, template disabled sinc
 - Whoever sees the QR code can read the request: a template's name of claims and who asks. Nothing personal.
 - Sessions, their history and results are not deleted (backlog); only the disclosed claims are (retention).
 - **Updates by short polling** (Decision 042), not pushed: up to one poll interval (2–3 s) of delay; a `204` keeps unchanged polls cheap. Server-Sent Events are future work.
-- The wallet cannot send a presentation yet (its sharing screen is the next task): today presentations come from tests and the evidence guide.
+- **`univault_outcome` is UniVault's own:** another verifier may answer `200 {}`; the UniVault wallet then shows "Shared with …" (delivered, outcome unknown).

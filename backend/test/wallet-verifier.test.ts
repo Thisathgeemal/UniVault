@@ -384,7 +384,8 @@ describe.skipIf(!walletInstalled)(title, () => {
       }),
     });
     const vpToken = walletShare.vpTokenOf(new Map([[query!.id, presentation]]));
-    expect(await walletShare.sendPresentation(loaded.request, vpToken)).toBe('shared');
+    // the verifier tells the holder its outcome, never why (Decision 049)
+    expect(await walletShare.sendPresentation(loaded.request, vpToken)).toBe('accepted');
 
     const status = await request(app)
       .get(`/api/v1/verifier/sessions/${sessionId}/status`)
@@ -404,6 +405,81 @@ describe.skipIf(!walletInstalled)(title, () => {
     expect(Object.keys(result.body.disclosedClaims).sort()).toEqual([...names!].sort());
     // never twice: the verifier refuses a second answer, and the wallet does not call that shared
     expect(await walletShare.sendPresentation(loaded.request, vpToken)).toBe('refused');
+  });
+
+  it('Share of a credential the issuer revoked: delivered, and the wallet is told "rejected" (no reason); the verifier sees credential_revoked', async () => {
+    const admin = await t.tokenFor(STAFF.employerAdmin);
+    const officer = await t.tokenFor(STAFF.employerOfficer);
+    await request(app)
+      .post('/api/v1/issuers/employer-a/keys')
+      .set('Authorization', `Bearer ${admin}`);
+    const employee = (
+      JSON.parse(
+        readFileSync(new URL('./fixtures/seed-data/employees.json', import.meta.url), 'utf8'),
+      ) as { records: { claims: Record<string, unknown> }[] }
+    ).records[1]!.claims;
+    const holder = await request(app)
+      .post('/api/v1/holders')
+      .set('Authorization', `Bearer ${officer}`)
+      .send({ claims: { ...employee, employee_id: 'WSHARE-REVOKED-1' } });
+    const pending = await request(app)
+      .post('/api/v1/credentials')
+      .set('Authorization', `Bearer ${officer}`)
+      .send({ holderId: holder.body.id });
+    expect(pending.status).toBe(201);
+    const { kid } = await walletKeys.createKey('credential');
+    const signer = createCredentialsService(t.database.db, loadCredentialSchemas(), {
+      keyStore: store,
+      publicBaseUrl: origin,
+      now: () => new Date(),
+    });
+    const { sdJwt } = await signer.signCredential(
+      pending.body.id,
+      await walletKeys.getPublicJwk(kid),
+    );
+    const revoked = await request(app)
+      .post(`/api/v1/credentials/${pending.body.id}/revoke`)
+      .set('Authorization', `Bearer ${admin}`)
+      .send({ reason: 'employment_ended' });
+    expect(revoked.status).toBe(200);
+
+    const { qrContent, sessionId, token } = await startSession(
+      STAFF.agencyOfficer,
+      'employment-verification',
+    );
+    const loaded = await walletRequest.loadVerificationRequest(scan(qrContent));
+    if (!loaded.ok) throw new Error(loaded.problem);
+    const [query] = loaded.request.queries;
+    const decoded = await decodeSdJwt(sdJwt);
+    const names = walletShare.claimsToShare(query, {
+      disclosed: new Set(decoded.disclosures.map(({ name }) => name)),
+      visible: new Set(Object.keys(decoded.payload)),
+    })!;
+    const presentation = await walletShare.buildPresentation({
+      sdJwt,
+      holderKid: kid,
+      claimNames: names,
+      clientId: loaded.request.clientId,
+      nonce: loaded.request.nonce,
+      proof: walletAuth.mintAuthProof({
+        nonce: loaded.request.nonce,
+        signatures: 1,
+        now: Date.now(),
+      }),
+    });
+    expect(
+      await walletShare.sendPresentation(
+        loaded.request,
+        walletShare.vpTokenOf(new Map([[query!.id, presentation]])),
+      ),
+    ).toBe('rejected');
+    const status = await request(app)
+      .get(`/api/v1/verifier/sessions/${sessionId}/status`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(status.body).toMatchObject({
+      state: 'rejected',
+      outcome: { result: 'rejected', reasonCode: 'credential_revoked' },
+    });
   });
 
   it('KYC v2 (Decision 047): the wallet reads both claim sets; the backend verifies an answer with the nationality and one without', async () => {
@@ -488,7 +564,7 @@ describe.skipIf(!walletInstalled)(title, () => {
           loaded.request,
           walletShare.vpTokenOf(new Map([[query!.id, presentation]])),
         ),
-      ).toBe('shared');
+      ).toBe('accepted');
       const result = await request(app)
         .get(`/api/v1/verifier/sessions/${sessionId}/result`)
         .set('Authorization', `Bearer ${token}`);

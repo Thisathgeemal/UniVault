@@ -225,6 +225,7 @@ cleanly.)
 - `micro-rsa-dsa-dh` 0.4.0 (crypto-core: RS256 VERIFICATION only, Decision 030); `@noble/hashes` 2.4.0 (crypto-core); `@noble/curves` 2.4.0 (root dev dependency,
   used by the SD-JWT spike; wallet and crypto-core dependency for ES256, Decisions 007 and 027)
 - `ws` 8.23.1 (backend: the WebSocket channel; `@types/ws` 8.18.2)
+- `@meeco/sd-jwt` 1.3.2 (wallet **devDependency only**, Decision 049: the independent verifier of `test/presentation-interop.test.ts` and `scripts/evidence/s3-decode-presentation.mjs`; never import it from `src/` or `app/`. Not `@sd-jwt/core` for this: crypto-core ships it)
 - Express 5.3, zod 4, pino 10, Drizzle ORM 0.45, PGlite 0.5, jose 6, ajv 8.20,
   Vitest 5.1.1 (backend: express 5.3.0, zod 4.6.7, pino 10.4.0, drizzle-orm 0.45.4,
   @electric-sql/pglite 0.5.17, jose 6.2.18)
@@ -293,7 +294,7 @@ cd crypto-core && npm test                  # crypto-core tests (823) + coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation, templates and the name rule (99 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (102 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 2397 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 2443 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd wallet && npm run check:benchmark-bundle   # two real exports: nothing of the benchmark in a normal bundle (PowerShell)
 cd crypto-core && npm run bench | bench:interpreter [-- --runs 100]   # PC baseline of the crypto benchmark
@@ -425,8 +426,9 @@ of `D:/...`. See Sprint 1, Issue 6.
     Platform keys: in-memory cache in `verifier-identity.ts` (`PLATFORM_KEYS_TTL_MS` 1 h, one refresh on an unknown kid, failures not cached); `test/setup.ts` clears it before each test (`clearPlatformKeysCache()`).
   - **Sharing (mobile-wallet.md §31):** consent on the request's own route (a route change forgets the request), values only through `useVaultRecord()`; Share ONLY after `authenticateForShare()` (§31.2); then ONLY `sharePendingRequest(proof, …)` (takes the request out of memory at
     once) → `claimsToShare()` (every required claim + ONLY the optional ones the holder turned on, checked with `isClaimSet()` before signing, else `mismatch` and nothing sent; disclosures only, never one more) → `buildPresentation()` (crypto-core `createPresentation()` + `createKeyBindingJwt()`, `aud` = whole `client_id`, the request's nonce, signed by `keys.signKeyBinding()` of
-    the credential's own key with the AuthProof) → `sendPresentation()` (form-encoded `vp_token` = `{ <query id>: [presentation] }` and `state`; one more try ONLY when no answer came, never after an answer). Outcomes `shared` | `refused` | `not-sent` | `unknown`: say "nothing was
-    shared" only when it certainly was not sent. History: `vault.recordShare()` with claim NAMES only (it refuses anything else); never log or store the presentation, KB-JWT, nonce or values.
+    the credential's own key with the AuthProof) → `sendPresentation()` (form-encoded `vp_token` = `{ <query id>: [presentation] }` and `state`; one more try ONLY when no answer came, never after an answer). Outcomes `accepted` | `rejected` | `shared` | `refused` | `not-sent` | `unknown`: say "nothing was
+    shared" only when it certainly was not sent. **The verifier's outcome (Decision 049):** the backend's 200 answer to a `vp_token` is built ONLY by `responseBody()` (`verifications.routes.ts`) from the session state: `{ univault_outcome: 'accepted' | 'rejected' }`, `{}` for a decline; NEVER add a reason code, check name or detail to it (forgery oracle; a test greps the body for every code). The wallet reads it ONLY through `holderOutcomeOf()` (exact strings, else `shared` = delivered, outcome unknown). History: `vault.recordShare()` with claim NAMES only (it refuses anything else); never log or store the presentation, KB-JWT, nonce or values.
+  - **Live data on open screens (sprint-3.md Issue 6):** NEVER use a non-null assertion (`!`) or `find(...)!` on data that can change while a screen is open (vault matches and statuses from the live channel, expiry, deletions). Derive the selection from the current data (consent: `matchFor()`, `null` = choose again with "no longer valid") and render a dependent component only with a value. `sharePendingRequest()` re-checks the chosen credentials' status (`USABLE_STATUSES`) right before signing and returns `{ gone }` (nothing sent, request put back); the request flow has its own `ErrorBoundary` fallback ("nothing was shared").
   - **Optional claims in the wallet (Decision 047, mobile-wallet.md §31.1):** `readDcql()` accepts only claim sets that are every combination of the optional claims (else `dcql-claim-sets-unsupported`); matching = every REQUIRED claim. On the consent optional claims are
     OFF by default (`Toggle`, value shown only when on; "Not in your credential" disabled) and reset when another credential is chosen; required ones show a lock. Never pre-select an optional claim; toggling sends nothing.
   - **Authorising every share (Decision 048, wallet-authentication.md §12, holder-keys.md §12):** EVERY Share calls `authenticateForShare(request, { details })` (`src/security/share-auth.ts`: `authenticate()` with "Share N details with <verifier>", biometric first, PIN
@@ -1226,6 +1228,7 @@ secrets or personal data may appear in responses or logs.
   | 046 | Purpose is template-defined and signed; no free text                          | Accepted |
   | 047 | Optional claims via DCQL claim_sets, max 3, default off in wallet             | Accepted |
   | 048 | Disclosure authorisation is enforced per share by the key manager             | Accepted |
+  | 049 | The holder is told whether the verifier accepted a presentation, never why    | Accepted |
 
 - **Evidence screenshots:** `docs/dev-log/evidence/s<sprint>-<YYYY-MM-DD>-<feature>-<what>.png`.
 - **Commits:** include the Jira key, e.g. `SCRUM-XX: <summary>`.
@@ -1233,13 +1236,13 @@ secrets or personal data may appear in responses or logs.
 ## Done so far (Sprint 1, Sprint 2 from 27 Nov, Sprint 3 from 1 Dec)
 
 Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-validation 1 Dec; the portals and their packages 1 Dec): **crypto-core 823 tests** (15 files; 99.54% statements, 98.01% branches, 100% functions, 99.74% lines), **backend
-1508 tests** (40 files in two Vitest projects; 94.68% statements, 92.51% branches, 97.17% functions, 94.89% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
+1517 tests** (40 files in two Vitest projects; 94.69% statements, 92.53% branches, 97.18% functions, 94.9% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
 files; 98.2% statements, 92.86% branches, 98.46% functions, 98.82% lines;
 thresholds 96 / 91 / 97 / 98) plus **19 Playwright e2e tests**, **portal-core 66 tests** (6 files; 98.64% statements,
 94.71% branches, 98.31% functions, 99.46% lines; thresholds 98 / 94 / 98 / 99), **verifier-portal 167 tests** (8 files; 99.69% statements,
 99.46% branches, 99.08% functions, 99.83% lines; thresholds 99 / 99 / 99 / 99) plus **13 Playwright e2e tests**, **portal-ui 102
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 2397 tests** (53 files, Jest + RNTL; 99.58% statements, 97.83% branches, 99.39% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 2443 tests** (55 files, Jest + RNTL; 99.58% statements, 97.84% branches, 99.39% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 99 tests** (3 files, 3 Dec; 99.39%
 statements, 94.44% branches, 100% functions, 99.29% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1515,3 +1518,6 @@ replaces }`.
 - **Authorising every share** (3 Dec, Sprint 3, Decision 048, `docs/security/wallet-authentication.md` §12, `docs/frontend/mobile-wallet.md` §31.2): `authenticateForShare()` for every share (biometric first, PIN with the unlock's attempt limits), a single-use 30 s AuthProof for the
   request's nonce, `keys.signKeyBinding()` requires it and `sign()` / `signJwt()` refuse kb+jwt; threat model; Level 2 (keys encrypted per share) not built, blocked by the live channel's unattended signatures (holder-keys.md §12). Evidence guide
   `docs/dev-log/evidence/s3-share-auth-guide.md`; screenshots not taken; Sinhala not reviewed; not run on a phone.
+- **Presentation audit, conformance and the holder's outcome** (3 Dec, Sprint 3, Decision 049 amending 043, `docs/api/verification-sessions-api.md` §4.3, `docs/frontend/mobile-wallet.md` §31.3): `univault_outcome` (accepted / rejected, never a reason; declines `{}`), wallet screens "Accepted by …" / "Not accepted by …" / "Shared with …" and History accepted / rejected / shared; conformance test (node:crypto) and independent verification with `@meeco/sd-jwt` (dev only; agrees with UniVault on the valid presentation and 13 forgeries; it checks no `aud` / `nonce`); `scripts/evidence/s3-decode-presentation.mjs`; integration rejected for a revoked credential. Evidence guide
+  `docs/dev-log/evidence/s3-presentation-guide.md`; screenshots not taken; Sinhala not reviewed; not run on a phone.
+- **Bug fix: crash when the chosen credential is revoked during consent** (3 Dec, Sprint 3, `docs/dev-log/sprint-3.md` Issue 6, found on a device): live matching instead of `find(...)!`, "This credential is no longer valid. Choose another.", Share off until a new choice, no-match state when none remain, re-check before signing (`{ gone }`), request-flow error boundary; non-null assertions removed from `request.tsx` and `pending-request.ts`.

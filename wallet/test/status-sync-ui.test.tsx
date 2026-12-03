@@ -474,7 +474,7 @@ describe('History', () => {
       'Zyx Verifier',
       'Employment credential',
       formatDateTime(at, 'en'),
-      'Shared',
+      en.history.shares.results.shared, // delivered, outcome unknown (Decision 049)
     ])
       expect(page.getByText(text)).toBeOnTheScreen();
     expect(screen.getByTestId('history-claim-full_name')).toBeOnTheScreen();

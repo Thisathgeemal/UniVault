@@ -14,7 +14,14 @@
  * that failed (never an address, key or value); release builds show the generic message only.
  */
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, View } from 'react-native';
 import {
@@ -25,6 +32,7 @@ import {
   Collapsible,
   CredentialCard,
   EmptyState,
+  ErrorBoundary,
   ErrorState,
   Icon,
   ListItem,
@@ -40,12 +48,12 @@ import {
 import { requestDetailsEnabled } from '../../../src/config/app-info';
 import { claimLabel } from '../../../src/credentials/claim-labels';
 import { buildClaimView, type ClaimField } from '../../../src/credentials/claim-view';
-import { displayStatus, isPastExpiry, type WalletStatus } from '../../../src/credentials/status';
+import { displayStatus, isPastExpiry, USABLE_STATUSES } from '../../../src/credentials/status';
 import { isLanguage } from '../../../src/i18n';
 import { useNoNetwork } from '../../../src/lib/connectivity';
 import { useNow } from '../../../src/lib/use-now';
 import { ROUTES } from '../../../src/navigation/routes';
-import type { AuthProof } from '../../../src/security/auth-proof';
+import { endAuthProof, type AuthProof } from '../../../src/security/auth-proof';
 import { useAuthenticateForShare, type ShareAuthFailure } from '../../../src/security/share-auth';
 import { useTheme } from '../../../src/theme/use-theme';
 import { useVaultMatches, useVaultRecord, type VaultMatch } from '../../../src/vault/use-vault';
@@ -86,6 +94,9 @@ export default function VerificationRequestScreen() {
   const [sharing, setSharing] = useState<Sharing | null>(null);
   // the proof was refused when the share began (too late): back on the consent with the message
   const [late, setLate] = useState(false);
+  // a chosen credential became unusable after Share (checked again before signing): back on the consent with the
+  // holder's choices, the unusable ones left out
+  const [returned, setReturned] = useState<Returned | null>(null);
   const backToScanner = () => router.dismissTo(ROUTES.scan);
 
   useFocusEffect(useCallback(() => clearPendingRequest, [])); // left
@@ -93,6 +104,16 @@ export default function VerificationRequestScreen() {
   const share: OnShare = async (choices, offline, proof, biometricsInvalidated) => {
     setSharing({ step: 'sending' });
     const summary = await sharePendingRequest(proof, choices, { offline });
+    if (summary && 'gone' in summary) {
+      // nothing was built or sent
+      setReturned((before) => ({
+        choices,
+        gone: [...(before?.gone ?? []), ...summary.gone],
+      }));
+      setLate(false);
+      setSharing(null);
+      return;
+    }
     // null: the request was forgotten in the meantime (a lock), or the proof was refused: nothing was sent
     setLate(!summary);
     setSharing(summary ? { step: 'done', summary, biometricsInvalidated } : null);
@@ -122,9 +143,34 @@ export default function VerificationRequestScreen() {
       ) : pending.phase === 'problem' ? (
         <Problem problem={pending.problem} check={pending.check} onScanAgain={backToScanner} />
       ) : (
-        <Ready request={pending.request} late={late} onLeave={backToScanner} onShare={share} />
+        <ErrorBoundary fallback={() => <RequestCrashed onBack={backToScanner} />}>
+          <Ready
+            request={pending.request}
+            late={late}
+            returned={returned}
+            onLeave={backToScanner}
+            onShare={share}
+          />
+        </ErrorBoundary>
       )}
     </Screen>
+  );
+}
+
+/**
+ * The request flow failed to render: nothing was shared (sending happens outside this boundary, and the consent sends
+ * nothing once it is gone), with the way back to the scanner. Nothing of the error is shown or logged.
+ */
+function RequestCrashed({ onBack }: { onBack: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <EmptyState
+      testID="request-crashed"
+      icon="alert-circle-outline"
+      title={t('request.crashTitle')}
+      message={t('request.crashMessage')}
+      action={{ label: t('scan.again'), onPress: onBack }}
+    />
   );
 }
 
@@ -182,16 +228,23 @@ function ProblemDetails({ check }: { check: RequestCheck }) {
   );
 }
 
-const USABLE: readonly WalletStatus[] = ['valid', 'notChecked'];
+/** What the consent gets back after a share found a chosen credential no longer usable. */
+interface Returned {
+  choices: readonly ShareChoice[];
+  /** Vault ids of the credentials that cannot be shared any more. */
+  gone: readonly string[];
+}
 
 function Ready({
   request,
   late,
+  returned,
   onLeave,
   onShare,
 }: {
   request: VerificationRequest;
   late: boolean;
+  returned: Returned | null;
   onLeave: () => void;
   onShare: OnShare;
 }) {
@@ -201,7 +254,7 @@ function Ready({
   const now = useNow(1000);
   const { identity, queries } = request;
   const { data } = useVaultMatches(queries);
-  const [consent, setConsent] = useState(late);
+  const [consent, setConsent] = useState(late || returned !== null);
   // ends a little before the verifier's clock says so: an answer sent in the last seconds would arrive too late
   const left = Math.ceil((request.endsAt - REQUEST_EXPIRY_MARGIN_MS - now) / 1000);
   const expired = left <= 0;
@@ -210,8 +263,10 @@ function Ready({
   const usableFor = (query: CredentialQuery) =>
     // only called once the matches are there (answerable, Consent and Matches all wait for them)
     (matches ?? /* istanbul ignore next -- unreachable, see above */ []).filter(
-      ({ queryId, summary }) =>
-        queryId === query.id && USABLE.includes(displayStatus(summary, now)),
+      ({ id, queryId, summary }) =>
+        queryId === query.id &&
+        USABLE_STATUSES.includes(displayStatus(summary, now)) &&
+        !returned?.gone.includes(id),
     );
   const answerable = matches !== null && queries.every((query) => usableFor(query).length > 0);
 
@@ -238,10 +293,12 @@ function Ready({
     </AppText>
   );
 
-  if (consent && matches) {
+  // no usable credential left for a query (e.g. revoked while the consent was open): the review's no-match state
+  if (consent && matches && answerable) {
     return (
       <Consent
         request={request}
+        initial={returned?.choices ?? null}
         usable={Object.fromEntries(queries.map((query) => [query.id, usableFor(query)]))}
         expired={expired}
         late={late}
@@ -401,6 +458,7 @@ function Matches({
  */
 function Consent({
   request,
+  initial,
   usable,
   expired,
   late,
@@ -410,6 +468,8 @@ function Consent({
   onShare,
 }: {
   request: VerificationRequest;
+  /** The choices of a share that came back (a chosen credential became unusable); null: the first usable ones. */
+  initial: readonly ShareChoice[] | null;
   usable: Record<string, VaultMatch[]>;
   expired: boolean;
   late: boolean;
@@ -422,21 +482,52 @@ function Consent({
   const theme = useTheme();
   const authenticateForShare = useAuthenticateForShare();
   const offline = useNoNetwork();
-  const [chosen, setChosen] = useState<Record<string, string>>(() =>
+  const [chosen, setChosen] = useState<Record<string, string | null>>(() =>
     Object.fromEntries(
-      request.queries.map((query) => [query.id, usable[query.id]![0]!.id] as const),
+      request.queries.map((query) => {
+        const before = initial?.find(({ queryId }) => queryId === query.id);
+        return [query.id, before?.credentialId ?? usable[query.id]?.[0]?.id ?? null] as const;
+      }),
     ),
   );
   // the optional claims turned on, per query: none at first, and none again after another credential is chosen
-  const [optional, setOptional] = useState<Record<string, readonly string[]>>({});
+  const [optional, setOptional] = useState<Record<string, readonly string[]>>(() =>
+    Object.fromEntries((initial ?? []).map(({ queryId, optional: on }) => [queryId, on ?? []])),
+  );
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<ShareAuthFailure | null>(null);
   // a proof refused when the share began (the screen's `late`) reads like a request that ended meanwhile
   const shownRefusal = refused ?? (late && !busy ? 'expired' : null);
-  const turnedOn = (queryId: string) => optional[queryId] ?? [];
+  /**
+   * The chosen credential if it is STILL one of the query's usable options. The options are live (the status channel,
+   * expiry, deletion): one that left them (revoked, replaced, expired, deleted) is no choice any more, so the holder
+   * must choose again ("no longer valid"), its optional claims count as off, and nothing can be shared until then.
+   */
+  const matchFor = (query: CredentialQuery): VaultMatch | null =>
+    (usable[query.id] ?? []).find(({ id }) => id === chosen[query.id]) ?? null;
+  const turnedOn = (query: CredentialQuery) => (matchFor(query) ? (optional[query.id] ?? []) : []);
+  const choices: ShareChoice[] | null = request.queries.every((query) => matchFor(query))
+    ? request.queries.map((query) => ({
+        queryId: query.id,
+        credentialId: chosen[query.id] as string,
+        optional: turnedOn(query),
+      }))
+    : null;
+  // what Share uses once the authorisation is back: the choices as they are THEN, and whether the consent is still here
+  const latest = useRef({ choices, mounted: true });
+  useEffect(() => {
+    latest.current.choices = choices;
+  });
+  useEffect(() => {
+    const state = latest.current;
+    state.mounted = true;
+    return () => {
+      state.mounted = false;
+    };
+  }, []);
   const requested = request.queries.reduce((sum, query) => sum + query.claims.length, 0);
   const sharing = request.queries.reduce(
-    (sum, query) => sum + requiredClaims(query).length + turnedOn(query.id).length,
+    (sum, query) => sum + requiredClaims(query).length + turnedOn(query).length,
     0,
   );
 
@@ -449,16 +540,14 @@ function Consent({
       setRefused(result.reason); // nothing is built or sent
       return;
     }
-    await onShare(
-      request.queries.map((query) => ({
-        queryId: query.id,
-        credentialId: chosen[query.id]!,
-        optional: turnedOn(query.id),
-      })),
-      offline,
-      result.proof,
-      result.biometricsInvalidated,
-    );
+    const { choices: now, mounted } = latest.current;
+    if (!mounted || !now) {
+      // a chosen credential became unusable while the holder was confirming (the notice says so), or the consent
+      // is gone: nothing is built or sent
+      endAuthProof(result.proof);
+      return;
+    }
+    await onShare(now, offline, result.proof, result.biometricsInvalidated);
   };
 
   return (
@@ -472,10 +561,21 @@ function Consent({
       />
       <Purpose request={request} testID="share-purpose" />
       {request.queries.map((query) => {
-        const options = usable[query.id]!;
+        const options = usable[query.id] ?? [];
+        const match = matchFor(query);
+        const noLonger = chosen[query.id] !== null && !match;
         return (
           <View key={query.id} style={{ gap: theme.space(2) }}>
-            {options.length > 1 ? (
+            {noLonger ? (
+              <AppText
+                tone="error"
+                accessibilityRole="alert"
+                testID={`share-no-longer-${query.id}`}
+              >
+                {t('share.noLongerValid')}
+              </AppText>
+            ) : null}
+            {options.length > 1 || !match ? (
               <Section title={t('share.choose')} testID={`share-choose-${query.id}`}>
                 <ChoiceList
                   choices={options.map(({ id, summary }) => ({
@@ -486,7 +586,7 @@ function Consent({
                     }),
                     testID: `share-option-${id}`,
                   }))}
-                  selected={chosen[query.id]!}
+                  selected={match?.id ?? ''}
                   onSelect={(id) => {
                     setChosen((now) => ({ ...now, [query.id]: id }));
                     setOptional((now) => ({ ...now, [query.id]: [] }));
@@ -494,18 +594,20 @@ function Consent({
                 />
               </Section>
             ) : null}
-            <SharedClaims
-              key={chosen[query.id]}
-              query={query}
-              match={options.find(({ id }) => id === chosen[query.id])!}
-              turnedOn={turnedOn(query.id)}
-              onToggle={(name, on) =>
-                setOptional((now) => {
-                  const others = (now[query.id] ?? []).filter((other) => other !== name);
-                  return { ...now, [query.id]: on ? [...others, name] : others };
-                })
-              }
-            />
+            {match ? (
+              <SharedClaims
+                key={match.id}
+                query={query}
+                match={match}
+                turnedOn={turnedOn(query)}
+                onToggle={(name, on) =>
+                  setOptional((now) => {
+                    const others = (now[query.id] ?? []).filter((other) => other !== name);
+                    return { ...now, [query.id]: on ? [...others, name] : others };
+                  })
+                }
+              />
+            ) : null}
           </View>
         );
       })}
@@ -523,7 +625,7 @@ function Consent({
       <View style={{ gap: theme.space(2) }}>
         <Button
           label={t('share.share')}
-          disabled={expired || busy}
+          disabled={expired || busy || !choices}
           loading={busy}
           onPress={() => void share()}
           testID="share-confirm"
@@ -701,7 +803,20 @@ function OutcomeState({ summary, onDone }: { summary: ShareSummary; onDone: () =
     i18n.language === 'si' && summary.verifierNameSi
       ? summary.verifierNameSi
       : summary.verifierName;
+  if (summary.outcome === 'accepted') {
+    return (
+      <>
+        <SuccessState
+          testID="share-accepted"
+          title={t('share.acceptedTitle', { verifier })}
+          body={t('share.acceptedBody', { verifier })}
+        />
+        <Button label={t('share.done')} onPress={onDone} testID="share-done" />
+      </>
+    );
+  }
   if (summary.outcome === 'shared') {
+    // delivered, but the verifier said nothing readable about its check: as before Decision 049
     return (
       <>
         <SuccessState
@@ -714,6 +829,7 @@ function OutcomeState({ summary, onDone }: { summary: ShareSummary; onDone: () =
     );
   }
   const KEYS = {
+    rejected: 'rejected',
     refused: 'refused',
     'not-sent': 'notSent',
     mismatch: 'mismatch',
@@ -723,7 +839,7 @@ function OutcomeState({ summary, onDone }: { summary: ShareSummary; onDone: () =
   return (
     <ErrorState
       testID={`share-${summary.outcome}`}
-      title={t(`share.${key}Title`)}
+      title={t(`share.${key}Title`, { verifier })}
       message={t(`share.${key}Message`, { verifier })}
       onRetry={onDone}
       retryLabel={t('share.done')}

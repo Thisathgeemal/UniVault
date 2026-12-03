@@ -76,6 +76,12 @@ export function displayStatus(
   return isPastExpiry(credential.expiresAt, now) ? 'expired' : cached;
 }
 
+/**
+ * The states a credential can be shared in (mobile-wallet.md §30–§31): valid, or never checked yet. Revoked, replaced and
+ * expired ones cannot; the consent and sharePendingRequest() (just before signing) both use this.
+ */
+export const USABLE_STATUSES: readonly WalletStatus[] = ['valid', 'notChecked'];
+
 /** Colour set and icon of each state: every state has its own icon AND its own word. */
 export const STATUS_PRESENTATION: Record<WalletStatus, { set: StatusSet; icon: IconName }> = {
   valid: { set: 'valid', icon: 'checkmark-circle' },

@@ -29,7 +29,7 @@ import {
   createCredentialsService,
   type CredentialsService,
 } from '../src/services/credentials.service.js';
-import { CHECK_IDS } from '../src/services/presentation-verification.js';
+import { CHECK_IDS, REASON_CODES } from '../src/services/presentation-verification.js';
 import { purgeExpiredDisclosures } from '../src/services/verification-results.service.js';
 import { createVerifierKeysService } from '../src/services/verifier-keys.service.js';
 import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
@@ -283,7 +283,8 @@ describe('accepted: verified in the same request, the result and the claims kept
     const token = await presentation(credential().sdJwt, names, session);
     logged = [];
     const res = await answer(session, vpToken(templateId, token));
-    expect([res.status, res.body]).toEqual([200, {}]);
+    // the holder is told the outcome, nothing more (Decision 049)
+    expect([res.status, res.body]).toEqual([200, { univault_outcome: 'accepted' }]);
     expect(await sessionRow(session.sessionId)).toMatchObject({
       status: 'verified',
       outcomeReasonCode: null,
@@ -347,7 +348,7 @@ describe('accepted: verified in the same request, the result and the claims kept
       session,
       vpToken('kyc-verification', await presentation(kyc.sdJwt, names, session)),
     );
-    expect([res.status, res.body]).toEqual([200, {}]);
+    expect([res.status, res.body]).toEqual([200, { univault_outcome: 'accepted' }]);
     expect(await sessionRow(session.sessionId)).toMatchObject({ status: 'verified' });
     const disclosure = (await disclosureRow(session.sessionId))!;
     expect(Object.keys(disclosure.claims).sort()).toEqual([...names].sort());
@@ -457,7 +458,11 @@ describe('rejected: the first failure is the session’s reason, no claim is kep
     const second = await fetched(STAFF.agencyOfficer, 'employment-verification');
     const token = await presentation(employment.sdJwt, EMPLOYMENT_NAMES, first);
     const res = await answer(second, vpToken('employment-verification', token));
-    expect([res.status, res.body]).toEqual([200, {}]); // the wallet is not told which check failed
+    // the wallet is told it was not accepted, never which check failed or why (Decision 049)
+    expect([res.status, res.body]).toEqual([200, { univault_outcome: 'rejected' }]);
+    const text = res.text;
+    for (const word of [...REASON_CODES, ...CHECK_IDS, 'wrong_nonce', 'reason', 'check'])
+      expect(text).not.toContain(String(word));
     expect(await sessionRow(second.sessionId)).toMatchObject({
       status: 'rejected',
       outcomeReasonCode: 'wrong_nonce',

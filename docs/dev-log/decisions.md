@@ -63,6 +63,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [046](#decision-046-the-purpose-of-a-request-is-template-defined-and-signed-no-free-text)                                                                           | Purpose is template-defined and signed; no free text                                                                                              | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-01, NFR-01, NFR-08                                     |
 | [047](#decision-047-optional-claims-via-dcql-claim_sets-max-3-default-off-in-wallet)                                                                                | Optional claims via DCQL claim_sets, max 3, default off in wallet                                                                                 | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-01, FR-VER-03, NFR-01, NFR-08                          |
 | [048](#decision-048-disclosure-authorisation-is-enforced-per-share-by-the-key-manager)                                                                              | Disclosure authorisation is enforced per share by the key manager                                                                                 | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-WAL-03, FR-WAL-06, FR-WAL-07, NFR-08                       |
+| [049](#decision-049-the-holder-is-told-whether-the-verifier-accepted-a-presentation-never-why)                                                                      | The holder is told whether the verifier accepted a presentation, never why                                                                        | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-03, FR-WAL-07, NFR-08                                  |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -3389,7 +3390,7 @@ expiry can arrive at the same moment.
 
 - **Date:** Wed 2 Dec 2026
 - **Sprint:** S3
-- **Status:** Accepted (2 Dec 2026)
+- **Status:** Accepted (2 Dec 2026); amended by [Decision 049](#decision-049-the-holder-is-told-whether-the-verifier-accepted-a-presentation-never-why) (3 Dec 2026: the wallet is told accepted or rejected)
 - **Requirements:** FR-VER-02, FR-VER-03, NFR-01, NFR-08
 - **Related:** Decisions 042 (lifecycle; its dev-only route is removed here), 040 (templates), 044 (over-disclosure), 013 and 033 (credential status), 036 (issuers learn nothing of wallets); [presentation-verification.md](../verification/presentation-verification.md),
   [verification-sessions-api.md](../api/verification-sessions-api.md) §3.1
@@ -3416,7 +3417,7 @@ outcome and, for an accepted presentation, the attributes the holder shared. Som
 - **Every view of a result is recorded** with the staff member and the NAMES of the claims shown (`verification_result_views`), never a value. Nothing of a claim, token, nonce or KB-JWT is ever logged.
 - **The status lookup is internal** (the status service's `lookupMany()`, one issuer): no request, no record, no log line; the issuer learns nothing of who verified whom, when (as Decision 036 for wallets).
 - **Fail closed:** an exception inside a check fails that check (`internal_error`); a failed status lookup is `status_unavailable`, never a pass.
-- The wallet gets `200 {}` for an accepted and a rejected presentation alike.
+- The wallet gets `200 {}` for an accepted and a rejected presentation alike. **Amended by Decision 049:** it now gets `{ "univault_outcome": "accepted" | "rejected" }`, still without any reason.
 - The dev-only simulate-outcome route of Decision 042 (`DEV_SIMULATE_VERIFICATION`) is removed.
 
 ### Reason
@@ -3653,3 +3654,47 @@ presentation key (PK) wrapped by a PIN-derived key and by a biometric secure-sto
 - New reason codes on the consent: cancelled, locked-out, expired, no-pin; after a share with changed biometrics, an offer to turn biometric unlock on again.
 - Level 2 remains open work for Sprint 4 / 5 (decision on the subscription key, migration with crash-safe wrapping, PIN change re-wrap, reset).
 - Comparable designs require user authentication per presentation as well (EUDI wallet ARF, OpenID4VC HAIP: verify); UniVault's gate is per presentation, not per session.
+
+## Decision 049: The holder is told whether the verifier accepted a presentation, never why
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026). Amends [Decision 043](#decision-043-disclosed-attributes-are-stored-only-for-accepted-results-for-a-limited-retention-period) ("the wallet gets `200 {}` either way")
+- **Requirements:** FR-VER-03, FR-WAL-07, NFR-08
+- **Related:** Decisions 043 (results, reason codes for staff only), 046 (`univault_purpose`, the other UniVault extension), 047 and 048 (what is shared, and its authorisation); [verification-sessions-api.md](../api/verification-sessions-api.md) §4.3,
+  [presentation-verification.md](../verification/presentation-verification.md), [mobile-wallet.md](../frontend/mobile-wallet.md) §31
+- **Evidence:** `backend/test/verification-results.test.ts`, `backend/test/verification-session-lifecycle.test.ts` ("what the holder is told"), `backend/test/wallet-verifier.test.ts` (accepted; rejected for a revoked credential), `wallet/test/share.test.ts`,
+  `wallet/test/verification-request-ui.test.tsx` ("the verifier's outcome"), `wallet/test/presentation-conformance.test.ts`, `wallet/test/presentation-interop.test.ts`
+
+### Context
+
+Decision 043 answered every presentation with `200 {}`. The wallet then said "Shared with <verifier>", which the holder reads as "it worked", even when the verifier rejected the presentation (a revoked credential, a check that failed). The holder only learnt it
+from the verifier's staff, if at all. The holder is the data subject: their data was sent and judged. Telling them which check failed, though, would hand anybody who sends presentations a way to test forgeries one check at a time.
+
+### Options considered
+
+- **Keep `200 {}`:** nothing to build or to leak; the holder is misled when the verifier rejects.
+- **The outcome only, as a UniVault extension parameter** of the 200 body (OpenID4VP 1.0 §8.2 defines a JSON object answer with only `redirect_uri`): `accepted` or `rejected`.
+- **The outcome with the reason code** (as the staff see it): most helpful to the holder and to support, and a forgery oracle: "issuer signature ok, holder binding failed" tells an attacker exactly what to work on next.
+- **A redirect** (`redirect_uri`) to a verifier page that shows the outcome: designed for same-device flows; UniVault's are cross-device, and a page per verifier is more to build and to keep from leaking.
+
+### Decision
+
+- **`univault_outcome`** in the 200 answer to a `vp_token`: `"accepted"` when the session became `verified`, `"rejected"` when it became `rejected` (including a malformed answer); nothing (`{}`) when the session ended otherwise meanwhile. A decline (`error=…`)
+  stays `200 {}`. `responseBody()` in `verifications.routes.ts` builds it from the session state alone, so a reason code cannot reach it; a test searches the body for every reason code and check name.
+- **The wallet parses it strictly** (`holderOutcomeOf()` in `share.ts`): only those two exact strings count; anything else (no body, not JSON, another value, another type) is "outcome unknown" and shows the earlier "Shared with <verifier>".
+- **Texts:** accepted, "Accepted by <verifier>"; rejected, "Not accepted by <verifier>. Contact the verifier if you think this is wrong."; unknown, "Shared with <verifier>". English and Sinhala (Sinhala to be reviewed).
+- **History** stores `accepted`, `rejected` or `shared` (delivered, outcome unknown; the name older entries already have, so nothing migrates).
+
+### Reason
+
+- **Transparency to the data subject (PDPA):** the holder knows whether the disclosure they authorised achieved anything, and can contact the verifier if not.
+- **No oracle:** one bit per presentation, the same bit the verifier's own decision makes visible anyway (the holder would learn it at the counter); which of the five checks failed stays with the verifier's staff.
+- **Interoperable:** an extra member of a JSON object answer; a wallet that does not know it has no reason to read it, and the UniVault wallet still works with a verifier that sends `{}`.
+
+### Consequences
+
+- A rejected holder knows that, not why, and is pointed to the verifier. Support needs the verifier's staff (they see the reason code, Decision 043).
+- The extension is UniVault's own: no other wallet shows it (verify how others behave, comparison-notes.md §2.24), and a non-UniVault verifier leaves the UniVault wallet at "Shared with …".
+- Someone holding a valid presentation learns whether it is still accepted (e.g. revoked or not). They can learn the same from the issuer's public status list; nothing new.
+- The answer is sent after the checks, so it is not a progress report: a wallet that gets no answer (network) still shows "Sharing status unknown" (unchanged).

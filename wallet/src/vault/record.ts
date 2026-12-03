@@ -104,9 +104,19 @@ export interface StatusChange {
 /** The oldest are dropped. */
 export const MAX_HISTORY = 200;
 
-/** How a sharing ended, as the wallet knows it (src/verifier/share.ts): `unknown` = it may have arrived. */
-export type ShareResult = 'shared' | 'failed' | 'unknown';
-export const SHARE_RESULTS: readonly ShareResult[] = ['shared', 'failed', 'unknown'];
+/**
+ * How a sharing ended, as the wallet knows it (src/verifier/share.ts): `accepted` / `rejected` = delivered and the
+ * verifier said so (Decision 049); `shared` = delivered, outcome unknown (the name entries had before Decision 049, kept
+ * so that older indexes stay readable); `unknown` = it may have arrived.
+ */
+export type ShareResult = 'accepted' | 'rejected' | 'shared' | 'failed' | 'unknown';
+export const SHARE_RESULTS: readonly ShareResult[] = [
+  'accepted',
+  'rejected',
+  'shared',
+  'failed',
+  'unknown',
+];
 
 /**
  * A credential shared with (or an attempt to share with) a verifier: an entry of the History tab. The NAMES of the

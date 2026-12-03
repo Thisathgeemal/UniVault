@@ -288,6 +288,23 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None (Level 2 needs a decision, see above).
 - **Evidence:** `wallet/test/share-auth.test.tsx`, `wallet/test/keys.test.ts`, `wallet/test/share.test.ts`, `wallet/test/verification-request-ui.test.tsx` ("authorisation of every share"), `backend/test/wallet-verifier.test.ts`.
 
+### Thu 3 Dec (presentation audit, conformance, the holder's outcome, Decision 049)
+
+- **Done:**
+  - Audit of presentation building and sending, every step mapped to its code (mobile-wallet.md §31.3). Gaps found: no explicit test of the disclosures' original encoding, of `iat`, of a recomputed `sd_hash` or of a form with exactly two members (only covered through
+    crypto-core's own `verifyKeyBinding()`); no check by an independent implementation; the holder was never told the verifier's outcome.
+  - **Holder outcome (Decision 049, amends 043):** the backend's 200 answer to a `vp_token` carries `univault_outcome` (`accepted` / `rejected`, never a reason; declines stay `200 {}`); the wallet reads it strictly and shows "Accepted by …", "Not accepted by
+    … Contact the verifier if you think this is wrong." or, without one, "Shared with …"; History stores accepted / rejected / shared (en + si).
+  - **Conformance test** (`presentation-conformance.test.ts`, node:crypto only) and **independent verification** with `@meeco/sd-jwt` 1.3.2 as a wallet dev dependency (`presentation-interop.test.ts`): it accepts the wallet's presentation and refuses the same
+    13 forgeries as UniVault; no disagreement. It does not check `aud` / `nonce` itself (read from its decoder). `@sd-jwt/core` was rejected for this: crypto-core ships it.
+  - `scripts/evidence/s3-decode-presentation.mjs`: a synthetic presentation decoded and verified by both.
+  - Integration: accepted for a valid presentation, rejected for a credential the issuer revoked (`wallet-verifier.test.ts`).
+  - Docs: API doc §4.3 (extension parameter), Decision 049, presentation-verification.md, mobile-wallet.md §31 and §31.3, comparison notes §2.24, evidence guide.
+- **Next:** screenshots ([s3-presentation-guide.md](evidence/s3-presentation-guide.md)) on a phone; Sinhala review of the new `share.accepted*` / `share.rejected*` and `history.shares.*` strings.
+- **Blockers:** None.
+- **Evidence:** `backend/test/verification-results.test.ts`, `backend/test/verification-session-lifecycle.test.ts`, `backend/test/wallet-verifier.test.ts`, `wallet/test/share.test.ts`, `wallet/test/verification-request-ui.test.tsx`, `wallet/test/presentation-conformance.test.ts`,
+  `wallet/test/presentation-interop.test.ts`.
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
@@ -300,13 +317,16 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 
 ## Testing evidence
 
-| Date  | What                                    | Result                                                                                                              |
-| ----- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| 1 Dec | Backend `test:coverage`                 | 1040 passed; 93.83 / 90.68 / 95.87 / 94.1 (thresholds 90 / 86 / 93 / 90)                                            |
-| 1 Dec | portal-core, verifier portal, portal-ui | 63, 30 plus 5 end-to-end, 102 passed                                                                                |
-| 1 Dec | Issuer portal (part 2)                  | 529 passed (12 moved to portal-core); 19 end-to-end passed                                                          |
-| 1 Dec | Issuer portal (part 1)                  | 541 passed; 19 end-to-end passed                                                                                    |
-| 1 Dec | `s2-openid4vci.ps1`                     | All sections as expected; one issuer identifier in offer, metadata, authorization server and jwt-vc-issuer metadata |
+| Date  | What                                    | Result                                                                                                                                                  |
+| ----- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 3 Dec | Backend `test:coverage` (Decision 049)  | 1517 passed; 94.69 / 92.53 / 97.18 / 94.9; `verifications.routes.ts` 100% branches                                                                      |
+| 3 Dec | Wallet `test:coverage` (Decision 049)   | 2443 passed (55 suites); 99.58 / 97.84 / 99.39 / 99.95; `share.ts` 100%, `pending-request.ts` 97.14%, `record.ts` 99.19%, `request.tsx` 98.31% branches |
+| 3 Dec | Independent SD-JWT verification         | `@meeco/sd-jwt` 1.3.2 agrees with UniVault on the valid presentation and all 13 forgeries; not in the exported Android bundle                           |
+| 1 Dec | Backend `test:coverage`                 | 1040 passed; 93.83 / 90.68 / 95.87 / 94.1 (thresholds 90 / 86 / 93 / 90)                                                                                |
+| 1 Dec | portal-core, verifier portal, portal-ui | 63, 30 plus 5 end-to-end, 102 passed                                                                                                                    |
+| 1 Dec | Issuer portal (part 2)                  | 529 passed (12 moved to portal-core); 19 end-to-end passed                                                                                              |
+| 1 Dec | Issuer portal (part 1)                  | 541 passed; 19 end-to-end passed                                                                                                                        |
+| 1 Dec | `s2-openid4vci.ps1`                     | All sections as expected; one issuer identifier in offer, metadata, authorization server and jwt-vc-issuer metadata                                     |
 
 ## Sprint review (Sun 6 Dec)
 
@@ -377,3 +397,21 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Resolution:** `maxWorkers: 4` in `wallet/jest.config.js` (the repository's convention: a fixed number in the test configuration, as `backend/vitest.config.ts` and both portals' `vite.config.ts`; a fixed number behaves the same on any machine, a percentage
   would not). No per-test timeout was raised and no test skipped. The backend already has the limit (fast project 4, heavy one file at a time) and its full runs on 2 Dec were clean, so it is unchanged.
 - **Evidence:** a clean full `npm run test:coverage` in `wallet/` afterwards (see the entry of the day).
+
+### Issue 6: Crash when credential revoked during consent (3 Dec 2026)
+
+- **Problem:** found on a device. With the consent screen open and a credential chosen, the credential was revoked in the issuer portal. The wallet crashed: `TypeError: Cannot read property 'id' of undefined` at `app/(tabs)/scan/request.tsx:571` (`match.id` in `SharedClaims`), rendered from
+  the consent's `SharedClaims` call (lines 497–500). Screenshot: [s3-pres-bug-revoked-during-consent.png](evidence/s3-pres-bug-revoked-during-consent.png).
+- **Cause:** the consent's options are live: the status channel stored "revoked", `useVaultMatches()` re-rendered, and the credential left the query's usable options. The consent's `chosen[query.id]` still held its id, so
+  `options.find(({ id }) => id === chosen[query.id])!` was `undefined`; the non-null assertion hid that from the type checker. The same assumption was in the initial choice (`usable[query.id]![0]!`), the options (`usable[query.id]!`), the ChoiceList's `selected` and Share's
+  `chosen[query.id]!`; `pending-request.ts` had `choice!.optional`. Nothing re-checked a credential's status after the consent was shown.
+- **Resolution:**
+  - The consent derives the chosen credential from the live options (`matchFor()`): one that left them (revoked, replaced, expired, deleted) is no choice. Its query shows "This credential is no longer valid. Choose another." (en + si, si for review), the remaining
+    credentials as a choice with nothing selected, its optional claims count as off, and Share is disabled until another is chosen. No usable credential left for a query: the review's existing no-match state with Decline.
+  - Removed during the authorisation: when it comes back, Share uses the choices as they are THEN (and whether the consent is still there); a gone choice ends the proof and builds and sends nothing.
+  - `sharePendingRequest()` re-checks every chosen credential's status (`USABLE_STATUSES`, now in `credentials/status.ts`) right before signing; one that is no longer usable returns `{ gone }`: nothing built, signed or sent, no History entry, the request is put back
+    (unless a lock or leaving forgot it meanwhile) and the consent shows the notice.
+  - All non-null assertions in `request.tsx`, `share.ts` (there were none) and `pending-request.ts` removed; `SharedClaims` is never rendered without a match.
+  - An error boundary around the request flow (`ErrorBoundary` gained a `fallback`): "Something went wrong. Nothing was shared." with Scan again, instead of a crash. Sending runs outside it, and a consent that is gone sends nothing.
+- **Tests:** `wallet/test/verification-request-ui.test.tsx` ("a credential that becomes invalid while the consent is open"): the regression (chosen credential revoked, others remain), none remain, revoked during the PIN prompt (no network call), revoked just before signing,
+  a credential that was not chosen (no change), optional claims off again, Sinhala, the error boundary. `wallet/test/share.test.ts`: the re-check (revoked, superseded, expired, deleted) and a request forgotten meanwhile is not put back.
