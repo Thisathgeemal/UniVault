@@ -135,6 +135,11 @@ export function verificationsRouter(deps: {
         },
         'Verification response received',
       );
+      if (result.disclosuresNotStored)
+        req.log?.warn(
+          { sessionId: session.id },
+          'Verification disclosures not stored: the data key is not available',
+        );
       res.status(200).json(responseBody(session));
     },
     responseErrors,

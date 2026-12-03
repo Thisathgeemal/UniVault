@@ -176,6 +176,21 @@ export const CLOCK_SKEW_SECONDS = 60;
 export const KEY_BINDING_MAX_AGE_SECONDS = 300;
 /** Of one query; the DCQL answer form (OpenID4VP 1.0 §8.1) allows several. */
 export const MAX_PRESENTATIONS = 10;
+/**
+ * Limits of what a wallet may send (presentation-verification.md §2.1). Anything beyond one of them is
+ * malformed_presentation before any signature is checked, so a large or deeply nested answer costs no more than reading
+ * it once. The body itself is capped at 256 KB by the route (RESPONSE_BODY_LIMIT).
+ */
+/** Characters of the vp_token (a credential with a 40 KB photo is about 60 000). */
+export const MAX_VP_TOKEN_LENGTH = 200_000;
+/** Query ids in one vp_token (UniVault's queries have one). */
+export const MAX_QUERIES = 5;
+/** Disclosures of one presented credential (the largest schema has fewer than 25 claims). */
+export const MAX_DISCLOSURES = 64;
+/** Nesting of arrays and objects in the vp_token and in each decoded JWT part and disclosure. */
+export const MAX_JSON_DEPTH = 16;
+/** How long checking one answer may take before it fails closed (internal_error). */
+export const VERIFICATION_TIMEOUT_MS = 5_000;
 
 const QUERY_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const B64URL = /^[A-Za-z0-9_-]+$/;
@@ -294,8 +309,51 @@ function parsePresentation(token: string): Parsed | null {
   return { token, header, payload, disclosures: parts.slice(1, -1) };
 }
 
-/** The DCQL answer (OpenID4VP 1.0 §8.1): { <query id>: [<presentation>, …] }, or null. */
+/**
+ * Whether JSON text nests arrays and objects at most `max` deep. One pass over the text (brackets inside strings do not
+ * count), before JSON.parse: a deeply nested text is refused without building it.
+ */
+export function jsonDepthWithin(text: string, max: number): boolean {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (inString) {
+      if (c === 0x5c)
+        i += 1; // backslash: skip the escaped character
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) inString = true;
+    else if (c === 0x5b || c === 0x7b) {
+      depth += 1;
+      if (depth > max) return false;
+    } else if (c === 0x5d || c === 0x7d) depth -= 1;
+  }
+  return true;
+}
+
+/** A base64url part decoded as text, for the depth limit; a part that is not base64url is left to the checks. */
+const decodedWithinDepth = (part: string): boolean => {
+  if (!B64URL.test(part)) return true;
+  try {
+    return jsonDepthWithin(new TextDecoder().decode(base64UrlToBytes(part)), MAX_JSON_DEPTH);
+  } catch {
+    return true; // not decodable: credential_integrity / issuer_signature refuse it
+  }
+};
+
+/** One presentation within the limits: disclosures and the nesting of every decoded part. */
+function presentationWithinLimits(token: string): boolean {
+  const parts = token.split('~');
+  if (parts.length - 2 > MAX_DISCLOSURES) return false;
+  const jwtParts = (parts[0] ?? '').split('.').slice(0, 2);
+  const kbParts = (parts[parts.length - 1] ?? '').split('.').slice(0, 2);
+  return [...jwtParts, ...parts.slice(1, -1), ...kbParts].every(decodedWithinDepth);
+}
+
+/** The DCQL answer (OpenID4VP 1.0 §8.1): { <query id>: [<presentation>, …] }, or null (also beyond a limit). */
 function parseVpToken(vpToken: string): Map<string, string[]> | null {
+  if (vpToken.length > MAX_VP_TOKEN_LENGTH || !jsonDepthWithin(vpToken, MAX_JSON_DEPTH))
+    return null;
   let value: unknown;
   try {
     value = JSON.parse(vpToken);
@@ -304,12 +362,13 @@ function parseVpToken(vpToken: string): Map<string, string[]> | null {
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const entries = Object.entries(value);
-  if (entries.length === 0) return null;
+  if (entries.length === 0 || entries.length > MAX_QUERIES) return null;
   const queries = new Map<string, string[]>();
   for (const [id, list] of entries) {
     if (!QUERY_ID.test(id) || !Array.isArray(list) || list.length === 0) return null;
     if (list.length > MAX_PRESENTATIONS) return null;
     if (!list.every((p): p is string => typeof p === 'string' && p.length > 0)) return null;
+    if (!list.every(presentationWithinLimits)) return null;
     queries.set(id, list);
   }
   return queries;
@@ -580,29 +639,65 @@ function policyOf(
  * Checks a vp_token (the DCQL answer form: a JSON object of query ids, each with presentations) against the session.
  * Never throws: anything unexpected is a failed check.
  */
+/** A rejection before any check could finish: the first check failed with `reason`, the others not checked. */
+function rejectedBefore(
+  first: Check,
+  reason: ReasonCode,
+  second: Check = notChecked('credential_integrity'),
+): PresentationVerification {
+  return {
+    outcome: 'rejected',
+    checks: [
+      first,
+      second,
+      notChecked('holder_binding'),
+      notChecked('revocation_status'),
+      notChecked('policy'),
+    ],
+    disclosedClaims: null,
+    credentialType: null,
+    issuerOrgId: null,
+    firstFailureCode: reason,
+  };
+}
+
+/**
+ * verifyPresentation() with a time limit (presentation-verification.md §2.2): when it has not finished after
+ * `timeoutMs`, the answer is rejected with internal_error (fail closed) and the late result is ignored. A check cannot
+ * be stopped half-way in JavaScript: the lookups it is waiting for still finish, and their result is dropped.
+ */
+export async function verifyPresentationWithin(
+  vpToken: string,
+  context: PresentationContext,
+  deps: PresentationDeps,
+  timeoutMs: number = VERIFICATION_TIMEOUT_MS,
+): Promise<PresentationVerification> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<PresentationVerification>((resolve) => {
+    timer = setTimeout(
+      () => resolve(rejectedBefore(internalError('issuer_signature'), 'internal_error')),
+      timeoutMs,
+    );
+  });
+  try {
+    return await Promise.race([verifyPresentation(vpToken, context, deps), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function verifyPresentation(
   vpToken: string,
   context: PresentationContext,
   deps: PresentationDeps,
 ): Promise<PresentationVerification> {
   const queries = parseVpToken(vpToken);
-  if (!queries) {
-    const checks = [
+  if (!queries)
+    return rejectedBefore(
       check('issuer_signature', { algorithm: 'malformed_presentation' }),
+      'malformed_presentation',
       check('credential_integrity', { format: 'malformed_presentation' }),
-      notChecked('holder_binding'),
-      notChecked('revocation_status'),
-      notChecked('policy'),
-    ];
-    return {
-      outcome: 'rejected',
-      checks,
-      disclosedClaims: null,
-      credentialType: null,
-      issuerOrgId: null,
-      firstFailureCode: 'malformed_presentation',
-    };
-  }
+    );
   const evaluated: Evaluated[] = [];
   for (const token of [...queries.values()].flat())
     evaluated.push(await evaluate(token, context, deps));

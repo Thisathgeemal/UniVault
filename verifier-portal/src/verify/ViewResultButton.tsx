@@ -1,19 +1,31 @@
 /**
- * "View result" of a checked verification (verified or rejected). The result page is not built yet: the button is
- * aria-disabled (still focusable) with a tooltip that says so. One component for the live screen and the history.
+ * "View result" of a checked verification (verified or rejected): a link to /sessions/:id/result. One component for
+ * the live screen and the history. It passes where it came from (path, query and the page's own state, e.g. the
+ * history's filters), so the result page's Back returns exactly there.
  */
-import { Button, Tooltip } from '@univault/portal-ui';
+import { buttonVariants } from '@univault/portal-ui';
 import { useTranslation } from 'react-i18next';
+import { Link, useLocation } from 'react-router';
+import { resultPath } from './session-states.js';
 
-export function ViewResultButton() {
+/** What the result page's Back link needs: the page it was opened from. */
+export interface ResultOrigin {
+  from: { pathname: string; search: string; state: unknown };
+}
+
+export function ViewResultButton({ sessionId }: { sessionId: string }) {
   const { t } = useTranslation();
+  const location = useLocation();
+  const origin: ResultOrigin = {
+    from: { pathname: location.pathname, search: location.search, state: location.state },
+  };
   return (
-    <Tooltip content={t('verify.viewResultLater')}>
-      {(trigger) => (
-        <Button variant="secondary" aria-disabled="true" {...trigger}>
-          {t('verify.actions.viewResult')}
-        </Button>
-      )}
-    </Tooltip>
+    <Link
+      to={resultPath(sessionId)}
+      state={origin}
+      className={buttonVariants({ variant: 'secondary' })}
+    >
+      {t('verify.actions.viewResult')}
+    </Link>
   );
 }

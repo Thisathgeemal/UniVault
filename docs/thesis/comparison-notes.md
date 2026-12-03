@@ -199,7 +199,7 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **Why:** data minimisation and storage limitation (PDPA) as the default, not a setting; the rules are also database constraints, so a future code path cannot keep a rejected presentation's attributes or call a partly checked one accepted.
 - **Strengths:** replay into another session fails the nonce (tested end to end); the status is looked up inside the backend, so the issuer learns nothing of where and when its credentials are used; the wallet is told the same `200 {}` whatever the outcome;
   one checklist of reason codes for staff and logs; every rejected case in the tests asserts the other checks' statuses too.
-- **Limitations:** attributes are stored unencrypted during the retention period (encryption at rest is future work); issuer trust is "any UniVault issuer" (no trust lists); per-credential status rather than a status list (Decision 013); the wallet cannot
+- **Limitations:** (encryption at rest added later: §2.25); issuer trust is "any UniVault issuer" (no trust lists); per-credential status rather than a status list (Decision 013); the wallet cannot
   present yet (an evidence script acts as a wallet); no encrypted answers. Whether other verifiers keep disclosed attributes, and for how long: (verify).
 - **Found:** the stored nonce is only a hash, but crypto-core compares nonces in clear. Resolved without storing it: the key-binding JWT's own nonce is passed as the expected one only when its hash matches, so the comparison still happens after the
   signature check.
@@ -256,6 +256,18 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **Others (all to verify):** OpenID4VP 1.0 §8.2 gives the response endpoint only `redirect_uri`, so a same-device verifier usually shows the outcome on its own web page after the redirect; in cross-device flows the outcome is normally shown on the verifier's
   screen, not in the wallet. The EUDI reference wallet and verifier are understood to follow this (the wallet shows that the data was sent). Wallets that keep a transaction log (EUDI ARF) record that a presentation happened, not whether it was accepted. Not checked
   against the texts or the apps.
+
+### 2.25 Keeping the result safe: encrypted claims, bounded answers, a result page
+
+- **What we do:** the claims kept for an accepted verification are encrypted at rest with AES-256-GCM (random IV per value, the session id as associated data) under a data key of the key store, which is itself encrypted with the key passphrase; they are decrypted only
+  when an authorised staff member opens the result (Decision 050). A wallet's answer is bounded (size, queries, disclosures, JSON depth) and its check limited to 5 s, both failing closed (Decision 053). The verifier portal's result page shows the five checks with
+  sub-checks and words for every reason code (English, Sinhala). The session id is treated as a label, not a secret (Decision 051); the 3-fetch rule's denial-of-service risk is accepted (Decision 052).
+- **Why:** a database dump or backup should not show citizens' attributes (PDPA, security of processing); an unbounded answer is a denial-of-service lever on the verifier; staff need to see why a verification failed to act on it.
+- **Strengths:** a value moved to another session or changed fails authentication and is shown as "unavailable" (audited), never as another person's data; the database refuses plaintext (a CHECK on the format); production refuses to start without the key; limits are
+  checked before any signature; the reason words are tested against the backend's list, so a new code cannot reach staff without words.
+- **Limitations:** protects data at rest only (a running backend with the passphrase can decrypt); one data key, no rotation command (a new key makes stored values unavailable, 24 h at most); no KMS/HSM; the purge runs on reads and start-up, not on a schedule;
+  the 5 s limit cannot stop work already started (its result is dropped); Sinhala texts not reviewed by a native speaker. How other verifiers protect stored presentation data, and whether they bound answers: (verify).
+- **Found:** the response endpoint had no limits on queries, disclosures or nesting and no time limit (sprint-3.md Issue 7); fixed before release.
 
 ---
 

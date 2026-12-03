@@ -172,7 +172,13 @@ describe.skipIf(!walletInstalled)(title, () => {
   beforeAll(async () => {
     keysDir = await mkdtemp(join(tmpdir(), 'univault-wallet-verifier-'));
     t = await authedTestApp();
-    store = createKeyStore({ db: t.database.db, source: 'file', keysDir, passphrase: PASSPHRASE });
+    store = createKeyStore({
+      db: t.database.db,
+      source: 'file',
+      keysDir,
+      passphrase: PASSPHRASE,
+      createDataKeys: true,
+    });
     keys = createVerifierKeysService(t.database.db, { keyStore: store });
     for (const id of await keys.verifiersWithoutActiveKey()) await keys.generateForVerifier(id);
     await keys.generateForPlatform();

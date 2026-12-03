@@ -33,6 +33,26 @@ Output: `{ outcome: "accepted" | "rejected", checks: [5], disclosedClaims, crede
 - **Several presentations:** each one is checked; per check the worst counts (failed > not_checked > passed). The policy allows exactly one per query.
 - **Sub-checks** are evaluated in order: those before the failing one `passed`, it `failed` with the reason, those after `not_checked`.
 
+### 2.1 Limits (Decision 053)
+
+Checked by `parseVpToken()` BEFORE any signature, in one pass over the text (the depth by `jsonDepthWithin()`, which skips brackets inside strings, before `JSON.parse`). Beyond any limit the answer is **`malformed_presentation`** (`issuer_signature` and
+`credential_integrity` failed, the rest `not_checked`), never a crash or a long computation. No new reason code.
+
+| Constant              | Value   | What                                                                                                                  |
+| --------------------- | ------- | --------------------------------------------------------------------------------------------------------------------- |
+| `MAX_VP_TOKEN_LENGTH` | 200 000 | Characters of the `vp_token` (a real Employment answer: ~3 KB; with a 40 KB photo: ~60 000)                           |
+| `MAX_QUERIES`         | 5       | Query ids in the DCQL answer (UniVault's queries have one)                                                            |
+| `MAX_PRESENTATIONS`   | 10      | Presentations of one query (the policy then allows exactly one)                                                       |
+| `MAX_DISCLOSURES`     | 64      | Disclosures of one presented credential (the largest schema has fewer than 25 claims)                                 |
+| `MAX_JSON_DEPTH`      | 16      | Nesting in the `vp_token` and in each decoded issuer-JWT header and payload, disclosure and KB-JWT header and payload |
+
+The body itself is capped by the route at 256 KB (API doc §4.3: `413`, nothing changes).
+
+### 2.2 Time limit (Decision 053)
+
+`verifyPresentationWithin()` (used by `receiveResponse()`) gives a check `VERIFICATION_TIMEOUT_MS` = **5 s**. When it has not finished, the answer is **rejected with `internal_error`** on `issuer_signature` (the rest `not_checked`): fail closed. JavaScript cannot
+stop the check half-way: its lookups still finish and their result is dropped. Tests inject a slow lookup (`AppDependencies.verification`, `presentationDeps`) and a shorter limit.
+
 ## 3. The five checks
 
 ### 3.1 `issuer_signature`
@@ -158,7 +178,9 @@ A fixed whitelist (`REASON_CODES`) of **35 codes**; each fits `^[a-z][a-z0-9_]{1
 | `claim_value_not_accepted`      | policy                           | A value is not the template's `expected` one (e.g. `age_over_18` false)           |
 | `internal_error`                | any                              | The check threw (fail closed)                                                     |
 
-The verifier portal has words for `invalid_signature`, `issuer_not_accepted`, `credential_revoked` and `credential_expired`; the other codes show its generic text until it gets its own words (part of the result page, next task).
+**The verifier portal has words for every code**, in English and Sinhala, in ONE module (`verifier-portal/src/verify/reason-texts.ts` + `reasons.*` in the locales), grouped by the check that uses it first (`internal_error` under `any`), used by the result page,
+the live screen and the history timeline (verifier-portal.md §6.6). An unknown code shows the generic words. `verifier-portal/test/reason-texts.test.ts` reads this file's `REASON_CODES` and fails for a code without words: a new code needs a line in all three places.
+The limits and the time limit (§2.1–§2.2) added no code (35, unchanged).
 
 ## 5. In the request (`receiveResponse()`)
 
@@ -171,11 +193,11 @@ The verifier portal has words for `invalid_signature`, `issuer_not_accepted`, `c
 
 ## 6. What is stored
 
-| Table                       | What                                                                                                       | Rules (migration 0019)                                                                                                                                         |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `verification_results`      | Outcome, checks (ids, statuses, reason codes), first failure, credential type, issuer, time, retention end | CHECK: `accepted` ⇔ all five `passed` ⇔ no first failure ⇔ a retention end; the checks hold nothing but `id`, `status`, `reasonCode`, `subChecks`; append-only |
-| `verification_disclosures`  | The template's claims of an accepted result                                                                | Composite key `(session_id, outcome = 'accepted')` → only accepted results; deleted after `expires_at`                                                         |
-| `verification_result_views` | Staff member, session, NAMES of the claims shown, time                                                     | Names only (a CHECK); append-only                                                                                                                              |
+| Table                       | What                                                                                                       | Rules (migration 0019)                                                                                                                                           |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verification_results`      | Outcome, checks (ids, statuses, reason codes), first failure, credential type, issuer, time, retention end | CHECK: `accepted` ⇔ all five `passed` ⇔ no first failure ⇔ a retention end; the checks hold nothing but `id`, `status`, `reasonCode`, `subChecks`; append-only   |
+| `verification_disclosures`  | The template's claims of an accepted result, **encrypted** (`ciphertext`, Decision 050)                    | Composite key `(session_id, outcome = 'accepted')` → only accepted results; deleted after `expires_at`; migration 0021: CHECK `v1.<kid>.<iv>.<ct>`, no plaintext |
+| `verification_result_views` | Staff member, session, NAMES of the claims shown, what was shown (`disclosures`), time                     | Names only (a CHECK); append-only                                                                                                                                |
 
 Never stored or logged: the `vp_token`, a presentation, a disclosure, the KB-JWT, the nonce, claim values in logs. Logs: session id, organisation, from / to, reason code; for a result view, ids, outcome and the number of claims.
 
@@ -184,7 +206,8 @@ Never stored or logged: the `vp_token`, a presentation, a disclosure, the KB-JWT
 `VERIFICATION_RESULT_RETENTION_HOURS` (default 24, 1–720): how long the disclosed claims of an accepted result are kept. They are deleted lazily: by every read of a result (`purgeExpiredDisclosures()` before the read) and when the backend starts
 (`server.ts`); there is no scheduler. The result without claims stays (`disclosuresExpired: true`). Rejected results never had claims.
 
-**Encryption at rest: future work.** The backend has no at-rest encryption helper (the key store keeps signing keys only), so the claims are plain JSONB for at most the retention period.
+**Encrypted at rest (Decision 050):** AES-256-GCM with the key store's data key, a random IV per value, the session id as associated data; decrypted only by the result endpoint. Design, key handling and threat model:
+[verification-data-encryption.md](../security/verification-data-encryption.md). The purge is unchanged.
 
 ## 8. Limitations
 

@@ -21,7 +21,7 @@ import type { Database } from './db/client.js';
 import { createNotificationStats, type NotificationStats } from './events/notification-stats.js';
 import { createStatusAnnouncer } from './events/status-announcer.js';
 import type { StatusEventPublisher } from './events/status-events.js';
-import { keyStoreFromConfig, type KeyStore } from './keys/key-store.js';
+import { keyStoreFromConfig, VERIFICATION_DATA_KEY, type KeyStore } from './keys/key-store.js';
 import { AppError } from './lib/errors.js';
 import { createErrorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { apiRouter } from './routes/index.js';
@@ -46,6 +46,7 @@ import { createOpenId4VciService } from './services/openid4vci.service.js';
 import { createRequestObjectSigner } from './services/request-object.js';
 import { createStatusResponseService } from './services/status-response.js';
 import { createTemplatesService } from './services/templates.service.js';
+import type { PresentationDeps } from './services/presentation-verification.js';
 import { createVerificationResultsService } from './services/verification-results.service.js';
 import { createVerificationSessionsService } from './services/verification-sessions.service.js';
 import { createVerifierKeysService } from './services/verifier-keys.service.js';
@@ -69,6 +70,11 @@ export interface AppDependencies {
   statusEvents?: StatusEventPublisher;
   /** What staff may know about notifications (Decision 036); a test may pass its own. */
   notificationStats?: NotificationStats;
+  /** Tests only: other lookups for verifyPresentation() and its time limit (verification-sessions.service.ts). */
+  verification?: {
+    presentationDeps?: Partial<PresentationDeps>;
+    timeoutMs?: number;
+  };
 }
 
 /** Paths of the public status route, which has its own CORS policy. */
@@ -259,6 +265,12 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
           ttlSeconds: config.VERIFICATION_SESSION_TTL_SECONDS,
           retentionHours: config.VERIFICATION_RESULT_RETENTION_HOURS,
           now,
+          ...(deps.verification?.presentationDeps
+            ? { presentationDeps: deps.verification.presentationDeps }
+            : {}),
+          ...(deps.verification?.timeoutMs === undefined
+            ? {}
+            : { verificationTimeoutMs: deps.verification.timeoutMs }),
         })
       : undefined;
   const verificationResults =
@@ -266,6 +278,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       ? createVerificationResultsService(deps.database.db, {
           templates,
           currentStatus: (staff, sessionId) => verificationSessions.currentState(staff, sessionId),
+          dataKey: () => keyStore!.getDataKey(VERIFICATION_DATA_KEY),
           now,
         })
       : undefined;

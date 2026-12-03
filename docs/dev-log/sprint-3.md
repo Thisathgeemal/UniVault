@@ -319,28 +319,47 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `backend/test/verification-session-conformance.test.ts`, `verifier-portal/test/verify.test.tsx` ("double submission").
 
+### Thu 3 Dec (presentation response and result APIs: audit, encryption at rest, the result page)
+
+- **Done:**
+  - Audit of the `response_uri` (Jira `POST /verifications/:id/response`) and `GET /verifier/sessions/:id/result` (Jira `GET /verifications/:id/result`); not renamed, mapping in verification-sessions-api.md §0. Compliant: Content-Type (other bodies 400, documented), 256 KB body
+    (413 in OAuth format), state and newest nonce, `vp_token` XOR `error` with the whitelist, identical refusals for ended sessions, duplicates (conditional transitions, now tested), rate limit and `no-store`, nothing of the answer logged. **Two gaps fixed (Issue 7):** limits on the
+    answer and a 5 s time limit (Decision 053).
+  - **Encryption at rest (Decision 050):** AES-256-GCM, random 96-bit IV, AAD = session id, `v1.kid.iv.ct`; the key is a data key of the key store (file under the passphrase or in the bundle; `keys:init`; production refuses to start without it). Migration 0021 deletes the
+    plaintext rows (24 h at most; no key exists inside a migration) and adds a CHECK that refuses plaintext. Decrypted only by the result endpoint; a failure = "unavailable" + audit + warning. `check:secrets` now refuses `data-*.key.json`.
+  - **Decisions 051 and 052** (carried over from the session audit): the session id is a label, not a secret; 3 fetches, newest nonce counts, a photographed QR = accepted denial of service. Threat model: `docs/security/verification-data-encryption.md` §6.
+  - **Result page** (`/sessions/:id/result`, verifier-portal.md §6.6): banner, What failed first, five checks with sub-checks, shared details with "Not shared (optional)", rejected / expired / unavailable texts, retention notice, `isAccepted()` against inconsistent answers,
+    loading / 404 / 409 / error with retry, Back to where it came from; View result enabled on the live screen and history. ONE reason-words module for all 35 codes (en, si); `dev_simulated` and the four-code list removed.
+  - Tests: `backend/test/verification-response-limits.test.ts`, `verification-data-encryption.test.ts`, `verifier-portal/test/result.test.tsx`, `reason-texts.test.ts`, the history e2e.
+- **Next:** screenshots ([s3-response-result-guide.md](evidence/s3-response-result-guide.md)); Sinhala review of `reasons` and `result`.
+- **Blockers:** None.
+- **Evidence:** the tests above, `scripts/evidence/s3-db-encrypted.mjs`.
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
 - **Verifier identity (Decision 039):** pin the platform key in the wallet's build; send the signed metadata with the request (`verifier_info` or `verifier_attestation`), so that the platform does not learn who asks whom.
 - **Verification requests (Decision 041):** encrypted answers (`direct_post.jwt`), `request_uri_method=post` with `wallet_nonce`, deleting old sessions, same-device flow.
 - **Templates (Decision 040):** custom templates with review, approval per organisation, the wallet's own check of what a request asks for.
+- **Verification data key (Decision 050):** rotation (several kids, re-encryption on read), KMS/HSM; a scheduler for the retention purge.
 - **Staff administration** for both portals (see the Sprint 2 backlog): roles per portal.
 - **Withdrawing the issuing capability** of an organisation whose credentials are in wallets (Decision 037, consequences).
 - **Lockout and account existence:** 423 tells that an account exists (Decision 009, as before).
 
 ## Testing evidence
 
-| Date  | What                                    | Result                                                                                                                                                  |
-| ----- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 3 Dec | Backend `test:coverage` (Decision 049)  | 1517 passed; 94.69 / 92.53 / 97.18 / 94.9; `verifications.routes.ts` 100% branches                                                                      |
-| 3 Dec | Wallet `test:coverage` (Decision 049)   | 2443 passed (55 suites); 99.58 / 97.84 / 99.39 / 99.95; `share.ts` 100%, `pending-request.ts` 97.14%, `record.ts` 99.19%, `request.tsx` 98.31% branches |
-| 3 Dec | Independent SD-JWT verification         | `@meeco/sd-jwt` 1.3.2 agrees with UniVault on the valid presentation and all 13 forgeries; not in the exported Android bundle                           |
-| 1 Dec | Backend `test:coverage`                 | 1040 passed; 93.83 / 90.68 / 95.87 / 94.1 (thresholds 90 / 86 / 93 / 90)                                                                                |
-| 1 Dec | portal-core, verifier portal, portal-ui | 63, 30 plus 5 end-to-end, 102 passed                                                                                                                    |
-| 1 Dec | Issuer portal (part 2)                  | 529 passed (12 moved to portal-core); 19 end-to-end passed                                                                                              |
-| 1 Dec | Issuer portal (part 1)                  | 541 passed; 19 end-to-end passed                                                                                                                        |
-| 1 Dec | `s2-openid4vci.ps1`                     | All sections as expected; one issuer identifier in offer, metadata, authorization server and jwt-vc-issuer metadata                                     |
+| Date  | What                                        | Result                                                                                                                                                  |
+| ----- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 3 Dec | Backend `test:coverage` (Decisions 050–053) | 1597 passed (43 files); 94.7 / 92.27 / 97.27 / 95.03; `npm test` 1597 passed                                                                            |
+| 3 Dec | Verifier portal (result page)               | 243 passed (10 files); 99.73 / 99.53 / 99.2 / 99.85; 14 end-to-end passed                                                                               |
+| 3 Dec | Backend `test:coverage` (Decision 049)      | 1517 passed; 94.69 / 92.53 / 97.18 / 94.9; `verifications.routes.ts` 100% branches                                                                      |
+| 3 Dec | Wallet `test:coverage` (Decision 049)       | 2443 passed (55 suites); 99.58 / 97.84 / 99.39 / 99.95; `share.ts` 100%, `pending-request.ts` 97.14%, `record.ts` 99.19%, `request.tsx` 98.31% branches |
+| 3 Dec | Independent SD-JWT verification             | `@meeco/sd-jwt` 1.3.2 agrees with UniVault on the valid presentation and all 13 forgeries; not in the exported Android bundle                           |
+| 1 Dec | Backend `test:coverage`                     | 1040 passed; 93.83 / 90.68 / 95.87 / 94.1 (thresholds 90 / 86 / 93 / 90)                                                                                |
+| 1 Dec | portal-core, verifier portal, portal-ui     | 63, 30 plus 5 end-to-end, 102 passed                                                                                                                    |
+| 1 Dec | Issuer portal (part 2)                      | 529 passed (12 moved to portal-core); 19 end-to-end passed                                                                                              |
+| 1 Dec | Issuer portal (part 1)                      | 541 passed; 19 end-to-end passed                                                                                                                        |
+| 1 Dec | `s2-openid4vci.ps1`                         | All sections as expected; one issuer identifier in offer, metadata, authorization server and jwt-vc-issuer metadata                                     |
 
 ## Sprint review (Sun 6 Dec)
 
@@ -429,3 +448,11 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
   - An error boundary around the request flow (`ErrorBoundary` gained a `fallback`): "Something went wrong. Nothing was shared." with Scan again, instead of a crash. Sending runs outside it, and a consent that is gone sends nothing.
 - **Tests:** `wallet/test/verification-request-ui.test.tsx` ("a credential that becomes invalid while the consent is open"): the regression (chosen credential revoked, others remain), none remain, revoked during the PIN prompt (no network call), revoked just before signing,
   a credential that was not chosen (no change), optional claims off again, Sinhala, the error boundary. `wallet/test/share.test.ts`: the re-check (revoked, superseded, expired, deleted) and a request forgotten meanwhile is not put back.
+
+### Issue 7: No limits or time limit on a wallet's answer (3 Dec 2026)
+
+- **Problem:** found by the response endpoint audit. Below the 256 KB body cap a `vp_token` could hold any number of queries and disclosures (presentations were already limited to 10) and nest JSON without limit, and a slow lookup kept a check (and the session in `response_received`) open without end.
+- **Cause:** `verifyPresentation()` checked structure and signatures but had no size limits; `receiveResponse()` awaited it without a time limit.
+- **Resolution:** `parseVpToken()` checks length (200 000), queries (5), disclosures (64) and JSON depth (16, one pass that skips strings) before any signature → `malformed_presentation`; `verifyPresentationWithin()` rejects with `internal_error` after
+  5 s (fail closed). No new reason code. Decision 053.
+- **Tests:** `backend/test/verification-response-limits.test.ts` (each limit at and over its value, a 30 000-deep bracket bomb, a slow issuer lookup).

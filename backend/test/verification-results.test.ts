@@ -23,7 +23,8 @@ import {
   verificationResultViews,
   verificationSessions,
 } from '../src/db/schema.js';
-import { createKeyStore } from '../src/keys/key-store.js';
+import { createKeyStore, VERIFICATION_DATA_KEY } from '../src/keys/key-store.js';
+import { openClaims } from '../src/services/disclosure-cipher.js';
 import { loadCredentialSchemas } from '../src/services/credential-schemas.js';
 import {
   createCredentialsService,
@@ -244,6 +245,18 @@ const resultRow = async (id: string) =>
       .from(verificationResults)
       .where(eq(verificationResults.sessionId, id))
   )[0];
+/** The stored claims of a disclosure row, decrypted with the data key the app made in keysDir (Decision 050). */
+const claimsOf = async (row: { sessionId: string; ciphertext: string }) =>
+  openClaims(
+    row.ciphertext,
+    row.sessionId,
+    await createKeyStore({
+      db: t.database.db,
+      source: 'file',
+      keysDir,
+      passphrase: PASSPHRASE,
+    }).getDataKey(VERIFICATION_DATA_KEY),
+  );
 const disclosureRow = async (id: string) =>
   (
     await t.database.db
@@ -296,7 +309,7 @@ describe('accepted: verified in the same request, the result and the claims kept
       CHECK_IDS.map((id) => [id, 'passed']),
     );
     const disclosure = (await disclosureRow(session.sessionId))!;
-    expect(Object.keys(disclosure.claims).sort()).toEqual([...names].sort());
+    expect(Object.keys(await claimsOf(disclosure)).sort()).toEqual([...names].sort());
     expect(disclosure.expiresAt).toEqual(new Date(now.getTime() + 24 * HOUR));
 
     const result = await resultOf(session.sessionId, officer);
@@ -323,7 +336,7 @@ describe('accepted: verified in the same request, the result and the claims kept
     // never a claim, a token or a nonce in a log line
     const log = logged.join('\n');
     for (const value of [
-      ...claimValues(disclosure.claims),
+      ...claimValues(await claimsOf(disclosure)),
       token.split('~')[0]!,
       token.slice(token.lastIndexOf('~') + 1),
       session.nonce,
@@ -351,7 +364,7 @@ describe('accepted: verified in the same request, the result and the claims kept
     expect([res.status, res.body]).toEqual([200, { univault_outcome: 'accepted' }]);
     expect(await sessionRow(session.sessionId)).toMatchObject({ status: 'verified' });
     const disclosure = (await disclosureRow(session.sessionId))!;
-    expect(Object.keys(disclosure.claims).sort()).toEqual([...names].sort());
+    expect(Object.keys(await claimsOf(disclosure)).sort()).toEqual([...names].sort());
     const result = await resultOf(session.sessionId, STAFF.bankVerifierOfficer);
     expect(result.body).toMatchObject({ outcome: 'accepted', template: { version: 2 } });
     expect(Object.keys(result.body.disclosedClaims).sort()).toEqual([...names].sort());
@@ -774,7 +787,7 @@ describe('the database rules (migration 0019)', () => {
       t.database.db.insert(verificationDisclosures).values({
         sessionId,
         organisationId: 'agency-a',
-        claims: { full_name: 'x' },
+        ciphertext: `v1.${'A'.repeat(22)}.${'A'.repeat(16)}.${'A'.repeat(24)}`,
         createdAt: NOW,
         expiresAt: new Date(NOW.getTime() + HOUR),
       });

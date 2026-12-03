@@ -72,6 +72,7 @@ const fileStore = (overrides: Partial<Parameters<typeof createKeyStore>[0]> = {}
     source: 'file',
     keysDir,
     passphrase: PASSPHRASE,
+    createDataKeys: true, // the verification data key (Decision 050), as outside production
     ...overrides,
   });
 const envStore = (

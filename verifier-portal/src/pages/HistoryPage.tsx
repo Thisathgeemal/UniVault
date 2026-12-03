@@ -41,7 +41,12 @@ import {
   type HistoryFilters,
   type HistoryItem,
 } from '../api/history.js';
-import { fetchTemplates, TEMPLATES_QUERY_KEY, type RequestTemplate } from '../api/templates.js';
+import {
+  credentialTypeNames,
+  fetchTemplates,
+  TEMPLATES_QUERY_KEY,
+  type RequestTemplate,
+} from '../api/templates.js';
 import { ResultBadge } from '../history/ResultBadge.js';
 import { useAuth } from '../portal.js';
 import { historyPath } from '../verify/session-states.js';
@@ -255,13 +260,6 @@ export function HistoryPage() {
         )}
       </div>
     </>
-  );
-}
-
-/** vct → name, from the templates (each lists the types that answer it, with the schema's names). */
-function credentialTypeNames(templates: readonly RequestTemplate[]) {
-  return new Map(
-    templates.flatMap((template) => template.credentialTypes.map(({ vct, name }) => [vct, name])),
   );
 }
 

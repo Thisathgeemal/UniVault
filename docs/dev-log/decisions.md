@@ -64,6 +64,10 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [047](#decision-047-optional-claims-via-dcql-claim_sets-max-3-default-off-in-wallet)                                                                                | Optional claims via DCQL claim_sets, max 3, default off in wallet                                                                                 | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-01, FR-VER-03, NFR-01, NFR-08                          |
 | [048](#decision-048-disclosure-authorisation-is-enforced-per-share-by-the-key-manager)                                                                              | Disclosure authorisation is enforced per share by the key manager                                                                                 | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-WAL-03, FR-WAL-06, FR-WAL-07, NFR-08                       |
 | [049](#decision-049-the-holder-is-told-whether-the-verifier-accepted-a-presentation-never-why)                                                                      | The holder is told whether the verifier accepted a presentation, never why                                                                        | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-03, FR-WAL-07, NFR-08                                  |
+| [050](#decision-050-disclosed-claims-are-encrypted-at-rest-with-a-data-key-of-the-key-store)                                                                        | Disclosed claims are encrypted at rest with a data key of the key store                                                                           | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-03, NFR-02, NFR-08                                     |
+| [051](#decision-051-the-verification-session-id-is-a-label-not-a-secret)                                                                                            | The verification session id is a label, not a secret                                                                                              | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-01, NFR-02                                             |
+| [052](#decision-052-three-fetches-of-a-request_uri-the-newest-nonce-counts-a-photographed-qr-is-an-accepted-denial-of-service-risk)                                 | Three fetches of a request_uri, the newest nonce counts; a photographed QR is an accepted denial-of-service risk                                  | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-01, NFR-02                                             |
+| [053](#decision-053-limits-on-a-wallets-answer-and-a-5-s-time-limit-on-checking-it-both-fail-closed)                                                                | Limits on a wallet's answer and a 5 s time limit on checking it, both fail closed                                                                 | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-02, NFR-05                                     |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -3698,3 +3702,132 @@ from the verifier's staff, if at all. The holder is the data subject: their data
 - The extension is UniVault's own: no other wallet shows it (verify how others behave, comparison-notes.md §2.24), and a non-UniVault verifier leaves the UniVault wallet at "Shared with …".
 - Someone holding a valid presentation learns whether it is still accepted (e.g. revoked or not). They can learn the same from the issuer's public status list; nothing new.
 - The answer is sent after the checks, so it is not a progress report: a wallet that gets no answer (network) still shows "Sharing status unknown" (unchanged).
+
+## Decision 050: Disclosed claims are encrypted at rest with a data key of the key store
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026). Completes [Decision 043](#decision-043-disclosed-attributes-are-stored-only-for-accepted-results-for-a-limited-retention-period) ("encryption at rest: future work")
+- **Requirements:** FR-VER-03, NFR-02, NFR-08
+- **Related:** Decisions 014 (the key store), 043 (retention), 045 (who may see a result); [verification-data-encryption.md](../security/verification-data-encryption.md), migration 0021
+- **Evidence:** `backend/test/verification-data-encryption.test.ts`, `backend/test/verification-results.test.ts`, `scripts/evidence/s3-db-encrypted.mjs`
+
+### Context
+
+Accepted verifications keep the template's claims (names, ID numbers, dates of birth) for 24 hours so that staff can look at them. Migration 0019 stored them as plain JSONB: a copy of the database file, a backup or a careless query showed them.
+
+### Options considered
+
+- **Database encryption only** (disk or `pgcrypto`): protects a stolen disk, not a dump, a backup or a query; PGlite has no `pgcrypto`.
+- **AES-256-GCM in the application, the key in an environment variable** (`VERIFICATION_DATA_KEY`): simple, but a raw key in `.env` is easy to commit, print or paste.
+- **AES-256-GCM in the application, the key in the existing key store** (the folder or bundle that already holds the signing keys, encrypted with `ISSUER_KEY_PASSPHRASE`).
+- **Keep plaintext, shorten the retention:** less exposure, still plaintext.
+
+### Decision
+
+- **AES-256-GCM** (`node:crypto`; the backend had no AES helper, the wallet's `cipher.ts` uses `expo-crypto`) per stored value, a **random 96-bit IV** each time, the **session id as associated data** (a value copied into another session's row does not decrypt).
+  Stored as **`v1.<kid>.<iv>.<ciphertext+tag>`** (base64url); a CHECK of migration 0021 refuses anything else, so plaintext cannot be stored again.
+- **The data key** (256 bits, random) is a **data key of the key store** (`getDataKey('verification')`): file mode `keys/data-verification.key.json` = the key encrypted with AES-256-GCM under a scrypt key of the passphrase (N 2^15), mode 0600, git-ignored with the
+  folder; env mode an entry of `ISSUER_KEYS_BUNDLE` (`keys:bundle` adds it, still encrypted). Outside production a missing key is made on first use; `keys:init` makes it; **in production a missing or undecryptable key stops the server at start-up**. Never in `.env`, never logged:
+  the fallback to an environment variable was not needed.
+- **Decrypted only in `GET /verifier/sessions/:id/result`**, never in a list, the history or a status. A value that does not decrypt (another kid, tampering, a moved row, no key) shows as **unavailable**: no crash, a warning with ids only, and the view audit records
+  `disclosures = 'unavailable'` (migration 0021 adds the column: `shown`, `none`, `expired`, `unavailable`).
+- **Plaintext rows of before are deleted** by migration 0021, not encrypted: they live 24 hours at most, and encrypting them would need the data key inside a migration (migrations are SQL and run before the key store exists). Their results stay and show the claims
+  as unavailable.
+- **No key, no claims:** if the data key cannot be read when a result is recorded, the result is recorded without its claims (a warning), rather than failing the holder's valid presentation.
+
+### Reason
+
+- A dump, a backup or the PGlite folder alone shows no claim: it needs the key file (or bundle) AND the passphrase.
+- One place for key material (Decision 014): the same protection, rotation story and production checklist as the signing keys; nothing new for the operator except "run keys:init".
+- GCM authenticates: a changed byte, IV or tag, or a value moved between sessions, is detected, never shown as another person's data.
+
+### Consequences
+
+- A backend that holds the key and the passphrase can decrypt: this protects data at rest, not against a compromised running server (as for the signing keys).
+- One active data key; no rotation command yet (a new key makes stored values unavailable until their 24 hours are over, which is acceptable). Rotation with several kids is future work (verification-data-encryption.md §5).
+- The retention purge is unchanged (on every result read and at start-up; there is no scheduler to add it to).
+
+## Decision 051: The verification session id is a label, not a secret
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026). Records the design of [Decision 041](#decision-041-verification-requests-by-reference-signed-with-a-verifier-attestation) and [Decision 045](#decision-045-officers-see-only-their-own-verification-sessions)
+- **Requirements:** FR-VER-01, NFR-02
+- **Related:** [verification-sessions-api.md](../api/verification-sessions-api.md) §0.1, [verification-data-encryption.md](../security/verification-data-encryption.md) §6
+- **Evidence:** `backend/test/verification-session-conformance.test.ts`
+
+### Context
+
+The session id (a UUID v4) appears in the portal's address bar, in staff API paths and in logs. The audit asked whether it must be unguessable.
+
+### Decision
+
+- **The session id is a label (122 random bits, UUID v4), not a secret.** Knowing it gives nothing: every staff endpoint needs a staff token of the portal AND the session in the staff member's scope (`visibleTo()`: own organisation; an officer's own sessions); anything else is the same 404.
+- **The secrets are separate and 256-bit:** the request handle in the `request_uri` / `response_uri` (stored hashed), the nonce (only in the signed request, stored hashed) and the OpenID4VP `state`. None of them is derived from the session id, and the wallet endpoints never accept the session id.
+
+### Reason
+
+Ids that are logged, shown and bookmarked cannot stay secret; authorisation and scope protect the data, and the values a wallet uses carry the secrecy.
+
+### Consequences
+
+- A session id may be logged and shown (it is, as `sessionId`); a handle, nonce or state never.
+- A leaked id is harmless without a token of the same organisation (and, for an officer, of the person who started it).
+
+## Decision 052: Three fetches of a request_uri, the newest nonce counts; a photographed QR is an accepted denial-of-service risk
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026). Records a consequence of [Decision 041](#decision-041-verification-requests-by-reference-signed-with-a-verifier-attestation)
+- **Requirements:** FR-VER-01, NFR-02
+- **Related:** [verification-sessions-api.md](../api/verification-sessions-api.md) §4.2, [verification-data-encryption.md](../security/verification-data-encryption.md) §6
+- **Evidence:** `backend/test/verification-session-conformance.test.ts`, `backend/test/verification-response-limits.test.ts` ("only the newest nonce counts")
+
+### Context
+
+RFC 9101 prefers a request_uri used once. UniVault allows 3 fetches so that a wallet whose first fetch lost its answer (network) can try again. Every fetch makes a new nonce and only the newest counts.
+
+### Decision
+
+- **Keep 3 fetches with a new nonce each; only the newest nonce is accepted** in the answer.
+- **Accepted low risk:** someone who photographs the QR code can fetch the request first or in between. The holder's later answer then carries an older nonce and is rejected (`wrong_nonce`), or the address is used up. That is a **denial of service only**: the request object holds
+  no personal data (template, verifier identity, nonce, state), and the photographer cannot answer with the holder's credential (holder binding). The verifier starts a new verification.
+
+### Reason
+
+Lost answers on mobile networks are more likely than an attacker photographing a QR code at a counter; the damage of the latter is a retry, never a disclosure.
+
+### Consequences
+
+- The portal shows "Opened" for any fetch, also the photographer's. Staff who see "Opened" without a holder's phone can cancel and start again.
+- If this becomes a real problem, the fix is a single fetch (RFC 9101's preference) or binding the fetch to the wallet (OpenID4VP `wallet_nonce` with POST `request_uri_method`), both future work.
+
+## Decision 053: Limits on a wallet's answer and a 5 s time limit on checking it, both fail closed
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026)
+- **Requirements:** FR-VER-02, NFR-02, NFR-05
+- **Related:** Decisions 043, 044; [presentation-verification.md](../verification/presentation-verification.md) §2.1–§2.2, [verification-sessions-api.md](../api/verification-sessions-api.md) §4.3
+- **Evidence:** `backend/test/verification-response-limits.test.ts`
+
+### Context
+
+The response_uri is public. The audit found no cap on the number of query ids, disclosures or JSON nesting, and no time limit on a check (a slow database lookup kept the request open).
+
+### Decision
+
+- **Limits** (`presentation-verification.ts`): body 256 KB (unchanged, the route; a 40 KB photo is ~54 KB of base64, so 64 KB would refuse valid KYC answers), `vp_token` at most 200 000 characters, at most 5 query ids, 10 presentations per query, 64 disclosures per credential,
+  nesting depth 16 in the `vp_token` and in every decoded JWT part and disclosure (checked by one pass over the text before `JSON.parse`). Beyond any of them: **`malformed_presentation`**, before any signature is checked. No new reason code.
+- **Time limit:** `verifyPresentationWithin()` gives a check **5 s**; after that the answer is **rejected with `internal_error`** (fail closed) and the late result is dropped (JavaScript cannot stop it half-way; its lookups finish and change nothing).
+- A failed status lookup stays `status_unavailable` (fail closed), as before.
+
+### Reason
+
+A public endpoint must cost a bounded amount of memory and CPU per request and answer in bounded time; refusing beats accepting by accident.
+
+### Consequences
+
+- A genuine answer over a limit is rejected (none of UniVault's credentials come close: a real Employment answer is ~3 KB).
+- A database slower than 5 s rejects valid answers; the holder can share again in a new verification.

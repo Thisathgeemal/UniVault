@@ -36,7 +36,7 @@ export interface AuthedTestApp {
 export async function authedTestApp(
   overrides: Record<string, string> = {},
   logger: Logger = pino({ level: 'silent' }),
-  deps: Pick<AppDependencies, 'now' | 'statusEvents' | 'notificationStats'> = {},
+  deps: Pick<AppDependencies, 'now' | 'statusEvents' | 'notificationStats' | 'verification'> = {},
 ): Promise<AuthedTestApp> {
   const database = await freshDatabase();
   await seedDatabase(database.db, { dataDir: FIXTURES, staffPassword: PASSWORD });

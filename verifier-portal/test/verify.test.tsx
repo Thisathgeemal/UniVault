@@ -8,7 +8,7 @@ import { userEvent } from '@testing-library/user-event';
 import jsQR from 'jsqr';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { progressStep, reasonKey } from '../src/verify/session-states.js';
+import { progressStep, resultPath } from '../src/verify/session-states.js';
 import { en, i18n, si } from '../src/i18n/index.js';
 import {
   ADMIN,
@@ -332,7 +332,7 @@ describe('every state', () => {
 
   it.each<[keyof typeof ICONS, 'valid' | 'revoked' | 'expired', string, string]>([
     ['verified', 'valid', text.states.verified.title, text.states.verified.message],
-    ['rejected', 'revoked', text.states.rejected.title, text.reasons.issuer_not_accepted],
+    ['rejected', 'revoked', text.states.rejected.title, en.reasons.policy.issuer_not_accepted],
     ['declined', 'revoked', text.states.declined.title, text.states.declined.message],
     ['expired', 'expired', text.states.expired.title, text.states.expired.message],
     ['cancelled', 'expired', text.states.cancelled.title, text.states.cancelled.message],
@@ -357,20 +357,34 @@ describe('every state', () => {
     },
   );
 
-  it('verified: "View result" is not there yet, and says so; it does nothing', async () => {
-    await started();
-    await serverMoves('verified', 'dev_simulated');
-    const view = button(text.actions.viewResult);
-    expect(view).toHaveAttribute('aria-disabled', 'true');
-    expect(view).toHaveAccessibleDescription(text.viewResultLater);
-  });
+  it.each(['verified', 'rejected'] as const)(
+    '%s: "View result" is a link to the result page',
+    async (state) => {
+      await started();
+      await serverMoves(state, state === 'rejected' ? 'wrong_nonce' : undefined);
+      const link = within(panel() as HTMLElement).getByRole('link', {
+        name: text.actions.viewResult,
+      });
+      expect(link).toHaveAttribute('href', resultPath(sessions.at(-1)!.sessionId));
+      expect(text).not.toHaveProperty('viewResultLater');
+    },
+  );
 
-  it('rejected: the reason in words; an unknown code gets the generic message', async () => {
+  it.each(['declined', 'expired', 'cancelled'] as const)(
+    '%s: no "View result" (nothing was checked)',
+    async (state) => {
+      await started();
+      await serverMoves(state, state === 'declined' ? 'access_denied' : undefined);
+      expect(
+        within(panel() as HTMLElement).queryByRole('link', { name: text.actions.viewResult }),
+      ).toBeNull();
+    },
+  );
+
+  it('rejected: the reason in words (the shared texts); an unknown code gets the generic message', async () => {
     await started();
     await serverMoves('rejected', 'something_new');
-    expect(panel()).toHaveTextContent(text.reasons.generic);
-    expect(reasonKey(null)).toBe('generic');
-    expect(reasonKey('credential_revoked')).toBe('credential_revoked');
+    expect(panel()).toHaveTextContent(en.reasons.generic);
   });
 
   it('the progress of an expiry or cancellation stops where the session was', () => {
@@ -451,7 +465,7 @@ describe('countdown, what is read out, and the focus', () => {
 
   it('the focus moves to the result’s heading when the session ends', async () => {
     await started();
-    await serverMoves('verified', 'dev_simulated');
+    await serverMoves('verified');
     await waitFor(() =>
       expect(document.activeElement).toBe(
         screen.getByRole('heading', { level: 3, name: text.states.verified.title }),

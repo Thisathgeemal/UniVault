@@ -22,6 +22,8 @@
 **/secrets/
 **/private-keys/
 **/keys/
+# ...but not the key store's SOURCE folder (code only, no keys; it was ignored by the line above until 3 Dec 2026)
+!backend/src/keys/
 
 # Issuer key bundles (npm run keys:bundle): encrypted keys, but still secret
 *.bundle.b64

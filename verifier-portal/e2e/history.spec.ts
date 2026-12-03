@@ -1,8 +1,8 @@
 /**
  * Verification history against the real backend (throwaway, port 4101) with the synthetic seed history of Lanka Talent
  * Bridge (backend/seed-data/verification-history.json: 30 finished sessions, 10 by the admin, 20 by the officer):
- * the admin's and the officer's view (Decision 045), a result filter in the URL, Load more, a session's timeline, and
- * 360 px.
+ * the admin's and the officer's view (Decision 045), a result filter in the URL, Load more, a session's timeline, the
+ * result page of a rejected and an accepted verification (§6.6), and 360 px.
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -56,12 +56,43 @@ test('admin: the organisation’s history with Started by; Load more; a result f
   const timeline = page.getByRole('list', { name: 'What happened' });
   await expect(timeline.getByText('Verification failed')).toBeVisible();
   await expect(timeline.getByText('Verification started; the QR code was shown')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'View result' })).toHaveAttribute(
-    'aria-disabled',
-    'true',
-  );
+  // the result page against the real backend (the seeded result: codes only, no claims)
+  await page.getByRole('link', { name: 'View result' }).click();
+  await expect(page).toHaveURL(/\/sessions\/[0-9a-f-]{36}\/result$/);
+  await expect(page.getByRole('heading', { level: 2, name: 'Rejected' })).toBeFocused();
+  await expect(page.getByRole('heading', { level: 2, name: 'What failed' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Checks' }).locator('[data-check]')).toHaveCount(5);
+  await expect(
+    page.getByText('Details are not shown because the verification was rejected.'),
+  ).toBeVisible();
+  await page.getByRole('link', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(/\/history\/[0-9a-f-]{36}$/);
   await page.getByRole('link', { name: 'Back to history' }).click();
   await expect(page).toHaveURL(/\/history\?result=rejected$/);
+});
+
+test('an accepted result from the history: Accepted, five checks passed, the details deleted after the retention period', async ({
+  page,
+}) => {
+  await signIn(page, ADMIN);
+  await page.getByRole('checkbox', { name: 'Accepted' }).click();
+  await expect(page).toHaveURL(/\/history\?result=accepted$/);
+  await table(page).locator('tbody tr').first().getByRole('link').click();
+  await page.getByRole('link', { name: 'View result' }).click();
+  await expect(page.getByRole('heading', { level: 2, name: 'Accepted' })).toBeVisible();
+  const checks = page.getByRole('list', { name: 'Checks' }).locator('[data-check]');
+  await expect(checks).toHaveCount(5);
+  await expect(page.locator('[data-check-status="passed"]')).toHaveCount(5);
+  // seeded results are older than 24 hours: their claims are gone
+  await expect(
+    page.getByText('These details were deleted after the retention period.'),
+  ).toBeVisible();
+  // 360 px: nothing scrolls sideways
+  await page.setViewportSize({ width: 360, height: 800 });
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  expect(overflow).toBe(false);
 });
 
 test('officer: only their own verifications, no Started by; 360 px shows cards without sideways scrolling', async ({

@@ -36,6 +36,7 @@ import { Clock, LoaderCircle, Maximize2, QrCode as QrIcon, RefreshCw, XCircle } 
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { reasonText } from './reason-texts.js';
 import { ViewResultButton } from './ViewResultButton.js';
 import {
   cancelSession,
@@ -50,7 +51,6 @@ import { useAuth } from '../portal.js';
 import {
   progressStep,
   PROGRESS_STEPS,
-  reasonKey,
   SESSIONS_PATH,
   STATE_PRESENTATION,
 } from './session-states.js';
@@ -403,7 +403,7 @@ function Result({
   const { set, icon: Icon } = STATE_PRESENTATION[status.state];
   const message =
     status.state === 'rejected'
-      ? t(`verify.reasons.${reasonKey(status.outcome?.reasonCode)}`)
+      ? reasonText(t, status.outcome?.reasonCode)
       : t(`verify.states.${status.state}.message`);
   return (
     <div
@@ -427,7 +427,9 @@ function Result({
         <Button disabled={starting} onClick={onStartNew}>
           {t('verify.actions.startNew')}
         </Button>
-        {status.state === 'verified' ? <ViewResultButton /> : null}
+        {status.state === 'verified' || status.state === 'rejected' ? (
+          <ViewResultButton sessionId={status.id} />
+        ) : null}
         {backLink}
       </div>
     </div>

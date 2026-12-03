@@ -52,3 +52,10 @@ export async function setTemplateEnabled(
   });
   return z.object({ template: templateSchema }).parse(body).template;
 }
+
+/** vct → name, from the templates (each lists the types that answer it, with the schema's names). */
+export function credentialTypeNames(templates: readonly RequestTemplate[]) {
+  return new Map(
+    templates.flatMap((template) => template.credentialTypes.map(({ vct, name }) => [vct, name])),
+  );
+}

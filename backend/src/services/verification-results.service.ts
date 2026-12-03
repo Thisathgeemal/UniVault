@@ -7,6 +7,9 @@
  *   a rejected one, as well.
  * - Disclosed claims are kept for VERIFICATION_RESULT_RETENTION_HOURS (default 24) and deleted lazily after it: by
  *   every read of a result (purgeExpiredDisclosures()) and when the backend starts. There is no scheduler.
+ * - They are stored ENCRYPTED (Decision 050, migration 0021): sealDisclosures() before the result is recorded,
+ *   openClaims() only in get() (the result endpoint), never in a list, the history or a status. A value that does not
+ *   decrypt (another key, tampering) shows as unavailable, and the view records it ('unavailable'); nothing crashes.
  * - get(): GET /verifier/sessions/:id/result, own organisation only; every view is recorded with the NAMES of the
  *   claims shown (verification_result_views), never a value. Nothing here logs.
  */
@@ -14,15 +17,18 @@ import { findTemplate } from '@univault/claims-validation/templates';
 import { and, eq, lte } from 'drizzle-orm';
 import type { VerifierSession } from '../auth/auth-service.js';
 import type { Db } from '../db/client.js';
+import type { DataKey } from '../keys/key-store.js';
 import {
   issuers,
   verificationDisclosures,
   verificationResults,
   verificationResultViews,
   verificationSessions,
+  type DisclosuresShown,
   type StoredCheck,
 } from '../db/schema.js';
 import { AppError } from '../lib/errors.js';
+import { openClaims, sealClaims } from './disclosure-cipher.js';
 import type { Check, PresentationVerification } from './presentation-verification.js';
 import type { TemplatesService } from './templates.service.js';
 import { isTerminal, type SessionState } from './verification-session-lifecycle.js';
@@ -46,8 +52,29 @@ export const storedChecks = (checks: readonly Check[]): StoredCheck[] =>
   }));
 
 /**
+ * The claims of an accepted result, encrypted for recordResult(); null when there are none to keep or the data key is
+ * not available (the result is then recorded without them and shows them as unavailable). Never throws.
+ */
+export async function sealDisclosures(
+  verification: PresentationVerification,
+  sessionId: string,
+  dataKey: () => Promise<DataKey>,
+): Promise<{ sealed: string | null; failed: boolean }> {
+  if (verification.outcome !== 'accepted' || !verification.disclosedClaims)
+    return { sealed: null, failed: false };
+  try {
+    return {
+      sealed: sealClaims(verification.disclosedClaims, sessionId, await dataKey()),
+      failed: false,
+    };
+  } catch {
+    return { sealed: null, failed: true };
+  }
+}
+
+/**
  * THE insert of a verification result. Claims are kept only for an accepted result, and only the template's (the
- * policy check refused anything beyond it), until `at` + retention.
+ * policy check refused anything beyond it), encrypted (`sealed`, from sealDisclosures()), until `at` + retention.
  */
 export async function recordResult(
   tx: Tx,
@@ -55,11 +82,13 @@ export async function recordResult(
     sessionId: string;
     organisationId: string;
     verification: PresentationVerification;
+    /** sealDisclosures(): the encrypted claims of an accepted result, or null. */
+    sealed: string | null;
     at: Date;
     retentionHours: number;
   },
 ): Promise<void> {
-  const { sessionId, organisationId, verification, at } = input;
+  const { sessionId, organisationId, verification, at, sealed } = input;
   const accepted = verification.outcome === 'accepted';
   const retentionExpiresAt = new Date(at.getTime() + input.retentionHours * 3600_000);
   await tx.insert(verificationResults).values({
@@ -73,11 +102,11 @@ export async function recordResult(
     verifiedAt: at,
     retentionExpiresAt: accepted ? retentionExpiresAt : null,
   });
-  if (accepted && verification.disclosedClaims) {
+  if (accepted && sealed) {
     await tx.insert(verificationDisclosures).values({
       sessionId,
       organisationId,
-      claims: verification.disclosedClaims,
+      ciphertext: sealed,
       createdAt: at,
       expiresAt: retentionExpiresAt,
     });
@@ -111,6 +140,8 @@ export interface ResultView {
   disclosedClaims: Record<string, unknown> | null;
   /** Accepted, but the claims were deleted after the retention period. */
   disclosuresExpired: boolean;
+  /** Accepted and within the retention period, but the claims cannot be shown (not stored, or not decryptable). */
+  disclosuresUnavailable: boolean;
   verifiedAt: Date;
   /** When the claims are (or were) deleted; null for a rejected result. */
   retentionExpiresAt: Date | null;
@@ -134,13 +165,21 @@ export function createVerificationResultsService(
     templates: TemplatesService;
     /** Lazy expiry of the session first (the lifecycle's), so that a status in the 409 is current. */
     currentStatus: (staff: VerifierSession, sessionId: string) => Promise<SessionState>;
+    /** The key store's VERIFICATION_DATA_KEY (getDataKey()). */
+    dataKey: () => Promise<DataKey>;
     now: () => Date;
   },
 ) {
   const { now } = options;
   return {
-    /** The result of a session of the staff member's organisation; the view is recorded (claim names only). */
-    async get(staff: VerifierSession, sessionId: string): Promise<ResultView> {
+    /**
+     * The result of a session of the staff member's organisation; the view is recorded (claim names only, and what was
+     * shown of the claims). `decryptionFailed`: the stored claims did not decrypt (the route logs it, ids only).
+     */
+    async get(
+      staff: VerifierSession,
+      sessionId: string,
+    ): Promise<ResultView & { decryptionFailed: boolean }> {
       const organisationId = staff.organisation.id;
       const status = await options.currentStatus(staff, sessionId); // 404 for another organisation's
       const at = now();
@@ -152,7 +191,7 @@ export function createVerificationResultsService(
             templateId: verificationSessions.templateId,
             templateVersion: verificationSessions.templateVersion,
           },
-          disclosure: { claims: verificationDisclosures.claims },
+          disclosure: { ciphertext: verificationDisclosures.ciphertext },
           issuerName: issuers.name,
         })
         .from(verificationResults)
@@ -174,7 +213,29 @@ export function createVerificationResultsService(
       // Templates are code and never removed (Decision 040): a session's version is always there
       const described = options.templates.describe(template!);
       const accepted = result.outcome === 'accepted';
-      const claims = accepted && disclosure?.claims ? disclosure.claims : null;
+      let claims: Record<string, unknown> | null = null;
+      let decryptionFailed = false;
+      if (accepted && disclosure?.ciphertext) {
+        try {
+          claims = openClaims(disclosure.ciphertext, sessionId, await options.dataKey());
+        } catch {
+          // Another key, a value moved or changed (DisclosureCipherError), or no data key (KeyStoreError):
+          // unavailable, never a crash
+          decryptionFailed = true;
+        }
+      }
+      const expired =
+        accepted &&
+        !claims &&
+        result.retentionExpiresAt !== null &&
+        result.retentionExpiresAt <= at;
+      const shownState: DisclosuresShown = !accepted
+        ? 'none'
+        : claims
+          ? 'shown'
+          : expired
+            ? 'expired'
+            : 'unavailable';
       const shown = claims ? Object.keys(claims) : [];
       await db.insert(verificationResultViews).values({
         sessionId,
@@ -182,6 +243,7 @@ export function createVerificationResultsService(
         staffId: staff.id,
         claimNames: shown,
         viewedAt: at,
+        disclosures: shownState,
       });
       const signature = result.checks.find((c) => c.id === 'issuer_signature');
       return {
@@ -206,9 +268,11 @@ export function createVerificationResultsService(
           })),
         },
         disclosedClaims: claims,
-        disclosuresExpired: accepted && !claims,
+        disclosuresExpired: shownState === 'expired',
+        disclosuresUnavailable: shownState === 'unavailable',
         verifiedAt: result.verifiedAt,
         retentionExpiresAt: result.retentionExpiresAt,
+        decryptionFailed,
       };
     },
   };

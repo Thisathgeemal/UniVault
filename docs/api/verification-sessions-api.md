@@ -7,7 +7,7 @@
 [044](../dev-log/decisions.md#decision-044-over-disclosure-fails-policy),
 [045](../dev-log/decisions.md#decision-045-officers-see-only-their-own-verification-sessions)
 **Code:** `backend/src/services/verification-sessions.service.ts`, `verification-session-lifecycle.ts` (THE transitions), `presentation-verification.ts` (THE check of a presentation), `verification-results.service.ts`, `request-object.ts`; `backend/src/routes/verifier.routes.ts` (staff), `verifications.routes.ts` (wallets); `verifier-portal/src/pages/VerifyPage.tsx`, `src/verify/`; wallet `src/verifier/verification-request.ts` (`sendDecline()`)
-**Migrations:** `0017_verification_sessions.sql`, `0018_verification_session_lifecycle.sql`, `0019_verification_results.sql`, `0020_verification_history_indexes.sql` · **Tests:** `backend/test/verification-sessions.test.ts`, `verification-session-lifecycle.test.ts`, `presentation-verification.test.ts`, `verification-results.test.ts`, `verification-history.test.ts`, `wallet-verifier.test.ts`, `verifier-identity.test.ts`, `verifier-portal/test/verify.test.tsx`, `verifier-portal/e2e/verify.spec.ts`; **conformance (one file for the whole audit): `backend/test/verification-session-conformance.test.ts`**
+**Migrations:** `0017_verification_sessions.sql`, `0018_verification_session_lifecycle.sql`, `0019_verification_results.sql`, `0020_verification_history_indexes.sql`, `0021_verification_disclosures_encrypted.sql` · **Tests:** `backend/test/verification-sessions.test.ts`, `verification-session-lifecycle.test.ts`, `presentation-verification.test.ts`, `verification-results.test.ts`, `verification-history.test.ts`, `wallet-verifier.test.ts`, `verifier-identity.test.ts`, `verifier-portal/test/verify.test.tsx`, `verifier-portal/e2e/verify.spec.ts`; **conformance (one file for the whole audit): `backend/test/verification-session-conformance.test.ts`**; the answer and the result: `backend/test/verification-response-limits.test.ts` (§4.3, items a–j), `backend/test/verification-data-encryption.test.ts` (§3.1, §5)
 **Evidence:** `scripts/evidence/s3-verification-request.ps1`, `scripts/evidence/s3-decode-request.mjs` ([s3-session-api-guide.md](../dev-log/evidence/s3-session-api-guide.md))
 
 OpenID4VP 1.0 (Final, 9 July 2025), cross-device flow: the request is passed as a QR code (§5.7), by reference (`request_uri`, RFC 9101) and signed; the answer comes by `direct_post` (§8.2). A presentation is **checked in the request that brings it**
@@ -18,11 +18,12 @@ gone (removed 2 Dec 2026).
 
 The Jira tasks use shorter names. The real paths are not renamed (the portal, the wallet, the tests and the QR codes already in circulation use them):
 
-| Jira name                        | Real path                                                           | Who                                      | Section |
-| -------------------------------- | ------------------------------------------------------------------- | ---------------------------------------- | ------- |
-| `POST /verifications`            | `POST /api/v1/verifier/sessions`                                    | Verifier staff (Bearer, verifier portal) | §3      |
-| `GET /verifications/:id/request` | `GET /api/v1/verifications/<handle>/request` (the `request_uri`)    | Wallets, no login                        | §4.1    |
-| (answer)                         | `POST /api/v1/verifications/<handle>/response` (the `response_uri`) | Wallets, no login                        | §4.3    |
+| Jira name                          | Real path                                                                                  | Who                                      | Section |
+| ---------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------- | ------- |
+| `POST /verifications`              | `POST /api/v1/verifier/sessions`                                                           | Verifier staff (Bearer, verifier portal) | §3      |
+| `GET /verifications/:id/request`   | `GET /api/v1/verifications/<handle>/request` (the `request_uri`)                           | Wallets, no login                        | §4.1    |
+| `POST /verifications/:id/response` | `POST /api/v1/verifications/<handle>/response` (the `response_uri`, OpenID4VP direct_post) | Wallets, no login                        | §4.3    |
+| `GET /verifications/:id/result`    | `GET /api/v1/verifier/sessions/:sessionId/result` (by the session id, not the handle)      | Verifier staff (Bearer, verifier portal) | §3.1    |
 
 **`:id` is not the session id.** The wallet's address holds the **handle**, a separate 256-bit secret; the session id (what staff and logs see) opens nothing at the wallet endpoints (a session id there is a malformed handle: `400`).
 
@@ -35,7 +36,7 @@ The Jira tasks use shorter names. The real paths are not renamed (the portal, th
 | `state`                    | `randomBytes(32)`, at creation                 | 256                         | As issued (compared in constant time)     | `UNIQUE`, CHECK (0017)                         |
 | `nonce`                    | `randomBytes(32)`, at **every fetch**          | 256                         | SHA-256 hash of the newest only           | `UNIQUE`, CHECK (0017)                         |
 
-The session id has 122 random bits, not 128: it is an identifier, not a credential. Every use needs a verifier-portal login and is limited to the organisation (Decision 045; outside it the same 404 as an unknown id), and it is not in the QR code or any wallet address. What must be unguessable, the handle, has 256 bits.
+**The session id is a label, not a secret (Decision 051).** It has 122 random bits, not 128: it is an identifier, not a credential. Every use needs a verifier-portal login and is limited to the organisation (Decision 045; outside it the same 404 as an unknown id), and it is not in the QR code or any wallet address. What must be unguessable, the handle, has 256 bits.
 1,000 sessions are checked for distinct values of all four, with the right length and alphabet (conformance test).
 
 ## 1. Flow
@@ -232,6 +233,7 @@ The result of a checked presentation, for a session that is `verified` or `rejec
   },
   "disclosedClaims": { "full_name": "…", "employee_id": "…", "designation": "…" },
   "disclosuresExpired": false,
+  "disclosuresUnavailable": false,
   "verifiedAt": "2026-12-02T08:00:42.000Z",
   "retentionExpiresAt": "2026-12-03T08:00:42.000Z"
 }
@@ -242,9 +244,20 @@ The result of a checked presentation, for a session that is `verified` or `rejec
 - `issuer.verified` = the issuer signature check passed; `issuer.name` from the `issuers` view; `id` and `name` are `null` when `iss` named no UniVault issuer.
 - `disclosedClaims`: **only for an accepted result whose retention is not over**, and only the template's claims (an optional one the holder left out is absent: `template.claims[].required` says which may be; Decision 047); else `null`. `disclosuresExpired: true` when it was accepted but the claims were deleted after `VERIFICATION_RESULT_RETENTION_HOURS` (default 24).
   `retentionExpiresAt`: when they are (or were) deleted; `null` for a rejection.
+- **Encrypted at rest (Decision 050, [verification-data-encryption.md](../security/verification-data-encryption.md)):** this endpoint is the ONLY place the stored claims are decrypted. `disclosuresUnavailable: true` (and `disclosedClaims: null`) when an accepted result's claims, within
+  the retention period, cannot be shown: not stored (no data key at the time) or not decryptable (another key, a changed or moved value). Never a crash; a warning with the session id only.
+
+  | Accepted result, and its claims are …                | `disclosedClaims` | `disclosuresExpired` | `disclosuresUnavailable` | View audit `disclosures` |
+  | ---------------------------------------------------- | ----------------- | -------------------- | ------------------------ | ------------------------ |
+  | stored and decrypted                                 | the claims        | `false`              | `false`                  | `shown`                  |
+  | deleted after the retention period                   | `null`            | `true`               | `false`                  | `expired`                |
+  | not stored or not decryptable (within the retention) | `null`            | `false`              | `true`                   | `unavailable`            |
+  | (a rejected result: never any)                       | `null`            | `false`              | `false`                  | `none`                   |
+
 - Own organisation; another's or an unknown session is `404 VERIFICATION_SESSION_NOT_FOUND`. A session that is not final, or that ended without a checked presentation (`declined`, `expired`, `cancelled`): `409 VERIFICATION_RESULT_NOT_AVAILABLE`
   with `details.status`.
-- **Every view is recorded** (`verification_result_views`, append-only): staff member, session, the NAMES of the claims shown, time. Logged: ids, outcome, the number of claims. Never a value.
+- **Every view is recorded** (`verification_result_views`, append-only): staff member, session, the NAMES of the claims shown, what was shown (`disclosures`, migration 0021), time. Logged: ids, outcome, the number of claims. Never a value.
+- **Who:** `verifier_admin` and `verifier_officer` (audience `univault-verifier-portal`); an officer only for the sessions they started (Decision 045). No token `401`, another portal's token `401 INVALID_TOKEN`.
 - `Cache-Control: no-store`, as every staff answer. The status endpoint is unchanged: the outcome, never a claim.
 
 ### 3.2 `GET /verifier/sessions/history` (Decision 045)
@@ -353,7 +366,7 @@ free-text purpose in a request. Other wallets ignore the claim (OpenID4VP 1.0 §
 ### 4.2 How often it can be fetched
 
 **Three times, each time with a new nonce; only the newest counts.** RFC 9101 prefers one-time use (§10.2 d; §11.2.1 for requests with sensitive content) and OpenID4VP says nothing. A request here has no personal data, and an answer lost on a mobile network would
-otherwise end the verification in front of the holder (the same reasoning as Decision 032). Making the older nonces worthless keeps what one-time use is for: one request can be answered. Whoever photographs the QR code can use the fetches up: then staff make a new code.
+otherwise end the verification in front of the holder (the same reasoning as Decision 032). Making the older nonces worthless keeps what one-time use is for: one request can be answered. Whoever photographs the QR code can use the fetches up, or fetch in between so that the holder's answer carries an older nonce and is rejected (`wrong_nonce`): a **denial of service only, accepted (Decision 052)**, as the request holds no personal data; staff make a new code.
 
 Signed first, handed out only if the session still allows it then: a failure to sign uses up nothing, a cancellation in between wins. The **first** fetch moves `pending` → `request_retrieved` (version + 1, history entry); the second and third renew the nonce
 only, while the session is `request_retrieved`. Once an answer came, or the session is final, the request_uri is refused. `HEAD` is refused (405): Express would run the GET.
@@ -380,11 +393,42 @@ only, while the session is `request_retrieved`. Once an answer came, or the sess
   It never carries a reason code, a check name or any other detail: telling the sender which check failed would make the endpoint an oracle for forging presentations. The verifier's staff see the reasons (§3.1). A decline (`error=…`) still gets `200 {}`: nothing was checked.
   OpenID4VP 1.0 §8.2 has the endpoint answer `200` with a JSON object and defines only `redirect_uri` in it; a wallet that does not know the extra member should simply not use it, as with the request's `univault_purpose` (how other wallets treat it: not tested, verify). Built by `responseBody()` in `verifications.routes.ts`; read by the wallet's `holderOutcomeOf()` (strict: anything but these two exact strings is "outcome unknown").
 
+- **Limits (Decision 053, [presentation-verification.md](../verification/presentation-verification.md) §2.1–§2.2):**
+
+  | Limit                                                                                    | Value   | Beyond it                                                                    |
+  | ---------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------- |
+  | Body (`RESPONSE_BODY_LIMIT`)                                                             | 256 KB  | `413`, body `invalid_request` / `The response is malformed`; nothing changes |
+  | Parameters                                                                               | 10      | the extra ones are not read (`parameterLimit`)                               |
+  | `vp_token` characters (`MAX_VP_TOKEN_LENGTH`)                                            | 200 000 | rejected, `malformed_presentation`                                           |
+  | Query ids (`MAX_QUERIES`)                                                                | 5       | rejected, `malformed_presentation`                                           |
+  | Presentations per query (`MAX_PRESENTATIONS`)                                            | 10      | rejected, `malformed_presentation`                                           |
+  | Disclosures per credential (`MAX_DISCLOSURES`)                                           | 64      | rejected, `malformed_presentation`                                           |
+  | Nesting depth (`MAX_JSON_DEPTH`; the vp_token and every decoded JWT part and disclosure) | 16      | rejected, `malformed_presentation`                                           |
+  | Time to check (`VERIFICATION_TIMEOUT_MS`)                                                | 5 s     | rejected, `internal_error` (fail closed; the late result is dropped)         |
+
+  256 KB, not 64 KB: a KYC or Employment answer with the photo (40 KB of image = ~54 KB of base64, Decision 020) plus the SD-JWT, disclosures and KB-JWT would not fit in 64 KB. "Rejected" ends the session (`200 { "univault_outcome": "rejected" }`) with the
+  reason for the staff; the limits are checked before any signature, in one pass over the text. A status lookup that fails is `status_unavailable` (fail closed).
+
 - `state` must be the session's (constant-time comparison). OpenID4VP does not require a wallet to send it with an error (§8.5); UniVault requires it on every answer (§14.3.2: the verifier SHOULD check it), and the wallet sends it.
 - **Refusals** (OpenID4VP defines no error answer of the response endpoint; UniVault uses RFC 6749 §5.2's format): `400 { "error": "invalid_request", "error_description": … }` with one of two fixed texts: `The response is malformed` (body, parameters, `vp_token`
   not form-encoded, unknown charset) or `This request is not available` (unknown or malformed address, wrong `state`, request never fetched, an answer already came, cancelled, final, or over: **the state does not change**, except that an overdue session is
   first moved to `expired`). `413` for a body that is too large, `429 temporarily_unavailable` (rate limit), `503 temporarily_unavailable`.
-- Logged: session id, organisation, from, to, reason code. Never the body, the token, the state or the description.
+- **Refusals, case by case** (the OAuth format has no `requestId`, so the cases of one text are byte-for-byte the same answer):
+
+  | Answer                                                                                       | Status | Body (`error` / `error_description`)                | Session                         |
+  | -------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------- | ------------------------------- |
+  | Not form-encoded (JSON, text, multipart), no body, unknown charset                           | 400    | `invalid_request` / `The response is malformed`     | unchanged                       |
+  | Without `state`; both `vp_token` and `error`; neither                                        | 400    | `invalid_request` / `The response is malformed`     | unchanged                       |
+  | Over 256 KB                                                                                  | 413    | `invalid_request` / `The response is malformed`     | unchanged                       |
+  | Wrong `state`; unknown or malformed handle                                                   | 400    | `invalid_request` / `This request is not available` | unchanged                       |
+  | Session `pending` (never fetched), already answered, declined, cancelled, verified, rejected | 400    | `invalid_request` / `This request is not available` | unchanged                       |
+  | Session over its time (`expires_at` passed)                                                  | 400    | `invalid_request` / `This request is not available` | → `expired` (lazy expiry only)  |
+  | A second answer, or two at once (only the first is taken)                                    | 400    | `invalid_request` / `This request is not available` | the first answer's result stays |
+  | Over the rate limit (`VERIFICATION_RATE_LIMIT_MAX` per IP, with the request_uri)             | 429    | `temporarily_unavailable`                           | unchanged                       |
+
+  Every answer, 200 or not, is `Cache-Control: no-store`. A JSON body gets `400`, not `415`: an unsupported media type tells the sender nothing it needs, and every malformed answer reads the same.
+
+- Logged: session id, organisation, from, to, reason code. Never the body, the token, the disclosures, the KB-JWT, the nonce, the state, a claim value or the description (`verification-response-limits.test.ts` item j).
 - **The wallet's Decline** (`sendDecline()`): `error=access_denied&state=…` to the attested response_uri (own platform only), in the background: the holder leaves at once, a network failure changes nothing (the session then expires).
 
 ### 4.4 Refusals of the request_uri
@@ -405,8 +449,9 @@ The five 404 cases are **byte-for-byte the same except `requestId`**, the per-re
 
 - `verification_sessions`: organisation, staff member, template and version, times, status, version, number of fetches, a fixed outcome code. **Nothing of a holder.**
 - `verification_results` (migration 0019, append-only): outcome, the five checks (ids, statuses, reason codes: a CHECK refuses anything else, and an accepted result with a check that did not pass), credential type, issuer, time.
-- `verification_disclosures`: the template's claims of an **accepted** result only (a composite key with the result's outcome), until `expires_at`; deleted lazily on every read of a result and when the backend starts. Plain JSONB: encryption at rest is
-  future work. `verification_result_views` (append-only): who looked, and the names of the claims shown.
+- `verification_disclosures`: the template's claims of an **accepted** result only (a composite key with the result's outcome), until `expires_at`; deleted lazily on every read of a result and when the backend starts. **Encrypted** (`ciphertext`,
+  `v1.<kid>.<iv>.<ciphertext+tag>`, AES-256-GCM, the session id as associated data; migration 0021 deleted the plaintext rows of before and refuses plaintext; Decision 050). `verification_result_views` (append-only): who looked, the names of the claims shown,
+  and what was shown.
 - `verification_session_events` (append-only): session, organisation, from, to, reason code, time.
 - **Handle** (256 bits, in both addresses): hash only. RFC 9101 asks for 128 bits or more; the session id (a UUID, 122 random bits) is another value and opens nothing.
 - **Nonce:** hash only; in clear it is only in the signed request. **State:** stored as it is, because every request of the session has it.

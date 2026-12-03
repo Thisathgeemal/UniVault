@@ -5,6 +5,7 @@
  *   <PortalLayout>          everything else: session required
  *     APP_ROUTES            each wrapped in RequireRole with the route's roles
  *     /sessions/:sessionId  a verification's live screen (below Active verifications; not in the menu)
+ *     /sessions/:sessionId/result  the result of a checked verification (verified or rejected)
  *     /history/:sessionId   a finished verification (below Verification history; not in the menu)
  *     *                     404
  */
@@ -26,6 +27,7 @@ import { HistoryPage } from './pages/HistoryPage.js';
 import { LiveSessionPage } from './pages/LiveSessionPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { ProfilePage } from './pages/ProfilePage.js';
+import { ResultPage } from './pages/ResultPage.js';
 import { TemplatesPage } from './pages/TemplatesPage.js';
 import { VerifyPage } from './pages/VerifyPage.js';
 import { PORTAL } from './portal.js';
@@ -62,6 +64,15 @@ export function createRoutes(): RouteObject[] {
               element: (
                 <RequireRole roles={EVERYONE}>
                   <LiveSessionPage />
+                </RequireRole>
+              ),
+              errorElement: <RouteErrorPage />,
+            },
+            {
+              path: '/sessions/:sessionId/result',
+              element: (
+                <RequireRole roles={EVERYONE}>
+                  <ResultPage />
                 </RequireRole>
               ),
               errorElement: <RouteErrorPage />,

@@ -25,7 +25,11 @@ import { loadConfig } from '../config/env.js';
 import { createDatabase, PGLITE_PREFIX, type Database } from './client.js';
 import { runMigrations } from './migrate.js';
 import * as schema from './schema.js';
-import { KEY_BUNDLE_FILE_NAME, keyStoreFromConfig } from '../keys/key-store.js';
+import {
+  KEY_BUNDLE_FILE_NAME,
+  keyStoreFromConfig,
+  VERIFICATION_DATA_KEY,
+} from '../keys/key-store.js';
 import { createIssuerKeysService } from '../services/issuer-keys.service.js';
 import { createVerifierKeysService } from '../services/verifier-keys.service.js';
 import { printable, setVerification } from '../services/verifier-profile.service.js';
@@ -183,6 +187,13 @@ async function main(): Promise<void> {
           const key = await verifiers.generateForPlatform();
           console.log(`  generated ${'platform'.padEnd(12)} kid ${key.kid}`);
         }
+        // The data key of verification claims (Decision 050): made once, never printed
+        const dataKey = await keyStore.ensureDataKey(VERIFICATION_DATA_KEY);
+        console.log(
+          dataKey === 'created'
+            ? '  generated the verification data key (encrypted with the passphrase)'
+            : '  the verification data key already exists',
+        );
         console.log(`\nPrivate keys (encrypted): ${resolve(config.ISSUER_KEYS_DIR)}`);
         console.log(`Public keys: ${config.PUBLIC_BASE_URL}/api/v1/issuers/<issuer-id>/keys`);
         console.log(`Platform key: ${config.PUBLIC_BASE_URL}/.well-known/univault-platform`);

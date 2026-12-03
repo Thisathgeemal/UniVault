@@ -108,16 +108,16 @@ opened from Active verifications (`/sessions/:id`) therefore has **no QR code**:
 | Time     | Countdown on the **server's** clock (offset from `serverTime`, `timed()`/`useNow()`), amber in the last minute. At zero the status is asked for at once; only its `expired` ends it ("The time is up. Checking with the server…" meanwhile) |
 | Actions  | **Cancel verification** and **New QR code** (cancels the old one first), both after an in-page `ConfirmDialog` (never `window.confirm`). A 409 (the holder answered first) is no error: the next status says what happened                  |
 
-| State               | Badge (set, icon)           | Panel                                                                                                                   |
-| ------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `pending`           | Waiting (pending, QR)       | QR code, countdown, "Waiting for the holder…"                                                                           |
-| `request_retrieved` | Opened (pending, phone)     | QR code, countdown, "Opened on the holder's phone – the wallet opened the request"                                      |
-| `response_received` | Checking (pending, refresh) | "Checking response…" with a spinner (until `verifyPresentation()`: see the evidence guide's dev route)                  |
-| `verified`          | Verified (valid, check)     | "Verification successful", **Start new verification**, **View result** (aria-disabled: "Available in the next release") |
-| `rejected`          | Failed (revoked, X)         | "Verification failed" and the reason in words (`reasonCode`; unknown codes: a generic message)                          |
-| `declined`          | Declined (revoked, hand)    | "The holder declined to share"                                                                                          |
-| `expired`           | Expired (expired, clock)    | "This request expired", **Start new verification**                                                                      |
-| `cancelled`         | Cancelled (expired, ban)    | "Verification cancelled", **Start new verification**                                                                    |
+| State               | Badge (set, icon)           | Panel                                                                                                  |
+| ------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `pending`           | Waiting (pending, QR)       | QR code, countdown, "Waiting for the holder…"                                                          |
+| `request_retrieved` | Opened (pending, phone)     | QR code, countdown, "Opened on the holder's phone – the wallet opened the request"                     |
+| `response_received` | Checking (pending, refresh) | "Checking response…" with a spinner (until `verifyPresentation()`: see the evidence guide's dev route) |
+| `verified`          | Verified (valid, check)     | "Verification successful", **Start new verification**, **View result** (the result page, §6.6)         |
+| `rejected`          | Failed (revoked, X)         | "Verification failed", the reason in words (`reasonText()`, §6.6) and **View result**                  |
+| `declined`          | Declined (revoked, hand)    | "The holder declined to share"                                                                         |
+| `expired`           | Expired (expired, clock)    | "This request expired", **Start new verification**                                                     |
+| `cancelled`         | Cancelled (expired, ban)    | "Verification cancelled", **Start new verification**                                                   |
 
 Final states have **no QR code**; their panel is in the state's status colours (`STATUS_SET_CLASSES`: a verification's status is what they mean) with its own icon and heading. Everything else uses neutral colours.
 
@@ -154,12 +154,38 @@ administrators get the organisation's finished verifications, officers their own
 | Count         | "N verifications shown" (and "More are available.") in a polite live region                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 **A finished session** (`/history/:id`): header (reference, template, result badge, started and ended with the offset), **What happened**: an ordered list of the session's events with a label per state ("The holder's wallet opened the request", "Verification failed", …) and
-the reason in words (a rejection: the live screen's reason texts, `reasonKey()`, generic for codes without words; a decline: `access_denied` or another wallet code), and **View result** for verified and rejected sessions (`ViewResultButton`, shared with the
-live screen: aria-disabled with "Available in the next release" until the result page exists). Back returns to the list with its filters. Unknown or not visible (a colleague's, for an officer): "Verification not found"; other failures: Try again.
+the reason in words (a rejection: `reasonText()` of the shared reason module, §6.6; a decline: `access_denied` or another wallet code), and **View result** for verified and rejected sessions (`ViewResultButton`, shared with the
+live screen: a link to the result page that carries where it came from). Back returns to the list with its filters. Unknown or not visible (a colleague's, for an officer): "Verification not found"; other failures: Try again.
 
 - **No claim anywhere:** the history and events endpoints have none (a test checks the fixtures and the page). The data is in the TanStack Query cache (memory) only, never in localStorage or sessionStorage (tested).
 - **Accessibility:** the table has a caption and column headers; the reference is a real link (a click anywhere in the row is a mouse convenience); the timeline is a list named by its heading; filters have labels, results a fieldset with a legend.
 - Active verifications' "Ended in the last 24 hours" links to **View all history**.
+
+### 6.6 The result page (`/sessions/:id/result`)
+
+`src/pages/ResultPage.tsx`, `src/api/results.ts` (zod schema, `fetchResult()`), `src/verify/reason-texts.ts`, `src/verify/result-checks.ts` (`orderedChecks()`, `isAccepted()`); API: [verification-sessions-api.md](../api/verification-sessions-api.md) (`GET /verifier/sessions/:id/result`); checks and codes:
+[presentation-verification.md](../verification/presentation-verification.md).
+
+| Part           | Detail                                                                                                                                                                                                                                    |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Opened from    | **View result** (`ViewResultButton`) on the live screen and the history detail, for `verified` and `rejected` sessions. It passes `state.from` (path, query, state); **Back** returns there (filters kept), without it to the live screen |
+| Banner         | Accepted (valid set, circle-check) or Rejected (revoked set, X) with one sentence, template and version, issuer (and "Verified issuer"), credential type, time with the offset, short reference. Its heading gets the focus on load       |
+| What failed    | Rejected only, FIRST: every failed check by name with the words of its reason code                                                                                                                                                        |
+| Checks         | An ordered list of the five checks in the fixed order (`orderedChecks()`): status in words and icon (passed, failed, not checked), a sentence for each, the sub-checks in a `<details>` ("Details of …")                                  |
+| Shared details | Accepted only: a table (caption, column headers) of the template's claims; an optional one not shared = **"Not shared (optional)"**; Yes / No for booleans; the retention notice "These details are deleted automatically on …"           |
+| Other messages | Rejected: details are not shown. After the retention: "deleted after the retention period". Unavailable (`disclosuresUnavailable`, e.g. not decryptable, Decision 050): "These details are unavailable."                                  |
+| States         | Loading (spinner); 404 / 400: "Result not found"; 409: "No result yet" with a link to the live screen; any other failure: an error with **Try again** (two automatic retries first, none for 404 / 409)                                   |
+
+**Reason words: ONE module.** `reason-texts.ts` has `CHECK_IDS`, `SUB_CHECKS`, `REASON_GROUPS` (each of the backend's 35 codes under the check that uses it first; `internal_error` under `any`), `reasonTextKey()` and `reasonText(t, code)` (unknown or empty → `reasons.generic`). The words are
+the top-level `reasons.*` of `en.ts` / `si.ts`. The result page, the live screen and the history timeline use it; the old `verify.reasons`, `reasonKey()`, `KNOWN_REASONS` and the development-only `dev_simulated` words are gone. `test/reason-texts.test.ts` reads the backend's
+`REASON_CODES`, `CHECK_IDS` and sub-checks from its source file and fails for a code without words in both languages, or a word without a code.
+
+**Defence in depth:** the page shows Accepted only when the backend says `accepted` AND each of the five checks is there once with `passed` (`isAccepted()`); otherwise Rejected, with no shared details. A missing check is shown as not checked. The answer is parsed by a
+zod schema (an unreadable one is the error state).
+
+**Privacy:** the claims are only in the page's query (`gcTime: 0`: gone when the page is left); never in localStorage, sessionStorage, the URL or the console (tests spy on them). Every view is audited by the backend with claim NAMES only.
+
+**Accessibility and screens:** the checklist is a list named by its heading, every status has an icon AND a word (never colour alone; status colours only in the banner), the table scrolls inside its box, nothing scrolls sideways at 360 px (e2e). English and Sinhala.
 
 ## 7. Looks and texts
 
@@ -168,9 +194,10 @@ issuer portal (Decision 024). Placeholders use `ComingSoon`: a badge, a title an
 (`portal-core/src/i18n/locales`) plus `verifier-portal/src/i18n/locales`; a test checks that a portal text never replaces a shared one.
 
 **Sinhala strings for review** (marked `// needs native-speaker review` in `si.ts`): every string of the file; new on 2 Dec 2026 (Decision 042): `nav.activeVerifications`; in `verify`: `announceExpired`, `timeUp`, `loading`, `startedAt`, `reference`,
-`unknownTemplate`, `reconnecting`, `notFound.*`, `qrNotShown.*`, `viewResultLater`, `actions.startNew`, `actions.viewResult`, `actions.backToList`, `steps.*`, `badges.*` (8), `states.*` (8 titles and messages; `request_retrieved.message`, `response_received.*`,
-`verified.*`, `rejected.*`, `declined.*` and `expired.*` are new or changed), `reasons.*` (8); the whole `sessions` section (12). New on 2 Dec 2026 (Decision 045): `nav.verificationHistory` and the whole `history` section (columns, results,
-filters, counts, empty and error texts, the detail page, the timeline labels, the declined reasons).
+`unknownTemplate`, `reconnecting`, `notFound.*`, `qrNotShown.*`, `actions.startNew`, `actions.viewResult`, `actions.backToList`, `steps.*`, `badges.*` (8), `states.*` (8 titles and messages; `request_retrieved.message`, `response_received.*`,
+`verified.*`, `rejected.*`, `declined.*` and `expired.*` are new or changed); the whole `sessions` section (12). New on 2 Dec 2026 (Decision 045): `nav.verificationHistory` and the whole `history` section (columns, results,
+filters, counts, empty and error texts, the detail page, the timeline labels, the declined reasons). New on 3 Dec 2026 (Decision 050, the result page): the whole top-level `reasons` section (35 codes and `generic`, replacing `verify.reasons` and
+`verify.viewResultLater`) and the whole `result` section (banner, states, check names, "passed" sentences, sub-check names, shared-details texts).
 
 ## 8. Security and hosting
 
@@ -191,8 +218,10 @@ filters, counts, empty and error texts, the detail page, the timeline labels, th
 | `test/session-status.test.tsx`        | Polling: every 2 s with sinceVersion, 204, stop at a final state, hidden tab, no overlap, abort on leaving, refresh in flight, backoff 2 → 4 → 8 → 15 s and recovery, 401, 404 / 400                                                                                                                                                                                                                                                          |
 | `test/history.test.tsx`               | History: every result, time with the zone, requested type, admin vs officer (column, filter, request), each filter in the URL and the request, the URL restoring them, debounced reference, Load more and the end, empty / error / loading, the detail (timeline, reasons, View result, Back with filters, not found, error, a running session), the menu and View all history, keyboard and row click, Sinhala, no claim, no browser storage |
 | `test/sessions-page.test.tsx`         | Active verifications: both sections, time left on the server's clock, empty state, refresh every 5 s, failures, the menu, a row's live screen without the QR code, cancel there, Sinhala                                                                                                                                                                                                                                                      |
+| `test/result.test.tsx`                | The result page: accepted and rejected banners, What failed first, the five checks and sub-checks, not shared (optional), rejected / expired / unavailable details, retention, inconsistent answers (`isAccepted()`), 404 / 400 / 409 / error and retry, Back to where it came from, focus, Sinhala, no claim in storage or console                                                                                                           |
+| `test/reason-texts.test.ts`           | Every backend reason code has words in English and Sinhala, nothing else is there, checks and sub-checks are the backend's, unknown codes are generic                                                                                                                                                                                                                                                                                         |
 | `e2e/templates.spec.ts` (Playwright)  | Real backend: seeded defaults, reason, the query, enabling survives a reload; officer without switches, Sinhala                                                                                                                                                                                                                                                                                                                               |
-| `e2e/history.spec.ts` (Playwright)    | Real backend with the seeded history: the admin's 25 + Load more, Started by, a result filter in the URL that survives a reload, a rejection's timeline and Back; the officer's own only, no Started by; cards at 360 px without sideways scrolling                                                                                                                                                                                           |
+| `e2e/history.spec.ts` (Playwright)    | Real backend with the seeded history: the admin's 25 + Load more, Started by, a result filter in the URL that survives a reload, a rejection's timeline, View result (the result page) and Back; an accepted result (expired details) at 360 px; the officer's own only, no Started by; cards at 360 px without sideways scrolling                                                                                                            |
 | `e2e/verify.spec.ts` (Playwright)     | Real backend: the QR code on screen is decoded and its request fetched; the portal sees it; a new code and a cancellation end the old one; a wallet's decline reaches the live screen (focus) and the list; no sideways scrolling at 360 px                                                                                                                                                                                                   |
 | `portal-core/test/`                   | The foundation, run for both portals                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `e2e/login.spec.ts` (Playwright)      | Real backend: admin → profile, dashboard, staff, refresh, sign-out; officer without Staff; issuer-only staff refused (two kinds); an issuer token accepted neither by page nor API                                                                                                                                                                                                                                                            |
@@ -201,4 +230,4 @@ filters, counts, empty and error texts, the detail page, the timeline labels, th
 
 ## 10. Not done yet
 
-The result page ("View result", `GET /verifier/sessions/:id/result`) with words for every reason code (the history and the live screen have words for four, generic for the rest); a logo; staff administration; a warning when leaving unsaved changes; pushing updates instead of polling (SSE, Decision 042).
+A logo; staff administration; a warning when leaving unsaved changes; pushing updates instead of polling (SSE, Decision 042).

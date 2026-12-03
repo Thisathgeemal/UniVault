@@ -371,13 +371,19 @@ export function verifierRouter(deps: {
   );
 
   // The result of a checked presentation (Decision 043): own organisation, 409 until there is one; every view is
-  // recorded with the NAMES of the claims shown. The claims themselves are never logged.
+  // recorded with the NAMES of the claims shown. The claims themselves are never logged. The ONLY place where stored
+  // claims are decrypted (Decision 050): never in a list, the history or a status.
   router.get(
     '/sessions/:sessionId/result',
     validate({ params: verificationSessionParams }),
     async (req, res) => {
       const staff = staffOf(req);
-      const result = await service().results.get(staff, sessionOf(res));
+      const { decryptionFailed, ...result } = await service().results.get(staff, sessionOf(res));
+      if (decryptionFailed)
+        req.log?.warn(
+          { organisationId: staff.organisation.id, sessionId: result.sessionId },
+          'Verification disclosures could not be decrypted: shown as unavailable',
+        );
       req.log?.info(
         {
           organisationId: staff.organisation.id,

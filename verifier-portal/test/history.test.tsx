@@ -353,23 +353,24 @@ describe('a finished verification (/history/:id)', () => {
       text.timeline.response_received,
       text.timeline.rejected,
     ]);
-    expect(timeline.getByText(en.verify.reasons.credential_revoked)).toBeInTheDocument();
+    expect(timeline.getByText(en.reasons.revocation_status.credential_revoked)).toBeInTheDocument();
     expect(
       screen.getAllByText(new RegExp(`\\(${zoneOffset().replace('+', '\\+')}\\)`)).length,
     ).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: en.verify.actions.viewResult })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
-    await user.click(screen.getByRole('link', { name: text.detail.back }));
+    // View result → the result page; its Back → this page; this page's Back → the list with its filters
+    await user.click(screen.getByRole('link', { name: en.verify.actions.viewResult }));
+    await waitFor(() => expect(location()).toBe(`/sessions/${item.id}/result`));
+    await user.click(await screen.findByRole('link', { name: en.result.back }));
+    await waitFor(() => expect(location()).toBe(`/history/${item.id}`));
+    await user.click(await screen.findByRole('link', { name: text.detail.back }));
     await waitFor(() => expect(location()).toBe('/history?result=rejected'));
   });
 
   it('a rejection whose reason has no words of its own: the generic text', async () => {
     const item = historyItem({ state: 'rejected', result: 'rejected' });
-    withEvents(item, 'wrong_nonce');
+    withEvents(item, 'a_code_from_a_newer_backend');
     await open(`/history/${item.id}`).catch(() => undefined);
-    expect(await screen.findByText(en.verify.reasons.generic)).toBeInTheDocument();
+    expect(await screen.findByText(en.reasons.generic)).toBeInTheDocument();
   });
 
   it.each<[HistoryItem['state'], HistoryItem['result'], string | null, string | null, boolean]>([
@@ -386,7 +387,7 @@ describe('a finished verification (/history/:id)', () => {
       renderApp(`/history/${item.id}`, { signedInAs: OFFICER });
       expect(await screen.findByText(text.timeline[state])).toBeInTheDocument();
       if (reason) expect(screen.getByText(reason)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: en.verify.actions.viewResult }) !== null).toBe(
+      expect(screen.queryByRole('link', { name: en.verify.actions.viewResult }) !== null).toBe(
         viewResult,
       );
     },

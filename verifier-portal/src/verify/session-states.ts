@@ -22,6 +22,8 @@ export const sessionPath = (id: string) => `${SESSIONS_PATH}/${encodeURIComponen
 /** Verification history (Decision 045); a finished session's page is below it. */
 export const HISTORY_PATH = '/history';
 export const historyPath = (id: string) => `${HISTORY_PATH}/${encodeURIComponent(id)}`;
+/** The result of a checked verification (verified or rejected), below its live screen. */
+export const resultPath = (id: string) => `${sessionPath(id)}/result`;
 
 export const STATE_PRESENTATION: Record<SessionState, { set: StatusSet; icon: LucideIcon }> = {
   pending: { set: 'pending', icon: QrCode },
@@ -56,19 +58,3 @@ export function progressStep(
       return status.responseReceivedAt ? 2 : status.requestRetrievedAt ? 1 : 0;
   }
 }
-
-/** Reasons of a failed check that have words of their own (verifyPresentation(), next task); any other: generic. */
-export const KNOWN_REASONS = [
-  'invalid_signature',
-  'issuer_not_accepted',
-  'credential_revoked',
-  'credential_expired',
-  'holder_binding_failed',
-  'claims_missing',
-  'dev_simulated',
-] as const;
-export type ReasonKey = (typeof KNOWN_REASONS)[number] | 'generic';
-export const reasonKey = (code: string | null | undefined): ReasonKey =>
-  (KNOWN_REASONS as readonly string[]).includes(code ?? '')
-    ? (code as (typeof KNOWN_REASONS)[number])
-    : 'generic';

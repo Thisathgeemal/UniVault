@@ -450,9 +450,10 @@ export const verificationDisclosures = pgTable('verification_disclosures', {
   organisationId: text('organisation_id')
     .notNull()
     .references(() => organisations.id),
-  claims: jsonb('claims').$type<Record<string, unknown>>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  /** "v1.<kid>.<iv>.<ciphertext+tag>": the claims, AES-256-GCM (migration 0021, disclosure-cipher.ts). */
+  ciphertext: text('ciphertext').notNull(),
 });
 
 /** Who looked at a result, and the NAMES of the claims shown. Append-only. */
@@ -469,7 +470,11 @@ export const verificationResultViews = pgTable('verification_result_views', {
     .references(() => organisationStaff.id),
   claimNames: text('claim_names').array().notNull(),
   viewedAt: timestamp('viewed_at', { withTimezone: true }).notNull(),
+  /** What the view showed of the claims (migration 0021); null for older views. */
+  disclosures: text('disclosures').$type<DisclosuresShown>(),
 });
+
+export type DisclosuresShown = 'shown' | 'none' | 'expired' | 'unavailable';
 
 /** PUBLIC signing keys (ES256) of the platform: they sign the metadata of verifiers. */
 export const platformKeys = pgTable('platform_keys', {

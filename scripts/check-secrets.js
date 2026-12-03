@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fails (exit 1) if anything secret-looking is tracked or staged in Git (the index):
 //   by name:    .env / .env.* files (except .env.example and .env.*.example templates),
-//               *.pem, *.key, and issuer key bundles (*.bundle.b64)
+//               *.pem, *.key, issuer key bundles (*.bundle.b64) and data key files (data-*.key.json)
 //   by content: a PEM private key (BEGIN [RSA |EC |DSA |OPENSSH |ENCRYPTED ]PRIVATE KEY followed
 //               by key data), or a base64-encoded PEM header ("LS0tLS1CRUdJTi..." = "-----BEGIN")
 // Content is read from the index (what would be committed), so a staged key is caught even if
@@ -16,6 +16,8 @@ const ALLOWED_ENV_TEMPLATE = /^\.env(\..+)?\.example$/i;
 const ENV_FILE = /^\.env(\..+)?$/i;
 const KEY_EXT = new Set(['.pem', '.key']);
 const BUNDLE_FILE = /\.bundle\.b64$/i;
+// The key store's data keys (Decision 050): encrypted with the passphrase, but still secret
+const DATA_KEY_FILE = /^data-[a-z0-9-]+\.key\.json$/i;
 const MAX_SCAN_BYTES = 2 * 1024 * 1024;
 
 // Built from parts so this file never matches itself
@@ -30,6 +32,7 @@ function nameReason(file) {
   const base = path.posix.basename(file);
   if (ENV_FILE.test(base)) return ALLOWED_ENV_TEMPLATE.test(base) ? null : 'environment file';
   if (BUNDLE_FILE.test(base)) return 'issuer key bundle';
+  if (DATA_KEY_FILE.test(base)) return 'data key file';
   if (KEY_EXT.has(path.posix.extname(base).toLowerCase())) return 'key or certificate file';
   return null;
 }
@@ -99,5 +102,5 @@ if (offenders.length > 0) {
 }
 
 console.log(
-  'check:secrets: OK, no .env, .pem, .key or key-bundle files and no private keys are tracked or staged.',
+  'check:secrets: OK, no .env, .pem, .key, key-bundle or data-key files and no private keys are tracked or staged.',
 );

@@ -32,15 +32,20 @@ import {
   verificationSessions,
   type VerificationSession,
 } from '../db/schema.js';
-import { PLATFORM_KEY_OWNER, verifierKeyOwner, type KeyStore } from '../keys/key-store.js';
+import {
+  PLATFORM_KEY_OWNER,
+  VERIFICATION_DATA_KEY,
+  verifierKeyOwner,
+  type KeyStore,
+} from '../keys/key-store.js';
 import { AppError } from '../lib/errors.js';
 import { verificationUri, verifierClientId } from '../lib/issuer-identifier.js';
 import type { CredentialStatusService } from './credential-status.js';
 import { hashBase64Url } from './dpop-proof.js';
-import { verifyPresentation, type PresentationDeps } from './presentation-verification.js';
+import { verifyPresentationWithin, type PresentationDeps } from './presentation-verification.js';
 import type { RequestObjectSigner } from './request-object.js';
 import type { TemplatesService } from './templates.service.js';
-import { recordResult } from './verification-results.service.js';
+import { recordResult, sealDisclosures } from './verification-results.service.js';
 import { createVerificationHistory } from './verification-history.js';
 import {
   ACTIVE_STATES,
@@ -136,7 +141,13 @@ export type SessionListFilter = 'active' | 'recent';
 
 /** What the response endpoint answers (the router turns a refusal into the OAuth error format). */
 export type ResponseResult =
-  | { ok: true; session: VerificationSession; from: SessionState }
+  | {
+      ok: true;
+      session: VerificationSession;
+      from: SessionState;
+      /** Accepted, but the claims could not be encrypted (no data key): recorded without them. */
+      disclosuresNotStored?: true;
+    }
   | { ok: false; error: 'invalid_request'; description: string; sessionId?: string };
 
 const secret = () => randomBytes(32).toString('base64url');
@@ -196,6 +207,8 @@ export function createVerificationSessionsService(
     now: () => Date;
     /** Tests only: other lookups for verifyPresentation() (fail closed). */
     presentationDeps?: Partial<PresentationDeps>;
+    /** Tests only: the time limit of a check (default VERIFICATION_TIMEOUT_MS). */
+    verificationTimeoutMs?: number;
   },
 ) {
   const { publicBaseUrl, now } = options;
@@ -513,7 +526,7 @@ export function createVerificationSessionsService(
       const template = findTemplate(session.templateId, session.templateVersion);
       /* v8 ignore next -- a session is only created for a known template (assertTemplateEnabled) */
       if (!template) throw new Error('verification session without a known template');
-      const verification = await verifyPresentation(
+      const verification = await verifyPresentationWithin(
         answer.vp_token,
         {
           template,
@@ -522,6 +535,11 @@ export function createVerificationSessionsService(
           now: now(),
         },
         presentationDeps,
+        options.verificationTimeoutMs,
+      );
+      // Encrypted before the transaction (the data key may be read from a file the first time)
+      const disclosures = await sealDisclosures(verification, session.id, () =>
+        options.keyStore.getDataKey(VERIFICATION_DATA_KEY),
       );
       const finished = await lifecycle.withSession(
         { sessionId: session.id },
@@ -537,13 +555,19 @@ export function createVerificationSessionsService(
             sessionId: session.id,
             organisationId: session.organisationId,
             verification,
+            sealed: disclosures.sealed,
             at,
             retentionHours: options.retentionHours,
           });
           return result.session;
         },
       );
-      return { ok: true, session: finished, from: received.from };
+      return {
+        ok: true,
+        session: finished,
+        from: received.from,
+        ...(disclosures.failed ? { disclosuresNotStored: true } : {}),
+      };
     },
   };
 }

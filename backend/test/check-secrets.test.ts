@@ -99,6 +99,12 @@ describe('check:secrets', () => {
       'contains a base64-encoded PEM block',
     ],
     ['a key bundle file', 'issuer-keys.bundle.b64', () => 'e30=', 'issuer key bundle'],
+    [
+      'a data key file (Decision 050)',
+      'data-verification.key.json',
+      () => '{"v":1}',
+      'data key file',
+    ],
     ['a .pem file', 'throwaway.pem', () => 'not really a key', 'key or certificate file'],
     ['a .env file', '.env', () => 'JWT_SECRET=x', 'environment file'],
   ])(

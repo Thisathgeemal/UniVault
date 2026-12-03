@@ -1,7 +1,8 @@
 /**
  * One finished verification (/history/:sessionId, Decision 045): reference, template, result and times (the status
  * endpoint), and what happened, step by step (the events endpoint), with the reason in plain words. "View result" for a
- * checked presentation (verified or rejected). No claim is shown or loaded here. A session the user may not see (another
+ * checked presentation (verified or rejected) opens /sessions/:id/result; its Back returns here with the history's
+ * filters. No claim is shown or loaded here. A session the user may not see (another
  * organisation's, or a colleague's for an officer) is "not found", as an unknown one.
  */
 import { useQuery } from '@tanstack/react-query';
@@ -25,7 +26,8 @@ import {
 } from '../api/sessions.js';
 import { ResultBadge } from '../history/ResultBadge.js';
 import { useAuth } from '../portal.js';
-import { HISTORY_PATH, reasonKey } from '../verify/session-states.js';
+import { reasonText } from '../verify/reason-texts.js';
+import { HISTORY_PATH } from '../verify/session-states.js';
 import { StateBadge } from '../verify/StateBadge.js';
 import { ViewResultButton } from '../verify/ViewResultButton.js';
 
@@ -168,8 +170,8 @@ function Detail({
             {events.map((event, index) => (
               <li key={`${event.toState}-${index}`} className="flex flex-col gap-0.5">
                 <span className="font-medium">{t(`history.timeline.${event.toState}`)}</span>
-                {reasonText(event, t) ? (
-                  <span className="text-body-sm">{reasonText(event, t)}</span>
+                {stepReason(event, t) ? (
+                  <span className="text-body-sm">{stepReason(event, t)}</span>
                 ) : null}
                 <time dateTime={event.at} className="text-body-sm text-text-muted">
                   {when(event.at)}
@@ -179,7 +181,7 @@ function Detail({
           </ol>
         </section>
         <div className="flex flex-wrap gap-3">
-          {checked ? <ViewResultButton /> : null}
+          {checked ? <ViewResultButton sessionId={status.id} /> : null}
           {back}
         </div>
       </div>
@@ -187,9 +189,9 @@ function Detail({
   );
 }
 
-/** The reason of a step in plain words: a failed check's (the live screen's texts), or how the wallet declined. */
-function reasonText(event: SessionEvent, t: ReturnType<typeof useTranslation>['t']): string | null {
-  if (event.toState === 'rejected') return t(`verify.reasons.${reasonKey(event.reasonCode)}`);
+/** The reason of a step in plain words: a failed check's (reason-texts.ts, as everywhere), or how the wallet declined. */
+function stepReason(event: SessionEvent, t: ReturnType<typeof useTranslation>['t']): string | null {
+  if (event.toState === 'rejected') return reasonText(t, event.reasonCode);
   if (event.toState === 'declined')
     return event.reasonCode === 'access_denied'
       ? t('history.declinedReasons.access_denied')

@@ -290,6 +290,115 @@ const historyStatusOf = (item: HistoryItem) => ({
 /** The page size the backend uses unless asked otherwise. */
 const HISTORY_LIMIT = 25;
 
+const CHECKS = [
+  'issuer_signature',
+  'credential_integrity',
+  'holder_binding',
+  'revocation_status',
+  'policy',
+] as const;
+const SUBS: Record<(typeof CHECKS)[number], string[]> = {
+  issuer_signature: ['algorithm', 'issuer', 'issuer_key', 'signature'],
+  credential_integrity: ['format', 'type', 'disclosures', 'vct', 'validity_period'],
+  holder_binding: [
+    'key_binding',
+    'holder_key',
+    'key_binding_header',
+    'key_binding_signature',
+    'key_binding_claims',
+    'sd_hash',
+    'audience',
+    'nonce',
+    'freshness',
+  ],
+  revocation_status: ['status'],
+  policy: [
+    'presentations',
+    'credential_type',
+    'accepted_issuer',
+    'required_claims',
+    'no_extra_claims',
+    'claim_values',
+  ],
+};
+export type MockCheckStatus = 'passed' | 'failed' | 'not_checked';
+/** A check with its sub-checks: all passed, or failed at `sub` with `reason` (the rest not checked). */
+export function mockCheck(
+  id: (typeof CHECKS)[number],
+  status: MockCheckStatus = 'passed',
+  reason: string | null = null,
+) {
+  let failedYet = false;
+  return {
+    id,
+    status,
+    reasonCode: status === 'failed' ? reason : null,
+    subChecks: SUBS[id].map((sub, index) => {
+      if (status === 'passed') return { id: sub, status: 'passed', reasonCode: null };
+      if (status === 'not_checked' || failedYet)
+        return { id: sub, status: 'not_checked', reasonCode: null };
+      if (index === 0) {
+        failedYet = true;
+        return { id: sub, status: 'failed', reasonCode: reason };
+      }
+      return { id: sub, status: 'passed', reasonCode: null };
+    }),
+  };
+}
+/** Synthetic claims of the result tests (invented; never a real person). */
+export const RESULT_CLAIMS = {
+  full_name: 'Sanduni Example',
+  employee_id: 'EMP-TEST-0042',
+  designation: 'Test Engineer',
+};
+/** GET /verifier/sessions/:id/result: an accepted Employment verification unless changed. */
+export function resultBody(id: string, changes: Record<string, unknown> = {}) {
+  return {
+    sessionId: id,
+    outcome: 'accepted',
+    reasonCode: null,
+    checks: CHECKS.map((c) => mockCheck(c)),
+    credentialType: 'urn:univault:vct:EmploymentCredential:1',
+    issuer: { id: 'employer-a', name: 'Serendib Trading (Demo)', verified: true },
+    template: {
+      id: 'employment-verification',
+      version: 1,
+      name: { en: 'Employment verification', si: 'රැකියා සත්‍යාපනය' },
+      claims: [
+        { name: 'full_name', label: { en: 'Full name', si: 'සම්පූර්ණ නම' }, required: true },
+        { name: 'employee_id', label: { en: 'Employee ID', si: 'සේවක අංකය' }, required: true },
+        { name: 'designation', label: { en: 'Designation', si: 'තනතුර' }, required: true },
+        { name: 'nationality', label: { en: 'Nationality', si: 'ජාතිකත්වය' }, required: false },
+      ],
+    },
+    disclosedClaims: { ...RESULT_CLAIMS },
+    disclosuresExpired: false,
+    disclosuresUnavailable: false,
+    verifiedAt: '2026-12-03T04:30:00.000Z',
+    retentionExpiresAt: '2026-12-04T04:30:00.000Z',
+    ...changes,
+  };
+}
+/** A rejected result (no claims): `check` failed with `reason`, the later checks not checked. */
+export function rejectedBody(id: string, check: (typeof CHECKS)[number], reason: string) {
+  const at = CHECKS.indexOf(check);
+  return resultBody(id, {
+    outcome: 'rejected',
+    reasonCode: reason,
+    checks: CHECKS.map((c, i) =>
+      i < at
+        ? mockCheck(c)
+        : i === at
+          ? mockCheck(c, 'failed', reason)
+          : mockCheck(c, 'not_checked'),
+    ),
+    disclosedClaims: null,
+    retentionExpiresAt: null,
+  });
+}
+/** Answers of the result endpoint by session id (else: a default for a checked session, 409 or 404). */
+export const results = new Map<string, { status: number; body: unknown }>();
+
 export const errorBody = (code: string, message: string, details?: unknown) => ({
   error: {
     code,
@@ -507,6 +616,30 @@ export const server = setupServer(
       );
     return HttpResponse.json({ items: events });
   }),
+  http.get(`${API}/verifier/sessions/:id/result`, async ({ request, params }) => {
+    await record(request);
+    if (sessionOf(request)?.portal !== 'verifier') return invalidToken();
+    const id = params.id as string;
+    const set = results.get(id);
+    if (set) return HttpResponse.json(set.body as object, { status: set.status });
+    const state =
+      historyItems.find((x) => x.id === id)?.state ??
+      sessions.find((x) => x.sessionId === id)?.state;
+    if (state === 'verified') return HttpResponse.json(resultBody(id));
+    if (state === 'rejected')
+      return HttpResponse.json(rejectedBody(id, 'revocation_status', 'credential_revoked'));
+    if (state)
+      return HttpResponse.json(
+        errorBody('VERIFICATION_RESULT_NOT_AVAILABLE', 'This verification has no result yet', {
+          status: state,
+        }),
+        { status: 409 },
+      );
+    return HttpResponse.json(
+      errorBody('VERIFICATION_SESSION_NOT_FOUND', 'Verification session not found'),
+      { status: 404 },
+    );
+  }),
   http.get(`${API}/verifier/sessions/:id/status`, async ({ request, params }) => {
     await record(request);
     if (sessionOf(request)?.portal !== 'verifier') return invalidToken();
@@ -562,6 +695,7 @@ export function resetMockBackend() {
   sessions.length = 0;
   historyItems.length = 0;
   historyEvents.clear();
+  results.clear();
   historyCount = 0;
   serverOffsetMs = 0;
   keys = [key(KID, 'active')];
