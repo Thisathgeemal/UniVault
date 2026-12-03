@@ -305,6 +305,20 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Evidence:** `backend/test/verification-results.test.ts`, `backend/test/verification-session-lifecycle.test.ts`, `backend/test/wallet-verifier.test.ts`, `wallet/test/share.test.ts`, `wallet/test/verification-request-ui.test.tsx`, `wallet/test/presentation-conformance.test.ts`,
   `wallet/test/presentation-interop.test.ts`.
 
+### Thu 3 Dec (session creation and request_uri: audit, conformance, docs)
+
+- **Done:**
+  - Audit of `POST /api/v1/verifier/sessions` and the `request_uri` (Jira: `POST /verifications`, `GET /verifications/:id/request`; not renamed, mapping in verification-sessions-api.md §0). **No code gap needing a fix:** handle, `state` and `nonce` are 256 bits from
+    `randomBytes(32)`, each `UNIQUE` with a CHECK (migration 0017); the request object has every OpenID4VP 1.0 claim and header; the request_uri is rate limited, `no-store`, `application/oauth-authz-req+jwt`, and answers unknown / expired / cancelled / completed /
+    used up with the same 404 (only the per-response `requestId` differs); creation checks audience, role, template, `can_verify`, keys and input.
+  - **Kept as they are (reported):** the session id is a UUID v4 (122 random bits, `gen_random_uuid()`): an identifier behind login and organisation scope, never in a wallet address, so not widened to 128 bits; the request_uri allows 3 fetches (§4.2, by design);
+    no `Idempotency-Key` (no middleware to reuse; the portal's button is disabled while creating, now tested).
+  - `backend/test/verification-session-conformance.test.ts` (24 tests, 1,000 sessions included), a portal test for double submission, `scripts/evidence/s3-decode-request.mjs` (decodes a request object and checks signature and attestation against the platform's keys).
+  - Docs: API doc §0 (endpoint mapping, identifiers), creation refusals, header table, `aud`, refusals table; evidence guide.
+- **Next:** screenshots ([s3-session-api-guide.md](evidence/s3-session-api-guide.md)).
+- **Blockers:** None.
+- **Evidence:** `backend/test/verification-session-conformance.test.ts`, `verifier-portal/test/verify.test.tsx` ("double submission").
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.

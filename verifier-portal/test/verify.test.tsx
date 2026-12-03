@@ -105,6 +105,34 @@ describe('choosing a template', () => {
     expect(button(text.start)).toBeDisabled();
   });
 
+  it('double submission: while the creation is on its way the button is disabled ("Starting…", aria-busy), so a second click creates nothing', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let sent = 0;
+    // counts, waits, then lets the mock backend answer (a resolver that returns nothing passes the request on)
+    server.use(
+      http.post(`${API}/verifier/sessions`, async () => {
+        sent += 1;
+        await held;
+      }),
+    );
+    const { user } = await open();
+    await user.click(await screen.findByRole('radio', { name: /Employment verification/ }));
+    await user.click(button(text.start));
+    const starting = await screen.findByRole('button', { name: text.starting });
+    expect(starting).toBeDisabled();
+    expect(starting).toHaveAttribute('aria-busy', 'true');
+    await user.click(starting);
+    await user.dblClick(starting);
+    expect(sent).toBe(1);
+    release();
+    await screen.findByRole('img', { name: text.qrAlt });
+    expect(sent).toBe(1);
+    expect(creations()).toHaveLength(1);
+  });
+
   it('starts with the chosen one, and asks for nothing but its id', async () => {
     await started();
     expect(creations().map((r) => r.body)).toEqual([{ templateId: 'employment-verification' }]);

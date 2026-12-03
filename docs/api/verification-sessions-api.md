@@ -7,12 +7,36 @@
 [044](../dev-log/decisions.md#decision-044-over-disclosure-fails-policy),
 [045](../dev-log/decisions.md#decision-045-officers-see-only-their-own-verification-sessions)
 **Code:** `backend/src/services/verification-sessions.service.ts`, `verification-session-lifecycle.ts` (THE transitions), `presentation-verification.ts` (THE check of a presentation), `verification-results.service.ts`, `request-object.ts`; `backend/src/routes/verifier.routes.ts` (staff), `verifications.routes.ts` (wallets); `verifier-portal/src/pages/VerifyPage.tsx`, `src/verify/`; wallet `src/verifier/verification-request.ts` (`sendDecline()`)
-**Migrations:** `0017_verification_sessions.sql`, `0018_verification_session_lifecycle.sql`, `0019_verification_results.sql`, `0020_verification_history_indexes.sql` · **Tests:** `backend/test/verification-sessions.test.ts`, `verification-session-lifecycle.test.ts`, `presentation-verification.test.ts`, `verification-results.test.ts`, `verification-history.test.ts`, `wallet-verifier.test.ts`, `verifier-identity.test.ts`, `verifier-portal/test/verify.test.tsx`, `verifier-portal/e2e/verify.spec.ts`
-**Evidence:** `scripts/evidence/s3-verification-request.ps1`
+**Migrations:** `0017_verification_sessions.sql`, `0018_verification_session_lifecycle.sql`, `0019_verification_results.sql`, `0020_verification_history_indexes.sql` · **Tests:** `backend/test/verification-sessions.test.ts`, `verification-session-lifecycle.test.ts`, `presentation-verification.test.ts`, `verification-results.test.ts`, `verification-history.test.ts`, `wallet-verifier.test.ts`, `verifier-identity.test.ts`, `verifier-portal/test/verify.test.tsx`, `verifier-portal/e2e/verify.spec.ts`; **conformance (one file for the whole audit): `backend/test/verification-session-conformance.test.ts`**
+**Evidence:** `scripts/evidence/s3-verification-request.ps1`, `scripts/evidence/s3-decode-request.mjs` ([s3-session-api-guide.md](../dev-log/evidence/s3-session-api-guide.md))
 
 OpenID4VP 1.0 (Final, 9 July 2025), cross-device flow: the request is passed as a QR code (§5.7), by reference (`request_uri`, RFC 9101) and signed; the answer comes by `direct_post` (§8.2). A presentation is **checked in the request that brings it**
 (`verifyPresentation()`, [presentation-verification.md](../verification/presentation-verification.md)): `response_received`, then `verified` or `rejected`; the result is at `GET /verifier/sessions/:id/result` (§3.1). The development-only simulate-outcome route is
 gone (removed 2 Dec 2026).
+
+## 0. Endpoint mapping
+
+The Jira tasks use shorter names. The real paths are not renamed (the portal, the wallet, the tests and the QR codes already in circulation use them):
+
+| Jira name                        | Real path                                                           | Who                                      | Section |
+| -------------------------------- | ------------------------------------------------------------------- | ---------------------------------------- | ------- |
+| `POST /verifications`            | `POST /api/v1/verifier/sessions`                                    | Verifier staff (Bearer, verifier portal) | §3      |
+| `GET /verifications/:id/request` | `GET /api/v1/verifications/<handle>/request` (the `request_uri`)    | Wallets, no login                        | §4.1    |
+| (answer)                         | `POST /api/v1/verifications/<handle>/response` (the `response_uri`) | Wallets, no login                        | §4.3    |
+
+**`:id` is not the session id.** The wallet's address holds the **handle**, a separate 256-bit secret; the session id (what staff and logs see) opens nothing at the wallet endpoints (a session id there is a malformed handle: `400`).
+
+### 0.1 Identifiers
+
+| Value                      | Made by                                        | Bits                        | Stored as                                 | Unique (DB)                                    |
+| -------------------------- | ---------------------------------------------- | --------------------------- | ----------------------------------------- | ---------------------------------------------- |
+| Session id                 | `gen_random_uuid()` (PostgreSQL, CSPRNG)       | 122 random (UUID version 4) | Primary key                               | Primary key                                    |
+| Handle (in both addresses) | `randomBytes(32)` (`secret()`, Node.js CSPRNG) | 256                         | SHA-256 hash only (`request_handle_hash`) | `UNIQUE`, CHECK 43 Base64URL characters (0017) |
+| `state`                    | `randomBytes(32)`, at creation                 | 256                         | As issued (compared in constant time)     | `UNIQUE`, CHECK (0017)                         |
+| `nonce`                    | `randomBytes(32)`, at **every fetch**          | 256                         | SHA-256 hash of the newest only           | `UNIQUE`, CHECK (0017)                         |
+
+The session id has 122 random bits, not 128: it is an identifier, not a credential. Every use needs a verifier-portal login and is limited to the organisation (Decision 045; outside it the same 404 as an unknown id), and it is not in the QR code or any wallet address. What must be unguessable, the handle, has 256 bits.
+1,000 sessions are checked for distinct values of all four, with the right length and alphabet (conformance test).
 
 ## 1. Flow
 
@@ -102,16 +126,16 @@ Login for the verifier portal ([verifier-api.md](verifier-api.md) section 2), au
 **Scope (Decision 045):** a `verifier_admin` sees every session of the organisation; a `verifier_officer` only the sessions they started. It applies to EVERY endpoint below (the lists, the history, a session, its status, result and events, cancel): a session
 outside it, of another organisation or of a colleague, is **the same 404 as an unknown one, never 403**. One rule in the code: `visibleTo()` (`verification-sessions.service.ts`).
 
-| Endpoint                                       | Answer                                                                                                       |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `POST /verifier/sessions`                      | `{ "templateId": "…" }` (nothing else) → `201` with the session and, **only here**, `qrContent`              |
-| `GET /verifier/sessions?status=active\|recent` | `{ sessions: [...] }`: `active` (default) = not final, newest first; `recent` = final in the last 24 h; ≤ 50 |
-| `GET /verifier/sessions/:id`                   | The session (as at creation, without `qrContent`), for the QR page                                           |
-| `GET /verifier/sessions/:id/status`            | The waiting screen's view; `?sinceVersion=N` → **`204 No Content`** while the version is still N             |
-| `GET /verifier/sessions/:id/result`            | The checked presentation (§3.1); `409 VERIFICATION_RESULT_NOT_AVAILABLE` until there is one                  |
-| `GET /verifier/sessions/history`               | Final sessions, newest first; filters and a cursor (§3.2); rate limited per staff member                     |
-| `GET /verifier/sessions/:id/events`            | The session's status changes, oldest first (§3.3); rate limited per staff member                             |
-| `POST /verifier/sessions/:id/cancel`           | The session; only while not final, else `409 VERIFICATION_SESSION_NOT_ACTIVE` with `details.status`          |
+| Endpoint                                       | Answer                                                                                                          |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `POST /verifier/sessions`                      | `{ "templateId": "…" }` (nothing else) → `201` with the session and, **only here**, `qrContent`; refusals below |
+| `GET /verifier/sessions?status=active\|recent` | `{ sessions: [...] }`: `active` (default) = not final, newest first; `recent` = final in the last 24 h; ≤ 50    |
+| `GET /verifier/sessions/:id`                   | The session (as at creation, without `qrContent`), for the QR page                                              |
+| `GET /verifier/sessions/:id/status`            | The waiting screen's view; `?sinceVersion=N` → **`204 No Content`** while the version is still N                |
+| `GET /verifier/sessions/:id/result`            | The checked presentation (§3.1); `409 VERIFICATION_RESULT_NOT_AVAILABLE` until there is one                     |
+| `GET /verifier/sessions/history`               | Final sessions, newest first; filters and a cursor (§3.2); rate limited per staff member                        |
+| `GET /verifier/sessions/:id/events`            | The session's status changes, oldest first (§3.3); rate limited per staff member                                |
+| `POST /verifier/sessions/:id/cancel`           | The session; only while not final, else `409 VERIFICATION_SESSION_NOT_ACTIVE` with `details.status`             |
 
 **Session** (create, get, cancel):
 
@@ -159,6 +183,20 @@ outside it, of another organisation or of a colleague, is **the same 404 as an u
 - **Rate limit:** `VERIFIER_STATUS_RATE_LIMIT_MAX` (120) per staff member and minute → `429 RATE_LIMITED`.
 
 **List** (`GET /verifier/sessions?status=…`): `{ sessions: [...], serverTime }` (the portal counts each row's time left on the server's clock). Each item: `id`, `state`, `version`, `templateId`, `templateName`, `createdBy` (the staff member's display name only), `createdAt`, `expiresAt`, `completedAt`. Another filter: 400.
+
+**Creation refusals** (`POST /verifier/sessions`; nothing is created by any of them):
+
+| Case                                                                                                                          | Answer                                                                                             |
+| ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| No token / an expired one / an **issuer-portal** token (another audience)                                                     | `401 UNAUTHENTICATED` / `401 TOKEN_EXPIRED` / `401 INVALID_TOKEN`                                  |
+| The organisation may no longer verify (`can_verify` false), the account disabled                                              | `401 INVALID_TOKEN` (`requireAuth` reloads the staff member and the organisation on every request) |
+| Body not exactly `{ templateId: string(1–60) }` (missing, a number, extra members such as `organisationId`, `nonce`, `state`) | `400 VALIDATION_ERROR`                                                                             |
+| An unknown template                                                                                                           | `404 TEMPLATE_NOT_FOUND`                                                                           |
+| A template not enabled for the organisation                                                                                   | `403 TEMPLATE_NOT_ENABLED`                                                                         |
+| No active key of the verifier or the platform                                                                                 | `503 ISSUER_KEY_UNAVAILABLE`, at once (not at the holder's phone)                                  |
+
+Both roles may create (`verifier_admin`, `verifier_officer`). **Double submission:** the portal disables "Start verification" (and shows "Starting…", `aria-busy`) while the creation is on its way (`verifier-portal/test/verify.test.tsx`, "double submission"). There is no
+`Idempotency-Key`: the backend has no idempotency middleware to reuse, a second session costs nothing (it expires unused in 5 minutes) and shows nobody's data, so it was not added (audit of 3 Dec 2026).
 
 ### 3.1 `GET /verifier/sessions/:id/result` (Decision 043)
 
@@ -278,7 +316,14 @@ a fixed code (a wallet's OpenID4VP error code from the whitelist, or a reason of
 
 `200`, `Content-Type: application/oauth-authz-req+jwt` (§5.10.1), `Cache-Control: no-store`, a compact JWS.
 
-**Header:** `alg` `ES256`, `typ` `oauth-authz-req+jwt` (§5), `kid`, `jwt` = the verifier attestation (§12).
+**Header** (exactly these four members):
+
+| Member | Value                                                                                    | Section                      |
+| ------ | ---------------------------------------------------------------------------------------- | ---------------------------- |
+| `typ`  | `oauth-authz-req+jwt`                                                                    | OpenID4VP §5, RFC 9101 §10.8 |
+| `alg`  | `ES256` (the verifier keys are P-256, Decision 039)                                      | RFC 7518 §3.4                |
+| `kid`  | The verifier's ACTIVE key (`verifier_keys`), the same as `kid` of the attested `cnf.jwk` | RFC 7515 §4.1.4              |
+| `jwt`  | The verifier attestation, signed by the platform                                         | OpenID4VP §5.9.3, §12        |
 
 | Claim              | Value                                                                                                                                                                                                 | Section                                |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
@@ -294,7 +339,8 @@ a fixed code (a wallet's OpenID4VP error code from the whitelist, or a reason of
 | `aud`              | `https://self-issued.me/v2`                                                                                                                                                                           | 5.8                                    |
 | `iat`, `exp`       | `exp` = the end of the session                                                                                                                                                                        | RFC 9101                               |
 
-No `iss` (§5: a wallet ignores it).
+No `iss` (§5: a wallet ignores it). **Why `aud` is `https://self-issued.me/v2`:** §5.8 says that when the verifier has not learnt the wallet's metadata (no `request_uri_method=post`, no `wallet_metadata`), the request object's `aud` is this static value. UniVault's request is fetched by GET by any wallet, so no wallet-specific audience exists.
+The signer sets `client_id`, `aud`, `iat`, `exp` itself; a caller that tries to set them (or `iss`) is refused (`request-object.ts`).
 
 **`univault_purpose` (extension claim, Decision 046):** which template's purpose the request is for, as the id and version stored with the session (`purposeClaim()` of `@univault/claims-validation/templates`). It is inside the
 verifier-signed payload, so it cannot be changed without breaking the signature (`backend/test/verification-sessions.test.ts`). The **wallet maps it to words it ships itself** (`holderPurpose` of the template, English and Sinhala;
@@ -345,6 +391,15 @@ only, while the session is `request_retrieved`. Once an answer came, or the sess
 
 Unknown, expired, cancelled, answered, declined, used up, template disabled since, organisation no longer verifying: one answer, `404 VERIFICATION_REQUEST_NOT_AVAILABLE`. A wallet ends on any HTTP error (§5.10.2). Malformed handle `400`; `429 RATE_LIMITED` per IP
 (`VERIFICATION_RATE_LIMIT_MAX` per `VERIFICATION_RATE_LIMIT_WINDOW_MINUTES`, both addresses together, default 60 per minute).
+
+| request_uri of a session that is …                                                 | Status | Body                                                                                                                        | Headers                                       |
+| ---------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| open (`pending`, or `request_retrieved` with fetches left)                         | 200    | the request object                                                                                                          | `application/oauth-authz-req+jwt`, `no-store` |
+| unknown, expired, cancelled, completed (answered or declined), used up (3 fetches) | 404    | `{ "error": { "code": "VERIFICATION_REQUEST_NOT_AVAILABLE", "message": "This request is not available", "requestId": … } }` | `application/json`, `no-store`                |
+| malformed address (not 43 Base64URL characters)                                    | 400    | `VALIDATION_ERROR` (it could never be a request; the address is not quoted)                                                 | `no-store`                                    |
+| over the rate limit                                                                | 429    | `RATE_LIMITED`, with `RateLimit` headers (draft-8)                                                                          | `no-store`                                    |
+
+The five 404 cases are **byte-for-byte the same except `requestId`**, the per-response correlation id every error answer of the API carries (new for each response, so it says nothing about the case). Checked in the conformance test.
 
 ## 5. What is stored and logged
 
