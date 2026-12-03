@@ -120,6 +120,8 @@ desktop.ini
 .nyc_output/
 # Vitest reporter output (e.g. --reporter=json)
 .vitest/
+# Synthetic QR codes the scanner must refuse (scripts/evidence/s3-qr-samples.mjs; also covered by out/ above)
+scripts/evidence/out/
 # Test QR codes for the wallet scanner (scripts/evidence/s2-test-qr-codes.mjs; fake codes)
 docs/dev-log/evidence/test-qr/
 # Playwright (issuer-portal e2e) reports and traces

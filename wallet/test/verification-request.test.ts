@@ -101,8 +101,10 @@ describe('parseRequestLink', () => {
   it('a link by reference with a verifier attestation', () => {
     expect(reason(link())).toEqual(LINK);
     expect(reason(`  ${link().replace('openid4vp://?', 'OPENID4VP:///?')}\n`)).toEqual(LINK);
-    // §5: other parameters are ignored, only the signed request counts
-    expect(reason(`${link()}&request_uri_method=post&nonce=x`)).toEqual(LINK);
+    // §5: other parameters are ignored, only the signed request counts; request_uri_method may be "get" (the default)
+    expect(reason(`${link()}&request_uri_method=get&nonce=x`)).toEqual(LINK);
+    // POST (§5.10, with a wallet_nonce) is not supported: refused rather than silently fetched with GET
+    expect(reason(`${link()}&request_uri_method=post`)).toBe('request-unsupported');
   });
 
   it.each([
@@ -153,13 +155,26 @@ describe('parseRequestLink', () => {
     expect(reason(raw)).toBe('request-unsupported');
   });
 
+  it('anything that is not a request link: an offer, a name twice, a wallet without a platform', () => {
+    expect(
+      reason('openid-credential-offer://?credential_offer_uri=https%3A%2F%2Fexample.com%2Fo'),
+    ).toBe('request-unsupported');
+    expect(reason(`${link()}&client_id=x`)).toBe('request-malformed');
+    process.env.EXPO_PUBLIC_API_BASE_URL = '';
+    expect(reason(link())).toBe('request-unsupported');
+  });
+
   it('too large, before anything is read', () => {
     expect(reason(`${link()}&x=${'7'.repeat(5000)}`)).toBe('too-large');
     expect(reason(`${link()}&x=${'ක'.repeat(1400)}`)).toBe('too-large');
   });
 
-  it('https only; http to the private network in development', () => {
-    expect(reason(link(), { allowPrivateHttp: false })).toBe('request-insecure');
+  it('https; http only to the wallet’s own platform (EXPO_PUBLIC_API_BASE_URL), never to another address', () => {
+    expect(reason(link())).toEqual(LINK); // the platform is http://192.168.1.20:4000 here
+    expect(reason(uri('http://192.168.1.99:4000/api/v1/verifications/x/request'))).toBe(
+      'request-insecure',
+    );
+    expect(reason(uri('http://192.168.1.20:4001/r'))).toBe('request-insecure');
     expect(reason(uri('http://shop.example/r'))).toBe('request-insecure');
     expect(reason(uri('https://shop.example/r'), { allowPrivateHttp: false })).toMatchObject({
       requestUri: 'https://shop.example/r',

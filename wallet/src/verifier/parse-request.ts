@@ -1,11 +1,11 @@
 /**
- * Reads the text of a verification request's QR code (OpenID4VP 1.0, Decision 041): UNTRUSTED, like every scanned
- * text (docs/security/offer-scanning.md). Nothing here fetches, opens or logs it. Only the form that UniVault
- * understands passes: by reference, with the client identifier prefix `verifier_attestation`.
+ * A verification request's link in the shape the request flow and its tests use. The rules are THE classifier's
+ * (src/scan/classify.ts): openid4vp:// by reference, client_id with `verifier_attestation:`, request_uri https (http only
+ * to the wallet's own platform), request_uri_method absent or "get", no parameter twice, at most 4 KB. Nothing here
+ * fetches, opens or logs.
  */
-import { MAX_INPUT_BYTES, readQuery, utf8Length } from '../offers/parse-offer';
-import { checkUrl, MAX_URL_LENGTH } from '../offers/safe-fetch';
-import { CLIENT_ID_PREFIX } from './verifier-identity';
+import { classifyScannedCode, type ScanInvalidReason } from '../scan/classify';
+import { ownPlatform } from './verifier-identity';
 
 export interface RequestLink {
   /** With its prefix, exactly as scanned. */
@@ -18,41 +18,35 @@ export type RequestLinkProblem =
   | 'request-malformed'
   /** The request itself is in the code (or `request` is): not signed, or not where it can be checked. */
   | 'request-by-value'
-  /** Another scheme or another kind of client identifier. */
+  /** Another scheme, another kind of client identifier, or a request_uri_method other than GET. */
   | 'request-unsupported'
   | 'request-insecure';
 
 export type RequestLinkResult =
   { ok: true; link: RequestLink } | { ok: false; reason: RequestLinkProblem };
 
-const fail = (reason: RequestLinkProblem): RequestLinkResult => ({ ok: false, reason });
+const PROBLEMS: Partial<Record<ScanInvalidReason, RequestLinkProblem>> = {
+  too_large: 'too-large',
+  request_by_value_unsupported: 'request-by-value',
+  request_uri_insecure: 'request-insecure',
+  request_scheme_unsupported: 'request-unsupported',
+  request_client_unsupported: 'request-unsupported',
+  request_uri_method_unsupported: 'request-unsupported',
+  wallet_not_configured: 'request-unsupported',
+  not_univault_code: 'request-unsupported',
+};
 
-/** Never throws. Other parameters are ignored (OpenID4VP 1.0 §5): only the signed request counts (§5.10.1). */
+/** Never throws. `allowPrivateHttp` is kept for the callers; http is decided by the wallet's own platform alone. */
 export function parseRequestLink(
   raw: string,
   options: { allowPrivateHttp: boolean },
 ): RequestLinkResult {
-  if (raw.length > MAX_INPUT_BYTES || utf8Length(raw) > MAX_INPUT_BYTES) return fail('too-large');
-  const input = raw.trim();
-  if (!/^openid4vp:\/\//i.test(input)) return fail('request-unsupported');
-  const query = /^openid4vp:\/\/\/?\?(.+)$/is.exec(input)?.[1];
-  const params = query === undefined ? null : readQuery(query);
-  if (!params) return fail('request-malformed');
-
-  const clientId = params.get('client_id');
-  const requestUri = params.get('request_uri');
-  if (params.has('request')) return fail('request-by-value');
-  if (requestUri === undefined) {
-    return fail(
-      params.has('dcql_query') || params.has('response_type')
-        ? 'request-by-value'
-        : 'request-malformed',
-    );
-  }
-  if (!clientId || clientId.length > MAX_URL_LENGTH) return fail('request-malformed');
-  if (!clientId.startsWith(CLIENT_ID_PREFIX)) return fail('request-unsupported');
-  const address = checkUrl(requestUri, options);
-  if (!address.ok)
-    return fail(address.reason === 'insecure-issuer' ? 'request-insecure' : 'request-malformed');
-  return { ok: true, link: { clientId, requestUri } };
+  const code = classifyScannedCode(raw, {
+    allowPrivateHttp: options.allowPrivateHttp,
+    platformOrigin: ownPlatform()?.origin ?? null,
+  });
+  if (code.kind === 'verification_request')
+    return { ok: true, link: { clientId: code.clientId, requestUri: code.requestUri } };
+  if (code.kind === 'credential_offer') return { ok: false, reason: 'request-unsupported' };
+  return { ok: false, reason: PROBLEMS[code.reason] ?? 'request-malformed' };
 }

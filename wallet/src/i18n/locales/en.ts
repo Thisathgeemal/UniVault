@@ -186,8 +186,12 @@ export const en = {
     },
     problemTitle: 'This code can’t be used',
     problem: {
-      'not-an-offer':
-        'This is not a credential offer. Scan the QR code the organisation shows you for UniVault.',
+      'not-univault':
+        'This isn’t a UniVault code. Scan the QR code the organisation shows you for UniVault. UniVault never opens links from QR codes.',
+      duplicate:
+        'This code is damaged: a part of it appears twice. Ask the organisation for a new one.',
+      'request-not-supported':
+        'This request isn’t supported by UniVault, so it won’t use it. Nothing was shared.',
       malformed:
         'This credential offer is incomplete or damaged. Ask the organisation for a new one.',
       'unsupported-tx-code':

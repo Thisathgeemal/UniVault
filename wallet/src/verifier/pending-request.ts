@@ -59,6 +59,17 @@ export function startRequest(next: RequestLink): void {
   });
 }
 
+/**
+ * A request was scanned but the wallet has no platform to check it against (the classifier's wallet_not_configured):
+ * the request screen says so, with the failed check for development builds. Nothing is fetched.
+ */
+export function showNotConfigured(): void {
+  running?.abort();
+  running = null;
+  link = null;
+  set({ phase: 'problem', problem: 'not-configured', check: 'wallet-api-base-url' });
+}
+
 /** After a problem of the network. */
 export function retryRequest(): void {
   if (link) startRequest(link);

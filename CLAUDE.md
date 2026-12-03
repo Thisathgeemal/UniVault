@@ -164,7 +164,8 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
                     secure-items.ts (names, damaged vs unavailable), wallet-reset.ts (wipe, installationId)
   src/vault/        THE credential vault: vault.ts (put/get/list/delete/wipe), cipher.ts (AES-256-GCM),
                     files.ts, record.ts, VaultLockBridge, use-vault.ts, dev-tools.ts (dev only)
-  src/offers/       parse-offer.ts (THE reader of scanned / pasted text), pending-offer.ts (memory only),
+  src/scan/         classify.ts (THE classifier of scanned / pasted text: offer, verification request or a fixed reason; no network)
+  src/offers/       parse-offer.ts (offers: by value from the classifier, by reference fetched), pending-offer.ts (memory only),
                     use-offer-reader, Viewfinder, camera-permission, safe-fetch.ts (THE fetch), issuer-metadata,
                     receive-flow.ts (OpenID4VCI), verify-credential.ts (before every save)
   src/benchmark/    crypto benchmark screen (only with EXPO_PUBLIC_CRYPTO_BENCHMARK=true): platform, compatibility, environment, its own texts
@@ -627,8 +628,9 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     the counter `univault.vaultIndexVersion`); an older index is `VaultRolledBack` → Recovery. Developer tools
     (`dev-tools.ts`) start with an inline `if (!__DEV__) throw`. A change of the privacy text bumps
     `PRIVACY_POLICY_VERSION`.
-  - **Scanned content is untrusted (`docs/security/offer-scanning.md`): parse with
-    `src/offers/parse-offer.ts` (verification requests: `src/verifier/parse-request.ts`) only, never open scanned URLs**, never show or log the scanned text. Limits: 4 KB
+  - **Scanned content is untrusted (`docs/security/offer-scanning.md`): every scanned or pasted string goes through THE classifier, `classifyScannedCode()` (`src/scan/classify.ts`,
+    pure, no network, fixed reasons `SCAN_INVALID_REASONS`), and only its result routes; never open scanned URLs**, never show or log the scanned text. Offers are then read by `parseOffer()` (the by-reference fetch),
+    requests by the request screen; a new code clears the other pending flow. An http `request_uri` only to the origin of `EXPO_PUBLIC_API_BASE_URL`; `request_uri_method` absent or `get`; a parameter twice is refused. Limits: 4 KB
     input; `credential_offer_uri` 10 s, 16 KB, JSON, no redirects, https (http only to private addresses when
     `privateHttpOffersAllowed()` = `__DEV__`). The parsed offer (with the pre-authorised code) lives ONLY in
     `src/offers/pending-offer.ts` (memory): never in route params, AsyncStorage, the vault, logs, errors;
@@ -1477,3 +1479,5 @@ replaces }`.
   (filters, keyset cursor) and `/:id/events`, migration 0020 (indexes), 30 synthetic final sessions for Lanka Talent Bridge in `db:seed`. Next: the portal's History page.
 - **Verification session history, part 2: the verifier portal** (2 Dec, Sprint 3, Decision 045, `docs/frontend/verifier-portal.md` §6.5): `/history` (table / cards, filters in the URL, Load more, admin-only Started by) and `/history/:id` (timeline with reasons, View result
   disabled until the result page), "View all history" on Active verifications, `e2e/history.spec.ts` on the seeded history. Evidence guide `docs/dev-log/evidence/s3-verification-history-guide.md`; screenshots not taken; Sinhala not reviewed.
+- **Wallet QR scanner: one classifier** (2 Dec, Sprint 3, `docs/frontend/mobile-wallet.md` §23.3, `docs/security/offer-scanning.md`): `classifyScannedCode()` for every scanned or pasted string (no network, 14 fixed reasons), routing through it, the newest code replaces an open flow,
+  POST `request_uri_method` and http request_uri other than the own platform refused, "This isn't a UniVault code"; `scripts/evidence/s3-qr-samples.mjs`. Not run on a phone; Sinhala not reviewed.

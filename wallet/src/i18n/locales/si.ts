@@ -286,8 +286,14 @@ export const si: Messages = {
     // needs native-speaker review
     problemTitle: 'මෙම කේතය භාවිත කළ නොහැක',
     problem: {
-      // needs native-speaker review
-      'not-an-offer': 'මෙය අක්තපත්‍ර දීමනාවක් නොවේ. UniVault සඳහා ආයතනය පෙන්වන QR කේතය ස්කෑන් කරන්න.',
+      // needs native-speaker review (changed on 2 Dec 2026)
+      'not-univault':
+        'මෙය UniVault කේතයක් නොවේ. UniVault සඳහා ආයතනය පෙන්වන QR කේතය ස්කෑන් කරන්න. UniVault කිසිවිටෙකත් QR කේතවල සබැඳි විවෘත නොකරයි.',
+      // needs native-speaker review (new on 2 Dec 2026)
+      duplicate: 'මෙම කේතය හානි වී ඇත: එහි කොටසක් දෙවරක් ඇත. ආයතනයෙන් නව එකක් ඉල්ලන්න.',
+      // needs native-speaker review (new on 2 Dec 2026)
+      'request-not-supported':
+        'මෙම ඉල්ලීමට UniVault සහාය නොදක්වන බැවින් එය භාවිත නොකරයි. කිසිවක් බෙදා නොගත්තේය.',
       // needs native-speaker review
       malformed: 'මෙම අක්තපත්‍ර දීමනාව අසම්පූර්ණ හෝ හානි වී ඇත. ආයතනයෙන් නව එකක් ඉල්ලන්න.',
       // needs native-speaker review

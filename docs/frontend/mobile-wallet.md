@@ -885,8 +885,9 @@ offer link" is on every one of these screens.
 ### 23.2 Scanner
 
 The `CameraView` is mounted only while the tab is focused, the app active, the wallet unlocked and no code
-read (`Viewfinder.tsx`). First code → haptic, stop, parse (`use-offer-reader.ts`): a valid offer opens the
-summary, anything else its message and **Scan again**. The paste screen has a **Paste** button, the only thing
+read (`Viewfinder.tsx`). First code → haptic, stop, **classify** (`classifyScannedCode()`, §23.3) and route (`use-offer-reader.ts`): an offer opens the
+summary, a verification request the request screen, anything else its message and **Scan again**. The camera stays off until **Scan again** or the holder comes back to the tab (the reader
+is reset when the scanner loses focus and re-armed when it is shown again): never two flows from one code. The paste screen has a **Paste** button, the only thing
 that reads the clipboard; a valid pasted link is removed from it (toast). Leaving or locking drops a running parse or fetch.
 
 | Scanned or pasted                                                                   | Result                                                                     |
@@ -900,11 +901,49 @@ that reads the clipboard; a valid pasted link is removed from it (toast). Leavin
 | `credential_offer_uri` not loaded                                                   | "The offer could not be loaded. …"                                         |
 | Verification request, `openid4vp://` with a supported `client_id` and `request_uri` | Verification request screen (section 30)                                   |
 | Verification request by value                                                       | "UniVault can't check who sent this request, so it won't use it. …"        |
-| Another client identifier prefix or scheme (`openid://`, `haip://` …)               | "This organisation identifies itself in a way UniVault doesn't support. …" |
+| Another client identifier prefix                                                    | "This organisation identifies itself in a way UniVault doesn't support. …" |
+| Another scheme (`openid://`, `haip://` …) or `request_uri_method` other than GET    | "This request isn't supported by UniVault, …"                              |
 | Verification request incomplete, or its address not secure                          | Its own message                                                            |
-| Anything else                                                                       | "This is not a credential offer. …" (never opened, never shown)            |
+| Anything else                                                                       | "This isn't a UniVault code. …" (never opened, never shown)                |
 
-### 23.3 Summary
+### 23.3 The classifier (`src/scan/classify.ts`)
+
+**One pure function for everything the camera or the Paste screen delivers:** `classifyScannedCode(text, { allowPrivateHttp, platformOrigin })` →
+`{ kind: "credential_offer", offer | offerUri }` | `{ kind: "verification_request", clientId, requestUri }` | `{ kind: "invalid", reason }`. **No network call:** an offer by value is
+checked completely, an offer by reference only by its address (it is fetched after routing, by `parseOffer()`), a request only by its link (fetched by the request screen). The reader
+(`use-offer-reader.ts`) is its only caller for scanning; `parseOffer()` and `parseRequestLink()` use it too (the latter is an adapter for the request flow's callers and tests). The offer
+rules were moved here unchanged from `parse-offer.ts` (2 Dec 2026).
+
+| Reason                           | When                                                                                                         | Screen ("This code can't be used" +)                                                                                     |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `too_large`                      | Over 4096 characters or UTF-8 bytes (read unread)                                                            | "This code contains too much data."                                                                                      |
+| `not_univault_code`              | Web links, text, Wi-Fi, `javascript:`, other apps' schemes, `univault://`                                    | "This isn't a UniVault code. … UniVault never opens links from QR codes."                                                |
+| `duplicate_parameter`            | A parameter twice (e.g. two `client_id`)                                                                     | "This code is damaged: a part of it appears twice. …"                                                                    |
+| `offer_malformed`                | Offer incomplete or damaged (neither or both of `credential_offer` / `credential_offer_uri`, bad JSON …)     | "This credential offer is incomplete or damaged. …"                                                                      |
+| `offer_insecure_issuer`          | Issuer or offer address not https (http only to the private network in development)                          | "This offer's address is not secure, …"                                                                                  |
+| `offer_unsupported_grant`        | Only another grant (`authorization_code`)                                                                    | "This organisation uses a sign-in method UniVault doesn't support yet."                                                  |
+| `offer_unsupported_tx_code`      | The offer needs a `tx_code`                                                                                  | "This offer needs a one-time code, …"                                                                                    |
+| `request_scheme_unsupported`     | `openid://`, `openid-vc://`, `haip://`, `haip-vp://`, `eudi-openid4vp://`, `mdoc-openid4vp://`               | "This request isn't supported by UniVault, … Nothing was shared."                                                        |
+| `request_malformed`              | No query, a broken pair, no or empty or huge `client_id`, no `request_uri`, `request_uri` no address         | "This request is incomplete or damaged. …"                                                                               |
+| `request_by_value_unsupported`   | `request`, or `dcql_query` / `response_type` without `request_uri`                                           | "UniVault can't check who sent this request, …"                                                                          |
+| `request_client_unsupported`     | A `client_id` without `verifier_attestation:`                                                                | "This organisation identifies itself in a way UniVault doesn't support. …"                                               |
+| `request_uri_insecure`           | `request_uri` over http to anything but the wallet's own platform (the origin of `EXPO_PUBLIC_API_BASE_URL`) | "This request's address is not secure, …"                                                                                |
+| `request_uri_method_unsupported` | `request_uri_method` other than absent or `get` (POST with a `wallet_nonce` is not supported)                | "This request isn't supported by UniVault, … Nothing was shared."                                                        |
+| `wallet_not_configured`          | A well-formed request, but the wallet has no `EXPO_PUBLIC_API_BASE_URL` (nothing can be checked)             | The request screen's "UniVault can't check this request" (Details: `wallet-api-base-url`), as before (Sprint 3, Issue 4) |
+
+An offer by reference that cannot be loaded after routing: "The offer could not be loaded. …" (`offer_fetch_failed`, not a classifier reason).
+
+- **A new code replaces an open flow:** a read offer clears a pending verification request, a read request clears a pending offer (`use-offer-reader.ts`): only the newest code is ever acted on,
+  and nothing of the older one stays in memory.
+- **Changed on 2 Dec 2026** (the classifier):
+  - Plain links now say "This isn't a UniVault code" (before: "This is not a credential offer").
+  - `request_uri_method=post` is refused (before: ignored and fetched with GET).
+  - An http `request_uri` must be the wallet's own platform (before: any private-network address in development; the request screen refused other origins only later).
+  - The other OpenID4VP schemes have their own message.
+- Sinhala strings for review (marked in `si.ts`): `scan.problem.not-univault` (changed), `scan.problem.duplicate`, `scan.problem.request-not-supported` (new).
+- Evidence: [s3-qr-scanner-guide.md](../dev-log/evidence/s3-qr-scanner-guide.md); synthetic codes to refuse: `node scripts/evidence/s3-qr-samples.mjs` (written to the git-ignored `scripts/evidence/out/`).
+
+### 23.4 Summary
 
 "Offered by" + the host (h2, host and port), the full address, the types (Employment, KYC by name, others as
 they are), "Only accept credentials from organisations you trust.", **Continue** and Cancel. Continue takes

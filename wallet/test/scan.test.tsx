@@ -259,7 +259,7 @@ describe('one code, then stop', () => {
     const u = user();
     await openScan();
     await detect('https://www.example.com/');
-    expect(await screen.findByText(en.scan.problem['not-an-offer'])).toBeOnTheScreen();
+    expect(await screen.findByText(en.scan.problem['not-univault'])).toBeOnTheScreen();
     expect(camera()).toBeNull();
     expect(screen.queryByText(/example\.com/)).toBeNull(); // the scanned text is never shown
     await u.press(screen.getByRole('button', { name: en.scan.again }));
@@ -279,7 +279,12 @@ describe('one code, then stop', () => {
   it.each([
     ['request-malformed', 'openid4vp://?client_id=x'],
     ['request-by-value', 'openid4vp://?client_id=x&request=eyJ'],
-    ['request-unsupported', 'openid://?client_id=x&request_uri=https%3A%2F%2Fv.example%2Fr'],
+    ['request-not-supported', 'openid://?client_id=x&request_uri=https%3A%2F%2Fv.example%2Fr'],
+    [
+      'request-unsupported',
+      'openid4vp://?client_id=x509_hash%3Aabc&request_uri=https%3A%2F%2Fv.example%2Fr',
+    ],
+    ['duplicate', 'openid4vp://?client_id=a&client_id=b&request_uri=https%3A%2F%2Fv.example%2Fr'],
     ['malformed', link({})],
     [
       'unsupported-tx-code',
@@ -459,7 +464,7 @@ describe('paste offer link', () => {
     await paste(u, 'https://www.example.com/');
     await u.press(screen.getByTestId('paste-submit'));
     expect(await screen.findByTestId('paste-problem')).toHaveTextContent(
-      en.scan.problem['not-an-offer'],
+      en.scan.problem['not-univault'],
     );
     expect(input().props.value).toBe('');
     await paste(u, link());

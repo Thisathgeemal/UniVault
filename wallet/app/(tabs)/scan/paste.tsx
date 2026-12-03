@@ -12,6 +12,7 @@ import { StyleSheet, TextInput, View } from 'react-native';
 import { AppText, Button, Screen, useToast } from '../../../src/components';
 import { ROUTES } from '../../../src/navigation/routes';
 import { clearClipboardIfUnchanged, readClipboardOnPaste } from '../../../src/offers/clipboard';
+import { PROBLEM_TEXT } from '../../../src/offers/OfferProblemState';
 import { useOfferReader } from '../../../src/offers/use-offer-reader';
 import { useLock } from '../../../src/security/app-lock';
 import { useTheme } from '../../../src/theme/use-theme';
@@ -126,7 +127,7 @@ export default function PasteOfferScreen() {
           accessibilityLiveRegion="assertive"
           testID="paste-problem"
         >
-          {t(`scan.problem.${state.reason}`)}
+          {t(`scan.problem.${PROBLEM_TEXT[state.reason]}`)}
         </AppText>
       ) : null}
       <Button

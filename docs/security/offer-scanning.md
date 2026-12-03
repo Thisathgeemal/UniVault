@@ -4,27 +4,32 @@
 021 (offer code never stored) · **Code:**
 [`wallet/src/offers/`](../../wallet/src/offers/),
 [`wallet/app/(tabs)/scan/`](<../../wallet/app/(tabs)/scan/>) · **Tests:** `wallet/test/parse-offer.test.ts`,
-`scan.test.tsx`
+`scan.test.tsx`, `classify.test.ts`, `scan-routing.test.tsx`
 
 Anyone can print a QR code. What the camera or the paste field delivers is **untrusted input** that may
 also carry a **secret** (the one-time pre-authorised code). Both rules below follow from that.
 
 ## 1. One reader, nothing opened
 
-- **Only `src/offers/parse-offer.ts` reads scanned or pasted text** (a test checks it). It never throws,
-  and its result is either a checked offer or a reason code.
+- **Only THE classifier, `src/scan/classify.ts` (`classifyScannedCode()`), reads scanned or pasted text first** (a test checks its callers). It never throws, never fetches, and its
+  result is a checked offer, an offer's address, a request's link, or one fixed reason code
+  ([mobile-wallet.md](../frontend/mobile-wallet.md) §23.3). `parse-offer.ts` (the fetch of an offer by reference) and `parse-request.ts` use it.
 - **Scanned addresses are never opened or navigated to.** A QR code may point to a phishing page, start a
   phone call or trigger another app; the wallet has no reason to follow any of them. The scanned text is
-  not even shown. The only network call is the one for `credential_offer_uri` (section 4).
+  not even shown, and **never logged** (neither in development builds: their Details show reason codes only; tests spy on the console). The only network calls come after
+  classification and routing: `credential_offer_uri` (section 4) and a request's `request_uri` (section 10).
 - **The clipboard is never read automatically**, only when the holder taps Paste (section 5).
 
 ## 2. Classification
 
-| Text starts with                                                                                               | Kind                   | What happens                                                      |
-| -------------------------------------------------------------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------- |
-| `openid-credential-offer://`                                                                                   | `credential-offer`     | Parsed (section 3)                                                |
-| `openid4vp://`, `openid://`, `openid-vc://`, `haip://`, `haip-vp://`, `eudi-openid4vp://`, `mdoc-openid4vp://` | `verification-request` | `parse-request.ts` (section 10); only `openid4vp://` is supported |
-| Anything else: web links, text, Wi-Fi, `javascript:`, our own `univault://`                                    | `other`                | "This is not a credential offer"                                  |
+| Text starts with                                                                               | Result                                           | What happens                                 |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------- |
+| `openid-credential-offer://`                                                                   | `credential_offer` (or an `offer_*` reason)      | Checked (section 3); by reference: section 4 |
+| `openid4vp://`                                                                                 | `verification_request` (or a `request_*` reason) | Section 10                                   |
+| `openid://`, `openid-vc://`, `haip://`, `haip-vp://`, `eudi-openid4vp://`, `mdoc-openid4vp://` | `request_scheme_unsupported`                     | "This request isn't supported by UniVault"   |
+| Anything else: web links, text, Wi-Fi, `javascript:`, our own `univault://`                    | `not_univault_code`                              | "This isn't a UniVault code"; never opened   |
+
+Over 4096 characters or UTF-8 bytes: `too_large`, before anything else is read. A parameter twice: `duplicate_parameter`.
 
 ## 3. Checks on an offer
 
@@ -126,10 +131,14 @@ dropped at its end: success, error, decline, leaving, lock. `network` problems b
 
 ## 10. Verification requests
 
-Read by `src/verifier/parse-request.ts` only (a test), with the limits of section 1: 4 KB, nothing opened, shown or logged.
+Classified by `src/scan/classify.ts` (section 1): 4 KB, nothing opened, shown or logged.
 
 - **By reference only.** A request in the code itself (`request`, `dcql_query`, `response_type` without `request_uri`) is refused: it would be unsigned, or signed by whoever made the code.
 - **Only the prefix `verifier_attestation:`**; every other client identifier is refused (also one without a prefix).
+- **`client_id` and `request_uri` exactly once each** (a parameter twice is refused: it could mean two things).
+- **`request_uri` over https; over http only when its origin is exactly the wallet's own platform** (the origin of `EXPO_PUBLIC_API_BASE_URL`, a development LAN address): decided when the code
+  is classified, before anything is sent.
+- **`request_uri_method` absent or `get`**; POST (§5.10, with a `wallet_nonce`) is refused rather than fetched with GET.
 - **The phone contacts nobody but its own platform.** A `request_uri` on another origin is refused before anything is sent: a code must not make a phone call home (tracking, RFC 9101 §11.2.2).
 - `safeFetch()`: GET, `Accept` and answer `application/oauth-authz-req+jwt`, 10 s, 16 KB, no redirects, no cookies.
 - What is in the answer counts only after the checks of [verifier-identity.md](verifier-identity.md) section 2; parameters of the code other than `client_id` and `request_uri` are ignored (OpenID4VP 1.0 §5.10.1).

@@ -6,7 +6,6 @@ import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  classifyScan,
   displayText,
   FETCH_TIMEOUT_MS,
   isPrivateHost,
@@ -16,6 +15,7 @@ import {
   PRE_AUTHORIZED_GRANT,
   type OfferResult,
 } from '../src/offers/parse-offer';
+import { classifyScannedCode } from '../src/scan/classify';
 
 const CODE = randomBytes(32).toString('base64url');
 const ISSUER = 'https://issuer.example.lk/api/v1/issuers/employer-a';
@@ -35,28 +35,36 @@ const byUri = (uri: string) =>
 const reason = (result: OfferResult) => (result.ok ? 'ok' : result.reason);
 const read = async (value: unknown, options = PROD) => parseOffer(link(value), options);
 
-describe('classification', () => {
+describe('classification (THE classifier, src/scan/classify.ts)', () => {
+  const kindOf = (raw: string) => {
+    const code = classifyScannedCode(raw, { allowPrivateHttp: true, platformOrigin: null });
+    return code.kind === 'invalid' ? code.reason : code.kind;
+  };
   it.each([
-    ['openid-credential-offer://?credential_offer=x', 'credential-offer'],
-    ['  OPENID-Credential-Offer://?x=y ', 'credential-offer'],
-    ['openid4vp://?client_id=x', 'verification-request'],
-    ['openid://?request=x', 'verification-request'],
-    ['haip://?x', 'verification-request'],
-    ['eudi-openid4vp://x', 'verification-request'],
-    ['mdoc-openid4vp://x', 'verification-request'],
-    ['https://www.example.com/', 'other'],
-    ['https://x/?u=openid-credential-offer://', 'other'],
-    ['WIFI:S:home;T:WPA;P:secret;;', 'other'],
-    ['javascript:alert(1)', 'other'],
-    ['univault://credentials', 'other'],
-    ['openid-credential-offer:x', 'other'],
-    ['just text', 'other'],
-    ['', 'other'],
-  ])('%j → %s', async (raw, kind) => {
-    expect(classifyScan(raw)).toBe(kind);
-    if (kind === 'other') expect(reason(await parseOffer(raw, DEV))).toBe('not-an-offer');
-    if (kind === 'verification-request')
-      expect(reason(await parseOffer(raw, DEV))).toBe('not-an-offer');
+    ['openid-credential-offer://?credential_offer=x', 'offer_malformed'],
+    ['  OPENID-Credential-Offer://?x=y ', 'offer_malformed'],
+    ['openid4vp://?client_id=x', 'request_malformed'],
+    ['openid://?request=x', 'request_scheme_unsupported'],
+    ['haip://?x', 'request_scheme_unsupported'],
+    ['eudi-openid4vp://x', 'request_scheme_unsupported'],
+    ['mdoc-openid4vp://x', 'request_scheme_unsupported'],
+    ['https://www.example.com/', 'not_univault_code'],
+    ['https://x/?u=openid-credential-offer://', 'not_univault_code'],
+    ['WIFI:S:home;T:WPA;P:secret;;', 'not_univault_code'],
+    ['javascript:alert(1)', 'not_univault_code'],
+    ['univault://credentials', 'not_univault_code'],
+    ['openid-credential-offer:x', 'not_univault_code'],
+    ['just text', 'not_univault_code'],
+    ['', 'not_univault_code'],
+  ])('%j → %s; parseOffer() calls none of them an offer', async (raw, kind) => {
+    expect(kindOf(raw)).toBe(kind);
+    if (!kind.startsWith('offer_')) expect(reason(await parseOffer(raw, DEV))).toBe('not-an-offer');
+  });
+});
+
+describe('a parameter twice', () => {
+  it('is a damaged offer', async () => {
+    expect(reason(await parseOffer(`${link(offer())}&credential_offer=x`, DEV))).toBe('malformed');
   });
 });
 
@@ -468,7 +476,7 @@ describe('secrets and untrusted text', () => {
     // untrusted JSON is read by the offer parser, the issuer metadata reader, the status client, the live channel and the verification request only
     expect(matching(/from 'zod'|JSON\.parse\(.*offer/i).sort()).toEqual([
       'src/offers/issuer-metadata.ts',
-      'src/offers/parse-offer.ts',
+      'src/scan/classify.ts',
       'src/status/live-channel.ts',
       'src/status/status-client.ts',
       'src/verifier/dcql.ts',
@@ -484,10 +492,14 @@ describe('secrets and untrusted text', () => {
       'src/offers/parse-offer.ts',
       'src/offers/use-offer-reader.ts',
     ]);
-    expect(matching(/parseRequestLink\(/).sort()).toEqual([
+    // every scanned or pasted string goes through THE classifier first (the reader); the two adapters use it too
+    expect(matching(/classifyScannedCode\(/).sort()).toEqual([
+      'src/offers/parse-offer.ts',
       'src/offers/use-offer-reader.ts',
+      'src/scan/classify.ts',
       'src/verifier/parse-request.ts',
     ]);
+    expect(matching(/parseRequestLink\(/).sort()).toEqual(['src/verifier/parse-request.ts']);
     expect(matching(/onBarcodeScanned/)).toEqual(['src/offers/Viewfinder.tsx']);
   });
 });

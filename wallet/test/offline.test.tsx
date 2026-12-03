@@ -673,8 +673,8 @@ describe('no-network audit', () => {
       'src/offers/issuer-metadata.ts',
       'src/offers/parse-offer.ts',
       'src/offers/receive-flow.ts',
+      'src/scan/classify.ts', // checkUrl() only: the classifier's URL rules
       'src/status/status-client.ts',
-      'src/verifier/parse-request.ts', // checkUrl() only
       'src/verifier/share.ts', // the answer to a request (sharing)
       'src/verifier/verification-request.ts',
       'src/verifier/verifier-identity.ts',

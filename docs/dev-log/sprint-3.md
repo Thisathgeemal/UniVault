@@ -203,6 +203,22 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `verifier-portal/test/history.test.tsx`, `verifier-portal/e2e/history.spec.ts`.
 
+### Wed 2 Dec (wallet QR scanner: one classifier for every scanned code)
+
+- **Found (audit):** the scanner and the Paste screen shared one reader, but parsing was spread over three functions (`classifyScan()` and `parseOffer()` in `parse-offer.ts`, `parseRequestLink()` in `parse-request.ts`). The offer-by-reference fetch was part of the parser. Compared with the rules:
+  - `request_uri_method` was ignored, so POST passed and was fetched with GET.
+  - An http `request_uri` passed for any private-network host in development; other origins were refused only on the request screen.
+  - Plain links said "This is not a credential offer".
+- **Done:**
+  - `src/scan/classify.ts` with `classifyScannedCode()`: pure, no network, fixed reasons `SCAN_INVALID_REASONS` (14). The offer rules were moved there unchanged.
+  - The reader routes through it; a new code clears the other pending flow.
+  - `parseOffer()` keeps the by-reference fetch; `parseRequestLink()` is an adapter over the classifier.
+  - Three new messages in English and Sinhala.
+  - `scripts/evidence/s3-qr-samples.mjs` writes 6 synthetic codes to the git-ignored `scripts/evidence/out/`.
+- **Next:** screenshots ([s3-qr-scanner-guide.md](evidence/s3-qr-scanner-guide.md)) on a phone; Sinhala review of the three messages.
+- **Blockers:** None.
+- **Evidence:** `wallet/test/classify.test.ts`, `wallet/test/scan-routing.test.tsx`, `wallet/test/scan.test.tsx`, `wallet/test/parse-offer.test.ts`.
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
