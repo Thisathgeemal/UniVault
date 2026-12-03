@@ -161,7 +161,7 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
                     pin-rules.ts, constant-time.ts, screen-capture.ts, setup-flow.ts (biometric step),
                     biometrics.ts (capability, OS-released unlock secret), pin-attempts.ts (limits),
                     authenticate.tsx (authenticate(), AuthenticationProvider, PinPrompt), PinCheck,
-                    keys.ts (THE holder key manager, only owner of private keys), key-self-test.ts,
+                    keys.ts (THE holder key manager, only owner of private keys), auth-proof.ts + share-auth.ts (Decision 048), key-self-test.ts,
                     secure-items.ts (names, damaged vs unavailable), wallet-reset.ts (wipe, installationId)
   src/vault/        THE credential vault: vault.ts (put/get/list/delete/wipe), cipher.ts (AES-256-GCM),
                     files.ts, record.ts, VaultLockBridge, use-vault.ts, dev-tools.ts (dev only)
@@ -290,10 +290,10 @@ migrations by hand.
 
 ```
 cd crypto-core && npm test                  # crypto-core tests (823) + coverage: npm run test:coverage
-cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation, templates and the name rule (87 tests)
+cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation, templates and the name rule (99 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (102 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 2343 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 2397 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd wallet && npm run check:benchmark-bundle   # two real exports: nothing of the benchmark in a normal bundle (PowerShell)
 cd crypto-core && npm run bench | bench:interpreter [-- --runs 100]   # PC baseline of the crypto benchmark
@@ -303,9 +303,9 @@ cd issuer-portal && npm run test:e2e        # Playwright (19 tests), Chromium; o
                                             # (first time: npx playwright install chromium)
 cd portal-core && npm run build | typecheck | test | test:coverage   # shared portal foundation (66 tests; thresholds 98 / 94 / 98 / 99)
 cd verifier-portal && npm run dev           # http://localhost:5174
-cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 166 tests (99 / 99 / 99 / 99); 13 e2e on :4101 and :5181
+cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 167 tests (99 / 99 / 99 / 99); 13 e2e on :4101 and :5181
 cd issuer-portal && npm run test:e2e:delivery   # only: portal click → test wallet told and pulls (Decision 036)
-cd backend && npm test                      # backend tests (1497; rebuilds crypto-core and claims-validation first)
+cd backend && npm test                      # backend tests (1508; rebuilds crypto-core and claims-validation first)
 cd backend && npm run test:fast             # only the fast (parallel) project; test:heavy = only the heavy one
 cd backend && npm run test:coverage         # fails below thresholds: 90 / 86 / 93 / 90 (stmts/branches/funcs/lines)
 cd backend && npm run typecheck             # tsc --noEmit (also rebuilds crypto-core first)
@@ -381,6 +381,9 @@ of `D:/...`. See Sprint 1, Issue 6.
   - Never edit a released version: append a new one (same or fewer claims; more = a new id) and a line in `RELEASED` (`templates.test.ts`). Every claim needs a reason in both languages; labels come from the schema files.
   - Queries only from `toDcqlQuery()`. Before every verification request: `assertTemplateEnabled(organisationId, templateId)`; store id and version. No row in `organisation_templates` = not enabled. Change it only through `setEnabled()` (state and history entry in one transaction).
   - Never `department`, `portrait`, `mobile_number` or `occupation` in a template (data minimisation; a test).
+  - **Optional claims (Decision 047, templates.md §3.2):** `required: false`; at most 3 per template (`MAX_OPTIONAL_ATTRIBUTES`; `checkTemplate()` refuses more). `toDcqlQuery()` makes one `claim_sets` entry per combination (largest first, ids on every claim) and nothing new
+    for a template without optional claims (the v1 queries are pinned byte for byte). Making a required claim optional = a new version; adding an optional claim the version before did not ask for = asking for more (a new id). The policy needs no claim-set code
+    (every combination is listed: `missing_claim` / `extra_claim` cover it); hand-written claim sets would need one. Today only `kyc-verification` v2 (`nationality`); a session keeps its stored version.
   - **Purpose (Decision 046, templates.md §4.2):** every version has `holderPurpose` (en, si); requests carry ONLY `univault_purpose: { template_id, version }` (`purposeClaim()`), never a text. The wallet shows its own words (`src/verifier/purpose.ts` + `purposes.*`;
     `wallet/test/purpose.test.ts` compares them with templates.ts): a new template version needs its words in the wallet. Never a free-text purpose in a request. Display only: no new version for a wording change (changelog line).
   - `acceptedIssuers` is not in the DCQL: whoever checks a presentation enforces it. `age_over_18` may be `false`: read the value.
@@ -420,10 +423,17 @@ of `D:/...`. See Sprint 1, Issue 6.
     (names of claims only). Time left from the fetch, never from the phone's clock; expired `REQUEST_EXPIRY_MARGIN_MS` (5 s) early, and then NOTHING is sent (Decline only forgets). Back / another tab / lock without a choice send nothing.
     Review screen order (mobile-wallet.md §30.1): identity card → purpose → type and claim names → credentials → Continue / Decline. Before consent only two GETs (request_uri, platform keys), one once the keys are cached: `verification-request-ui.test.tsx` asserts it.
     Platform keys: in-memory cache in `verifier-identity.ts` (`PLATFORM_KEYS_TTL_MS` 1 h, one refresh on an unknown kid, failures not cached); `test/setup.ts` clears it before each test (`clearPlatformKeysCache()`).
-  - **Sharing (mobile-wallet.md §31):** consent on the request's own route (a route change forgets the request), values only through `useVaultRecord()`; Share ONLY after `authenticate()`; then ONLY `sharePendingRequest()` (takes the request out of memory at
-    once) → `claimsToShare()` (the verifier's preferred claim set, disclosures only, never one more) → `buildPresentation()` (crypto-core `createPresentation()` + `createKeyBindingJwt()`, `aud` = whole `client_id`, the request's nonce, signed by `keys.sign()` of
-    the credential's own key) → `sendPresentation()` (form-encoded `vp_token` = `{ <query id>: [presentation] }` and `state`; one more try ONLY when no answer came, never after an answer). Outcomes `shared` | `refused` | `not-sent` | `unknown`: say "nothing was
+  - **Sharing (mobile-wallet.md §31):** consent on the request's own route (a route change forgets the request), values only through `useVaultRecord()`; Share ONLY after `authenticateForShare()` (§31.2); then ONLY `sharePendingRequest(proof, …)` (takes the request out of memory at
+    once) → `claimsToShare()` (every required claim + ONLY the optional ones the holder turned on, checked with `isClaimSet()` before signing, else `mismatch` and nothing sent; disclosures only, never one more) → `buildPresentation()` (crypto-core `createPresentation()` + `createKeyBindingJwt()`, `aud` = whole `client_id`, the request's nonce, signed by `keys.signKeyBinding()` of
+    the credential's own key with the AuthProof) → `sendPresentation()` (form-encoded `vp_token` = `{ <query id>: [presentation] }` and `state`; one more try ONLY when no answer came, never after an answer). Outcomes `shared` | `refused` | `not-sent` | `unknown`: say "nothing was
     shared" only when it certainly was not sent. History: `vault.recordShare()` with claim NAMES only (it refuses anything else); never log or store the presentation, KB-JWT, nonce or values.
+  - **Optional claims in the wallet (Decision 047, mobile-wallet.md §31.1):** `readDcql()` accepts only claim sets that are every combination of the optional claims (else `dcql-claim-sets-unsupported`); matching = every REQUIRED claim. On the consent optional claims are
+    OFF by default (`Toggle`, value shown only when on; "Not in your credential" disabled) and reset when another credential is chosen; required ones show a lock. Never pre-select an optional claim; toggling sends nothing.
+  - **Authorising every share (Decision 048, wallet-authentication.md §12, holder-keys.md §12):** EVERY Share calls `authenticateForShare(request, { details })` (`src/security/share-auth.ts`: `authenticate()` with "Share N details with <verifier>", biometric first, PIN
+    otherwise; no cache, the app unlock never counts; no proof once the request ended). It mints an `AuthProof` (`src/security/auth-proof.ts`: request nonce, 30 s, one signature per query; private constructor + registry of minted proofs); ONLY `share-auth.ts`
+    imports `mintAuthProof` (a test reads every file). `sharePendingRequest()` checks it before anything and ends it in `finally`. `keys.signKeyBinding(kid, data, proof)` is THE signer of key-binding JWTs (proof checked before the key is read); `sign()` / `signJwt()`
+    refuse `typ` kb+jwt (`AUTH_REQUIRED`): never sign a KB-JWT another way. Failures stay on the consent with a reason (cancelled, locked-out, expired, no-pin), nothing built or sent. Holder keys are NOT encrypted per share (Level 2 blocked: the live channel signs
+    with them unattended, Decision 034); never call it "cryptographically enforced".
   - Next task: the portal's result page behind "View result" (`GET /verifier/sessions/:id/result`; words for the new reason codes). The wallet shares (§31); `scripts/evidence/s3-present.mjs` acts as a wallet for evidence without a phone.
 - **Organisation isolation (critical):** the organisation comes from `req.auth` / `req.verifier`
   (`requireAuth`), **never from the request body**.
@@ -592,7 +602,7 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
   - **Authentication (Decision 026, `docs/security/wallet-authentication.md`): every sensitive
     action uses `authenticate({ reason })` (`useAuthenticate()`); never a bare biometric boolean**
     (`LocalAuthentication.authenticateAsync` is not proof and is not used). **Sensitive actions are:
-    sharing a credential, removing a credential (only through `useRemoveCredential()`, also for a damaged or
+    sharing a credential (through `authenticateForShare()`, Decision 048), removing a credential (only through `useRemoveCredential()`, also for a damaged or
     missing one) and changing security settings (biometric unlock on or off: `pinOnly`; the lock delay; the
     PIN); all go through `authenticate()`, and a cancelled or failed one changes nothing.** Accepting a
     credential and unlocking use it too. Not sensitive: Show for a masked ID number, Lock now. Exempt: the first
@@ -612,7 +622,7 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     enrolled biometric matched).
   - **Holder keys (Decision 027, `docs/security/holder-keys.md`): private keys never leave
     `src/security/keys.ts`.** Everything else uses `createKey`, `getPublicJwk`, `sign`, `signJwt`
-    by kid; never add a function that returns or exports a private key, never log keys, signatures
+    by kid (`signKeyBinding` with an AuthProof for key-binding JWTs, Decision 048); never add a function that returns or exports a private key, never log keys, signatures
     or the index, and throw only `HolderKeyError` (fixed messages, no cause). ES256 via
     `@noble/curves`, kid via crypto-core's `computeEcJwkThumbprint`, randomness only through
     `secureRandomBytes()` (`src/lib/crypto-setup.ts`; no fallback). Each received credential gets its
@@ -1214,6 +1224,8 @@ secrets or personal data may appear in responses or logs.
   | 044 | Over-disclosure fails policy                                                  | Accepted |
   | 045 | Officers see only their own verification sessions                             | Accepted |
   | 046 | Purpose is template-defined and signed; no free text                          | Accepted |
+  | 047 | Optional claims via DCQL claim_sets, max 3, default off in wallet             | Accepted |
+  | 048 | Disclosure authorisation is enforced per share by the key manager             | Accepted |
 
 - **Evidence screenshots:** `docs/dev-log/evidence/s<sprint>-<YYYY-MM-DD>-<feature>-<what>.png`.
 - **Commits:** include the Jira key, e.g. `SCRUM-XX: <summary>`.
@@ -1221,15 +1233,15 @@ secrets or personal data may appear in responses or logs.
 ## Done so far (Sprint 1, Sprint 2 from 27 Nov, Sprint 3 from 1 Dec)
 
 Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-validation 1 Dec; the portals and their packages 1 Dec): **crypto-core 823 tests** (15 files; 99.54% statements, 98.01% branches, 100% functions, 99.74% lines), **backend
-1497 tests** (40 files in two Vitest projects; 94.68% statements, 92.46% branches, 97.17% functions, 94.89% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
+1508 tests** (40 files in two Vitest projects; 94.68% statements, 92.51% branches, 97.17% functions, 94.89% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
 files; 98.2% statements, 92.86% branches, 98.46% functions, 98.82% lines;
 thresholds 96 / 91 / 97 / 98) plus **19 Playwright e2e tests**, **portal-core 66 tests** (6 files; 98.64% statements,
-94.71% branches, 98.31% functions, 99.46% lines; thresholds 98 / 94 / 98 / 99), **verifier-portal 166 tests** (8 files; 99.69% statements,
-99.45% branches, 99.08% functions, 99.83% lines; thresholds 99 / 99 / 99 / 99) plus **13 Playwright e2e tests**, **portal-ui 102
+94.71% branches, 98.31% functions, 99.46% lines; thresholds 98 / 94 / 98 / 99), **verifier-portal 167 tests** (8 files; 99.69% statements,
+99.46% branches, 99.08% functions, 99.83% lines; thresholds 99 / 99 / 99 / 99) plus **13 Playwright e2e tests**, **portal-ui 102
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 2343 tests** (52 files, Jest + RNTL; 99.55% statements, 97.62% branches, 99.37% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
-**claims-validation 87 tests** (3 files, 3 Dec; 99.29%
-statements, 93.75% branches, 100% functions, 99.18% lines; thresholds 98 / 89 / 100 / 98),
+thresholds 99 / 94 / 99 / 99), **wallet 2397 tests** (53 files, Jest + RNTL; 99.58% statements, 97.83% branches, 99.39% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
+**claims-validation 99 tests** (3 files, 3 Dec; 99.39%
+statements, 94.44% branches, 100% functions, 99.29% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
 
 - **crypto-core:** keys, `createSdJwt`, `verifySdJwt`, `decodeDisclosures`,
@@ -1496,3 +1508,10 @@ replaces }`.
   in the signed request (no new template version); the wallet's own purpose words ("Purpose not provided" otherwise), legal name, large name, accessible badge, mixed-alphabet caution; the profile's free-text purpose no longer shown; expired 5 s early, then nothing sent;
   Back sends nothing; tests for the network before consent (two GETs) and after Decline (one POST); name rule (`mixesScripts()`) refused by `PATCH /verifier/profile`, worded by the verifier portal. Evidence guide
   `docs/dev-log/evidence/s3-verifier-identity-guide.md`; screenshots not taken; Sinhala not reviewed; not run on a phone.
+- **Selective disclosure, part 1: optional claims** (3 Dec, Sprint 3, Decision 047, `docs/verification/templates.md` §2.2.1, §3.2, `presentation-verification.md` §3.5): `required: false` with DCQL `claim_sets` (at most 3 optional), `kyc-verification` v2 (nationality optional; no
+  employment v2), policy accepts any listed set (no new reason code), portal Required / Optional with an icon, wallet words for KYC v2. Issuance unchanged (every claim already its own disclosure).
+- **Selective disclosure, part 2: the wallet** (3 Dec, Sprint 3, Decision 047, `docs/frontend/mobile-wallet.md` §31.1): required / optional from claim sets (unsupported shapes refused), matching on required claims, consent with switches off by default, live summary, presentation checked
+  against the claim sets before signing, History with the claims actually shared; KYC v2 answered with and without the nationality against the real backend. Evidence guide `docs/dev-log/evidence/s3-selective-disclosure-guide.md`; screenshots not taken; Sinhala not reviewed; not run on a phone.
+- **Authorising every share** (3 Dec, Sprint 3, Decision 048, `docs/security/wallet-authentication.md` §12, `docs/frontend/mobile-wallet.md` §31.2): `authenticateForShare()` for every share (biometric first, PIN with the unlock's attempt limits), a single-use 30 s AuthProof for the
+  request's nonce, `keys.signKeyBinding()` requires it and `sign()` / `signJwt()` refuse kb+jwt; threat model; Level 2 (keys encrypted per share) not built, blocked by the live channel's unattended signatures (holder-keys.md §12). Evidence guide
+  `docs/dev-log/evidence/s3-share-auth-guide.md`; screenshots not taken; Sinhala not reviewed; not run on a phone.

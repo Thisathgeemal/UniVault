@@ -237,12 +237,31 @@ export const en = {
     choose: 'Choose a credential',
     chooseOption: '{{type}} from {{issuer}}',
     from: 'From your {{type}}, issued by {{issuer}}',
-    onlyThese: 'Only these details will be shared.',
+    onlyThese: 'Other details in this credential won’t be shared.',
+    required: 'Required',
+    optional: 'Optional',
+    requiredSpoken: '{{label}}, {{value}}. Required, will be shared.',
+    optionalSpoken: 'Share {{label}} (optional)',
+    optionalHint: 'Off: it won’t be shared.',
+    optionalOff: 'Off: not shared',
+    notInCredential: 'Not in your credential',
+    summary: 'You’re sharing {{shared}} of {{requested}} requested details',
     loading: 'Opening your credential…',
     unreadable: 'This credential could not be read. Nothing was shared.',
     share: 'Share',
     back: 'Back',
-    authReason: 'Confirm it’s you to share these details',
+    /** The OS biometric prompt and the PIN screen's line (Decision 048). */
+    authPrompt_one: 'Share {{count}} detail with {{verifier}}',
+    authPrompt_other: 'Share {{count}} details with {{verifier}}',
+    authCancelled: 'Not shared. You didn’t confirm it’s you, so nothing was sent.',
+    authLockedOut:
+      'Not shared: too many wrong PINs. Nothing was sent. Try again when the wait is over.',
+    authExpired: 'This request ended while you were confirming. Nothing was sent.',
+    authNoPin: 'Not shared: your PIN couldn’t be checked. Nothing was sent.',
+    reenableTitle: 'Biometric unlock was turned off',
+    reenableBody:
+      'Your phone’s biometrics changed, so UniVault turned biometric unlock off and asked for your PIN. You can turn it on again in Security settings.',
+    reenableAction: 'Open Security settings',
     sending: 'Sharing…',
     sharedTitle: 'Shared with {{verifier}}',
     sharedBody: 'Only the details you saw were shared.',
@@ -251,6 +270,8 @@ export const en = {
     refusedMessage: 'Nothing was shared. Ask the organisation for a new QR code.',
     notSentTitle: 'Couldn’t reach the verifier',
     notSentMessage: 'Nothing was shared. Check your connection and scan the QR code again.',
+    mismatchTitle: 'These details can’t be shared together',
+    mismatchMessage: 'Nothing was shared. Scan the QR code again and choose what to share.',
     unknownTitle: 'Sharing status unknown',
     unknownMessage:
       'We couldn’t confirm whether {{verifier}} received your details. Ask the organisation whether it arrived.',
@@ -262,7 +283,7 @@ export const en = {
    */
   purposes: {
     'employment-verification': { v1: 'Confirm your employment details' },
-    'kyc-verification': { v1: 'Confirm your identity' },
+    'kyc-verification': { v1: 'Confirm your identity', v2: 'Confirm your identity' },
     'age-verification': { v1: 'Confirm you are 18 or older' },
   },
   request: {

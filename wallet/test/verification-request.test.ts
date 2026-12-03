@@ -3,7 +3,15 @@
  * verifier's signature, every claim that must hold, DCQL, and which credentials answer.
  */
 import * as appInfo from '../src/config/app-info';
-import { answers, parseDcql, typeOfVct } from '../src/verifier/dcql';
+import {
+  answers,
+  isClaimSet,
+  optionalClaims,
+  parseDcql,
+  readDcql,
+  requiredClaims,
+  typeOfVct,
+} from '../src/verifier/dcql';
 import { parseRequestLink } from '../src/verifier/parse-request';
 import { loadVerificationRequest, sendDecline } from '../src/verifier/verification-request';
 import {
@@ -21,6 +29,7 @@ import {
   link,
   newKey,
   NONCE,
+  optionalDcql,
   PLATFORM,
   PLATFORM_URL,
   platformKey,
@@ -313,6 +322,25 @@ describe('loadVerificationRequest', () => {
     ['request-parameter-refused', { payload: { scope: 'x' } }],
     ['request-response-mode', { payload: { response_mode: 'fragment' } }],
     ['dcql-unsupported', { payload: { dcql_query: undefined } }],
+    [
+      'dcql-claim-sets-unsupported',
+      {
+        payload: {
+          dcql_query: {
+            credentials: [
+              {
+                ...optionalDcql().credentials[0],
+                // alternatives: designation, or work_location, never both and never neither
+                claim_sets: [
+                  ['full_name', 'employee_id', 'designation'],
+                  ['full_name', 'employee_id', 'work_location'],
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ],
   ])('names the failed check: %s', async (expected, changes) => {
     world.change({ at: NOW, ...changes });
     const result = await load();
@@ -631,16 +659,113 @@ describe('parseDcql', () => {
     ]);
   });
 
-  it('claim_sets: required is what is in every set; a claim in none is not asked for', () => {
+  it('claim_sets: required is what is in every set, optional the rest; a claim in none is not asked for', () => {
     const claims = withIds('full_name', 'email', 'occupation', 'nationality');
-    expect(read({ claims, claim_sets: [['f', 'e', 'o'], ['f', 'o'], ['f']] })![0]).toMatchObject({
+    const [query] = read({
+      claims,
+      claim_sets: [['f', 'e', 'o'], ['f', 'e'], ['f', 'o'], ['f']],
+    })!;
+    expect(query).toMatchObject({
       claims: [
         { name: 'full_name', required: true },
         { name: 'email', required: false },
         { name: 'occupation', required: false },
       ],
-      sets: [['full_name', 'email', 'occupation'], ['full_name', 'occupation'], ['full_name']],
+      sets: [
+        ['full_name', 'email', 'occupation'],
+        ['full_name', 'email'],
+        ['full_name', 'occupation'],
+        ['full_name'],
+      ],
     });
+    expect(requiredClaims(query!)).toEqual(['full_name']);
+    expect(optionalClaims(query!)).toEqual(['email', 'occupation']);
+  });
+
+  it("KYC v2's query (Decision 047): five required, the nationality optional", () => {
+    const required = [
+      'full_name',
+      'id_document_type',
+      'id_document_number',
+      'date_of_birth',
+      'permanent_address',
+    ];
+    const [query] = parseDcql(optionalDcql(required, ['nationality'], KYC))!;
+    expect(requiredClaims(query!)).toEqual(required);
+    expect(optionalClaims(query!)).toEqual(['nationality']);
+    expect(query!.sets).toHaveLength(2);
+  });
+
+  it('claim_sets in any order are supported, as long as every combination is there once', () => {
+    expect(
+      read({ claims: withIds('full_name', 'email'), claim_sets: [['f'], ['e', 'f']] }),
+    ).not.toBeNull();
+    // three optional claims: 8 sets
+    expect(
+      parseDcql(optionalDcql(['full_name'], ['email', 'occupation', 'nationality'])),
+    ).not.toBeNull();
+  });
+
+  it('without claim_sets every claim is required and the one set is all of them', () => {
+    const [query] = parseDcql(dcql())!;
+    expect(optionalClaims(query!)).toEqual([]);
+    expect(isClaimSet(query!, ['designation', 'full_name', 'employee_id'])).toBe(true);
+    expect(isClaimSet(query!, ['full_name', 'employee_id'])).toBe(false);
+  });
+
+  it('isClaimSet: exactly one listed set, in any order, no claim twice', () => {
+    const [query] = parseDcql(optionalDcql())!;
+    expect(isClaimSet(query!, ['employee_id', 'full_name'])).toBe(true);
+    expect(isClaimSet(query!, ['full_name', 'employee_id', 'work_location'])).toBe(true);
+    expect(isClaimSet(query!, ['full_name'])).toBe(false);
+    expect(isClaimSet(query!, ['full_name', 'employee_id', 'department'])).toBe(false);
+    expect(isClaimSet(query!, ['full_name', 'employee_id', 'employee_id'])).toBe(false);
+  });
+
+  it.each<[string, string[][]]>([
+    [
+      'alternatives (one of two, never both)',
+      [
+        ['f', 'e'],
+        ['f', 'o'],
+      ],
+    ],
+    ['a combination left out', [['f', 'e', 'o'], ['f', 'e'], ['f']]],
+    ['a set twice', [['f', 'e'], ['f'], ['f']]],
+    ['a claim twice in a set', [['f', 'e', 'e'], ['f']]],
+    ['two optional claims only ever together', [['f', 'e', 'o'], ['f']]],
+  ])(
+    'claim_sets that are not every combination are refused with their own code: %s',
+    (_label, sets) => {
+      const value = {
+        credentials: [
+          { ...query, claims: withIds('full_name', 'email', 'occupation'), claim_sets: sets },
+        ],
+      };
+      expect(readDcql(value)).toEqual({ ok: false, problem: 'dcql-claim-sets-unsupported' });
+      expect(parseDcql(value)).toBeNull();
+    },
+  );
+
+  it.each<[string, object]>([
+    ['claim_sets without ids', { claim_sets: [['a']] }],
+    ['a set that names no claim', { claims: withIds('a'), claim_sets: [['b']] }],
+  ])('malformed claim_sets: %s, the claim-sets code', (_label, changes) => {
+    expect(readDcql({ credentials: [{ ...query, ...changes }] })).toEqual({
+      ok: false,
+      problem: 'dcql-claim-sets-unsupported',
+    });
+  });
+
+  it('any other refusal is dcql-unsupported', () => {
+    expect(readDcql(undefined)).toEqual({ ok: false, problem: 'dcql-unsupported' });
+    expect(readDcql({ credentials: [query, query] })).toEqual({
+      ok: false,
+      problem: 'dcql-unsupported',
+    });
+    expect(
+      readDcql({ credentials: [{ ...query, claims: [{ path: ['a'] }, { path: ['a'] }] }] }),
+    ).toEqual({ ok: false, problem: 'dcql-unsupported' });
   });
 
   it('no claims; several types and queries; unknown members', () => {
@@ -719,5 +844,17 @@ describe('answers', () => {
     })!;
     expect(answers(optional!, credential(EMPLOYMENT, 'full_name'))).toBe(true);
     expect(answers(optional!, credential(EMPLOYMENT, 'work_email'))).toBe(false);
+  });
+
+  it('missing optional claims still match; a missing required claim does not (Decision 047)', () => {
+    const [query] = parseDcql(optionalDcql())!;
+    expect(answers(query!, credential(EMPLOYMENT, 'full_name', 'employee_id'))).toBe(true);
+    expect(answers(query!, credential(EMPLOYMENT, 'full_name', 'employee_id', 'designation'))).toBe(
+      true,
+    );
+    expect(
+      answers(query!, credential(EMPLOYMENT, 'full_name', 'designation', 'work_location')),
+    ).toBe(false);
+    expect(answers(query!, credential(KYC, 'full_name', 'employee_id'))).toBe(false);
   });
 });

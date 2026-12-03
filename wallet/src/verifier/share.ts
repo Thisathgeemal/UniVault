@@ -1,23 +1,26 @@
 /**
  * Sharing: the answer to a verification request (OpenID4VP 1.0 §8.1–§8.2, RFC 9901). docs/frontend/mobile-wallet.md §31.
  *
- *   claimsToShare()      which claims of a credential answer a query: the verifier's preferred claim set that the
- *                        credential has (DCQL §6.4.1), disclosed claims only, never one more
+ *   claimsToShare()      which claims of a credential answer a query: every required claim and ONLY the optional ones
+ *                        the holder turned on (Decision 047: off by default), checked to be one of the query's claim
+ *                        sets (DCQL §6.4.1); disclosed claims only, never one more
  *   buildPresentation()  crypto-core's createPresentation() (ONLY those disclosures) + createKeyBindingJwt() (typ kb+jwt,
  *                        ES256, iat now, aud = the request's whole client_id, its nonce, sd_hash) signed by the credential's
- *                        own holder key (src/security/keys.ts)
+ *                        own holder key through keys.ts signKeyBinding(), which REQUIRES the AuthProof of this share
+ *                        (Decision 048: made by authenticateForShare() for this request's nonce, 30 s, single use)
  *   sendPresentation()   vp_token and state, form-encoded, to the attested response_uri; one more try after a failure of
  *                        the network only, never after an answer
  *
  * The presentation, the KB-JWT, the nonce and every value exist only in memory while this runs: nothing here logs,
- * stores or returns them (except the presentation to its caller, who sends and drops it). The caller authenticates the
- * holder first (authenticate(), Decision 026).
+ * stores or returns them (except the presentation to its caller, who sends and drops it). Without a fresh AuthProof
+ * for the request's nonce nothing can be signed (Decision 048).
  */
 import { createKeyBindingJwt, createPresentation } from '@univault/crypto-core';
 import { privateHttpOffersAllowed } from '../config/app-info';
 import { safeFetch } from '../offers/safe-fetch';
-import { sign } from '../security/keys';
-import type { CredentialQuery } from './dcql';
+import type { AuthProof } from '../security/auth-proof';
+import { signKeyBinding } from '../security/keys';
+import { isClaimSet, optionalClaims, requiredClaims, type CredentialQuery } from './dcql';
 import type { VerificationRequest } from './verification-request';
 
 /**
@@ -34,17 +37,28 @@ export type ShareOutcome = 'shared' | 'refused' | 'unknown' | 'not-sent';
 export const SEND_ATTEMPTS = 2;
 
 /**
- * The claims to disclose for a query: the first claim set (the verifier's preferred) whose claims the credential has,
- * as disclosures or always visible. Only the disclosures of that set are returned (the visible ones go anyway). null
- * when no set fits (the credential does not answer the query).
+ * The claims to disclose for a query: every required claim, and of the optional ones only those in `chosen` (the
+ * holder's switches; default none) that the credential has. An optional claim the credential always shows (visible,
+ * not a disclosure) goes anyway, so it counts. The combination must be exactly one of the query's claim sets (true by
+ * construction, dcql.ts: every combination is listed), else null and nothing may be sent. null too when a required
+ * claim is missing (the credential does not answer). Only disclosures are returned, in the request's order.
  */
 export function claimsToShare(
   query: CredentialQuery,
   credential: { disclosed: ReadonlySet<string>; visible: ReadonlySet<string> },
+  chosen: ReadonlySet<string> = new Set(),
 ): string[] | null {
   const has = (name: string) => credential.disclosed.has(name) || credential.visible.has(name);
-  const set = query.sets.find((names) => names.every(has));
-  return set ? set.filter((name) => credential.disclosed.has(name)) : null;
+  const required = requiredClaims(query);
+  if (!required.every(has)) return null;
+  const optional = optionalClaims(query).filter(
+    (name) => credential.visible.has(name) || (chosen.has(name) && credential.disclosed.has(name)),
+  );
+  const names = query.claims
+    .map(({ name }) => name)
+    .filter((name) => required.includes(name) || optional.includes(name));
+  if (!isClaimSet(query, names)) return null;
+  return names.filter((name) => credential.disclosed.has(name));
 }
 
 export interface PresentationInput {
@@ -55,19 +69,25 @@ export interface PresentationInput {
   claimNames: readonly string[];
   clientId: string;
   nonce: string;
-  /** ms; default now. */
+  /** ms; default now. Also the time the proof is checked at. */
   now?: number;
+  /** The holder's authorisation of THIS share (authenticateForShare()); spent by the signature. */
+  proof: AuthProof;
 }
 
-/** The SD-JWT+KB to send. Throws (crypto-core's PresentationError, HolderKeyError) without quoting anything. */
+/**
+ * The SD-JWT+KB to send. Throws (crypto-core's PresentationError, HolderKeyError: AUTH_REQUIRED without a valid proof
+ * for this nonce) without quoting anything.
+ */
 export async function buildPresentation(input: PresentationInput): Promise<string> {
+  const now = input.now ?? Date.now();
   const presentation = createPresentation(input.sdJwt, input.claimNames);
   const kbJwt = await createKeyBindingJwt({
     presentation,
     aud: input.clientId,
     nonce: input.nonce,
-    iat: Math.floor((input.now ?? Date.now()) / 1000),
-    sign: (data) => sign(input.holderKid, data),
+    iat: Math.floor(now / 1000),
+    sign: (data) => signKeyBinding(input.holderKid, data, input.proof, now),
   });
   return presentation + kbJwt;
 }

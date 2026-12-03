@@ -248,6 +248,46 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `wallet/test/verification-request.test.ts` ("the platform keys are cached"), `wallet/test/verification-request-ui.test.tsx`, `verifier-portal/test/profile.test.tsx`.
 
+### Thu 3 Dec (selective disclosure, part 1: optional claims in templates, DCQL claim_sets, policy)
+
+- **Done:**
+  - **Audit:** every top-level claim of the Employment and KYC schemas is already its own disclosure (`selectivelyDisclosable` lists all, `alwaysVisible` none): **no issuance change, nothing to re-issue**. No template had an optional claim; `toDcqlQuery()` already made
+    `claim_sets` for them (limit 4).
+  - Decision 047: optional claims via DCQL `claim_sets` (one per combination, largest first, every claim with an id), **at most 3** per template (`checkTemplate()` / `toDcqlQuery()`), default off in the wallet (part 2). The v1 queries are unchanged (a test pins them byte for byte).
+  - **`kyc-verification` v2:** v1's claims with `nationality` optional (same claims, none more: same id). **No `employment-verification` v2:** the remaining claims are banned or not needed to confirm an employment, and a new optional claim is asking for more (a new id).
+  - Policy: required claims (`missing_claim`), only template claims (`extra_claim`); "exactly one claim set" follows from both because every combination is listed, so **no `claim_set_not_matched`** (a test goes through every combination). Still 35 reason codes.
+  - Seed: enabling is per id, so Bank A's new KYC requests use v2 with no change to `verifiers.json`; Lanka Talent Bridge has no new version. v1 stays for sessions stored with it (tested).
+  - Wallet: words for `kyc-verification` v2 (the same as v1). Verifier portal: Required / Optional with an icon and the word.
+- **Next:** part 2: the wallet's consent screen with optional claims off until the holder turns them on.
+- **Blockers:** None.
+- **Evidence:** `claims-validation/test/templates.test.ts`, `backend/test/presentation-verification.test.ts` ("optional claims"), `backend/test/verification-results.test.ts` and `backend/test/wallet-verifier.test.ts` (KYC v2 with and without the nationality),
+  `verifier-portal/test/templates.test.tsx`.
+
+### Thu 3 Dec (selective disclosure, part 2: choosing optional claims in the wallet)
+
+- **Done:**
+  - DCQL in the wallet: required = in every claim set, optional = the rest; only claim sets that are every combination of the optional claims are supported (others: `dcql-claim-sets-unsupported`, refused as a whole). A credential matches with every required claim; optional ones may be missing. Matching stays local.
+  - Consent (mobile-wallet.md §31.1): required claims with their values, a lock and "Required" (read as "required, will be shared"); optional claims behind a switch, **off by default**, the value shown only when on; "Not in your credential" with a disabled switch; "Other details in this credential won't be shared."; a live
+    "You're sharing X of Y requested details". Another credential turns every optional claim off again. Share and Decline as before.
+  - Presentation: required + the optional claims turned on, checked against the claim sets before anything is signed (`mismatch`: an error, nothing sent); the History names only the claims actually shared.
+  - `backend/test/wallet-verifier.test.ts`: the wallet's code answers KYC v2 with the nationality off (the default) and on; `verifyPresentation()` accepts both.
+- **Next:** screenshots ([s3-selective-disclosure-guide.md](evidence/s3-selective-disclosure-guide.md)) on a phone; Sinhala review of the new `share.*` strings (mobile-wallet.md §31).
+- **Blockers:** None.
+- **Evidence:** `wallet/test/verification-request.test.ts`, `wallet/test/share.test.ts`, `wallet/test/verification-request-ui.test.tsx` ("choosing optional claims"), `backend/test/wallet-verifier.test.ts`.
+
+### Thu 3 Dec (biometric / PIN authorisation before every disclosure, Decision 048)
+
+- **Done:**
+  - Audit: holder keys are plain scalars in the secure store (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`, no OS prompt), readable whenever the phone is unlocked; the share's `authenticate()` was a boolean gate before `keys.sign()`; no "recently authenticated" window; PIN attempts in one secure-store record
+    (4 free, 30 s … 1 h); the biometric item is invalidated by a new enrolment (Android per-use Keystore key, iOS `.biometryCurrentSet`).
+  - **Level 2 (holder keys encrypted under a per-share key) not built:** the same keys sign the live status channel's subscription proofs unattended (Decision 034). Written up with the ways forward (holder-keys.md §12) for the sprint review.
+  - **Level 1 built:** `authenticateForShare()` (every share asks: biometric first, PIN otherwise; "Share N details with <verifier>", en + si), a single-use 30 s AuthProof for the request's nonce (private constructor, registry of minted proofs), and `keys.signKeyBinding()`
+    requires it; `sign()` / `signJwt()` refuse kb+jwt. Cancel, lockout, expiry during the check, a refused proof and a long absence end with nothing built or sent; changed biometrics → PIN, then an offer to turn biometric unlock on again.
+  - Docs: wallet-authentication.md §12 with the threat model, holder-keys.md §11–§12, mobile-wallet.md §31.2 (key hierarchy), Decision 048, evidence guide.
+- **Next:** decide on a separate subscription key (then Level 2); screenshots ([s3-share-auth-guide.md](evidence/s3-share-auth-guide.md)) on a phone; Sinhala review of the new `share.auth*` / `share.reenable*` strings.
+- **Blockers:** None (Level 2 needs a decision, see above).
+- **Evidence:** `wallet/test/share-auth.test.tsx`, `wallet/test/keys.test.ts`, `wallet/test/share.test.ts`, `wallet/test/verification-request-ui.test.tsx` ("authorisation of every share"), `backend/test/wallet-verifier.test.ts`.
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.

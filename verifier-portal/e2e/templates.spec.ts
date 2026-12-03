@@ -69,7 +69,9 @@ test('an officer reads them, in Sinhala too, without a switch', async ({ page })
   ).toBeVisible();
   await expect(page.getByRole('switch')).toHaveCount(0);
   const kyc = card(page, 'KYC verification');
-  await expect(kyc.getByText('Required', { exact: true })).toHaveCount(6);
+  // KYC v2 (Decision 047): five required, the nationality optional
+  await expect(kyc.getByText('Required', { exact: true })).toHaveCount(5);
+  await expect(kyc.getByText('Optional', { exact: true })).toHaveCount(1);
   await expect(kyc.getByText('Nationality', { exact: true })).toBeVisible();
   await expect(kyc.getByText(/^Enabled · Set up by UniVault/)).toBeVisible();
   await expect(page.getByRole('main').getByText('Enabled', { exact: true })).toHaveCount(3);

@@ -56,10 +56,15 @@ interface WalletKeys {
   createKey(purpose: 'credential'): Promise<{ kid: string }>;
   getPublicJwk(kid: string): Promise<object>;
 }
+/** The wallet's AuthProof (Decision 048): made here as authenticateForShare() makes it after the holder's check. */
+interface WalletAuthProof {
+  mintAuthProof(input: { nonce: string; signatures: number; now: number }): object;
+}
 interface WalletShare {
   claimsToShare(
     query: unknown,
     credential: { disclosed: ReadonlySet<string>; visible: ReadonlySet<string> },
+    chosen?: ReadonlySet<string>,
   ): string[] | null;
   buildPresentation(input: {
     sdJwt: string;
@@ -67,6 +72,7 @@ interface WalletShare {
     claimNames: readonly string[];
     clientId: string;
     nonce: string;
+    proof: object;
   }): Promise<string>;
   vpTokenOf(presentations: ReadonlyMap<string, string>): string;
   sendPresentation(
@@ -105,7 +111,12 @@ interface WalletRequest {
         ok: true;
         request: {
           identity: Identity;
-          queries: { id: string; claims: { name: string; required: boolean }[]; vcts: string[] }[];
+          queries: {
+            id: string;
+            claims: { name: string; required: boolean }[];
+            vcts: string[];
+            sets: readonly (readonly string[])[];
+          }[];
           clientId: string;
           nonce: string;
           state: string;
@@ -131,6 +142,7 @@ describe.skipIf(!walletInstalled)(title, () => {
   let walletRequest: WalletRequest;
   let walletKeys: WalletKeys;
   let walletShare: WalletShare;
+  let walletAuth: WalletAuthProof;
   let app: Express;
   let keys: ReturnType<typeof createVerifierKeysService>;
   const PASSPHRASE = 'wallet-verifier-passphrase';
@@ -184,6 +196,7 @@ describe.skipIf(!walletInstalled)(title, () => {
     };
     walletKeys = (await load('keys', 'security')) as WalletKeys;
     walletShare = (await load('share')) as WalletShare;
+    walletAuth = (await load('auth-proof', 'security')) as WalletAuthProof;
     wallet = (await load('verifier-identity')) as Wallet;
     walletRequest = {
       ...((await load('parse-request')) as Pick<WalletRequest, 'parseRequestLink'>),
@@ -364,6 +377,11 @@ describe.skipIf(!walletInstalled)(title, () => {
       claimNames: names!,
       clientId: loaded.request.clientId,
       nonce: loaded.request.nonce,
+      proof: walletAuth.mintAuthProof({
+        nonce: loaded.request.nonce,
+        signatures: 1,
+        now: Date.now(),
+      }),
     });
     const vpToken = walletShare.vpTokenOf(new Map([[query!.id, presentation]]));
     expect(await walletShare.sendPresentation(loaded.request, vpToken)).toBe('shared');
@@ -386,6 +404,102 @@ describe.skipIf(!walletInstalled)(title, () => {
     expect(Object.keys(result.body.disclosedClaims).sort()).toEqual([...names!].sort());
     // never twice: the verifier refuses a second answer, and the wallet does not call that shared
     expect(await walletShare.sendPresentation(loaded.request, vpToken)).toBe('refused');
+  });
+
+  it('KYC v2 (Decision 047): the wallet reads both claim sets; the backend verifies an answer with the nationality and one without', async () => {
+    const admin = await t.tokenFor(STAFF.bankAdmin);
+    const officer = await t.tokenFor(STAFF.bankOfficer);
+    expect(
+      (
+        await request(app)
+          .post('/api/v1/issuers/bank-a/keys')
+          .set('Authorization', `Bearer ${admin}`)
+      ).status,
+    ).toBe(201);
+    const customer = (
+      JSON.parse(
+        readFileSync(new URL('./fixtures/seed-data/customers.json', import.meta.url), 'utf8'),
+      ) as { records: { claims: Record<string, unknown> }[] }
+    ).records[0]!.claims;
+    const holder = await request(app)
+      .post('/api/v1/holders')
+      .set('Authorization', `Bearer ${officer}`)
+      .send({ externalRef: 'WSHARE-CUST-0001', claims: customer });
+    expect(holder.status).toBe(201);
+    const pending = await request(app)
+      .post('/api/v1/credentials')
+      .set('Authorization', `Bearer ${officer}`)
+      .send({ holderId: holder.body.id });
+    expect(pending.status).toBe(201);
+    const { kid } = await walletKeys.createKey('credential');
+    const signer = createCredentialsService(t.database.db, loadCredentialSchemas(), {
+      keyStore: store,
+      publicBaseUrl: origin,
+      now: () => new Date(),
+    });
+    const { sdJwt } = await signer.signCredential(
+      pending.body.id,
+      await walletKeys.getPublicJwk(kid),
+    );
+    const decoded = await decodeSdJwt(sdJwt);
+    const required = [
+      'full_name',
+      'id_document_type',
+      'id_document_number',
+      'date_of_birth',
+      'permanent_address',
+    ];
+
+    /** As the consent screen: the holder's switches (`chosen`), off by default (Decision 047). */
+    const answer = async (chosen?: string[]) => {
+      const { qrContent, sessionId, token } = await startSession(
+        STAFF.bankVerifierOfficer,
+        'kyc-verification',
+      );
+      const loaded = await walletRequest.loadVerificationRequest(scan(qrContent));
+      if (!loaded.ok) throw new Error(loaded.problem);
+      const [query] = loaded.request.queries;
+      expect(query!.sets.map((set) => [...set].sort())).toEqual([
+        [...required, 'nationality'].sort(),
+        [...required].sort(),
+      ]);
+      const names = walletShare.claimsToShare(
+        query!,
+        {
+          disclosed: new Set(decoded.disclosures.map(({ name }) => name)),
+          visible: new Set(Object.keys(decoded.payload)),
+        },
+        chosen ? new Set(chosen) : undefined,
+      )!;
+      const presentation = await walletShare.buildPresentation({
+        sdJwt,
+        holderKid: kid,
+        claimNames: names,
+        clientId: loaded.request.clientId,
+        nonce: loaded.request.nonce,
+        proof: walletAuth.mintAuthProof({
+          nonce: loaded.request.nonce,
+          signatures: 1,
+          now: Date.now(),
+        }),
+      });
+      expect(
+        await walletShare.sendPresentation(
+          loaded.request,
+          walletShare.vpTokenOf(new Map([[query!.id, presentation]])),
+        ),
+      ).toBe('shared');
+      const result = await request(app)
+        .get(`/api/v1/verifier/sessions/${sessionId}/result`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(result.body).toMatchObject({ outcome: 'accepted', template: { version: 2 } });
+      return Object.keys(result.body.disclosedClaims).sort();
+    };
+
+    // the default: the optional claim off, the required ones only
+    expect(await answer()).toEqual([...required].sort());
+    // the holder turned the nationality on
+    expect(await answer(['nationality'])).toEqual([...required, 'nationality'].sort());
   });
 
   it('a cancelled session is gone for the wallet, and so is one fetched too often', async () => {

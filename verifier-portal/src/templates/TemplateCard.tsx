@@ -12,6 +12,7 @@ import {
   CopyButton,
   useToast,
 } from '@univault/portal-ui';
+import { Asterisk, CircleDashed } from 'lucide-react';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { setTemplateEnabled, type RequestTemplate, type TemplateText } from '../api/templates.js';
@@ -145,7 +146,20 @@ export function TemplateCard({
                   <details>
                     <summary className={SUMMARY}>
                       <span className="mr-2">{text(attribute.label)}</span>
-                      <Badge variant={attribute.required ? 'default' : 'outline'}>
+                      {/* icon + word, never colour alone (Decision 047: optional = the holder may leave it out) */}
+                      <Badge
+                        variant={attribute.required ? 'default' : 'outline'}
+                        className="inline-flex items-center gap-1"
+                      >
+                        {attribute.required ? (
+                          <Asterisk aria-hidden="true" className="size-3" data-icon="required" />
+                        ) : (
+                          <CircleDashed
+                            aria-hidden="true"
+                            className="size-3"
+                            data-icon="optional"
+                          />
+                        )}
                         {t(attribute.required ? 'templates.required' : 'templates.optional')}
                       </Badge>
                     </summary>

@@ -2,7 +2,7 @@
 
 **Sprint:** S3 · **Requirements:** FR-VER-02, FR-VER-03, NFR-01, NFR-08 · **Decisions:**
 [043](../dev-log/decisions.md#decision-043-disclosed-attributes-are-stored-only-for-accepted-results-for-a-limited-retention-period),
-[044](../dev-log/decisions.md#decision-044-over-disclosure-fails-policy) (also 040, 042)
+[044](../dev-log/decisions.md#decision-044-over-disclosure-fails-policy), [047](../dev-log/decisions.md#decision-047-optional-claims-via-dcql-claim_sets-max-3-default-off-in-wallet) (optional claims; also 040, 042)
 **Code:** `backend/src/services/presentation-verification.ts` (THE check), `verification-results.service.ts` (storage, retention, result view), `verification-sessions.service.ts` (`receiveResponse()`), `claims-validation/src/templates.ts` (`expected`)
 **Migration:** `0019_verification_results.sql` · **Tests:** `backend/test/presentation-verification.test.ts` (every check, sub-check and rule with real crypto-core fixtures), `backend/test/verification-results.test.ts` (end to end, database rules, result endpoint)
 **API:** [verification-sessions-api.md](../api/verification-sessions-api.md) §3.1, §4.3
@@ -97,58 +97,66 @@ A `jti` that is no UUID is `credential_status_unknown` without a lookup. UniVaul
 
 ### 3.5 `policy` (the session's template)
 
-| Sub-check         | Rule                                                                                                        | Reason on failure                            |
-| ----------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `presentations`   | Only the template's query id (`toDcqlQuery()`: the template id); exactly one presentation for it            | `unexpected_query`, `too_many_presentations` |
-| `credential_type` | `vct` is one of the template's `credentialTypes`                                                            | `wrong_vct`                                  |
-| `accepted_issuer` | `acceptedIssuers` is `any`, or names the issuer                                                             | `issuer_not_accepted`                        |
-| `required_claims` | Every required attribute is disclosed                                                                       | `missing_claim`                              |
-| `no_extra_claims` | **No disclosed claim beyond the template** (Decision 044): over-disclosure is refused, the extras discarded | `extra_claim`                                |
-| `claim_values`    | An attribute's `expected` value, if any: `age-verification` requires `age_over_18 === true`                 | `claim_value_not_accepted`                   |
+| Sub-check         | Rule                                                                                                                                                | Reason on failure                            |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `presentations`   | Only the template's query id (`toDcqlQuery()`: the template id); exactly one presentation for it                                                    | `unexpected_query`, `too_many_presentations` |
+| `credential_type` | `vct` is one of the template's `credentialTypes`                                                                                                    | `wrong_vct`                                  |
+| `accepted_issuer` | `acceptedIssuers` is `any`, or names the issuer                                                                                                     | `issuer_not_accepted`                        |
+| `required_claims` | Every required attribute is disclosed (optional ones may be missing)                                                                                | `missing_claim`                              |
+| `no_extra_claims` | **No disclosed claim beyond the template** (Decision 044): over-disclosure is refused, the extras discarded; optional attributes are the template's | `extra_claim`                                |
+| `claim_values`    | An attribute's `expected` value, if any: `age-verification` requires `age_over_18 === true`                                                         | `claim_value_not_accepted`                   |
 
-`expected` is a member of a template attribute (claims-validation `templates.ts`). It is not in the DCQL query: it changes what is accepted, never what is asked for, so it is stated for the released version 1 of age verification.
+`expected` is a member of a template attribute (claims-validation `templates.ts`). It is not in the DCQL query: it changes what is accepted, never what is asked for, so it is stated for the released version 1 of age verification. An optional attribute that is left out
+has no value to check.
+
+**Optional claims and claim sets (Decision 047).** For a template with optional attributes (today `kyc-verification` v2: `nationality`), the query lists `claim_sets`, and the presented claims must (a) include every required claim, (b) contain only the template's
+claims and (c) match exactly one listed set. (a) is `required_claims`, (b) is `no_extra_claims`. **(c) has no sub-check and no reason code of its own (`claim_set_not_matched` was not added)** because it cannot fail on its own: `toDcqlQuery()` lists EVERY
+combination of optional claims, each with all required claims, so a set of claims that passes (a) and (b) is the required claims plus some combination of optional ones, which is exactly one listed set (the sets are all different). A reason code that can never be
+the first failure would only be dead code. `backend/test/presentation-verification.test.ts` goes through every subset of a two-optional template's claims plus one claim beyond it (31 presentations): accepted exactly for the 4 listed sets, else `missing_claim` (23)
+or `extra_claim` (4). Should claim sets ever be written by hand (not every combination), (c) would need its own sub-check and code. The sub-checks are checked in the table's order with an early end; the stored result has no claim that was left out.
 
 ## 4. Reason codes
 
-A fixed whitelist (`REASON_CODES`); each fits `^[a-z][a-z0-9_]{1,39}$` (the CHECKs of `outcome_reason_code` and `verification_results`).
+A fixed whitelist (`REASON_CODES`) of **35 codes**; each fits `^[a-z][a-z0-9_]{1,39}$` (the CHECKs of `outcome_reason_code` and `verification_results`). Optional claims (Decision 047) added none: a presentation that matches no listed claim set always fails `missing_claim` or
+`extra_claim` first (§3.5).
 
-| Code                            | Check                            | Meaning                                                                          |
-| ------------------------------- | -------------------------------- | -------------------------------------------------------------------------------- |
-| `malformed_presentation`        | issuer_signature, integrity      | The `vp_token` is no DCQL answer (no JSON object of query ids with 1–10 strings) |
-| `malformed_credential`          | issuer_signature, integrity      | A presentation is no SD-JWT                                                      |
-| `unsupported_algorithm`         | issuer_signature, holder_binding | `alg` not allowed (issuer: RS256; KB-JWT: ES256)                                 |
-| `unknown_issuer`                | issuer_signature                 | `iss` names no UniVault issuer                                                   |
-| `unknown_issuer_key`            | issuer_signature                 | The issuer never published the `kid`                                             |
-| `invalid_signature`             | issuer_signature                 | The issuer's signature does not hold                                             |
-| `invalid_typ`                   | integrity                        | `typ` is not `dc+sd-jwt`                                                         |
-| `invalid_disclosure`            | integrity                        | A disclosure is malformed or not signed by the issuer (modified, foreign)        |
-| `duplicate_disclosure`          | integrity                        | A disclosure, claim name or `_sd` digest twice                                   |
-| `missing_vct`                   | integrity                        | No `vct`                                                                         |
-| `credential_expired`            | integrity, revocation_status     | `exp` past (60 s skew), or the status service says expired                       |
-| `credential_not_yet_valid`      | integrity                        | `nbf` ahead                                                                      |
-| `invalid_issued_at`             | integrity                        | `iat` missing or ahead                                                           |
-| `key_binding_missing`           | holder_binding                   | No KB-JWT                                                                        |
-| `invalid_key_binding`           | holder_binding                   | The KB-JWT or its claims cannot be read                                          |
-| `holder_key_missing`            | holder_binding                   | No usable `cnf.jwk`                                                              |
-| `wrong_key_binding_type`        | holder_binding                   | `typ` is not `kb+jwt`                                                            |
-| `invalid_key_binding_signature` | holder_binding                   | Not signed by the credential's holder key                                        |
-| `sd_hash_mismatch`              | holder_binding                   | Made for other disclosures                                                       |
-| `wrong_audience`                | holder_binding                   | Made for another verifier                                                        |
-| `wrong_nonce`                   | holder_binding                   | Made for another session (replay)                                                |
-| `key_binding_stale`             | holder_binding                   | More than 5 minutes old                                                          |
-| `key_binding_from_future`       | holder_binding                   | More than 60 s ahead                                                             |
-| `credential_revoked`            | revocation_status                | Revoked by its issuer                                                            |
-| `credential_superseded`         | revocation_status                | Replaced by a reissue                                                            |
-| `credential_status_unknown`     | revocation_status                | No status (unknown, never signed, another issuer's, `jti` no id)                 |
-| `status_unavailable`            | revocation_status                | The lookup failed                                                                |
-| `unexpected_query`              | policy                           | An answer to a query the request did not have                                    |
-| `too_many_presentations`        | policy                           | More than one presentation for the query                                         |
-| `wrong_vct`                     | policy                           | Another credential type than the template's                                      |
-| `issuer_not_accepted`           | policy                           | The template does not accept this issuer                                         |
-| `missing_claim`                 | policy                           | A required claim was not disclosed                                               |
-| `extra_claim`                   | policy                           | A claim beyond the template was disclosed (Decision 044)                         |
-| `claim_value_not_accepted`      | policy                           | A value is not the template's `expected` one (e.g. `age_over_18` false)          |
-| `internal_error`                | any                              | The check threw (fail closed)                                                    |
+| Code                            | Check                            | Meaning                                                                           |
+| ------------------------------- | -------------------------------- | --------------------------------------------------------------------------------- |
+| `malformed_presentation`        | issuer_signature, integrity      | The `vp_token` is no DCQL answer (no JSON object of query ids with 1–10 strings)  |
+| `malformed_credential`          | issuer_signature, integrity      | A presentation is no SD-JWT                                                       |
+| `unsupported_algorithm`         | issuer_signature, holder_binding | `alg` not allowed (issuer: RS256; KB-JWT: ES256)                                  |
+| `unknown_issuer`                | issuer_signature                 | `iss` names no UniVault issuer                                                    |
+| `unknown_issuer_key`            | issuer_signature                 | The issuer never published the `kid`                                              |
+| `invalid_signature`             | issuer_signature                 | The issuer's signature does not hold                                              |
+| `invalid_typ`                   | integrity                        | `typ` is not `dc+sd-jwt`                                                          |
+| `invalid_disclosure`            | integrity                        | A disclosure is malformed or not signed by the issuer (modified, foreign)         |
+| `duplicate_disclosure`          | integrity                        | A disclosure, claim name or `_sd` digest twice                                    |
+| `missing_vct`                   | integrity                        | No `vct`                                                                          |
+| `credential_expired`            | integrity, revocation_status     | `exp` past (60 s skew), or the status service says expired                        |
+| `credential_not_yet_valid`      | integrity                        | `nbf` ahead                                                                       |
+| `invalid_issued_at`             | integrity                        | `iat` missing or ahead                                                            |
+| `key_binding_missing`           | holder_binding                   | No KB-JWT                                                                         |
+| `invalid_key_binding`           | holder_binding                   | The KB-JWT or its claims cannot be read                                           |
+| `holder_key_missing`            | holder_binding                   | No usable `cnf.jwk`                                                               |
+| `wrong_key_binding_type`        | holder_binding                   | `typ` is not `kb+jwt`                                                             |
+| `invalid_key_binding_signature` | holder_binding                   | Not signed by the credential's holder key                                         |
+| `sd_hash_mismatch`              | holder_binding                   | Made for other disclosures                                                        |
+| `wrong_audience`                | holder_binding                   | Made for another verifier                                                         |
+| `wrong_nonce`                   | holder_binding                   | Made for another session (replay)                                                 |
+| `key_binding_stale`             | holder_binding                   | More than 5 minutes old                                                           |
+| `key_binding_from_future`       | holder_binding                   | More than 60 s ahead                                                              |
+| `credential_revoked`            | revocation_status                | Revoked by its issuer                                                             |
+| `credential_superseded`         | revocation_status                | Replaced by a reissue                                                             |
+| `credential_status_unknown`     | revocation_status                | No status (unknown, never signed, another issuer's, `jti` no id)                  |
+| `status_unavailable`            | revocation_status                | The lookup failed                                                                 |
+| `unexpected_query`              | policy                           | An answer to a query the request did not have                                     |
+| `too_many_presentations`        | policy                           | More than one presentation for the query                                          |
+| `wrong_vct`                     | policy                           | Another credential type than the template's                                       |
+| `issuer_not_accepted`           | policy                           | The template does not accept this issuer                                          |
+| `missing_claim`                 | policy                           | A required claim was not disclosed (a missing optional one is no failure)         |
+| `extra_claim`                   | policy                           | A claim beyond the template, optional ones included, was disclosed (Decision 044) |
+| `claim_value_not_accepted`      | policy                           | A value is not the template's `expected` one (e.g. `age_over_18` false)           |
+| `internal_error`                | any                              | The check threw (fail closed)                                                     |
 
 The verifier portal has words for `invalid_signature`, `issuer_not_accepted`, `credential_revoked` and `credential_expired`; the other codes show its generic text until it gets its own words (part of the result page, next task).
 

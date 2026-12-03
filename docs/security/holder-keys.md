@@ -212,8 +212,8 @@ payload  { "aud": "<credential issuer>", "iat": <now>, "nonce": "<c_nonce>" }
 
 ## 11. The key-binding JWT when presenting (RFC 9901 section 4.3)
 
-crypto-core builds it (`createKeyBindingJwt()`); the wallet's `sign(kid, data)` is the signer, so the private key stays in
-`keys.ts`. `wallet/test/keys.test.ts` does this with a real wallet key. The screens that use it are Sprint 3.
+crypto-core builds it (`createKeyBindingJwt()`); the wallet's `signKeyBinding(kid, data, proof)` is the signer, so the private key stays in
+`keys.ts`. `wallet/test/keys.test.ts` does this with a real wallet key; the consent screen uses it through `share.ts` `buildPresentation()` (mobile-wallet.md §31).
 
 ```
 header   { "typ": "kb+jwt", "alg": "ES256" }
@@ -221,5 +221,34 @@ payload  { "iat": <now>, "aud": "<verifier>", "nonce": "<the verifier's>", "sd_h
 ```
 
 - It is signed by the key in that credential's `cnf`, for one verifier, one nonce and one choice of disclosures.
-- Sharing is a sensitive action: `authenticate()` comes before it (Decision 026).
+- **Only with an AuthProof (Decision 048):** `signKeyBinding()` requires the proof that `authenticateForShare()` made right after a biometric or PIN check for this share, for the nonce in the payload, unexpired (30 s)
+  and not used up; it is checked before the private key is read. `sign()` and `signJwt()` refuse any input whose JOSE header has `typ` kb+jwt (any letter case) with `AUTH_REQUIRED`, so no other path signs one.
 - What the verifier checks: [token-binding.md](token-binding.md) section 7.
+
+## 12. Disclosure authorisation, and why the keys are not encrypted per share (Decision 048)
+
+**What is enforced:** a key-binding JWT (the signature that discloses a credential) needs a fresh AuthProof (§11; wallet-authentication.md §12). The gate is in this module, the only owner of private keys, so neither the unlocked app nor a screen, a bug or
+another caller can produce a presentation without the holder's check for that share.
+
+**What is not (Level 2, investigated 3 Dec 2026):** encrypting the holder keys with a random 256-bit presentation key (PK) that only the PIN (scrypt, own salt and label) or a biometric-protected secure-store item can release. It was not built because of a real
+conflict:
+
+| Use of a credential's holder key                      | Who starts it              | With the holder there?                        |
+| ----------------------------------------------------- | -------------------------- | --------------------------------------------- |
+| KB-JWT when sharing (§11)                             | The holder, Share          | Yes (the check for the AuthProof)             |
+| OpenID4VCI proof and DPoP when receiving (§10)        | The holder, Accept         | Yes (`authenticate()` before `acceptOffer()`) |
+| Live status channel subscription proof (Decision 034) | The app, every (re)connect | **No**: in the background while unlocked      |
+
+The backend accepts a subscription only with a proof by the key in the credential's `cnf` (`holder_key_thumbprint`). Under PK the channel would prompt the holder at every reconnect, or need a plain copy of the key, which undoes the encryption. Either breaks a
+decided feature or the protection, so it is the author's decision (sprint review), not a side effect of this task.
+
+**Ways forward (each needs a decision):**
+
+1. **A separate subscription key per credential**, registered at issuance next to `cnf` (a new column and migration, the channel checks that thumbprint); the `cnf` key then signs only when the holder is there and can be encrypted under PK as designed
+   (wrappings: PIN-derived and biometric item; migration on first start, writing the new wrapping before deleting the plain key; PIN change re-wraps; reset deletes both).
+2. **Keys in the phone's hardware with per-use authentication** (Android Keystore `setUserAuthenticationRequired` per use, iOS Secure Enclave with `.biometryCurrentSet`): the OS itself refuses to sign without a check. Needs a development build and a native module
+   (Expo Go's secure store keeps strings only), and the same split of the subscription key.
+3. **Accept the gate** (today): documented residual risk below.
+
+**Residual risk of the gate:** it protects against everything inside the genuine app; it does not protect against code that runs in the app's process with the phone unlocked (a rooted phone with an injection tool, a repackaged app), which can read
+`univault.holderKey.<kid>` and sign directly. That was true before as well; Level 2 would raise the bar to also knowing the PIN or passing the biometric.

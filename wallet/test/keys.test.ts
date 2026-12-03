@@ -20,6 +20,12 @@ import { createPublicKey, generateKeyPairSync, sign as nodeSign, verify } from '
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SecureRandomUnavailableError, secureRandomBytes } from '../src/lib/crypto-setup';
+import {
+  AUTH_PROOF_TTL_MS,
+  AuthProof,
+  endAuthProof,
+  mintAuthProof,
+} from '../src/security/auth-proof';
 import { runKeySelfTest } from '../src/security/key-self-test';
 import * as keys from '../src/security/keys';
 import { SECURE_STORE_OPTIONS } from '../src/security/pin';
@@ -631,6 +637,7 @@ describe('private material never leaves', () => {
       'listKeys',
       'sign',
       'signJwt',
+      'signKeyBinding',
     ]);
     expect(Object.keys(keys).join(' ')).not.toMatch(/private|secret|export|import/i);
   });
@@ -655,7 +662,7 @@ describe('private material never leaves', () => {
       await getInstallationKey(),
       await inspectKeys(),
       await sign(credential.kid, utf8('x')),
-      await signJwt(credential.kid, { typ: 'kb+jwt' }, { nonce: 'n' }),
+      await signJwt(credential.kid, { typ: 'openid4vci-proof+jwt' }, { nonce: 'n' }),
       await runKeySelfTest(),
       // the store's own errors (which could quote a value) never pass through
       ...(await Promise.all([
@@ -734,19 +741,24 @@ describe('self-test (Diagnostics)', () => {
   });
 });
 
-describe('key-binding JWT (RFC 9901, for presentations)', () => {
-  it('crypto-core gets a signer, never a key: what sign() makes verifies against the credential’s cnf', async () => {
+describe('key-binding JWT (RFC 9901, for presentations): only with an AuthProof (Decision 048)', () => {
+  const part = (value: object) => bytesToBase64Url(new TextEncoder().encode(JSON.stringify(value)));
+  const kbInput = (payload: object = { nonce: 'n-1', aud: 'a', iat: 1 }, typ = 'kb+jwt') =>
+    new TextEncoder().encode(`${part({ typ, alg: 'ES256' })}.${part(payload)}`);
+  const NOW = 1_796_000_000_000;
+  const proof = (nonce = 'n-1', signatures = 1) => mintAuthProof({ nonce, signatures, now: NOW });
+
+  it('crypto-core gets a signer, never a key: what signKeyBinding() makes verifies against the credential’s cnf', async () => {
     const { kid } = await keys.createKey('credential');
     const { kty, crv, x, y } = await keys.getPublicJwk(kid);
-    const part = (value: object) =>
-      bytesToBase64Url(new TextEncoder().encode(JSON.stringify(value)));
     const presentation = `${part({ alg: 'RS256' })}.${part({ cnf: { jwk: { kty, crv, x, y } } })}.AAAA~`;
+    const authorised = proof('n-1', 2);
     const kbJwt = await createKeyBindingJwt({
       presentation,
       aud: 'https://verifier.example',
       nonce: 'n-1',
       iat: 1_796_000_000,
-      sign: (data) => keys.sign(kid, data),
+      sign: (data) => keys.signKeyBinding(kid, data, authorised, NOW),
     });
     const policy = {
       expectedAud: 'https://verifier.example',
@@ -764,11 +776,90 @@ describe('key-binding JWT (RFC 9901, for presentations)', () => {
       aud: 'https://verifier.example',
       nonce: 'n-1',
       iat: 1_796_000_000,
-      sign: (data) => keys.sign(other.kid, data),
+      sign: (data) => keys.signKeyBinding(other.kid, data, authorised, NOW),
     });
     expect(verifyKeyBinding(presentation + wrong, policy)).toEqual({
       valid: false,
       error: 'INVALID_SIGNATURE',
     });
+    // both signatures spent: a third is refused
+    expect(authorised.used).toBe(true);
+    await expect(keys.signKeyBinding(kid, kbInput(), authorised, NOW)).rejects.toMatchObject({
+      code: 'AUTH_REQUIRED',
+    });
+  });
+
+  it('the unlocked app alone cannot sign one: sign() and signJwt() refuse kb+jwt in any letter case, before the key is read', async () => {
+    const { kid } = await keys.createKey('credential');
+    getItem.mockClear();
+    for (const typ of ['kb+jwt', 'KB+JWT', 'Kb+Jwt']) {
+      await expect(keys.sign(kid, kbInput(undefined, typ))).rejects.toMatchObject({
+        code: 'AUTH_REQUIRED',
+        message: 'The holder has not authorised this disclosure',
+      });
+      await expect(keys.signJwt(kid, { typ }, { nonce: 'n-1' })).rejects.toMatchObject({
+        code: 'AUTH_REQUIRED',
+      });
+    }
+    // a kb+jwt header with a payload that is not JSON is still refused
+    const broken = new TextEncoder().encode(`${part({ typ: 'kb+jwt' })}.@@@`);
+    await expect(keys.sign(kid, broken)).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+    expect(getItem).not.toHaveBeenCalledWith(`univault.holderKey.${kid}`, expect.anything());
+    // other signatures go on as before (receiving, DPoP, the live channel, the self-test)
+    await expect(keys.signJwt(kid, { typ: 'dpop+jwt' }, { nonce: 'n' })).resolves.toMatch(/\./);
+    await expect(keys.sign(kid, new TextEncoder().encode('not a jws'))).resolves.toHaveLength(64);
+    await expect(keys.sign(kid, new TextEncoder().encode('@@.@@'))).resolves.toHaveLength(64);
+  });
+
+  it('signKeyBinding(): a proof is required (type and run time), for the same nonce, unexpired and unused', async () => {
+    const { kid } = await keys.createKey('credential');
+    const refused = (call: Promise<unknown>) =>
+      expect(call).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+    // @ts-expect-error: no proof, no signature
+    await refused(keys.signKeyBinding(kid, kbInput()));
+    const fake = { requestNonce: 'n-1', expiresAt: NOW + 1000, used: false };
+    // @ts-expect-error: an object literal is not an AuthProof (private members)
+    await refused(keys.signKeyBinding(kid, kbInput(), fake, NOW));
+    // a prototype trick has the shape but was never minted
+    const forged = Object.assign(Object.create(AuthProof.prototype) as object, {
+      requestNonce: 'n-1',
+      expiresAt: NOW + 1000,
+    });
+    await refused(keys.signKeyBinding(kid, kbInput(), forged as never, NOW));
+    await refused(keys.signKeyBinding(kid, kbInput(), proof('another-nonce'), NOW));
+    await refused(keys.signKeyBinding(kid, kbInput(), proof(), NOW + AUTH_PROOF_TTL_MS));
+    const ended = proof();
+    endAuthProof(ended);
+    await refused(keys.signKeyBinding(kid, kbInput(), ended, NOW));
+    // single use
+    const once = proof();
+    await expect(
+      keys.signKeyBinding(kid, kbInput(), once, NOW + AUTH_PROOF_TTL_MS - 1),
+    ).resolves.toHaveLength(64);
+    await refused(keys.signKeyBinding(kid, kbInput(), once, NOW));
+    // a refused proof is not spent by the refusal: the right nonce still works once
+    const kept = proof();
+    await refused(keys.signKeyBinding(kid, kbInput({ nonce: 'other' }), kept, NOW));
+    await expect(keys.signKeyBinding(kid, kbInput(), kept, NOW)).resolves.toHaveLength(64);
+  });
+
+  it('signKeyBinding() signs key-binding JWTs only: anything else is SIGN_FAILED and spends nothing', async () => {
+    const { kid } = await keys.createKey('credential');
+    const authorised = proof();
+    for (const data of [
+      new TextEncoder().encode('not a jws'),
+      new TextEncoder().encode(`${part({ typ: 'kb+jwt' })}.@@@`),
+      kbInput({ nonce: 'n-1' }, 'dpop+jwt'),
+      kbInput({ aud: 'a' }),
+      new TextEncoder().encode(`${part({ typ: 'kb+jwt' })}.${part({ nonce: 'n-1' })}.extra`),
+      new TextEncoder().encode(
+        `${part({ typ: 'kb+jwt' })}.${bytesToBase64Url(new TextEncoder().encode('null'))}`,
+      ),
+    ]) {
+      await expect(keys.signKeyBinding(kid, data, authorised, NOW)).rejects.toMatchObject({
+        code: 'SIGN_FAILED',
+      });
+    }
+    expect(authorised.used).toBe(false);
   });
 });

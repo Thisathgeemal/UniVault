@@ -197,6 +197,8 @@ Every built-in template in its newest version, also those that are not enabled.
 ```
 
 - `label` and the type's `name` come from the schema files. `issuerLabel` is there only where the issuer is part of the answer.
+- `required: false` = an optional claim (Decision 047; today only `nationality` of `kyc-verification` v2, at most 3 per template): its `dcql` has an `id` on every claim and one `claim_sets` entry per combination of optional claims, the largest first
+  ([templates.md](../verification/templates.md) §3.2). A template without optional claims has neither (as in the example).
 - `history`: the five newest changes, newest first; `staffName` is `null` for the seed. Never an email address.
 - `updatedAt` is `null` until somebody has decided. No row = not enabled.
 

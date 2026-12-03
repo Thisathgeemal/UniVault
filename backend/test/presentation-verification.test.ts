@@ -6,7 +6,11 @@
  */
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { findTemplate, type VerificationTemplate } from '@univault/claims-validation/templates';
+import {
+  findTemplate,
+  toDcqlQuery,
+  type VerificationTemplate,
+} from '@univault/claims-validation/templates';
 import {
   bytesToBase64Url,
   createKeyBindingJwt,
@@ -806,6 +810,91 @@ describe('policy (the session’s template)', () => {
     );
     expect(statuses(result)).toEqual([F, P, P, P, N]);
     expect(result.checks[4]!.subChecks.every((s) => s.status === 'not_checked')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('optional claims: any listed claim set, nothing else (Decision 047)', () => {
+  const KYC_V2 = () => findTemplate('kyc-verification', 2)!;
+  const required = kycNames.filter((name) => name !== 'nationality');
+  const check = async (t: VerificationTemplate, names: string[]) =>
+    verifyPresentation(
+      vp(t.id, await present(await credential('kyc'), names)),
+      context(t),
+      deps().value,
+    );
+
+  it('KYC v2 with the nationality (the first claim set): accepted, all six kept', async () => {
+    const result = await check(KYC_V2(), kycNames);
+    expect(result.outcome).toBe('accepted');
+    expect(Object.keys(result.disclosedClaims!).sort()).toEqual([...kycNames].sort());
+  });
+
+  it('KYC v2 without the nationality (the required claims only): accepted, five kept', async () => {
+    const result = await check(KYC_V2(), required);
+    expect(result.outcome).toBe('accepted');
+    expect(Object.keys(result.disclosedClaims!).sort()).toEqual([...required].sort());
+    expect(result.checks[4]!.subChecks.every((s) => s.status === 'passed')).toBe(true);
+  });
+
+  it('KYC v1 still requires the nationality: missing_claim without it', async () => {
+    const result = await check(findTemplate('kyc-verification', 1)!, required);
+    expect(statuses(result)).toEqual([P, P, P, P, F]);
+    expect(reasonOf(result, 'policy')).toBe('missing_claim');
+  });
+
+  it('KYC v2: a required claim left out is missing_claim, even with the optional one', async () => {
+    const result = await check(
+      KYC_V2(),
+      kycNames.filter((name) => name !== 'date_of_birth'),
+    );
+    expect(reasonOf(result, 'policy')).toBe('missing_claim');
+  });
+
+  it('KYC v2: a claim beyond the template is extra_claim, with or without the optional one', async () => {
+    for (const names of [
+      [...kycNames, 'email'],
+      [...required, 'email'],
+    ]) {
+      const result = await check(KYC_V2(), names);
+      expect(reasonOf(result, 'policy')).toBe('extra_claim');
+      expect(result.disclosedClaims).toBeNull();
+    }
+  });
+
+  /**
+   * Why there is no claim_set_not_matched: toDcqlQuery() lists EVERY combination of optional claims with all required
+   * ones, so a presentation that has every required claim (else missing_claim) and only template claims (else
+   * extra_claim) IS one listed set, and only one (the sets differ). This proves it for two optional claims over every
+   * subset of the template's claims plus one claim beyond it.
+   */
+  it('every combination: accepted exactly when it is a listed claim set; else missing_claim or extra_claim', async () => {
+    const two: VerificationTemplate = {
+      ...KYC_V2(),
+      attributes: KYC_V2()
+        .attributes.filter((a) =>
+          ['full_name', 'date_of_birth', 'nationality', 'permanent_address'].includes(a.path[0]),
+        )
+        .map((a) => ({ ...a, required: ['full_name', 'date_of_birth'].includes(a.path[0]) })),
+    };
+    const sets = toDcqlQuery(two).credentials[0]!.claim_sets!.map((set) => [...set].sort().join());
+    expect(sets).toHaveLength(4);
+    const pool = ['full_name', 'date_of_birth', 'nationality', 'permanent_address', 'email'];
+    const seen = { accepted: 0, missing_claim: 0, extra_claim: 0 };
+    for (let mask = 1; mask < 2 ** pool.length; mask++) {
+      const names = pool.filter((_, i) => mask & (1 << i));
+      const result = await check(two, names);
+      const listed = sets.includes([...names].sort().join());
+      if (listed) {
+        expect(result.outcome, names.join()).toBe('accepted');
+        seen.accepted++;
+      } else {
+        const code = reasonOf(result, 'policy') as 'missing_claim' | 'extra_claim';
+        expect(['missing_claim', 'extra_claim'], names.join()).toContain(code);
+        seen[code]++;
+      }
+    }
+    expect(seen).toEqual({ accepted: 4, missing_claim: 23, extra_claim: 4 });
   });
 });
 

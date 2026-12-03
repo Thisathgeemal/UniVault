@@ -61,6 +61,8 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [044](#decision-044-over-disclosure-fails-policy)                                                                                                                   | Over-disclosure fails policy                                                                                                                      | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-VER-03, NFR-08                                  |
 | [045](#decision-045-officers-see-only-their-own-verification-sessions)                                                                                              | Officers see only their own verification sessions                                                                                                 | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-01, NFR-06, NFR-08                                     |
 | [046](#decision-046-the-purpose-of-a-request-is-template-defined-and-signed-no-free-text)                                                                           | Purpose is template-defined and signed; no free text                                                                                              | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-01, NFR-01, NFR-08                                     |
+| [047](#decision-047-optional-claims-via-dcql-claim_sets-max-3-default-off-in-wallet)                                                                                | Optional claims via DCQL claim_sets, max 3, default off in wallet                                                                                 | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-01, FR-VER-03, NFR-01, NFR-08                          |
+| [048](#decision-048-disclosure-authorisation-is-enforced-per-share-by-the-key-manager)                                                                              | Disclosure authorisation is enforced per share by the key manager                                                                                 | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-WAL-03, FR-WAL-06, FR-WAL-07, NFR-08                       |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -3552,3 +3554,102 @@ attestation. The platform signs it but checks nothing in it: "Share your NIC to 
 - A verifier cannot explain a special case in its own words; that is what its privacy policy (linked from the identity card) is for.
 - A verifier with its own software could pair one template's purpose with other claims; the holder still sees every claim asked for, and the platform's own requests always match. A wallet-side check that the claims fit the named template is future work.
 - **Also decided with it (look-alike names, verifier-identity.md §1.1):** display and legal names that mix alphabets (Latin with Cyrillic or Greek …; Latin, Sinhala and Tamil together are allowed) are refused when a profile is saved; the wallet adds a caution line to any such name it is shown.
+
+## Decision 047: Optional claims via DCQL claim_sets, max 3, default off in wallet
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026)
+- **Requirements:** FR-VER-01, FR-VER-03, NFR-01, NFR-08
+- **Related:** Decisions 004 (data minimisation), 040 (templates), 044 (over-disclosure fails policy), 046 (purpose); [templates.md](../verification/templates.md) §2.2, §3.2, §4.1, [presentation-verification.md](../verification/presentation-verification.md) §3.5
+- **Evidence:** `claims-validation/test/templates.test.ts` (claim sets per combination, v1 queries byte for byte, at most 3), `backend/test/presentation-verification.test.ts` ("optional claims"), `backend/test/verification-results.test.ts` (KYC v2 with and without the nationality),
+  `verifier-portal/test/templates.test.tsx` (Required / Optional with an icon)
+
+### Context
+
+Every template asked for every claim as required. Selective disclosure then means only "the template's claims and no more" (Decision 044); the holder cannot leave out a claim the verifier could do without. KYC is the case in point: the nationality is part of customer due
+diligence for some banks and not for others. OpenID4VP 1.0 has `claim_sets` (§6.4.1) for this: the verifier lists the acceptable combinations, in its order of preference. The claims are already disclosed one by one (every top-level claim of both schemas is its own
+disclosure), so nothing changes in issuance.
+
+### Options considered
+
+- **Keep everything required:** simplest; no choice for the holder, and a template can only ask for what every verifier using it needs.
+- **`claim_sets`, one per combination of optional claims:** standard DCQL; the number of sets doubles with every optional claim.
+- **A second template per variant** ("KYC with nationality", "KYC without"): no DCQL change, but the verifier, not the holder, decides, and templates multiply.
+- **Free choice in the wallet without claim_sets:** the query would ask for every claim; a wallet that leaves one out answers a different question than asked.
+
+### Decision
+
+- A template attribute is `required: true | false`; optional ones become `claim_sets` (`toDcqlQuery()`): **one set per combination of optional claims, each with all required claims, the largest first** (the verifier's preference); every claim has an `id` only then.
+  A template without optional claims has no ids and no `claim_sets`: its query is byte for byte what it was (tested for every v1).
+- **At most 3 optional claims per template** (`MAX_OPTIONAL_ATTRIBUTES`, at most 8 sets): `checkTemplate()` reports more, so the backend does not start, and `toDcqlQuery()` refuses it.
+- **Policy:** the presented claims must include every required claim (`missing_claim`), contain no claim beyond the template (`extra_claim`) and so match exactly one listed set. Because every combination is listed, the first two imply the third: **no new reason code**
+  (`claim_set_not_matched` was not added; presentation-verification.md §3.5, and a test that goes through every combination).
+- **Default off in the wallet:** an optional claim is shared only when the holder turns it on, on the consent screen (a switch, off again whenever another credential is chosen; [mobile-wallet.md](../frontend/mobile-wallet.md) §31.1, 3 Dec 2026). The wallet supports only
+  claim sets that list every combination (others are refused as a whole), so every choice is a listed set; it checks that before signing.
+- **Released:** `kyc-verification` v2 = v1's claims with `nationality` optional (the same claims, none more, so the same id). **No `employment-verification` v2:** the Employment credential's other claims are banned from templates (`department`, `portrait`), not needed to
+  confirm an employment (`nic_number`, `work_email`, `work_phone`, `work_location`, `employment_type`, `date_of_joining`), and an optional claim that v1 did not ask for is still asking for more, which needs a new id (templates.md §4).
+- Enabling stays per id: organisations that enabled `kyc-verification` (Bank A) get v2 for new requests; sessions made with v1 keep v1 (stored version). Nothing to re-issue.
+
+### Reason
+
+- **Data minimisation where it can be had:** the holder can leave out what the verifier marked as not needed, and the verifier still gets a definite answer.
+- **Standard:** DCQL `claim_sets` as specified; a wallet that knows nothing of UniVault still gets a valid query, and the order says what the verifier prefers.
+- **Bounded:** 3 optional claims are 8 sets, small enough to list in full; more would make the query and the consent screen hard to read.
+- **Default off** follows the data minimisation of Decision 004: sharing more must be the holder's act, not the default.
+
+### Consequences
+
+- A verifier using KYC v2 may get no nationality and must cope (ask another way); the result says which claims were optional.
+- Whether "the wallet returns a set later than the first because the holder turned an optional claim off" is how §6.4.1 means "SHOULD return the first option it can satisfy" is our reading (verify); it is the holder's consent that decides.
+- Every further optional claim in a released template needs a new version (if the claim was asked for before) or a new id.
+- The portal shows Required / Optional with an icon and the word for every claim.
+
+## Decision 048: Disclosure authorisation is enforced per share by the key manager
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026)
+- **Requirements:** FR-WAL-03, FR-WAL-06, FR-WAL-07, NFR-08
+- **Related:** Decisions 025 (PIN), 026 (authenticate(), biometric secret), 027 (holder keys), 034 (live status channel), 047; [wallet-authentication.md](../security/wallet-authentication.md) §12, [holder-keys.md](../security/holder-keys.md) §11–§12,
+  [mobile-wallet.md](../frontend/mobile-wallet.md) §31.2
+- **Evidence:** `wallet/test/share-auth.test.tsx`, `wallet/test/keys.test.ts` (key-binding JWT only with an AuthProof), `wallet/test/verification-request-ui.test.tsx` ("authorisation of every share"), `backend/test/wallet-verifier.test.ts`
+
+### Context
+
+Sharing was authorised by a **boolean gate in the UI**: the consent screen called `authenticate()`, then `keys.sign()`. The holder keys need no check to be read (the secure store releases them whenever the phone is unlocked, Decision 027), so every path that
+reached `sign()` could make a presentation: a bug, another screen, a changed UI. There was no "recently authenticated" window, but nothing tied a signature to a check either. The task asked for a cryptographic gate (Level 2): holder keys encrypted under a random
+presentation key (PK) wrapped by a PIN-derived key and by a biometric secure-store item, readable only inside one share.
+
+### Options considered
+
+- **Keep the UI gate:** no work; any code path can sign.
+- **Level 1, a per-share proof required by the key manager:** `authenticateForShare()` turns a fresh biometric or PIN check into a single-use AuthProof for the request's nonce; `keys.ts` signs a key-binding JWT only with it and refuses kb+jwt everywhere else.
+  Protects against everything inside the genuine app; not against code running in the app's process.
+- **Level 2, holder keys encrypted under PK:** also protects against reading the key store without the PIN or the biometric. **Blocked:** the same holder key signs the live status channel's subscription proofs unattended at every (re)connection (Decision 034, the
+  backend requires a proof by the `cnf` key). Under PK the channel would prompt at every reconnect, or need a plain copy of the key.
+- **Hardware keys with per-use authentication** (Keystore / Secure Enclave): the OS refuses to sign without a check; needs a development build and a native module (not Expo Go), and the same subscription-key split.
+
+### Decision
+
+- **Level 1 now.** `authenticateForShare(request, { details })` (`src/security/share-auth.ts`): `authenticate()` with "Share N details with <verifier>" for every share (biometric first, PIN otherwise or after Cancel; wrong PINs in the same attempt record as the unlock);
+  no proof when the request ended meanwhile (5 s margin).
+- **AuthProof** (`src/security/auth-proof.ts`): `{ requestNonce, expiresAt = now + 30 s, used }`, one signature per credential query; a class with a private constructor and a private member (not constructible or fakeable at type level) and a registry of minted
+  proofs (run time). `mintAuthProof()` only in `share-auth.ts` (a test reads every source file). Ended in `finally` of `sharePendingRequest()`; checked there before anything is read.
+- **The key manager enforces it:** `signKeyBinding(kid, data, proof)` checks the kb+jwt header, the payload's nonce = the proof's, expiry and the signatures left, BEFORE reading the private key, and zeroes the key bytes afterwards; `sign()` and `signJwt()` refuse
+  kb+jwt in any letter case (`HolderKeyError` `AUTH_REQUIRED`). Receiving, DPoP, the live channel and the self-test sign as before.
+- **Level 2 deferred** with the blocker and the ways forward in holder-keys.md §12 (a separate subscription key per credential, then PK; or hardware keys). Nothing migrates: the storage of keys is unchanged.
+
+### Reason
+
+- The rule "only the holder's check right now opens a disclosure" lives where the key is used, so it holds for every caller, not only for one screen.
+- It does not break a decided feature (Decision 034) or need a backend change in the middle of the sprint; Level 2 needs a decision on the subscription key first.
+- Single use, nonce binding and 30 s keep a proof from being reused for another request or later.
+
+### Consequences
+
+- Every share asks (two in a row → two prompts); the app unlock never counts. The wording "cryptographically enforced" is not claimed: the enforcement is by the key manager's code, and a rooted phone or a repackaged app can still read the keys (residual risk,
+  wallet-authentication.md §12.1).
+- New reason codes on the consent: cancelled, locked-out, expired, no-pin; after a share with changed biometrics, an offer to turn biometric unlock on again.
+- Level 2 remains open work for Sprint 4 / 5 (decision on the subscription key, migration with crash-safe wrapping, PIN change re-wrap, reset).
+- Comparable designs require user authentication per presentation as well (EUDI wallet ARF, OpenID4VC HAIP: verify); UniVault's gate is per presentation, not per session.

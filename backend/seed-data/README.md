@@ -28,7 +28,7 @@ stops with an error if any record fails.
 | File                        | Contents                                                                                                                                                                 |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `issuers.json`              | Two fictional employers and one fictional bank                                                                                                                           |
-| `verifiers.json`            | Organisations that verify, with their verifier profiles                                                                                                                  |
+| `verifiers.json`            | Organisations that verify, with their verifier profiles and the template ids they use (enabled per id: the newest version is used, see below)                            |
 | `employees.json`            | Employment credential records (`claims` = credential subject)                                                                                                            |
 | `customers.json`            | KYC credential records (`claims` = credential subject)                                                                                                                   |
 | `verification-history.json` | **SYNTHETIC verification history** of Lanka Talent Bridge (`agency-a`): 30 final sessions. **Hand-written**, not produced by the generator (keep it when you regenerate) |
@@ -62,6 +62,11 @@ Each record:
 26 use Employment verification, 4 Age verification (as if the agency used that template for a while). `src/db/seed-verification-history.ts` writes each with its history entries (`verification_session_events`) and, for accepted and rejected ones, a
 `verification_results` row whose checks satisfy the database's CHECK (accepted only with all five passed). **No holder, no claim, no credential, no `verification_disclosures` row** (as after the 24-hour retention). The sessions have fixed ids: running
 `npm run db:seed` again adds nothing and keeps their dates. Seeded only when this file is in the data folder (the test fixtures have none).
+
+## Templates (enabled per id)
+
+`verifiers.json` lists template **ids**; `db:seed` enables them (`organisation_templates`), and new requests use the newest version of each. So Bank A (`bank-a`) uses `kyc-verification` **v2** (nationality optional, Decision 047) with no change to the file;
+Lanka Talent Bridge (`agency-a`) keeps `employment-verification` v1 (there is no v2, [templates.md](../../docs/verification/templates.md) §2.2.1). v1 stays in the code: sessions stored with v1, like the synthetic history's, are checked with v1.
 
 KYC records also carry `kyc_verification_date` (an envelope claim) and
 `issuance_hints.suggested_valid_until`. The hint applies the expiry rules from

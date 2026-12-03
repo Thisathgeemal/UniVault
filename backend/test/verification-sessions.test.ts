@@ -312,7 +312,10 @@ describe('the request object (request_uri)', () => {
         JSON.parse(JSON.stringify(toDcqlQuery(findTemplate(id)!))),
       );
       // the purpose: the template and the version that was stored, never a text (Decision 046)
-      expect(payload.univault_purpose).toEqual({ template_id: id, version: 1 });
+      expect(payload.univault_purpose).toEqual({
+        template_id: id,
+        version: findTemplate(id)!.version,
+      });
       expect(JSON.stringify(payload)).not.toContain(findTemplate(id)!.holderPurpose.en);
       expect(JSON.stringify(payload)).not.toContain(findTemplate(id)!.purpose.en);
       expect(payload.client_id).toBe(`verifier_attestation:${BASE}/api/v1/verifiers/bank-a`);
@@ -448,6 +451,28 @@ describe('the request object (request_uri)', () => {
     gone(await fetchRequest(path));
     await setVerify(true);
     expect((await fetchRequest(path)).status).toBe(200);
+  });
+
+  it('KYC: a new session asks with v2 (claim_sets); one stored with v1 still asks with v1 (Decision 047)', async () => {
+    const newer = await opened(STAFF.bankVerifierOfficer, 'kyc-verification');
+    expect(await rowOf(newer.sessionId)).toMatchObject({ templateVersion: 2 });
+    const { payload } = await verified((await fetchRequest(newer.path)).body as string);
+    const [query] = (payload.dcql_query as { credentials: { claim_sets?: string[][] }[] })
+      .credentials;
+    expect(query!.claim_sets).toHaveLength(2);
+    expect(payload.univault_purpose).toEqual({ template_id: 'kyc-verification', version: 2 });
+
+    const older = await opened(STAFF.bankVerifierOfficer, 'kyc-verification');
+    await t.database.db
+      .update(verificationSessions)
+      .set({ templateVersion: 1 })
+      .where(eq(verificationSessions.id, older.sessionId));
+    const v1 = await verified((await fetchRequest(older.path)).body as string);
+    expect(v1.payload.dcql_query).toEqual(
+      JSON.parse(JSON.stringify(toDcqlQuery(findTemplate('kyc-verification', 1)!))),
+    );
+    expect(JSON.stringify(v1.payload.dcql_query)).not.toContain('claim_sets');
+    expect(v1.payload.univault_purpose).toEqual({ template_id: 'kyc-verification', version: 1 });
   });
 
   it('not with a version that does not exist (any more)', async () => {

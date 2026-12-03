@@ -53,6 +53,26 @@ describe('a card', () => {
     expect(within(items[1]!).getByText('To know the branch.')).not.toBeVisible();
   });
 
+  it('Required and Optional each have an icon as well as the word (Decision 047), in both languages', async () => {
+    const { user } = await open();
+    const items = () =>
+      within(
+        card().getByRole('list', { name: `What is asked for: ${EMPLOYMENT.name.en}` }),
+      ).getAllByRole('listitem');
+    const icon = (item: HTMLElement) => item.querySelector('svg[data-icon]');
+    expect(icon(items()[0]!)).toHaveAttribute('data-icon', 'required');
+    expect(icon(items()[1]!)).toHaveAttribute('data-icon', 'optional');
+    // decorative: the word says it
+    for (const item of items()) expect(icon(item)).toHaveAttribute('aria-hidden', 'true');
+    await user.selectOptions(screen.getByLabelText('Language'), 'si');
+    const si0 = within(
+      card(EMPLOYMENT, 'si').getByRole('list', { name: `ඉල්ලන දේ: ${EMPLOYMENT.name.si}` }),
+    ).getAllByRole('listitem');
+    expect(within(si0[0]!).getByText(si.templates.required)).toBeInTheDocument();
+    expect(within(si0[1]!).getByText(si.templates.optional)).toBeInTheDocument();
+    expect(icon(si0[1]!)).toHaveAttribute('data-icon', 'optional');
+  });
+
   it('has the DCQL query and the version in collapsed technical details', async () => {
     const { user } = await open();
     const json = card().getByText(/"format": "dc\+sd-jwt"/);

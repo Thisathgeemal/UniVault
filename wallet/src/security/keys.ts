@@ -22,7 +22,14 @@
  *   A 'pending' entry is never listed or used; inspectKeys() (start-up) removes it with its private
  *   key.
  * - A damaged index is an error, never "no keys", and is never overwritten (Recovery screen).
- * - Private bytes exist only inside createKey() and sign() and are overwritten afterwards. Best
+ * - DISCLOSURE NEEDS A FRESH AUTHORISATION (Decision 048): a key-binding JWT (`typ` kb+jwt, the signature that
+ *   discloses a credential to a verifier) is signed ONLY by signKeyBinding() with an AuthProof for the nonce inside
+ *   it (src/security/auth-proof.ts, made by authenticateForShare() right after a biometric or PIN check for that
+ *   share). sign() and signJwt() refuse such input (AUTH_REQUIRED), so neither the unlocked app nor any other caller
+ *   can produce a presentation without it. The proof is checked before the private key is read. (The keys stay
+ *   readable while the phone is unlocked: the live status channel signs its subscription proofs with them unattended,
+ *   Decision 034, so they cannot be encrypted under a per-share secret; docs/security/holder-keys.md §12.)
+ * - Private bytes exist only inside createKey() and the signing and are overwritten afterwards. Best
  *   effort: the secure store exchanges JS strings, which cannot be overwritten, and the garbage
  *   collector and noble's BigInt arithmetic may leave copies.
  * - Errors are HolderKeyErrors with a fixed message per code and no cause.
@@ -31,6 +38,7 @@ import { p256 } from '@noble/curves/nist.js';
 import { base64UrlToBytes, bytesToBase64Url, computeEcJwkThumbprint } from '@univault/crypto-core';
 import * as SecureStore from 'expo-secure-store';
 import { secureRandomBytes } from '../lib/crypto-setup';
+import { spendAuthProof, type AuthProof } from './auth-proof';
 import {
   readSecureItem,
   SECURE_STORE_OPTIONS,
@@ -81,6 +89,7 @@ const MESSAGES = {
   INDEX_FULL: 'There are too many keys',
   STORE_FAILED: 'The secure store failed',
   SIGN_FAILED: 'The data could not be signed',
+  AUTH_REQUIRED: 'The holder has not authorised this disclosure',
 } as const;
 export type HolderKeyErrorCode = keyof typeof MESSAGES;
 
@@ -330,8 +339,41 @@ export async function getInstallationKey(): Promise<HolderKeyInfo | null> {
   return (await listKeys()).find((key) => key.purpose === 'installation') ?? null;
 }
 
-/** ES256 (ECDSA P-256, SHA-256): the raw 64-byte r || s signature JOSE uses. */
-export async function sign(kid: string, data: Uint8Array): Promise<Uint8Array> {
+/** The JOSE header and payload of a compact JWS signing input, or null when `data` is not one. */
+function jwsParts(data: Uint8Array): { header: unknown; payload: unknown } | null {
+  try {
+    const parts = new TextDecoder().decode(data).split('.');
+    if (parts.length !== 2) return null;
+    const json = (part: string) =>
+      JSON.parse(new TextDecoder().decode(base64UrlToBytes(part))) as unknown;
+    return { header: json(parts[0]!), payload: json(parts[1]!) };
+  } catch {
+    return null;
+  }
+}
+
+/** A key-binding JWT's typ (RFC 9901 §4.3), in any letter case: what discloses a credential. */
+const isKeyBindingHeader = (header: unknown): boolean =>
+  typeof header === 'object' &&
+  header !== null &&
+  typeof (header as { typ?: unknown }).typ === 'string' &&
+  (header as { typ: string }).typ.toLowerCase() === 'kb+jwt';
+
+/** The JWS signing input of a key-binding JWT? (The header alone decides; a bad payload is still refused.) */
+function isKeyBindingInput(data: Uint8Array): boolean {
+  const text = new TextDecoder().decode(data);
+  const dot = text.indexOf('.');
+  if (dot < 0) return false;
+  try {
+    return isKeyBindingHeader(
+      JSON.parse(new TextDecoder().decode(base64UrlToBytes(text.slice(0, dot)))) as unknown,
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function signWith(kid: string, data: Uint8Array): Promise<Uint8Array> {
   const stored = B64URL_32_BYTES.test(kid) ? await readItem(`${KEY_PREFIX}${kid}`) : null;
   if (stored === null) throw new HolderKeyError('KEY_NOT_FOUND');
   let secret: Uint8Array | null = null;
@@ -346,15 +388,47 @@ export async function sign(kid: string, data: Uint8Array): Promise<Uint8Array> {
 }
 
 /**
- * A compact JWS over `payload`, for the OpenID4VCI proof (`typ: openid4vci-proof+jwt`, `jwk`) and
- * the SD-JWT key-binding JWT (`typ: kb+jwt`). `alg` is always ES256; the caller chooses the other
- * header members (no kid is added: a proof may not carry both jwk and kid).
+ * ES256 (ECDSA P-256, SHA-256): the raw 64-byte r || s signature JOSE uses. Never for a key-binding JWT
+ * (AUTH_REQUIRED, before the key is read): that is signKeyBinding() with an AuthProof.
+ */
+export async function sign(kid: string, data: Uint8Array): Promise<Uint8Array> {
+  if (isKeyBindingInput(data)) throw new HolderKeyError('AUTH_REQUIRED');
+  return signWith(kid, data);
+}
+
+/**
+ * Signs the signing input of a key-binding JWT (`typ` kb+jwt): ONLY with an AuthProof for the nonce in its payload,
+ * unexpired and not used up; one signature is spent from it (Decision 048). Refused (AUTH_REQUIRED) before the
+ * private key is read; anything that is not a key-binding JWT is SIGN_FAILED.
+ */
+export async function signKeyBinding(
+  kid: string,
+  data: Uint8Array,
+  proof: AuthProof,
+  now: number = Date.now(),
+): Promise<Uint8Array> {
+  const parts = jwsParts(data);
+  const nonce =
+    parts && typeof parts.payload === 'object' && parts.payload !== null
+      ? (parts.payload as { nonce?: unknown }).nonce
+      : undefined;
+  if (!parts || !isKeyBindingHeader(parts.header) || typeof nonce !== 'string')
+    throw new HolderKeyError('SIGN_FAILED');
+  if (spendAuthProof(proof, nonce, now) !== null) throw new HolderKeyError('AUTH_REQUIRED');
+  return signWith(kid, data);
+}
+
+/**
+ * A compact JWS over `payload`, for the OpenID4VCI proof (`typ: openid4vci-proof+jwt`, `jwk`), DPoP proofs and the
+ * live channel's subscription proofs. `alg` is always ES256; the caller chooses the other header members (no kid is
+ * added: a proof may not carry both jwk and kid). Never a key-binding JWT (AUTH_REQUIRED): signKeyBinding().
  */
 export async function signJwt(
   kid: string,
   header: Record<string, unknown>,
   payload: Record<string, unknown>,
 ): Promise<string> {
+  if (isKeyBindingHeader(header)) throw new HolderKeyError('AUTH_REQUIRED');
   const utf8 = new TextEncoder();
   const encode = (value: unknown) => bytesToBase64Url(utf8.encode(JSON.stringify(value)));
   let input: string;
@@ -363,7 +437,7 @@ export async function signJwt(
   } catch {
     throw new HolderKeyError('SIGN_FAILED');
   }
-  return `${input}.${bytesToBase64Url(await sign(kid, utf8.encode(input)))}`;
+  return `${input}.${bytesToBase64Url(await signWith(kid, utf8.encode(input)))}`;
 }
 
 /**

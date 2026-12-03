@@ -163,7 +163,7 @@ in `src/security/pin-attempts.ts`:
   - **Test unlock**: runs `authenticate({ reason: 'Test unlock' })` and shows the method or why it
     failed. It is in every build and changes nothing;
   - **Change PIN**: shown as "Coming soon" (backlog).
-- **App lock and share approval** (later tasks) call `authenticate()`.
+- **App lock** calls `authenticate()`; **sharing** calls `authenticateForShare()` (§12), which calls `authenticate()` for every share and turns its success into an AuthProof.
 
 ## 8. Known limitations
 
@@ -375,3 +375,39 @@ with it.
 - Never offer the device passcode instead of the wallet PIN.
 - Never let one of our prompts keep the wallet unlocked through a long absence: the exemption is
   min(delay, 30 s), and a dismissed prompt is a cancel, never a failed attempt.
+- Never sign a key-binding JWT without an AuthProof (§12), never mint one outside `share-auth.ts`, never keep one
+  after its share, and never accept the app unlock or an earlier check as the holder's consent to a disclosure.
+
+## 12. Authorising each disclosure (Decision 048)
+
+Before 3 Dec 2026 the consent screen called `authenticate()` and then `keys.sign()`: the check was a **boolean gate in the UI**. The key itself needed no check (it is readable whenever the phone is unlocked, holder-keys.md §4), so any path that reached `sign()`
+(a bug, another screen, a changed UI) could sign a presentation.
+
+**Now** the check is required where the key is used:
+
+1. `authenticateForShare(request, { details })` (`src/security/share-auth.ts`) runs `authenticate()` with the text "Share N details with <verifier>" (en, si) for EVERY share: biometric first when it is on and strong, the PIN pad otherwise or after Cancel. No cache, no
+   "recently authenticated" window; the app unlock is never accepted.
+2. Success, and the request has not ended (5 s margin): `mintAuthProof()` makes an **AuthProof** `{ requestNonce, expiresAt = now + 30 s, used }` allowing one signature per credential query. Only `share-auth.ts` may import `mintAuthProof` (a test reads every file).
+3. `sharePendingRequest(proof, …)` checks it first (refused: nothing read, built or sent) and ends it in `finally` (single use).
+4. `keys.signKeyBinding(kid, data, proof)` signs only a kb+jwt input whose payload nonce equals the proof's, before `expiresAt`, with a signature left; it is checked **before** the private key is read. `sign()` and `signJwt()` refuse kb+jwt (`AUTH_REQUIRED`).
+
+**Type and run time.** `AuthProof` is a class with a private constructor and a private member: `new AuthProof(…)` and an object literal do not type-check (`@ts-expect-error` in `test/share-auth.test.tsx` and `test/keys.test.ts`). At run time only proofs registered
+when minted count (a `WeakMap`), so a copy, a prototype trick or a cast is `not-issued`.
+
+**PIN, biometrics, edge cases:** the PIN pad is the shared `PinCheck` and counts wrong PINs in the same record as the unlock (§5); a changed biometric invalidates the item (Android: the secure store's per-use key is invalidated by a new enrolment and its read
+returns null; iOS `.biometryCurrentSet`), biometric unlock is turned off, the PIN is asked with the reason, and the outcome screen offers Security settings to turn it on again. Cancel, lockout, the request ending during the check, a proof refused as the share
+starts, or a long absence during the prompt (the app lock dismisses it as cancelled and forgets the request) all end on the consent or the "no request" screen with nothing built or sent. Results carry reason codes only.
+
+### 12.1 Threat model
+
+| Threat                                                                        | Before                             | Now                                                                                                                                         |
+| ----------------------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Bypass via the app unlock**: someone picks up an unlocked wallet and shares | Share asked `authenticate()` (UI)  | Every share needs its own check; the unlock never makes a proof (two shares → two prompts, tested)                                          |
+| **A modified or buggy UI path** calls the signer without a check              | Possible: `sign()` signed anything | `sign()` / `signJwt()` refuse kb+jwt; `signKeyBinding()` requires a minted, unexpired, unused proof for that nonce (type + run time)        |
+| **Replay of a proof** for another request or later                            | n/a                                | Bound to the request's nonce, 30 s, one signature per query, ended after the share                                                          |
+| **A new fingerprint** added by someone with the phone's passcode              | Item invalidated (§4)              | Same; the share falls back to the PIN and says why                                                                                          |
+| **Brute force of the PIN** at the share prompt                                | Same limits as unlock              | The SAME record as unlock (4 free, then 30 s … 1 h): sharing gives no extra guesses                                                         |
+| **Code in the app's process** (rooted phone + injection, repackaged app)      | Reads the key, signs               | **Still possible (residual):** the key is readable while the phone is unlocked; Level 2 / hardware keys would close it (holder-keys.md §12) |
+| **Shoulder surfing of the PIN**, biometrics enrolled before turning it on     | §8                                 | Unchanged (§8)                                                                                                                              |
+
+Residual risks: rooted or compromised phones (above); the OS sheet's Cancel button is labelled by the OS, not "Use PIN"; a phone where Expo Go cannot keep a biometric item (iOS Expo Go) always uses the PIN.

@@ -11,7 +11,7 @@
  *                           the session's client_id, nonce = the session's, iat 5 min old at most, sd_hash
  *   4 revocation_status     the credential's status, looked up inside the backend (no request, no record, no log)
  *   5 policy                the session's template: type, accepted issuer, one presentation, every required claim,
- *                           NO claim beyond the template, expected values
+ *                           NO claim beyond the template (= one of its claim sets, Decision 047), expected values
  *
  * Rules:
  * - If 1 or 2 fails, the claims are not trusted: 5 is not_checked. 3 and 4 still run where their input can be read.
@@ -559,6 +559,9 @@ function policyOf(
     : 'missing_claim';
   if (results.required_claims !== 'passed') return check('policy', results);
   // Over-disclosure: more than was asked for is refused (the extra values are never kept)
+  // Optional claims (Decision 047): with every required claim and nothing beyond the template, the presented claims
+  // ARE one of the query's claim_sets: toDcqlQuery() lists every combination of optional claims, each once. So
+  // "matches exactly one claim set" needs no sub-check and no reason code of its own (presentation-verification.md §3.5).
   results.no_extra_claims = [...names].every((name) => asked.has(name)) ? 'passed' : 'extra_claim';
   if (results.no_extra_claims !== 'passed') return check('policy', results);
   const values = new Map(only!.disclosed.map((d) => [d.name, d.value]));

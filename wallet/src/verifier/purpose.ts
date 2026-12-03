@@ -21,7 +21,10 @@ export interface RequestPurpose {
 /** Template id → version → the i18n key of its words. A new template version needs a line here and its words. */
 const PURPOSE_KEYS = {
   'employment-verification': { 1: 'purposes.employment-verification.v1' },
-  'kyc-verification': { 1: 'purposes.kyc-verification.v1' },
+  'kyc-verification': {
+    1: 'purposes.kyc-verification.v1',
+    2: 'purposes.kyc-verification.v2',
+  },
   'age-verification': { 1: 'purposes.age-verification.v1' },
 } as const;
 type PurposeKeys = typeof PURPOSE_KEYS;

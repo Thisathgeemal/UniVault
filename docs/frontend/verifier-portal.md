@@ -74,16 +74,17 @@ session's `portal` with its own: another one ends the session before anything el
 
 `src/pages/TemplatesPage.tsx`, `src/templates/TemplateCard.tsx`; what the templates are: [templates.md](../verification/templates.md). One card per built-in template, also for those that are not enabled:
 
-| Part                | Administrators and officers                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Head                | Name, purpose, badge **Enabled** / **Not enabled** (a card that is not enabled is also on the sunken surface)                        |
-| Facts               | Credential type(s), accepted issuers ("Any UniVault issuer of this credential type"), for employment "Employer: shown as the issuer" |
-| What is asked for   | The schema's labels with **Required** / **Optional**; opening an entry (`details`: mouse, touch and keyboard) shows the reason       |
-| Technical details   | Collapsed: id, version and the DCQL query of the backend, with Copy                                                                  |
-| "Use this template" | **Administrators only:** a switch, saved at once, locked while saving; a failure says so and the saved state is read again           |
-| Latest changes      | Under the switch, for both roles: Enabled / Disabled, who ("Set up by UniVault" for the seed), when; the five newest                 |
+| Part                | Administrators and officers                                                                                                                                                                                                               |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Head                | Name, purpose, badge **Enabled** / **Not enabled** (a card that is not enabled is also on the sunken surface)                                                                                                                             |
+| Facts               | Credential type(s), accepted issuers ("Any UniVault issuer of this credential type"), for employment "Employer: shown as the issuer"                                                                                                      |
+| What is asked for   | The schema's labels with **Required** (asterisk icon) / **Optional** (dashed circle icon), icon + word, never colour alone (Decision 047; Sinhala needs review); opening an entry (`details`: mouse, touch and keyboard) shows the reason |
+| Technical details   | Collapsed: id, version and the DCQL query of the backend, with Copy                                                                                                                                                                       |
+| "Use this template" | **Administrators only:** a switch, saved at once, locked while saving; a failure says so and the saved state is read again                                                                                                                |
+| Latest changes      | Under the switch, for both roles: Enabled / Disabled, who ("Set up by UniVault" for the seed), when; the five newest                                                                                                                      |
 
-Everything but the portal's own words comes from the API in both languages. The portal compiles no query: it shows the backend's.
+Everything but the portal's own words comes from the API in both languages. The portal compiles no query: it shows the backend's (with `claim_sets` for a template with optional claims, e.g. KYC v2). Enabling a new version needs nothing: enabling is per id, the card
+shows the newest version (`kyc-verification`, version 2).
 
 ## 6. New verification and the live screen (Decisions 041 and 042)
 

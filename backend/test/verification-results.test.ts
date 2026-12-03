@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { findTemplate } from '@univault/claims-validation/templates';
 import { createKeyBindingJwt, createPresentation } from '@univault/crypto-core';
 import { count, eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
@@ -305,7 +306,11 @@ describe('accepted: verified in the same request, the result and the claims kept
       outcome: 'accepted',
       reasonCode: null,
       issuer: { verified: true, name: expect.any(String) },
-      template: { id: templateId, version: 1, name: { en: expect.any(String) } },
+      template: {
+        id: templateId,
+        version: findTemplate(templateId)!.version,
+        name: { en: expect.any(String) },
+      },
       disclosuresExpired: false,
       verifiedAt: now.toISOString(),
       retentionExpiresAt: new Date(now.getTime() + 24 * HOUR).toISOString(),
@@ -326,6 +331,56 @@ describe('accepted: verified in the same request, the result and the claims kept
       expect(log).not.toContain(value);
     expect(log).toContain('"to":"verified"');
     expect(log).toContain('Verification result viewed');
+  });
+
+  /** The test wallet chooses the claim set (the UniVault wallet: optional claims off until the holder turns them on). */
+  it.each<[string, string[]]>([
+    ['with the nationality (the first claim set)', KYC_NAMES],
+    [
+      'without the nationality (required claims only)',
+      KYC_NAMES.filter((n) => n !== 'nationality'),
+    ],
+  ])('KYC v2 %s: verified, exactly those claims kept (Decision 047)', async (_label, names) => {
+    const session = await fetched(STAFF.bankVerifierOfficer, 'kyc-verification');
+    expect(await sessionRow(session.sessionId)).toMatchObject({ templateVersion: 2 });
+    const res = await answer(
+      session,
+      vpToken('kyc-verification', await presentation(kyc.sdJwt, names, session)),
+    );
+    expect([res.status, res.body]).toEqual([200, {}]);
+    expect(await sessionRow(session.sessionId)).toMatchObject({ status: 'verified' });
+    const disclosure = (await disclosureRow(session.sessionId))!;
+    expect(Object.keys(disclosure.claims).sort()).toEqual([...names].sort());
+    const result = await resultOf(session.sessionId, STAFF.bankVerifierOfficer);
+    expect(result.body).toMatchObject({ outcome: 'accepted', template: { version: 2 } });
+    expect(Object.keys(result.body.disclosedClaims).sort()).toEqual([...names].sort());
+    // the template's claims, each marked: the portal can say an optional one was not shared
+    expect(
+      result.body.template.claims.map((c: { name: string; required: boolean }) => [
+        c.name,
+        c.required,
+      ]),
+    ).toEqual(KYC_NAMES.map((name) => [name, name !== 'nationality']));
+  });
+
+  it('KYC v2: a claim beyond the template is still rejected (extra_claim), nothing kept', async () => {
+    const session = await fetched(STAFF.bankVerifierOfficer, 'kyc-verification');
+    await answer(
+      session,
+      vpToken(
+        'kyc-verification',
+        await presentation(
+          kyc.sdJwt,
+          [...KYC_NAMES.filter((n) => n !== 'nationality'), 'email'],
+          session,
+        ),
+      ),
+    );
+    expect(await sessionRow(session.sessionId)).toMatchObject({
+      status: 'rejected',
+      outcomeReasonCode: 'extra_claim',
+    });
+    expect(await disclosureRow(session.sessionId)).toBeUndefined();
   });
 
   it('the status endpoint is as it was: the outcome, never a claim', async () => {

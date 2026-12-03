@@ -69,6 +69,18 @@ describe('the built-in templates', () => {
       optional: [],
     },
     'age-verification@1': { types: [KYC], required: ['age_over_18'], optional: [] },
+    // Decision 047: nationality optional (the same claims as v1, none more)
+    'kyc-verification@2': {
+      types: [KYC],
+      required: [
+        'full_name',
+        'id_document_type',
+        'id_document_number',
+        'date_of_birth',
+        'permanent_address',
+      ],
+      optional: ['nationality'],
+    },
   };
 
   it('ask for exactly what was released: a change is a new version', () => {
@@ -150,16 +162,33 @@ describe('the built-in templates', () => {
         expect(pathsOf(t), t.id).not.toContain(claim);
   });
 
-  it('KYC asks for the nationality, which is selectively disclosable and in every KYC credential', () => {
-    const asked = findTemplate('kyc-verification')!.attributes.find(
-      (a) => a.path[0] === 'nationality',
-    );
-    expect(asked).toMatchObject({
+  it('KYC asks for the nationality (v1 required, v2 optional), selectively disclosable and in every KYC credential', () => {
+    const nationality = (version: number) =>
+      findTemplate('kyc-verification', version)!.attributes.find(
+        (a) => a.path[0] === 'nationality',
+      );
+    expect(nationality(1)).toMatchObject({
       required: true,
       reason: { en: 'Required for customer due diligence.' },
     });
+    expect(nationality(2)).toMatchObject({
+      required: false,
+      reason: { en: 'Helps customer due diligence; it may be left out.' },
+    });
+    expect(findTemplate('kyc-verification')!.version).toBe(2);
     expect(schemas.KYCCredential.selectivelyDisclosable).toContain('nationality');
     expect(files.KYCCredential.required).toContain('nationality');
+  });
+
+  it('every template but KYC v2 has no optional claim; at most 3 anywhere (Decision 047)', () => {
+    expect(MAX_OPTIONAL_ATTRIBUTES).toBe(3);
+    const withOptional = VERIFICATION_TEMPLATES.filter((t) =>
+      t.attributes.some((a) => !a.required),
+    );
+    expect(withOptional.map((t) => `${t.id}@${t.version}`)).toEqual(['kyc-verification@2']);
+    // Employment v2: none. Its candidates either are banned (department, portrait) or not needed to confirm an
+    // employment; and an optional claim the version before did not ask for is still "more" (a new id)
+    expect(findTemplate('employment-verification')!.version).toBe(1);
   });
 
   it('the employer is the issuer, not a claim', () => {
@@ -222,8 +251,30 @@ describe('checkTemplate', () => {
       },
       `more than ${MAX_OPTIONAL_ATTRIBUTES} optional attributes`,
     ],
+    [
+      'one optional attribute more than 3',
+      {
+        attributes: [
+          attribute(['full_name']),
+          ...['email', 'employer_name', 'nationality', 'residential_address'].map((c) =>
+            attribute([c], false),
+          ),
+        ],
+      },
+      'more than 3 optional attributes',
+    ],
   ])('finds %s', (_label, changes, problem) => {
     expect(checkTemplate(template(changes), schemas)).toContain(problem);
+  });
+
+  it('accepts 3 optional attributes', () => {
+    const three = template({
+      attributes: [
+        attribute(['full_name']),
+        ...['email', 'employer_name', 'nationality'].map((c) => attribute([c], false)),
+      ],
+    });
+    expect(checkTemplate(three, schemas)).toEqual([]);
   });
 
   it('finds a claim that is not selectively disclosable, or has no label in a language', () => {
@@ -273,6 +324,13 @@ describe('versions', () => {
     expect(findTemplate('test-template', 3, all)).toBeUndefined();
     expect(findTemplate('nothing')).toBeUndefined();
     expect(currentTemplates()).toHaveLength(3);
+    expect(currentTemplates().map((t) => [t.id, t.version])).toEqual([
+      ['employment-verification', 1],
+      ['kyc-verification', 2],
+      ['age-verification', 1],
+    ]);
+    // the older version stays: sessions made with it are checked against it
+    expect(findTemplate('kyc-verification', 1)!.attributes.every((a) => a.required)).toBe(true);
   });
 });
 
@@ -394,8 +452,9 @@ describe('toDcqlQuery', () => {
     expect(broken({ claim_sets: [['z']] })).toEqual(['6.1: claim_sets name claims']);
   });
 
-  it.each(VERIFICATION_TEMPLATES.map((t) => [`${t.id} v${t.version}`, t] as const))(
-    '%s conforms, and asks for its claims and nothing else',
+  const plain = VERIFICATION_TEMPLATES.filter((t) => t.attributes.every((a) => a.required));
+  it.each(plain.map((t) => [`${t.id} v${t.version}`, t] as const))(
+    '%s conforms, and asks for its claims and nothing else (no ids, no claim_sets)',
     (_name, t) => {
       const query = toDcqlQuery(t);
       expect(dcqlProblems(query)).toEqual([]);
@@ -425,8 +484,82 @@ describe('toDcqlQuery', () => {
     });
   });
 
-  it('KYC verification, written out', () => {
-    expect(toDcqlQuery(findTemplate('kyc-verification')!)).toEqual({
+  it('the queries of the v1 templates are byte for byte what they were (Decision 047 changes none)', () => {
+    const V1: Record<string, string> = {
+      'employment-verification':
+        '{"credentials":[{"id":"employment-verification","format":"dc+sd-jwt","meta":{"vct_values":["urn:univault:vct:EmploymentCredential:1"]},"claims":[{"path":["full_name"]},{"path":["employee_id"]},{"path":["designation"]}]}]}',
+      'kyc-verification':
+        '{"credentials":[{"id":"kyc-verification","format":"dc+sd-jwt","meta":{"vct_values":["urn:univault:vct:KYCCredential:1"]},"claims":[{"path":["full_name"]},{"path":["id_document_type"]},{"path":["id_document_number"]},{"path":["date_of_birth"]},{"path":["nationality"]},{"path":["permanent_address"]}]}]}',
+      'age-verification':
+        '{"credentials":[{"id":"age-verification","format":"dc+sd-jwt","meta":{"vct_values":["urn:univault:vct:KYCCredential:1"]},"claims":[{"path":["age_over_18"]}]}]}',
+    };
+    for (const [id, json] of Object.entries(V1))
+      expect(JSON.stringify(toDcqlQuery(findTemplate(id, 1)!)), id).toBe(json);
+  });
+
+  it('KYC verification v2, written out: two claim sets, with the nationality first', () => {
+    const query = toDcqlQuery(findTemplate('kyc-verification', 2)!);
+    expect(dcqlProblems(query)).toEqual([]);
+    expect(query).toEqual({
+      credentials: [
+        {
+          id: 'kyc-verification',
+          format: 'dc+sd-jwt',
+          meta: { vct_values: ['urn:univault:vct:KYCCredential:1'] },
+          claims: [
+            { id: 'full_name', path: ['full_name'] },
+            { id: 'id_document_type', path: ['id_document_type'] },
+            { id: 'id_document_number', path: ['id_document_number'] },
+            { id: 'date_of_birth', path: ['date_of_birth'] },
+            { id: 'nationality', path: ['nationality'] },
+            { id: 'permanent_address', path: ['permanent_address'] },
+          ],
+          claim_sets: [
+            [
+              'full_name',
+              'id_document_type',
+              'id_document_number',
+              'date_of_birth',
+              'nationality',
+              'permanent_address',
+            ],
+            [
+              'full_name',
+              'id_document_type',
+              'id_document_number',
+              'date_of_birth',
+              'permanent_address',
+            ],
+          ],
+        },
+      ],
+    });
+  });
+
+  it.each(VERIFICATION_TEMPLATES.map((t) => [`${t.id} v${t.version}`, t] as const))(
+    '%s: one claim set per combination of optional claims, each once, all required in each, the largest first',
+    (_name, t) => {
+      const [query] = toDcqlQuery(t).credentials;
+      const optional = t.attributes.filter((a) => !a.required).map((a) => a.path.join('-'));
+      const required = t.attributes.filter((a) => a.required).map((a) => a.path.join('-'));
+      if (optional.length === 0) {
+        expect(query).not.toHaveProperty('claim_sets');
+        return;
+      }
+      const sets = query!.claim_sets!;
+      expect(query!.claims.every((c) => typeof c.id === 'string')).toBe(true);
+      expect(sets).toHaveLength(2 ** optional.length);
+      expect(new Set(sets.map((set) => [...set].sort().join())).size).toBe(sets.length);
+      for (const set of sets) expect(set).toEqual(expect.arrayContaining(required));
+      for (let i = 1; i < sets.length; i++)
+        expect(sets[i - 1]!.length).toBeGreaterThanOrEqual(sets[i]!.length);
+      expect(sets[0]).toHaveLength(t.attributes.length);
+      expect(sets.at(-1)).toEqual(required);
+    },
+  );
+
+  it('KYC verification v1, written out', () => {
+    expect(toDcqlQuery(findTemplate('kyc-verification', 1)!)).toEqual({
       credentials: [
         {
           id: 'kyc-verification',
@@ -466,6 +599,27 @@ describe('toDcqlQuery', () => {
     expect(query.credentials).toHaveLength(1);
     expect(query.credentials[0]!.meta.vct_values).toEqual([KYC, EMPLOYMENT]);
     expect(dcqlProblems(query)).toEqual([]);
+  });
+
+  it('3 optional claims: 8 claim sets, the fullest first, the required alone last', () => {
+    const query = toDcqlQuery(
+      template({
+        attributes: [
+          attribute(['full_name']),
+          ...['a', 'b', 'c'].map((name) => attribute([name], false)),
+        ],
+      }),
+    );
+    expect(query.credentials[0]!.claim_sets).toEqual([
+      ['full_name', 'a', 'b', 'c'],
+      ['full_name', 'a', 'b'],
+      ['full_name', 'a', 'c'],
+      ['full_name', 'b', 'c'],
+      ['full_name', 'a'],
+      ['full_name', 'b'],
+      ['full_name', 'c'],
+      ['full_name'],
+    ]);
   });
 
   it('optional claims: claim_sets with all required claims in each, the fullest first', () => {
@@ -508,11 +662,11 @@ describe('toDcqlQuery', () => {
         template({
           attributes: [
             attribute(['full_name']),
-            ...['a', 'b', 'c', 'd', 'e'].map((name) => attribute([name], false)),
+            ...['a', 'b', 'c', 'd'].map((name) => attribute([name], false)),
           ],
         }),
       ),
-    ).toThrow('more than 4 optional attributes');
+    ).toThrow('more than 3 optional attributes');
   });
 });
 
@@ -523,6 +677,7 @@ describe('the purpose shown to holders (Decision 046)', () => {
     'employment-verification@1': 'Confirm your employment details',
     'kyc-verification@1': 'Confirm your identity',
     'age-verification@1': 'Confirm you are 18 or older',
+    'kyc-verification@2': 'Confirm your identity',
   };
 
   it('every version has one, in English and in Sinhala script, short and without a full stop', () => {
@@ -560,7 +715,7 @@ describe('the purpose shown to holders (Decision 046)', () => {
   it('the signed claim names the template and version, never a text', () => {
     expect(PURPOSE_CLAIM).toBe('univault_purpose');
     const kyc = findTemplate('kyc-verification')!;
-    expect(purposeClaim(kyc)).toEqual({ template_id: 'kyc-verification', version: 1 });
+    expect(purposeClaim(kyc)).toEqual({ template_id: 'kyc-verification', version: 2 });
     expect(JSON.stringify(purposeClaim(kyc))).not.toContain(kyc.holderPurpose.en);
   });
 

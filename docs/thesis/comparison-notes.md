@@ -225,6 +225,27 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **Others:** in the EU framework a relying party is registered, and its registration states the intended use (purposes) and the data it intends to request, which a wallet can show and compare with a request (verify; ARF and the implementing acts on relying-party
   registration, add a source before using). UniVault's templates are a much smaller, built-in version of the same idea, without a registrar or a legal basis.
 
+### 2.22 Optional claims: DCQL claim sets chosen by the holder
+
+- **What we do:** a template marks each claim required or optional (at most 3 optional). The query lists one DCQL `claim_sets` entry per combination of optional claims, each with every required claim, the verifier's preferred (largest) first; templates without optional claims
+  keep their exact query. The check accepts any listed set and nothing else (a missing required claim or one beyond the template fails). First use: KYC v2 with the nationality optional. In the wallet an optional claim is off until the holder turns it on, with its value shown only then, and the presentation is checked against the claim sets before it is signed (Decision 047, mobile-wallet.md §31.1).
+- **Why:** data minimisation where a verifier can do without a claim, inside the standard query language instead of a UniVault-only mechanism.
+- **Strengths:** standard DCQL; bounded (at most 8 sets); every claim already its own disclosure, so no change to issuance or issued credentials; no new failure reason needed (proved by a test over every combination); v1 queries byte for byte unchanged.
+- **Limitations:** at most 3 optional claims; the verifier is not told why a claim was left out; a released template can only gain an optional claim through a new id; the wallet refuses claim sets that are not every combination (alternatives cannot be answered); not run on a phone yet; returning a later set because the holder turned an
+  optional claim off is our reading of OpenID4VP 1.0 §6.4.1 ("SHOULD return the first option it can satisfy") (verify).
+- **Others:** whether other wallets offer the holder a choice between claim sets, and how, is not checked (verify).
+
+### 2.23 Authorising every disclosure: a fresh check, enforced where the key is used
+
+- **What we do:** every Share asks for the biometric or the PIN again ("Share N details with <verifier>"); the check gives a single-use proof bound to the request's nonce for 30 s, and the wallet's key manager refuses to sign a key-binding JWT without it. The app unlock and
+  earlier checks never count; wrong PINs share the unlock's attempt limits (Decision 048, wallet-authentication.md §12).
+- **Why:** before, the check was a boolean in one screen while the signing key needed none; moving the rule to the only owner of the keys makes it hold for every code path.
+- **Strengths:** per presentation, not per session; bound to the request (nonce) and short-lived; type-level and run-time checks; documented threat model.
+- **Limitations:** not cryptographic: the keys stay readable while the phone is unlocked, because the live status channel signs with them unattended (Decision 034), so a rooted phone or repackaged app can still sign. Encrypting the keys under a per-share key, or
+  hardware keys with per-use authentication, need a separate subscription key first (holder-keys.md §12). The OS sheet's Cancel is the "Use PIN" way (its label cannot be changed in Expo Go). Not run on a phone yet.
+- **Others:** the EUDI Wallet Architecture and Reference Framework and the OpenID4VC High Assurance Interoperability Profile (HAIP) are understood to expect user authentication (and possibly a WSCA / secure element) before each presentation (verify); not checked against
+  the texts.
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")

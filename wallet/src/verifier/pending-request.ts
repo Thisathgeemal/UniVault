@@ -3,11 +3,12 @@
  * AsyncStorage, the vault, logs or errors (test/verification-request.test.tsx searches for it). Forgotten on every lock
  * (PendingOfferLock), when the screen is left and when it is declined; whatever is still running is aborted.
  * Decline also tells the verifier (`access_denied`, OpenID4VP 1.0 §8.5) in the background: see declineRequest().
- * Share (sharePendingRequest(), after authenticate()) takes the request out of here at once, builds the presentation in
- * memory, sends it and drops it.
+ * Share (sharePendingRequest(), with the AuthProof of authenticateForShare()) takes the request out of here at once,
+ * builds the presentation in memory, sends it and drops it.
  */
 import { decodeSdJwt } from '@univault/crypto-core';
 import type { CredentialTypeKey } from '../credentials/types';
+import { checkAuthProof, endAuthProof, type AuthProof } from '../security/auth-proof';
 import * as vault from '../vault/vault';
 import type { RequestLink } from './parse-request';
 import {
@@ -104,14 +105,22 @@ export function declineRequest(): Promise<boolean> {
   return sendDecline({ responseUri, state });
 }
 
-/** The credential the holder chose for one query of the request. */
+/** The credential the holder chose for one query of the request, and the optional claims turned on (default none). */
 export interface ShareChoice {
   queryId: string;
   credentialId: string;
+  /** Names of optional claims the holder turned on (Decision 047); required ones are always shared. */
+  optional?: readonly string[];
 }
 
+/**
+ * `mismatch`: the chosen claims are not one of the query's claim sets (cannot happen with the sets dcql.ts accepts):
+ * nothing was built, signed or sent.
+ */
+export type ShareResult = ShareOutcome | 'mismatch';
+
 export interface ShareSummary {
-  outcome: ShareOutcome;
+  outcome: ShareResult;
   /** The verifier's names, for "Shared with …". */
   verifierName: string;
   verifierNameSi: string | null;
@@ -122,39 +131,59 @@ const RESULTS = {
   shared: 'shared',
   refused: 'failed',
   'not-sent': 'failed',
+  mismatch: 'failed',
   unknown: 'unknown',
 } as const;
 
+class Mismatch extends Error {}
+
 /**
- * Shares the shown request: ONLY after authenticate() succeeded. The request leaves this module at once (a second tap,
- * a lock or leaving cannot send it twice). For each query, the chosen credential's claims of the verifier's preferred
- * set are disclosed (claimsToShare()), nothing else; the presentations are built and sent, then dropped. The outcome is
- * recorded in the History (claim names only). `offline`: the phone has no connection at all, so nothing is sent.
+ * Shares the shown request: ONLY with the AuthProof that authenticateForShare() made for THIS request (Decision 048):
+ * a proof for another nonce, expired or used is refused before anything happens (null; the request stays, nothing is
+ * read, built or sent), and the proof is ended when the share ends, however it ends. The request leaves this module at
+ * once (a second tap, a lock or leaving cannot send it twice). For each query, the chosen credential's required claims and the optional ones
+ * the holder turned on are disclosed (claimsToShare()), nothing else. Every query's claims are checked against its claim
+ * sets BEFORE anything is signed (`mismatch`: nothing built or sent); then the presentations are built and sent, then
+ * dropped. The outcome is recorded in the History (the names of the claims actually shared only). `offline`: the phone has no connection at all, so nothing is sent.
  * Never throws.
  */
 export async function sharePendingRequest(
+  proof: AuthProof,
   choices: readonly ShareChoice[],
   { offline = false, now = Date.now }: { offline?: boolean; now?: () => number } = {},
 ): Promise<ShareSummary | null> {
   const request = pending?.phase === 'ready' ? pending.request : null;
-  if (!request) return null;
+  if (!request || checkAuthProof(proof, request.nonce, now()) !== null) {
+    endAuthProof(proof);
+    return null;
+  }
   clearPendingRequest();
   const { identity } = request;
   const types: CredentialTypeKey[] = [];
   const names: string[] = [];
-  let outcome: ShareOutcome;
+  let outcome: ShareResult;
   try {
-    const presentations = new Map<string, string>();
+    // 1. what each query gets, all checked before anything is signed
+    const planned = [];
     for (const query of request.queries) {
       const choice = choices.find((c) => c.queryId === query.id);
       const record = choice ? await vault.get(choice.credentialId) : null;
       if (!record) throw new Error('no credential');
       const { payload, disclosures } = await decodeSdJwt(record.sdJwt);
-      const claimNames = claimsToShare(query, {
-        disclosed: new Set(disclosures.map(({ name }) => name)),
-        visible: new Set(Object.keys(payload)),
-      });
-      if (!claimNames) throw new Error('does not answer');
+      const claimNames = claimsToShare(
+        query,
+        {
+          disclosed: new Set(disclosures.map(({ name }) => name)),
+          visible: new Set(Object.keys(payload)),
+        },
+        new Set(choice!.optional ?? []),
+      );
+      if (!claimNames) throw new Mismatch();
+      planned.push({ query, record, claimNames });
+    }
+    // 2. built, then sent
+    const presentations = new Map<string, string>();
+    for (const { query, record, claimNames } of planned) {
       types.push(record.credentialType);
       names.push(...claimNames);
       presentations.set(
@@ -166,13 +195,17 @@ export async function sharePendingRequest(
           clientId: request.clientId,
           nonce: request.nonce,
           now: now(),
+          proof,
         }),
       );
     }
     outcome = offline ? 'not-sent' : await sendPresentation(request, vpTokenOf(presentations));
-  } catch {
-    outcome = 'not-sent'; // a key, the vault or crypto-core refused: nothing left the phone (no message: it could quote)
+  } catch (error) {
+    // a key, the vault or crypto-core refused: nothing left the phone (no message: it could quote)
+    outcome = error instanceof Mismatch ? 'mismatch' : 'not-sent';
+    names.length = 0; // nothing was shared
   } finally {
+    endAuthProof(proof); // single use: nothing left of it for another share
     for (const choice of choices) vault.forget(choice.credentialId);
   }
   try {

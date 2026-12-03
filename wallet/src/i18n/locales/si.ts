@@ -361,12 +361,32 @@ export const si: Messages = {
     choose: 'අක්තපත්‍රයක් තෝරන්න',
     chooseOption: '{{issuer}} නිකුත් කළ {{type}}',
     from: '{{issuer}} නිකුත් කළ ඔබගේ {{type}} වෙතින්',
-    onlyThese: 'මෙම විස්තර පමණක් බෙදා ගනු ලැබේ.',
+    // Selective disclosure, part 2 (Decision 047): needs native-speaker review (3 Dec 2026), from onlyThese to summary
+    onlyThese: 'මෙම අක්තපත්‍රයේ අනෙක් විස්තර බෙදා නොගනු ලැබේ.',
+    required: 'අනිවාර්යයි',
+    optional: 'විකල්පයි',
+    requiredSpoken: '{{label}}, {{value}}. අනිවාර්යයි, බෙදා ගනු ලැබේ.',
+    optionalSpoken: '{{label}} බෙදා ගන්න (විකල්පයි)',
+    optionalHint: 'අක්‍රිය නම්: එය බෙදා නොගනු ලැබේ.',
+    optionalOff: 'අක්‍රියයි: බෙදා නොගනී',
+    notInCredential: 'ඔබගේ අක්තපත්‍රයේ නැත',
+    summary: 'ඉල්ලූ විස්තර {{requested}} න් {{shared}} ක් ඔබ බෙදා ගනී',
     loading: 'ඔබගේ අක්තපත්‍රය විවෘත කරමින්…',
     unreadable: 'මෙම අක්තපත්‍රය කියවිය නොහැකි විය. කිසිවක් බෙදා නොගත්තේය.',
     share: 'බෙදා ගන්න',
     back: 'ආපසු',
-    authReason: 'මෙම විස්තර බෙදා ගැනීමට එය ඔබ බව තහවුරු කරන්න',
+    // needs native-speaker review (Decision 048)
+    authPrompt_one: '{{verifier}} සමඟ විස්තර {{count}}ක් බෙදා ගන්න',
+    authPrompt_other: '{{verifier}} සමඟ විස්තර {{count}}ක් බෙදා ගන්න',
+    authCancelled: 'බෙදා නොගත්තා. ඔබ බව තහවුරු නොකළ නිසා කිසිවක් යැව්වේ නැත.',
+    authLockedOut:
+      'බෙදා නොගත්තා: වැරදි PIN අංක ඕනෑවට වඩා. කිසිවක් යැව්වේ නැත. රැඳී සිටීම අවසන් වූ පසු නැවත උත්සාහ කරන්න.',
+    authExpired: 'ඔබ තහවුරු කරමින් සිටියදී මෙම ඉල්ලීම අවසන් විය. කිසිවක් යැව්වේ නැත.',
+    authNoPin: 'බෙදා නොගත්තා: ඔබේ PIN අංකය පරීක්ෂා කළ නොහැකි විය. කිසිවක් යැව්වේ නැත.',
+    reenableTitle: 'ජෛවමිතික අගුළු හැරීම අක්‍රිය කෙරිණි',
+    reenableBody:
+      'ඔබේ දුරකථනයේ ජෛවමිතික දත්ත වෙනස් වූ නිසා UniVault ජෛවමිතික අගුළු හැරීම අක්‍රිය කර ඔබේ PIN අංකය ඉල්ලුවේය. ආරක්ෂක සැකසීම් තුළ ඔබට එය නැවත සක්‍රිය කළ හැක.',
+    reenableAction: 'ආරක්ෂක සැකසීම් විවෘත කරන්න',
     sending: 'බෙදා ගනිමින්…',
     sharedTitle: '{{verifier}} සමඟ බෙදා ගත්තා',
     sharedBody: 'ඔබ දුටු විස්තර පමණක් බෙදා ගත්තා.',
@@ -375,6 +395,9 @@ export const si: Messages = {
     refusedMessage: 'කිසිවක් බෙදා නොගත්තේය. නව QR කේතයක් සඳහා ආයතනයෙන් විමසන්න.',
     notSentTitle: 'සත්‍යාපකයා වෙත ළඟා විය නොහැකි විය',
     notSentMessage: 'කිසිවක් බෙදා නොගත්තේය. ඔබගේ සම්බන්ධතාවය පරීක්ෂා කර QR කේතය නැවත ස්කෑන් කරන්න.',
+    // needs native-speaker review (3 Dec 2026)
+    mismatchTitle: 'මෙම විස්තර එකට බෙදා ගත නොහැක',
+    mismatchMessage: 'කිසිවක් බෙදා නොගත්තේය. QR කේතය නැවත ස්කෑන් කර බෙදා ගත යුතු දේ තෝරන්න.',
     unknownTitle: 'බෙදා ගැනීමේ තත්ත්වය නොදනී',
     unknownMessage:
       '{{verifier}} ඔබගේ විස්තර ලැබුණාදැයි අපට තහවුරු කළ නොහැකි විය. එය ලැබුණාදැයි ආයතනයෙන් විමසන්න.',
@@ -384,7 +407,10 @@ export const si: Messages = {
     // needs native-speaker review (3 Dec 2026)
     'employment-verification': { v1: 'ඔබගේ රැකියා විස්තර තහවුරු කරන්න' },
     // needs native-speaker review (3 Dec 2026)
-    'kyc-verification': { v1: 'ඔබගේ අනන්‍යතාව තහවුරු කරන්න' },
+    'kyc-verification': {
+      v1: 'ඔබගේ අනන්‍යතාව තහවුරු කරන්න',
+      v2: 'ඔබගේ අනන්‍යතාව තහවුරු කරන්න',
+    },
     // needs native-speaker review (3 Dec 2026)
     'age-verification': { v1: 'ඔබ වයස අවුරුදු 18 හෝ ඊට වැඩි බව තහවුරු කරන්න' },
   },

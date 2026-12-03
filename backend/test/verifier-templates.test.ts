@@ -126,9 +126,10 @@ describe('GET /verifier/templates', () => {
     });
   });
 
-  it('KYC asks for the nationality, with the label of the schema file', async () => {
+  it('KYC (v2, the newest) asks for the nationality as optional, with the label of the schema file', async () => {
     const kyc = ((await list(STAFF.bankVerifierOfficer)).body.templates as Sent[])[1] as Sent & {
-      attributes: { path: string[] }[];
+      attributes: { path: string[]; required: boolean }[];
+      dcql: unknown;
     };
     expect(kyc.attributes.map((a) => a.path.join('.'))).toEqual([
       'full_name',
@@ -138,11 +139,16 @@ describe('GET /verifier/templates', () => {
       'nationality',
       'permanent_address',
     ]);
+    expect(kyc).toMatchObject({ id: 'kyc-verification', version: 2 });
     expect(kyc.attributes[4]).toMatchObject({
-      required: true,
+      required: false,
       label: { en: 'Nationality', si: 'ජාතිකත්වය' },
-      reason: { en: 'Required for customer due diligence.' },
+      reason: { en: 'Helps customer due diligence; it may be left out.' },
     });
+    expect(kyc.attributes.filter((a) => a.required)).toHaveLength(5);
+    expect(kyc.dcql).toEqual(
+      JSON.parse(JSON.stringify(toDcqlQuery(findTemplate('kyc-verification')!))),
+    );
   });
 });
 
@@ -276,7 +282,7 @@ describe('PATCH /verifier/templates/:templateId', () => {
       organisationId: 'phone-shop-a',
       staffId: admin!.id,
       templateId: 'kyc-verification',
-      version: 1,
+      version: 2,
       enabled: true,
     });
     expect(line).not.toContain(STAFF.shopAdmin);

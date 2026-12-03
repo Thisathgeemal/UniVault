@@ -6,7 +6,9 @@
  *
  * Steps on this one route (a route change would forget the request): review (who asks, the purpose, the credential type
  * and the names of the claims asked for) → consent (exactly the claims that will be shared, with their values, and the
- * credential used) → Share = authenticate() → sending → outcome. Decline tells the verifier `access_denied` (in the
+ * credential used) → Share = authenticateForShare() (a biometric or PIN check for THIS share, every time; Decision 048)
+ * → sending with its AuthProof → outcome. A cancelled, failed or late authorisation stays on the consent with a
+ * message: nothing is built or sent. Decline tells the verifier `access_denied` (in the
  * background). Back, another tab or a lock without a choice send NOTHING: the request is forgotten and the verifier's
  * session expires (mobile-wallet.md §30.1). Once the request has expired, nothing is sent at all, Decline included. Development builds add "Details" under a refusal: the code of the check
  * that failed (never an address, key or value); release builds show the generic message only.
@@ -14,7 +16,7 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import {
   AppText,
   Button,
@@ -24,12 +26,14 @@ import {
   CredentialCard,
   EmptyState,
   ErrorState,
+  Icon,
   ListItem,
   LoadingState,
   ProcessingState,
   Screen,
   Section,
   SuccessState,
+  Toggle,
   useToast,
   VerifierIdentityCard,
 } from '../../../src/components';
@@ -41,10 +45,11 @@ import { isLanguage } from '../../../src/i18n';
 import { useNoNetwork } from '../../../src/lib/connectivity';
 import { useNow } from '../../../src/lib/use-now';
 import { ROUTES } from '../../../src/navigation/routes';
-import { useAuthenticate } from '../../../src/security/authenticate';
+import type { AuthProof } from '../../../src/security/auth-proof';
+import { useAuthenticateForShare, type ShareAuthFailure } from '../../../src/security/share-auth';
 import { useTheme } from '../../../src/theme/use-theme';
 import { useVaultMatches, useVaultRecord, type VaultMatch } from '../../../src/vault/use-vault';
-import type { CredentialQuery } from '../../../src/verifier/dcql';
+import { requiredClaims, type CredentialQuery } from '../../../src/verifier/dcql';
 import {
   clearPendingRequest,
   declineRequest,
@@ -57,7 +62,6 @@ import {
   type ShareSummary,
 } from '../../../src/verifier/pending-request';
 import { purposeKey } from '../../../src/verifier/purpose';
-import { claimsToShare } from '../../../src/verifier/share';
 import type {
   RequestCheck,
   RequestProblem,
@@ -65,22 +69,33 @@ import type {
 } from '../../../src/verifier/verification-request';
 
 /** After Share: the request has left memory, so these steps do not depend on it. */
-type Sharing = { step: 'sending' } | { step: 'done'; summary: ShareSummary };
+type Sharing =
+  { step: 'sending' } | { step: 'done'; summary: ShareSummary; biometricsInvalidated: boolean };
+
+type OnShare = (
+  choices: readonly ShareChoice[],
+  offline: boolean,
+  proof: AuthProof,
+  biometricsInvalidated: boolean,
+) => Promise<void>;
 
 export default function VerificationRequestScreen() {
   const { t } = useTranslation();
   const router = useRouter();
   const pending = useSyncExternalStore(subscribePendingRequest, getPendingRequest);
   const [sharing, setSharing] = useState<Sharing | null>(null);
+  // the proof was refused when the share began (too late): back on the consent with the message
+  const [late, setLate] = useState(false);
   const backToScanner = () => router.dismissTo(ROUTES.scan);
 
   useFocusEffect(useCallback(() => clearPendingRequest, [])); // left
 
-  const share = async (choices: readonly ShareChoice[], offline: boolean) => {
+  const share: OnShare = async (choices, offline, proof, biometricsInvalidated) => {
     setSharing({ step: 'sending' });
-    const summary = await sharePendingRequest(choices, { offline });
-    // null: the request was forgotten in the meantime (a lock): nothing was sent
-    setSharing(summary ? { step: 'done', summary } : null);
+    const summary = await sharePendingRequest(proof, choices, { offline });
+    // null: the request was forgotten in the meantime (a lock), or the proof was refused: nothing was sent
+    setLate(!summary);
+    setSharing(summary ? { step: 'done', summary, biometricsInvalidated } : null);
   };
 
   return (
@@ -88,7 +103,12 @@ export default function VerificationRequestScreen() {
       {sharing?.step === 'sending' ? (
         <ProcessingState testID="share-sending" message={t('share.sending')} fullScreen />
       ) : sharing?.step === 'done' ? (
-        <Outcome summary={sharing.summary} onDone={backToScanner} />
+        <Outcome
+          summary={sharing.summary}
+          biometricsInvalidated={sharing.biometricsInvalidated}
+          onDone={backToScanner}
+          onSecurity={() => router.push(ROUTES.security)}
+        />
       ) : !pending ? (
         <EmptyState
           testID="request-none"
@@ -102,7 +122,7 @@ export default function VerificationRequestScreen() {
       ) : pending.phase === 'problem' ? (
         <Problem problem={pending.problem} check={pending.check} onScanAgain={backToScanner} />
       ) : (
-        <Ready request={pending.request} onLeave={backToScanner} onShare={share} />
+        <Ready request={pending.request} late={late} onLeave={backToScanner} onShare={share} />
       )}
     </Screen>
   );
@@ -166,12 +186,14 @@ const USABLE: readonly WalletStatus[] = ['valid', 'notChecked'];
 
 function Ready({
   request,
+  late,
   onLeave,
   onShare,
 }: {
   request: VerificationRequest;
+  late: boolean;
   onLeave: () => void;
-  onShare: (choices: readonly ShareChoice[], offline: boolean) => Promise<void>;
+  onShare: OnShare;
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
@@ -179,7 +201,7 @@ function Ready({
   const now = useNow(1000);
   const { identity, queries } = request;
   const { data } = useVaultMatches(queries);
-  const [consent, setConsent] = useState(false);
+  const [consent, setConsent] = useState(late);
   // ends a little before the verifier's clock says so: an answer sent in the last seconds would arrive too late
   const left = Math.ceil((request.endsAt - REQUEST_EXPIRY_MARGIN_MS - now) / 1000);
   const expired = left <= 0;
@@ -222,6 +244,7 @@ function Ready({
         request={request}
         usable={Object.fromEntries(queries.map((query) => [query.id, usableFor(query)]))}
         expired={expired}
+        late={late}
         countdown={countdown}
         onBack={() => setConsent(false)}
         onDecline={decline}
@@ -369,13 +392,18 @@ function Matches({
 
 /**
  * Consent: who asks (with the platform's verified badge or the unverified warning) and the request's purpose, the credential used
- * for each query (a choice when there are several), and EXACTLY the claims that will be shared, with their values. Share
- * asks the holder to authenticate first; a cancelled or failed authentication sends nothing.
+ * for each query (a choice when there are several), and ONLY the claims asked for (mobile-wallet.md §31.1, Decision 047):
+ * required ones with their values and a lock, optional ones behind a switch that is OFF until the holder turns it on
+ * (privacy by default; the value is shown only when on), "Not in your credential" for an optional claim it lacks. A live
+ * summary counts what will be shared. Choosing another credential turns every optional claim off again. Share asks the
+ * holder to authorise THIS share (authenticateForShare(): "Share N details with <verifier>"); cancelled, locked out or
+ * expired meanwhile → a message here, nothing built or sent.
  */
 function Consent({
   request,
   usable,
   expired,
+  late,
   countdown,
   onBack,
   onDecline,
@@ -384,30 +412,52 @@ function Consent({
   request: VerificationRequest;
   usable: Record<string, VaultMatch[]>;
   expired: boolean;
+  late: boolean;
   countdown: ReactNode;
   onBack: () => void;
   onDecline: () => void;
-  onShare: (choices: readonly ShareChoice[], offline: boolean) => Promise<void>;
+  onShare: OnShare;
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
-  const authenticate = useAuthenticate();
+  const authenticateForShare = useAuthenticateForShare();
   const offline = useNoNetwork();
   const [chosen, setChosen] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       request.queries.map((query) => [query.id, usable[query.id]![0]!.id] as const),
     ),
   );
+  // the optional claims turned on, per query: none at first, and none again after another credential is chosen
+  const [optional, setOptional] = useState<Record<string, readonly string[]>>({});
   const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<ShareAuthFailure | null>(null);
+  // a proof refused when the share began (the screen's `late`) reads like a request that ended meanwhile
+  const shownRefusal = refused ?? (late && !busy ? 'expired' : null);
+  const turnedOn = (queryId: string) => optional[queryId] ?? [];
+  const requested = request.queries.reduce((sum, query) => sum + query.claims.length, 0);
+  const sharing = request.queries.reduce(
+    (sum, query) => sum + requiredClaims(query).length + turnedOn(query.id).length,
+    0,
+  );
 
   const share = async () => {
     setBusy(true);
-    const result = await authenticate({ reason: t('share.authReason') });
+    setRefused(null);
+    const result = await authenticateForShare(request, { details: sharing });
     setBusy(false);
-    if (!result.ok) return; // cancelled or failed: nothing is built or sent
+    if (!result.ok) {
+      setRefused(result.reason); // nothing is built or sent
+      return;
+    }
     await onShare(
-      request.queries.map((query) => ({ queryId: query.id, credentialId: chosen[query.id]! })),
+      request.queries.map((query) => ({
+        queryId: query.id,
+        credentialId: chosen[query.id]!,
+        optional: turnedOn(query.id),
+      })),
       offline,
+      result.proof,
+      result.biometricsInvalidated,
     );
   };
 
@@ -437,7 +487,10 @@ function Consent({
                     testID: `share-option-${id}`,
                   }))}
                   selected={chosen[query.id]!}
-                  onSelect={(id) => setChosen((now) => ({ ...now, [query.id]: id }))}
+                  onSelect={(id) => {
+                    setChosen((now) => ({ ...now, [query.id]: id }));
+                    setOptional((now) => ({ ...now, [query.id]: [] }));
+                  }}
                 />
               </Section>
             ) : null}
@@ -445,13 +498,28 @@ function Consent({
               key={chosen[query.id]}
               query={query}
               match={options.find(({ id }) => id === chosen[query.id])!}
+              turnedOn={turnedOn(query.id)}
+              onToggle={(name, on) =>
+                setOptional((now) => {
+                  const others = (now[query.id] ?? []).filter((other) => other !== name);
+                  return { ...now, [query.id]: on ? [...others, name] : others };
+                })
+              }
             />
           </View>
         );
       })}
       <AppText testID="share-only-these">{t('share.onlyThese')}</AppText>
+      <AppText variant="label" accessibilityLiveRegion="polite" testID="share-summary">
+        {t('share.summary', { shared: sharing, requested })}
+      </AppText>
       <AppText tone="muted">{t('request.issuerShown')}</AppText>
       {countdown}
+      {shownRefusal ? (
+        <AppText tone="error" accessibilityRole="alert" testID={`share-auth-${shownRefusal}`}>
+          {t(REFUSED[shownRefusal])}
+        </AppText>
+      ) : null}
       <View style={{ gap: theme.space(2) }}>
         <Button
           label={t('share.share')}
@@ -472,9 +540,32 @@ function Consent({
   );
 }
 
-/** The claims of one credential that would be shared, with their values (decrypted only while shown). */
-function SharedClaims({ query, match }: { query: CredentialQuery; match: VaultMatch }) {
+/** What the consent says when the authorisation did not give a proof. */
+const REFUSED = {
+  cancelled: 'share.authCancelled',
+  'locked-out': 'share.authLockedOut',
+  expired: 'share.authExpired',
+  'no-pin': 'share.authNoPin',
+} as const;
+
+/**
+ * The claims one credential is asked for: required ones with their values (decrypted only while shown; ID numbers
+ * masked as everywhere) and a lock; optional ones with a switch, off by default, the value shown only when on; an
+ * optional claim the credential lacks: "Not in your credential", switch disabled. Nothing else of the credential.
+ */
+function SharedClaims({
+  query,
+  match,
+  turnedOn,
+  onToggle,
+}: {
+  query: CredentialQuery;
+  match: VaultMatch;
+  turnedOn: readonly string[];
+  onToggle: (name: string, on: boolean) => void;
+}) {
   const { t, i18n } = useTranslation();
+  const theme = useTheme();
   const locale = isLanguage(i18n.language) ? i18n.language : 'en';
   const now = useNow(60_000);
   const { data } = useVaultRecord(match.id);
@@ -492,13 +583,7 @@ function SharedClaims({ query, match }: { query: CredentialQuery; match: VaultMa
     );
   }
   const { record, decoded } = data.value;
-  const names =
-    claimsToShare(query, {
-      disclosed: new Set(decoded.disclosures.map(({ name }) => name)),
-      visible: new Set(Object.keys(decoded.payload)),
-    }) ??
-    // a match answers the query by the same rule (answers() in dcql.ts), so a claim set always fits
-    /* istanbul ignore next -- unreachable: the credential was matched to this query */ [];
+  const disclosed = new Set(decoded.disclosures.map(({ name }) => name));
   const view = buildClaimView(
     { ...decoded, holderKid: record.holderKid, receivedAt: record.receivedAt },
     record.claimLabels ?? [],
@@ -508,33 +593,109 @@ function SharedClaims({ query, match }: { query: CredentialQuery; match: VaultMa
   const fields = new Map<string, ClaimField>(
     view.choose.flatMap((group) => group.fields).map((field) => [field.name, field]),
   );
+  const row = { gap: theme.space(1), paddingVertical: theme.space(2) };
   return (
     <Card title={title} testID={`share-claims-${query.id}`}>
-      {names.map((name) => {
+      {query.claims.map(({ name, required }) => {
         const field = fields.get(name);
-        // ID numbers stay masked, as everywhere in the wallet
-        // groupClaims() places every disclosure (the rest in "other") and only disclosures are shared: a field always exists
-        const lines =
-          field?.masked ?? field?.lines ?? /* istanbul ignore next -- unreachable, see above */ [];
+        const label = field?.label ?? claimLabel(t, record.claimLabels ?? [], name, locale);
+        // ID numbers stay masked, as everywhere in the wallet; only disclosures can be shared
+        const value = (field?.masked ?? field?.lines ?? []).map((line) => line.text).join('\n');
+        if (required) {
+          return (
+            <View
+              key={name}
+              accessible
+              accessibilityLabel={t('share.requiredSpoken', { label, value })}
+              testID={`share-claim-${name}`}
+              style={row}
+            >
+              <AppText tone="muted">{label}</AppText>
+              <AppText>{value}</AppText>
+              <View style={[styles.tag, { gap: theme.space(1) }]}>
+                <Icon name="lock-closed" size={16} color={theme.colors.textMuted} />
+                <AppText tone="muted" testID={`share-required-${name}`}>
+                  {t('share.required')}
+                </AppText>
+              </View>
+            </View>
+          );
+        }
+        const present = disclosed.has(name);
+        const on = present && turnedOn.includes(name);
         return (
-          <ListItem
-            key={name}
-            testID={`share-claim-${name}`}
-            label={
-              field?.label ??
-              /* istanbul ignore next -- unreachable: every shared claim has a field (above) */
-              claimLabel(t, record.claimLabels ?? [], name, locale)
-            }
-            title={lines.map((line) => line.text).join('\n')}
-          />
+          <View key={name} testID={`share-claim-${name}`} style={[styles.optional, row]}>
+            <View style={styles.text}>
+              <AppText tone="muted">{label}</AppText>
+              {on ? (
+                <AppText testID={`share-value-${name}`}>{value}</AppText>
+              ) : (
+                <AppText tone="muted" testID={`share-off-${name}`}>
+                  {t(present ? 'share.optionalOff' : 'share.notInCredential')}
+                </AppText>
+              )}
+              <AppText tone="muted">{t('share.optional')}</AppText>
+            </View>
+            <Toggle
+              label={t('share.optionalSpoken', { label })}
+              hint={t(present ? 'share.optionalHint' : 'share.notInCredential')}
+              value={on}
+              disabled={!present}
+              onValueChange={(next) => onToggle(name, next)}
+              testID={`share-toggle-${name}`}
+            />
+          </View>
         );
       })}
     </Card>
   );
 }
 
-/** How the sharing ended. Nothing technical: no status code, no reason. */
-function Outcome({ summary, onDone }: { summary: ShareSummary; onDone: () => void }) {
+const styles = StyleSheet.create({
+  tag: { flexDirection: 'row', alignItems: 'center' },
+  optional: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  text: { flexShrink: 1 },
+});
+
+/**
+ * How the sharing ended. Nothing technical: no status code, no reason. When the phone's biometrics changed during the
+ * authorisation (biometric unlock turned off, the PIN used), an offer to turn it on again in Security settings, which
+ * asks for its own authentication there.
+ */
+function Outcome({
+  summary,
+  biometricsInvalidated,
+  onDone,
+  onSecurity,
+}: {
+  summary: ShareSummary;
+  biometricsInvalidated: boolean;
+  onDone: () => void;
+  onSecurity: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <OutcomeState summary={summary} onDone={onDone} />
+      {biometricsInvalidated ? (
+        <Card testID="share-reenable">
+          <AppText variant="h3" accessibilityRole="header">
+            {t('share.reenableTitle')}
+          </AppText>
+          <AppText tone="muted">{t('share.reenableBody')}</AppText>
+          <Button
+            variant="secondary"
+            label={t('share.reenableAction')}
+            onPress={onSecurity}
+            testID="share-reenable-open"
+          />
+        </Card>
+      ) : null}
+    </>
+  );
+}
+
+function OutcomeState({ summary, onDone }: { summary: ShareSummary; onDone: () => void }) {
   const { t, i18n } = useTranslation();
   const verifier =
     i18n.language === 'si' && summary.verifierNameSi
@@ -552,12 +713,13 @@ function Outcome({ summary, onDone }: { summary: ShareSummary; onDone: () => voi
       </>
     );
   }
-  const key =
-    summary.outcome === 'refused'
-      ? 'refused'
-      : summary.outcome === 'not-sent'
-        ? 'notSent'
-        : 'unknown';
+  const KEYS = {
+    refused: 'refused',
+    'not-sent': 'notSent',
+    mismatch: 'mismatch',
+    unknown: 'unknown',
+  } as const;
+  const key = KEYS[summary.outcome];
   return (
     <ErrorState
       testID={`share-${summary.outcome}`}

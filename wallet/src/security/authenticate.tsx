@@ -48,7 +48,13 @@ import { useBlockScreenCapture } from './screen-capture';
 
 export type AuthMethod = 'biometric' | 'pin';
 export type AuthFailure = 'cancelled' | 'locked-out' | 'no-pin';
-export type AuthResult = { ok: true; method: AuthMethod } | { ok: false; reason: AuthFailure };
+/**
+ * `biometricsInvalidated`: the phone's biometrics changed, so biometric unlock was turned off during this
+ * authentication and the PIN was used (the caller may offer to turn it on again).
+ */
+export type AuthResult =
+  | { ok: true; method: AuthMethod; biometricsInvalidated?: true }
+  | { ok: false; reason: AuthFailure };
 
 export interface AuthenticateOptions {
   /** Why the holder is asked (already translated): the OS prompt text and the PIN screen's line. */
@@ -216,7 +222,13 @@ function PinPrompt({ request, onDone }: { request: PinRequest; onDone: (r: AuthR
               </AppText>
             ) : null
           }
-          onSuccess={() => onDone({ ok: true, method: 'pin' })}
+          onSuccess={() =>
+            onDone(
+              notice === 'invalidated'
+                ? { ok: true, method: 'pin', biometricsInvalidated: true }
+                : { ok: true, method: 'pin' },
+            )
+          }
           onCancel={cancel}
           onBusyChange={(next) => {
             busy.current = next;

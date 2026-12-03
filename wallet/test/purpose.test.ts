@@ -39,7 +39,7 @@ describe('the purpose words', () => {
   it('a template or version without words, or none at all: no key ("Purpose not provided")', () => {
     expect(purposeKey(null)).toBeNull();
     expect(purposeKey({ templateId: 'loan-verification', version: 1 })).toBeNull();
-    expect(purposeKey({ templateId: 'kyc-verification', version: 2 })).toBeNull();
+    expect(purposeKey({ templateId: 'kyc-verification', version: 3 })).toBeNull();
     // never a key of the object's prototype
     expect(purposeKey({ templateId: 'constructor', version: 1 })).toBeNull();
     expect(purposeKey({ templateId: 'kyc-verification', version: 0 })).toBeNull();

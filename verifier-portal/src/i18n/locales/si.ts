@@ -276,6 +276,7 @@ export const si: Messages = {
     attributes: 'ඉල්ලන දේ',
     attributesOf: 'ඉල්ලන දේ: {{name}}',
     whyHint: 'අවශ්‍ය වන්නේ ඇයි දැයි බැලීමට අයිතමයක් විවෘත කරන්න.',
+    // Required / Optional with an icon on every claim (Decision 047): needs native-speaker review (3 Dec 2026)
     required: 'අනිවාර්යයි',
     optional: 'විකල්පයි',
     technical: 'තාක්ෂණික විස්තර',

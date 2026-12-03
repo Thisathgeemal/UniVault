@@ -51,6 +51,31 @@ export const dcql = (
   ],
 });
 
+/**
+ * Optional claims as UniVault's templates ask for them (Decision 047): every combination of the optional claims, the
+ * largest first. Default: full_name and employee_id required; designation and work_location optional.
+ */
+export const optionalDcql = (
+  required: string[] = ['full_name', 'employee_id'],
+  optional: string[] = ['designation', 'work_location'],
+  vct = EMPLOYMENT,
+) => {
+  const combinations = optional
+    .reduce<string[][]>((sets, name) => sets.flatMap((set) => [[...set, name], set]), [[]])
+    .sort((a, b) => b.length - a.length);
+  return {
+    credentials: [
+      {
+        id: 'employment-verification',
+        format: 'dc+sd-jwt',
+        meta: { vct_values: [vct] },
+        claims: [...required, ...optional].map((name) => ({ id: name, path: [name] })),
+        claim_sets: combinations.map((set) => [...required, ...set]),
+      },
+    ],
+  };
+};
+
 export const link = (
   params: Record<string, string> = { client_id: CLIENT_ID, request_uri: REQUEST_URI },
 ) =>

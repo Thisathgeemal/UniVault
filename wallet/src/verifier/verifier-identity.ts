@@ -115,7 +115,9 @@ export type RequestCheck =
   /** The response_uri is not on the wallet's platform. */
   | 'response-uri-platform'
   | 'response-uri-not-attested'
-  | 'dcql-unsupported';
+  | 'dcql-unsupported'
+  /** claim_sets that are not every combination of the optional claims (dcql.ts, Decision 047). */
+  | 'dcql-claim-sets-unsupported';
 
 const failed = (problem: IdentityProblem): IdentityResult => ({ ok: false, problem });
 

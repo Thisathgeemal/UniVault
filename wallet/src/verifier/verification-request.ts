@@ -9,7 +9,7 @@
 import { z } from 'zod';
 import { privateHttpOffersAllowed } from '../config/app-info';
 import { checkUrl, safeFetch } from '../offers/safe-fetch';
-import { parseDcql, type CredentialQuery } from './dcql';
+import { readDcql, type CredentialQuery } from './dcql';
 import type { RequestLink } from './parse-request';
 import { readPurpose, type RequestPurpose } from './purpose';
 import {
@@ -162,8 +162,9 @@ export async function loadVerificationRequest(
   // the answer goes to the platform, and exactly where the platform attested
   if (!onPlatform(responseUri)) return failed('untrusted', 'response-uri-platform');
   if (!responseUris.includes(responseUri)) return failed('untrusted', 'response-uri-not-attested');
-  const queries = parseDcql(payload.dcql_query);
-  if (!queries) return failed('unsupported', 'dcql-unsupported');
+  const dcql = readDcql(payload.dcql_query);
+  if (!dcql.ok) return failed('unsupported', dcql.problem);
+  const { queries } = dcql;
 
   return {
     ok: true,

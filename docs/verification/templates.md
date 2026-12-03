@@ -1,7 +1,7 @@
 # Verification request templates
 
 **Sprint:** S3 · **Requirements:** FR-VER-01, FR-VER-03, NFR-08 · **Decision:**
-[040](../dev-log/decisions.md#decision-040-built-in-versioned-verification-templates-that-compile-to-dcql-per-organisation-enablement), [046](../dev-log/decisions.md#decision-046-the-purpose-of-a-request-is-template-defined-and-signed-no-free-text) (purpose shown to holders)
+[040](../dev-log/decisions.md#decision-040-built-in-versioned-verification-templates-that-compile-to-dcql-per-organisation-enablement), [046](../dev-log/decisions.md#decision-046-the-purpose-of-a-request-is-template-defined-and-signed-no-free-text) (purpose shown to holders), [047](../dev-log/decisions.md#decision-047-optional-claims-via-dcql-claim_sets-max-3-default-off-in-wallet) (optional claims)
 **Code:** `claims-validation/src/templates.ts` (definitions, DCQL, checks, `purposeClaim()`), `backend/src/services/templates.service.ts` (enablement), `verifier-portal/src/pages/TemplatesPage.tsx`, `wallet/src/verifier/purpose.ts` (the holder's words)
 **Tests:** `claims-validation/test/templates.test.ts`, `backend/test/verifier-templates.test.ts`, `verifier-portal/test/templates.test.tsx`, `verifier-portal/e2e/templates.spec.ts`, `wallet/test/purpose.test.ts`
 
@@ -47,8 +47,22 @@ Purpose: to identify a new customer (customer due diligence). Credential: `urn:u
 | Nationality        | `nationality`        | Yes      | Required for customer due diligence                       |
 | Permanent address  | `permanent_address`  | Yes      | To record the address, as customer due diligence requires |
 
-**Nothing is optional (decided with the developer, 1 Dec).** All six claims are required by the schema and selectively disclosable, so every KYC credential can answer. An optional claim would usually be shared whenever it exists (section 3.2), so it would be
-collected by default. The price: a verifier does not see a different current address (`residential_address`). The address is disclosed as one claim, so no part of it can be asked for.
+**Nothing is optional in v1 (decided with the developer, 1 Dec).** All six claims are required by the schema and selectively disclosable, so every KYC credential can answer. The price: a verifier does not see a different current address
+(`residential_address`). The address is disclosed as one claim, so no part of it can be asked for.
+
+### 2.2.1 `kyc-verification` v2 (3 Dec 2026, Decision 047)
+
+The claims of v1, **`nationality` optional**: the same claims, none more, so the same id (section 4). The other five stay required.
+
+| Attribute   | Claim         | Required | Reason                                            |
+| ----------- | ------------- | -------- | ------------------------------------------------- |
+| Nationality | `nationality` | **No**   | Helps customer due diligence; it may be left out. |
+
+Why the nationality: it is in every KYC credential (schema-required) and its own disclosure, and customer due diligence needs it for some banks and not for others; the other five identify the customer and record the address. In the UniVault wallet it is
+**off until the holder turns it on** (Decision 047, [mobile-wallet.md](../frontend/mobile-wallet.md) §31.1); the policy check accepts both claim sets (section 3.2).
+
+**No `employment-verification` v2.** The Employment credential's other claims are banned from templates (`department`, `portrait`) or not needed to confirm an employment (`nic_number`, `work_email`, `work_phone`, `work_location`, `employment_type`,
+`date_of_joining`); and an optional claim that v1 did not ask for is still asking for **more**, which needs a new id (section 4), not a version.
 
 ### 2.3 `age-verification` v1
 
@@ -72,7 +86,8 @@ The attribute has `expected: true` (2 Dec 2026): `verifyPresentation()`'s policy
 | Recruitment agency (`agency-a`) | `employment-verification`                                         |
 | Bank (`bank-a`)                 | `kyc-verification`, `employment-verification`, `age-verification` |
 
-Any other organisation: nothing, until an administrator enables it.
+Any other organisation: nothing, until an administrator enables it. Enabling concerns the **id**: Bank A's new KYC requests use v2 (the newest version) with no change to the seed; Lanka Talent Bridge (`agency-a`) has no new version to use (section 2.2.1).
+v1 stays in the code: sessions stored with v1 are asked and checked with v1.
 
 ## 3. DCQL
 
@@ -113,11 +128,53 @@ Any other organisation: nothing, until an administrator enables it.
 | Holder binding: `require_cryptographic_holder_binding` is true when left out           | 6.1, B.3          |
 | Only the minimal claims for the purpose; the purpose told before the data is collected | 15.4.2, 15.3      |
 
-### 3.2 Optional claims
+### 3.2 Optional claims (Decision 047)
 
-No template has one. For a template that does, every combination of the optional claims becomes a `claim_sets` entry (at most 4 optional claims), each with all required claims, **the fullest first**: a wallet should return the first set it can satisfy
-(6.4.1), so with the smallest first the optional claims would never come. For alternatives that give the same answer, the specification recommends the least information first; optional claims are no alternatives. `claim_sets` are not
-choices for the holder (6.4.1). That is why optional claims should stay rare.
+Only `kyc-verification` v2 has one. For such a template, **every combination of the optional claims becomes one `claim_sets` entry**, each with all required claims, **the largest first** (the verifier's order of preference, 6.4.1), and every claim gets an `id`
+(its path joined with `-`; required with `claim_sets`, 6.3). **At most 3 optional claims** (`MAX_OPTIONAL_ATTRIBUTES`: at most 8 sets): `checkTemplate()` reports more (the backend does not start) and `toDcqlQuery()` refuses it. A template without optional
+claims gets no ids and no `claim_sets`: its query is byte for byte what it was (a test pins the three v1 queries as strings).
+
+`kyc-verification` v2:
+
+```json
+{
+  "credentials": [
+    {
+      "id": "kyc-verification",
+      "format": "dc+sd-jwt",
+      "meta": { "vct_values": ["urn:univault:vct:KYCCredential:1"] },
+      "claims": [
+        { "id": "full_name", "path": ["full_name"] },
+        { "id": "id_document_type", "path": ["id_document_type"] },
+        { "id": "id_document_number", "path": ["id_document_number"] },
+        { "id": "date_of_birth", "path": ["date_of_birth"] },
+        { "id": "nationality", "path": ["nationality"] },
+        { "id": "permanent_address", "path": ["permanent_address"] }
+      ],
+      "claim_sets": [
+        [
+          "full_name",
+          "id_document_type",
+          "id_document_number",
+          "date_of_birth",
+          "nationality",
+          "permanent_address"
+        ],
+        [
+          "full_name",
+          "id_document_type",
+          "id_document_number",
+          "date_of_birth",
+          "permanent_address"
+        ]
+      ]
+    }
+  ]
+}
+```
+
+**Which set is answered:** the UniVault wallet leaves optional claims off until the holder turns them on (mobile-wallet.md §31.1), so it may answer a later set than the first; whether that is what 6.4.1's "SHOULD return the first option it can satisfy" allows is our reading: the holder's
+consent decides what the wallet "can" satisfy (verify). **What is accepted:** any listed set and nothing else (presentation-verification.md §3.5).
 
 ### 3.3 Issuers are not in the query
 
@@ -133,7 +190,8 @@ the issuers' RS256 is not in its minimum set of algorithms (§7: ES256; an ecosy
 
 - A released version is never edited; a change is a **new version** of the id. A test pins what each version asks for.
 - A new version asks for the same or less (tested). Asking for **more needs a new id**: organisations enabled the old one for what it asked then.
-- Enabling concerns the id; requests use the newest version and must store id and version (next task).
+- Enabling concerns the id; requests use the newest version and store id and version, and a session is asked and checked with its stored version (so v1 of `kyc-verification` stays in the code).
+- Making a required claim optional asks for the same claims (a new version); adding an optional claim that the version before did not ask for is asking for more (a new id).
 - The backend checks every template against the schema files when it starts, and does not start with a claim that a schema does not have, that is not selectively disclosable, or that has no label in both languages.
 
 ### 4.1 Changelog
@@ -143,6 +201,8 @@ the issuers' RS256 is not in its minimum set of algorithms (§7: ES256; an ecosy
 | 1 Dec 2026 | all three, v1         | Released.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 2 Dec 2026 | `age-verification` v1 | Gained the value rule `age_over_18 = true` (`expected: true` on the attribute; checked by the policy check of `verifyPresentation()`, `claim_value_not_accepted`). **No new version:** a version records what is ASKED for, and this asks for exactly the same claim (the DCQL query is unchanged, a test checks it); it only states what the template's purpose already meant (18 or older), so organisations that enabled v1 enabled this. A new version would also have left sessions of v1 accepting `false`. |
 | 3 Dec 2026 | all three, v1         | Gained `holderPurpose` (section 4.2), carried as `univault_purpose` in the signed request. **No new version:** display only, not part of the DCQL query (tested); see section 4.2.                                                                                                                                                                                                                                                                                                                                |
+| 3 Dec 2026 | `kyc-verification` v2 | Released (Decision 047): v1's claims with `nationality` optional; its query has two `claim_sets`. The same `holderPurpose` as v1.                                                                                                                                                                                                                                                                                                                                                                                 |
+| 3 Dec 2026 | (rule)                | At most 3 optional claims per template (was 4, no template had one). No template changed; the v1 queries are unchanged (tested byte for byte). No `employment-verification` v2 (section 2.2.1).                                                                                                                                                                                                                                                                                                                   |
 
 ### 4.2 The purpose shown to holders (Decision 046)
 
@@ -150,6 +210,7 @@ the issuers' RS256 is not in its minimum set of algorithms (§7: ES256; an ecosy
 | ---------------------------- | ------------------------------- | ------------------------------------- |
 | `employment-verification` v1 | Confirm your employment details | ඔබගේ රැකියා විස්තර තහවුරු කරන්න             |
 | `kyc-verification` v1        | Confirm your identity           | ඔබගේ අනන්‍යතාව තහවුරු කරන්න               |
+| `kyc-verification` v2        | Confirm your identity           | ඔබගේ අනන්‍යතාව තහවුරු කරන්න               |
 | `age-verification` v1        | Confirm you are 18 or older     | ඔබ වයස අවුරුදු 18 හෝ ඊට වැඩි බව තහවුරු කරන්න |
 
 - **How it reaches the holder:** the signed request object carries `univault_purpose: { template_id, version }` (snake_case, like the other request claims) (an extension claim, [verification-sessions-api.md](../api/verification-sessions-api.md) §3); the wallet looks the pair up in its OWN copy of these words
@@ -175,3 +236,4 @@ again, and disabling what was never enabled, is no change and no entry. The API 
 - An administrator can enable any template for the organisation: UniVault does not approve it per organisation or sector.
 - The history has no version, and for the time before migration 0016 only the last change.
 - No custom templates. The Sinhala texts need native-speaker review.
+- Optional claims: at most 3 per template; a verifier gets no reason why an optional claim was left out, and must cope without it.

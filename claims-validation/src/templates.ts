@@ -188,6 +188,66 @@ export const VERIFICATION_TEMPLATES: readonly VerificationTemplate[] = [
     ],
     acceptedIssuers: 'any',
   },
+  {
+    id: 'kyc-verification',
+    version: 2,
+    name: { en: 'KYC verification', si: 'KYC සත්‍යාපනය' },
+    purpose: {
+      en: 'To identify a new customer (customer due diligence).',
+      si: 'නව පාරිභෝගිකයෙකු හඳුනා ගැනීමට (පාරිභෝගික නිසි විමසුම).',
+    },
+    holderPurpose: { en: 'Confirm your identity', si: 'ඔබගේ අනන්‍යතාව තහවුරු කරන්න' },
+    credentialTypes: [KYC_VCT],
+    attributes: [
+      {
+        path: ['full_name'],
+        required: true,
+        reason: { en: 'To identify the customer.', si: 'පාරිභෝගිකයා හඳුනා ගැනීමට.' },
+      },
+      {
+        path: ['id_document_type'],
+        required: true,
+        reason: {
+          en: 'To know which document the number belongs to.',
+          si: 'අංකය අයත් ලේඛනය කුමක්දැයි දැන ගැනීමට.',
+        },
+      },
+      {
+        path: ['id_document_number'],
+        required: true,
+        reason: {
+          en: 'To identify the customer uniquely.',
+          si: 'පාරිභෝගිකයා අනන්‍යව හඳුනා ගැනීමට.',
+        },
+      },
+      {
+        path: ['date_of_birth'],
+        required: true,
+        reason: {
+          en: 'To tell people of the same name apart.',
+          si: 'එකම නම ඇති පුද්ගලයන් වෙන් කර හඳුනා ගැනීමට.',
+        },
+      },
+      {
+        // v2 (Decision 047): optional. The holder decides; a bank that needs it asks for it another way
+        path: ['nationality'],
+        required: false,
+        reason: {
+          en: 'Helps customer due diligence; it may be left out.',
+          si: 'පාරිභෝගික නිසි විමසුමට උපකාරී වේ; එය ඉවත් කළ හැක.',
+        },
+      },
+      {
+        path: ['permanent_address'],
+        required: true,
+        reason: {
+          en: 'To record the address, as customer due diligence requires.',
+          si: 'පාරිභෝගික නිසි විමසුමට අවශ්‍ය පරිදි ලිපිනය සටහන් කිරීමට.',
+        },
+      },
+    ],
+    acceptedIssuers: 'any',
+  },
 ];
 
 /** The newest version of every template. */
@@ -246,8 +306,11 @@ export interface DcqlQuery {
   credentials: DcqlCredentialQuery[];
 }
 
-/** Every optional attribute doubles the number of claim sets. */
-export const MAX_OPTIONAL_ATTRIBUTES = 4;
+/**
+ * Every optional attribute doubles the number of claim sets (Decision 047): at most 3, so at most 8 sets. A template
+ * with more is a problem of checkTemplate() (the backend does not start) and toDcqlQuery() refuses it.
+ */
+export const MAX_OPTIONAL_ATTRIBUTES = 3;
 
 const claimId = (path: readonly string[]) => path.join('-');
 
@@ -256,10 +319,11 @@ const claimId = (path: readonly string[]) => path.join('-');
  * which is the default (section 6.1). acceptedIssuers is not in it: the trusted_authorities types (section
  * 6.1.1) need X.509, trusted lists or OpenID Federation, and a verifier has to check the issuer anyway.
  *
- * Optional attributes become claim_sets: every set has all required claims. The set with most claims comes
- * first, because a wallet should return the first one it can satisfy (section 6.4.1): the other way round an
- * optional claim would never be returned. So "optional" means "wanted, can do without"; claim_sets offer the
- * holder no choice.
+ * Optional attributes become claim_sets (Decision 047): ONE set per combination of optional attributes, each with all
+ * required claims, every claim with an id. The set with most claims comes first: the verifier's preference (section
+ * 6.4.1). Which set is answered is the holder's choice in the UniVault wallet (optional claims are off until the holder
+ * turns them on); the policy check accepts any listed set and nothing else (presentation-verification.md §3.5).
+ * Without optional attributes there are no ids and no claim_sets: the query of such a template is unchanged.
  */
 export function toDcqlQuery(template: VerificationTemplate): DcqlQuery {
   const required = template.attributes.filter((a) => a.required);

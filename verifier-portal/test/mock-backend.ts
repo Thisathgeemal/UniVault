@@ -83,7 +83,7 @@ const EMPLOYMENT = {
   vct: 'urn:univault:vct:EmploymentCredential:1',
   name: { en: 'Employment credential', si: 'රැකියා අක්තපත්‍රය' },
 };
-/** As the backend sends them, shortened; the optional attribute is made up (no template has one yet). */
+/** As the backend sends them, shortened; the optional work_location is made up (the real optional claim: KYC v2's nationality). */
 export const TEMPLATES: RequestTemplate[] = [
   {
     id: 'employment-verification',

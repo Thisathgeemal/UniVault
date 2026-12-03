@@ -9,13 +9,17 @@ import { decodeDisclosures, verifyKeyBinding } from '@univault/crypto-core';
 import { useCameraPermissions } from 'expo-camera';
 import { renderRouter } from 'expo-router/testing-library';
 import { join } from 'node:path';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { AppState, type AppStateStatus } from 'react-native';
 import * as appInfo from '../src/config/app-info';
 import { i18n } from '../src/i18n';
 import { en } from '../src/i18n/locales/en';
 import { si } from '../src/i18n/locales/si';
 import { ROUTES } from '../src/navigation/routes';
+import * as authProof from '../src/security/auth-proof';
+import { enableBiometricUnlock, isBiometricEnabled } from '../src/security/biometrics';
 import { getPublicJwk } from '../src/security/keys';
+import { PIN_ATTEMPTS_KEY, PIN_VERIFIER_KEY } from '../src/security/pin';
 import type { NewVaultRecord, StatusCache } from '../src/vault/record';
 import * as vault from '../src/vault/vault';
 import * as verificationRequest from '../src/verifier/verification-request';
@@ -36,6 +40,7 @@ import {
   KYC,
   link,
   NONCE,
+  optionalDcql,
   PLATFORM,
   REQUEST_URI,
   requestObject,
@@ -46,7 +51,7 @@ import {
   type Answer,
   type Changes,
 } from './request-helpers';
-import { secureStore, TEST_PIN } from './setup-state';
+import { osPrompt, secureStore, TEST_PIN } from './setup-state';
 import { documentFiles, newRecord, readRaw, STATUS, writeRaw } from './vault-helpers';
 
 const APP_DIR = join(__dirname, '..', 'app');
@@ -710,10 +715,11 @@ describe('consent and Share', () => {
     const u = user();
     await toConsent(u);
     await u.press(screen.getByTestId('share-confirm'));
-    expect(await screen.findByText(en.share.authReason)).toBeOnTheScreen();
+    expect(await screen.findByText(`Share 3 details with ${NAME}`)).toBeOnTheScreen();
     await u.press(screen.getByTestId('pin-prompt-cancel'));
     await waitFor(() => expect(screen.queryByTestId('pin-prompt')).toBeNull());
     expect(screen.getByTestId('share-consent')).toBeOnTheScreen();
+    expect(screen.getByTestId('share-auth-cancelled')).toHaveTextContent(en.share.authCancelled);
     expect(world.posted).toHaveLength(0);
     expect(getPendingRequest()?.phase).toBe('ready');
   });
@@ -935,6 +941,260 @@ describe('consent and Share', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+describe('authorisation of every share (Decision 048)', () => {
+  const LA = LocalAuthentication as jest.Mocked<typeof LocalAuthentication>;
+  const PROMPT = `Share 3 details with ${NAME}`;
+  const WRONG = '582048';
+  async function toConsent(u: ReturnType<typeof user>) {
+    await ready();
+    await u.press(screen.getByTestId('request-continue'));
+    await screen.findByTestId('share-consent', {}, SLOW);
+    await screen.findByTestId('share-claims-employment-verification', {}, SLOW);
+  }
+  async function typePin(u: ReturnType<typeof user>, pin = TEST_PIN) {
+    await screen.findByTestId('pin-pad-key-1');
+    for (const digit of pin) await u.press(screen.getByTestId(`pin-pad-key-${digit}`));
+  }
+  /** A phone with a strong fingerprint and biometric unlock turned on. */
+  async function biometricOn() {
+    LA.hasHardwareAsync.mockResolvedValue(true);
+    LA.isEnrolledAsync.mockResolvedValue(true);
+    LA.supportedAuthenticationTypesAsync.mockResolvedValue([
+      LocalAuthentication.AuthenticationType.FINGERPRINT,
+    ]);
+    LA.getEnrolledLevelAsync.mockResolvedValue(LocalAuthentication.SecurityLevel.BIOMETRIC_STRONG);
+    expect(await enableBiometricUnlock('Turn on')).toEqual({ ok: true });
+    osPrompt.set('success');
+  }
+  const prompts = () => osPrompt.shown.filter((text) => text === PROMPT);
+  afterEach(() => {
+    LA.hasHardwareAsync.mockResolvedValue(false);
+  });
+
+  it('biometric first: ONE OS prompt "Share 3 details with <verifier>", no PIN; shared', async () => {
+    await biometricOn();
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
+    expect(prompts()).toHaveLength(1);
+    expect(screen.queryByTestId('pin-prompt')).toBeNull();
+    expect(world.posted).toHaveLength(1);
+  });
+
+  it('two shares in a row BOTH prompt: no "recently authenticated" window', async () => {
+    await biometricOn();
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('share-shared', {}, SLOW);
+    await u.press(screen.getByTestId('share-done'));
+    await screen.findByTestId('scan-screen');
+    await detect();
+    await screen.findByTestId('request-verifier', {}, SLOW);
+    await waitFor(() => expect(screen.queryByTestId('request-matching')).toBeNull(), SLOW);
+    await u.press(screen.getByTestId('request-continue'));
+    await screen.findByTestId('share-claims-employment-verification', {}, SLOW);
+    await u.press(screen.getByTestId('share-confirm'));
+    expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
+    expect(prompts()).toHaveLength(2);
+    expect(world.posted).toHaveLength(2);
+  });
+
+  it.each(['cancel', 'error', 'lockout'] as const)(
+    'biometric %s → "Use PIN": the PIN pad with the same line; the right PIN shares',
+    async (outcome) => {
+      await biometricOn();
+      osPrompt.set(outcome);
+      await stored();
+      world.answers[RESPONSE_URI] = { text: '{}' };
+      const u = user();
+      await toConsent(u);
+      await u.press(screen.getByTestId('share-confirm'));
+      await screen.findByTestId('pin-prompt');
+      expect(screen.getByTestId('pin-prompt-reason')).toHaveTextContent(PROMPT);
+      expect(world.posted).toHaveLength(0);
+      await typePin(u);
+      expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
+    },
+  );
+
+  it('biometric failed, then the PIN cancelled: back on the consent, "nothing was sent"', async () => {
+    await biometricOn();
+    osPrompt.set('error');
+    await stored();
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    await u.press(screen.getByTestId('pin-prompt-cancel'));
+    expect(await screen.findByTestId('share-auth-cancelled')).toHaveTextContent(
+      en.share.authCancelled,
+    );
+    expect(screen.getByTestId('share-consent')).toBeOnTheScreen();
+    expect(screen.queryByTestId('share-sending')).toBeNull();
+    expect(world.posted).toHaveLength(0);
+    expect(getPendingRequest()?.phase).toBe('ready');
+  });
+
+  it('no biometrics on this phone: the PIN pad at once, no OS prompt', async () => {
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    expect(screen.getByTestId('pin-prompt-reason')).toHaveTextContent(PROMPT);
+    expect(osPrompt.shown).toEqual([]);
+    await typePin(u);
+    expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
+  });
+
+  it('a wrong PIN counts in the SAME attempt record as the app unlock; the right one then shares', async () => {
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await typePin(u, WRONG);
+    await waitFor(
+      () =>
+        expect(JSON.parse(secureStore.get(PIN_ATTEMPTS_KEY) ?? '{}')).toMatchObject({
+          failedAttempts: 1,
+        }),
+      SLOW,
+    );
+    expect(world.posted).toHaveLength(0);
+    await typePin(u);
+    expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
+    expect(secureStore.has(PIN_ATTEMPTS_KEY)).toBe(false); // a right PIN clears the shared record
+  });
+
+  it('locked out (by wrong PINs anywhere, the unlock included): the wait is shown; leaving says so, nothing sent', async () => {
+    secureStore.set(
+      PIN_ATTEMPTS_KEY,
+      JSON.stringify({
+        failedAttempts: 5,
+        lockedUntil: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    );
+    await stored();
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    await u.press(await screen.findByTestId('pin-prompt-cancel'));
+    expect(await screen.findByTestId('share-auth-locked-out')).toHaveTextContent(
+      en.share.authLockedOut,
+    );
+    expect(world.posted).toHaveLength(0);
+  });
+
+  it('biometrics changed (a new fingerprint): explained, the PIN shares, then an offer to turn biometric unlock on again', async () => {
+    await biometricOn();
+    osPrompt.set('invalidated');
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    expect(await screen.findByTestId('pin-prompt-notice')).toBeOnTheScreen();
+    expect(await isBiometricEnabled()).toBe(false);
+    await typePin(u);
+    expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByTestId('share-reenable')).toHaveTextContent(en.share.reenableTitle, {
+      exact: false,
+    });
+    await u.press(screen.getByTestId('share-reenable-open'));
+    expect(screen).toHavePathname(ROUTES.security);
+  });
+
+  it('no offer to turn it on again when nothing changed', async () => {
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await typePin(u);
+    await screen.findByTestId('share-shared', {}, SLOW);
+    expect(screen.queryByTestId('share-reenable')).toBeNull();
+  });
+
+  it('the app backgrounded during the prompt (locked): the prompt ends as cancelled, the request is forgotten, nothing built or sent', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    await setAppState('background');
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000); // away longer than the prompt exemption
+    await setAppState('active');
+    await waitFor(() => expect(getPendingRequest()).toBeNull(), SLOW);
+    expect(screen.queryByTestId('share-sending')).toBeNull();
+    expect(screen.queryByTestId('share-shared')).toBeNull();
+    expect(world.posted).toHaveLength(0);
+  });
+
+  it('the request expires while the holder authenticates: back on the consent, "ended while you were confirming", nothing sent', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 10 * 60_000);
+    await typePin(u);
+    expect(await screen.findByTestId('share-auth-expired', {}, SLOW)).toHaveTextContent(
+      en.share.authExpired,
+    );
+    expect(screen.queryByTestId('share-sending')).toBeNull();
+    expect(world.posted).toHaveLength(0);
+  });
+
+  it('a proof refused when the share begins (too late): nothing read, built or sent; back on the consent with the message', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    jest.spyOn(authProof, 'checkAuthProof').mockReturnValueOnce('expired');
+    await u.press(screen.getByTestId('share-confirm'));
+    await typePin(u);
+    expect(await screen.findByTestId('share-auth-expired', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByTestId('share-consent')).toBeOnTheScreen();
+    expect(getPendingRequest()?.phase).toBe('ready');
+    expect(world.posted).toHaveLength(0);
+  });
+
+  it('no PIN to check against: nothing sent, said so', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    secureStore.delete(PIN_VERIFIER_KEY);
+    await u.press(screen.getByTestId('share-confirm'));
+    expect(await screen.findByTestId('share-auth-no-pin', {}, SLOW)).toHaveTextContent(
+      en.share.authNoPin,
+    );
+    expect(world.posted).toHaveLength(0);
+  });
+
+  it('in Sinhala: the prompt names the verifier by its Sinhala name', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    await act(async () => void (await i18n.changeLanguage('si')));
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    expect(screen.getByTestId('pin-prompt-reason')).toHaveTextContent(
+      si.share.authPrompt_other
+        .replace('{{verifier}}', 'ලංකා ටැලන්ට් බ්‍රිජ්')
+        .replace('{{count}}', '3'),
+    );
+  });
+});
+
 describe('in memory only', () => {
   it('Back and another tab forget it', async () => {
     const u = user();
@@ -1027,5 +1287,188 @@ describe('in memory only', () => {
     ]);
     for (const secret of [NONCE, STATE, REQUEST_URI, 'H'.repeat(43), CLIENT_ID])
       expect(kept).not.toContain(secret);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('choosing optional claims (Decision 047, mobile-wallet.md §31.1)', () => {
+  // full_name, employee_id required; designation (in the credential) and work_location (not in it) optional
+  const OPTIONAL = { payload: { dcql_query: optionalDcql() } };
+  async function toConsent(u: ReturnType<typeof user>) {
+    await ready(OPTIONAL);
+    await u.press(screen.getByTestId('request-continue'));
+    await screen.findByTestId('share-consent', {}, SLOW);
+    await screen.findByTestId('share-claims-employment-verification', {}, SLOW);
+  }
+  async function enterPin(u: ReturnType<typeof user>) {
+    await screen.findByTestId('pin-prompt');
+    for (const digit of TEST_PIN) await u.press(screen.getByTestId(`pin-pad-key-${digit}`));
+  }
+  const toggle = (name: string) => screen.getByTestId(`share-toggle-${name}`);
+  const summary = () => screen.getByTestId('share-summary');
+  const disclosed = () => {
+    const body = new URLSearchParams(world.posted.at(-1)!.body).get('vp_token')!;
+    const [presentation] = (JSON.parse(body) as Record<string, string[]>)[
+      'employment-verification'
+    ]!;
+    return decodeDisclosures(presentation!).disclosures.map(({ name }) => name);
+  };
+
+  it('the review screen marks them Optional; a credential without them still matches', async () => {
+    await stored();
+    await ready(OPTIONAL);
+    expect(claimLabels()).toEqual([
+      'Full name, Required',
+      'Employee ID, Required',
+      'Designation, Optional',
+      'Work location, Optional',
+    ]);
+    expect(screen.getByTestId('request-continue')).toBeEnabled();
+  });
+
+  it('defaults: required ones locked with their values, optional ones OFF without a value, "Not in your credential"', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    expect(screen.getAllByTestId(/^share-claim-/).map((row) => row.props.testID)).toEqual([
+      'share-claim-full_name',
+      'share-claim-employee_id',
+      'share-claim-designation',
+      'share-claim-work_location',
+    ]);
+    // required: the value, a lock and "Required", no switch; read as "required, will be shared"
+    expect(screen.getByText(CLAIMS.full_name)).toBeOnTheScreen();
+    expect(screen.getByTestId('share-required-full_name')).toHaveTextContent('Required');
+    expect(screen.getByTestId('share-claim-full_name')).toHaveProp(
+      'accessibilityLabel',
+      `Full name, ${CLAIMS.full_name}. Required, will be shared.`,
+    );
+    expect(screen.queryByTestId('share-toggle-full_name')).toBeNull();
+    // optional, in the credential: a switch, off, and no value until it is on
+    expect(toggle('designation')).toHaveProp('accessibilityRole', 'switch');
+    expect(toggle('designation')).toHaveProp('accessibilityLabel', 'Share Designation (optional)');
+    expect(toggle('designation')).toHaveProp('accessibilityState', {
+      checked: false,
+      disabled: false,
+    });
+    expect(screen.queryByText(CLAIMS.designation)).toBeNull();
+    expect(screen.getByTestId('share-off-designation')).toHaveTextContent(en.share.optionalOff);
+    // optional, not in the credential: said so, and the switch cannot be turned on
+    expect(screen.getByTestId('share-off-work_location')).toHaveTextContent(
+      'Not in your credential',
+    );
+    expect(toggle('work_location')).toHaveProp('accessibilityState', {
+      checked: false,
+      disabled: true,
+    });
+    expect(screen.getByText(en.share.onlyThese)).toBeOnTheScreen();
+    expect(summary()).toHaveTextContent('You’re sharing 2 of 4 requested details');
+    expect(summary()).toHaveProp('accessibilityLiveRegion', 'polite');
+  });
+
+  it('turning one on shows its value and counts it; off again hides it; a disabled one stays off', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    await u.press(toggle('designation'));
+    expect(toggle('designation')).toHaveProp('accessibilityState', {
+      checked: true,
+      disabled: false,
+    });
+    expect(screen.getByTestId('share-value-designation')).toHaveTextContent(CLAIMS.designation);
+    expect(summary()).toHaveTextContent('You’re sharing 3 of 4 requested details');
+    await u.press(toggle('work_location'));
+    expect(toggle('work_location')).toHaveProp('accessibilityState', {
+      checked: false,
+      disabled: true,
+    });
+    expect(summary()).toHaveTextContent('You’re sharing 3 of 4 requested details');
+    await u.press(toggle('designation'));
+    expect(screen.queryByText(CLAIMS.designation)).toBeNull();
+    expect(summary()).toHaveTextContent('You’re sharing 2 of 4 requested details');
+  });
+
+  it('Share with the defaults: ONLY the required disclosures; the history names them', async () => {
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
+    expect(disclosed()).toEqual(['full_name', 'employee_id']);
+    vault.openVault();
+    expect((await vault.shares())[0]!.claimNames).toEqual(['full_name', 'employee_id']);
+  });
+
+  it('Share with the optional claim on: it is disclosed too, and named in the history', async () => {
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(toggle('designation'));
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
+    expect(disclosed()).toEqual(['full_name', 'employee_id', 'designation']);
+    vault.openVault();
+    expect((await vault.shares())[0]!.claimNames).toEqual([
+      'full_name',
+      'employee_id',
+      'designation',
+    ]);
+  });
+
+  it('choosing another credential turns every optional claim off again', async () => {
+    await stored({}, { claims: { ...CLAIMS, designation: 'Zyx First Post' } });
+    const second = await stored({}, { claims: { ...CLAIMS, designation: 'Zyx Second Post' } });
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(toggle('designation'));
+    expect(summary()).toHaveTextContent('You’re sharing 3 of 4 requested details');
+    await u.press(screen.getByTestId(`share-option-${second}`));
+    await waitFor(() =>
+      expect(toggle('designation')).toHaveProp('accessibilityState', {
+        checked: false,
+        disabled: false,
+      }),
+    );
+    expect(screen.queryByText('Zyx Second Post')).toBeNull();
+    expect(summary()).toHaveTextContent('You’re sharing 2 of 4 requested details');
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    await screen.findByTestId('share-shared', {}, SLOW);
+    expect(disclosed()).toEqual(['full_name', 'employee_id']);
+  });
+
+  it('nothing leaves the phone before Share: turning claims on and off sends nothing; Decline is access_denied only', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    const asked = world.asked.length;
+    await u.press(toggle('designation'));
+    await u.press(toggle('designation'));
+    await u.press(toggle('designation'));
+    expect(world.asked).toHaveLength(asked);
+    expect(world.posted).toHaveLength(0);
+    await u.press(screen.getByTestId('share-decline'));
+    await waitFor(() => expect(world.posted).toHaveLength(1));
+    expect(world.posted[0]!.body).toBe(`error=access_denied&state=${STATE}`);
+  });
+
+  it('in Sinhala', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    await act(async () => void (await i18n.changeLanguage('si')));
+    expect(screen.getByTestId('share-required-full_name')).toHaveTextContent(si.share.required);
+    expect(screen.getByTestId('share-off-work_location')).toHaveTextContent(
+      si.share.notInCredential,
+    );
+    expect(screen.getByTestId('share-off-designation')).toHaveTextContent(si.share.optionalOff);
+    expect(screen.getByText(si.share.onlyThese)).toBeOnTheScreen();
+    expect(summary()).toHaveTextContent('ඉල්ලූ විස්තර 4 න් 2 ක් ඔබ බෙදා ගනී');
+    expect(toggle('designation')).toHaveProp('accessibilityLabel', expect.stringMatching(/[඀-෿]/));
   });
 });

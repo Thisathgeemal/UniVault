@@ -10,6 +10,7 @@ import {
   type IssuerPublicJwk,
 } from '@univault/crypto-core';
 import * as appInfo from '../src/config/app-info';
+import { mintAuthProof } from '../src/security/auth-proof';
 import { getPublicJwk } from '../src/security/keys';
 import { VaultRecordUnreadable } from '../src/vault/errors';
 import { parseIndex, serializeIndex, type ShareRecord } from '../src/vault/record';
@@ -35,6 +36,7 @@ import {
   EMPLOYMENT,
   link,
   NONCE,
+  optionalDcql,
   PLATFORM,
   RequestWorld,
   RESPONSE_URI,
@@ -49,6 +51,9 @@ const CLAIMS = {
   department: 'Zyx Secret Department',
 };
 const NOW = 1_796_000_000_000;
+/** What authenticateForShare() gives after a successful check (made directly here: the UI tests cover the check). */
+const proof = (nonce = NONCE, signatures = 1) =>
+  mintAuthProof({ nonce, signatures, now: Date.now() });
 const query = (sets: string[][], vcts = [EMPLOYMENT]): CredentialQuery => ({
   id: 'employment-verification',
   vcts,
@@ -112,6 +117,77 @@ describe('claimsToShare()', () => {
     const q = query([['full_name', 'employee_id']]);
     expect(claimsToShare(q, credentialWith(['full_name', 'designation']))).toBeNull();
   });
+
+  describe('optional claims (Decision 047)', () => {
+    // full_name, employee_id required; designation, work_location optional; every combination listed
+    const q = query([
+      ['full_name', 'employee_id', 'designation', 'work_location'],
+      ['full_name', 'employee_id', 'designation'],
+      ['full_name', 'employee_id', 'work_location'],
+      ['full_name', 'employee_id'],
+    ]);
+    const all = credentialWith([
+      'full_name',
+      'employee_id',
+      'designation',
+      'work_location',
+      'department',
+    ]);
+
+    it('off by default: the required claims only', () => {
+      expect(claimsToShare(q, all)).toEqual(['full_name', 'employee_id']);
+      expect(claimsToShare(q, all, new Set())).toEqual(['full_name', 'employee_id']);
+    });
+
+    it('each optional claim only when turned on; both; in the request’s order', () => {
+      expect(claimsToShare(q, all, new Set(['designation']))).toEqual([
+        'full_name',
+        'employee_id',
+        'designation',
+      ]);
+      expect(claimsToShare(q, all, new Set(['work_location']))).toEqual([
+        'full_name',
+        'employee_id',
+        'work_location',
+      ]);
+      expect(claimsToShare(q, all, new Set(['work_location', 'designation']))).toEqual([
+        'full_name',
+        'employee_id',
+        'designation',
+        'work_location',
+      ]);
+    });
+
+    it('a name that is no optional claim, or one the credential lacks, adds nothing', () => {
+      expect(claimsToShare(q, all, new Set(['department', 'full_name']))).toEqual([
+        'full_name',
+        'employee_id',
+      ]);
+      const lacking = credentialWith(['full_name', 'employee_id']);
+      expect(claimsToShare(q, lacking, new Set(['designation']))).toEqual([
+        'full_name',
+        'employee_id',
+      ]);
+    });
+
+    it('an optional claim the credential always shows goes anyway, and is not disclosed again', () => {
+      const visible = credentialWith(['full_name', 'employee_id'], ['iss', 'designation']);
+      expect(claimsToShare(q, visible)).toEqual(['full_name', 'employee_id']);
+    });
+
+    it('a combination that is no listed set: null, so nothing can be signed', () => {
+      // hand-made: dcql.ts refuses such claim_sets, so this is the last line of defence
+      const alternatives = query([
+        ['full_name', 'designation'],
+        ['full_name', 'work_location'],
+      ]);
+      expect(claimsToShare(alternatives, all)).toBeNull();
+      expect(claimsToShare(alternatives, all, new Set(['designation']))).toEqual([
+        'full_name',
+        'designation',
+      ]);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -127,6 +203,7 @@ describe('buildPresentation()', () => {
       clientId: CLIENT_ID,
       nonce: NONCE,
       now: NOW,
+      proof: proof(),
     });
     const disclosed = decodeDisclosures(presentation);
     expect(disclosed.valid).toBe(true);
@@ -160,6 +237,7 @@ describe('buildPresentation()', () => {
         claimNames: ['email'],
         clientId: CLIENT_ID,
         nonce: NONCE,
+        proof: proof(),
       }),
     ).rejects.toThrow();
   });
@@ -280,9 +358,9 @@ describe('sendPresentation()', () => {
 // ---------------------------------------------------------------------------
 describe('sharePendingRequest() and the share history', () => {
   let world: RequestWorld;
-  async function readyRequest() {
+  async function readyRequest(changes?: ConstructorParameters<typeof RequestWorld>[0]) {
     process.env.EXPO_PUBLIC_API_BASE_URL = `${PLATFORM}/api/v1`;
-    world = new RequestWorld();
+    world = new RequestWorld(changes);
     globalThis.fetch = world.fetch;
     const parsed = parseRequestLink(link(), { allowPrivateHttp: true });
     if (!parsed.ok) throw new Error(parsed.reason);
@@ -301,7 +379,7 @@ describe('sharePendingRequest() and the share history', () => {
     const id = await storedCredential();
     await readyRequest();
     world.answers[RESPONSE_URI] = { text: '{}' };
-    const summary = await sharePendingRequest([
+    const summary = await sharePendingRequest(proof(), [
       { queryId: 'employment-verification', credentialId: id },
     ]);
     expect(summary).toEqual({
@@ -322,7 +400,7 @@ describe('sharePendingRequest() and the share history', () => {
     for (const value of Object.values(CLAIMS)) expect(kept).not.toContain(value);
     expect(kept).not.toContain(NONCE);
     // a second tap has nothing to send
-    expect(await sharePendingRequest([{ queryId: 'x', credentialId: id }])).toBeNull();
+    expect(await sharePendingRequest(proof(), [{ queryId: 'x', credentialId: id }])).toBeNull();
     expect(world.posted).toHaveLength(1);
   });
 
@@ -330,6 +408,7 @@ describe('sharePendingRequest() and the share history', () => {
     const id = await storedCredential();
     await readyRequest();
     const summary = await sharePendingRequest(
+      proof(),
       [{ queryId: 'employment-verification', credentialId: id }],
       { offline: true },
     );
@@ -338,19 +417,25 @@ describe('sharePendingRequest() and the share history', () => {
     expect((await vault.shares())[0]).toMatchObject({ result: 'failed' });
   });
 
-  it('a credential that is gone, or that does not answer: not sent, failed', async () => {
+  it('a credential that is gone: not sent; one that does not answer: mismatch, nothing built; both failed', async () => {
     await readyRequest();
     vault.openVault();
     expect(
-      (await sharePendingRequest([{ queryId: 'employment-verification', credentialId: 'gone' }]))
-        ?.outcome,
+      (
+        await sharePendingRequest(proof(), [
+          { queryId: 'employment-verification', credentialId: 'gone' },
+        ])
+      )?.outcome,
     ).toBe('not-sent');
     const partial = await vault.put(await credential({ full_name: 'Zyx Only Name' }));
     await readyRequest();
     expect(
-      (await sharePendingRequest([{ queryId: 'employment-verification', credentialId: partial }]))
-        ?.outcome,
-    ).toBe('not-sent');
+      (
+        await sharePendingRequest(proof(), [
+          { queryId: 'employment-verification', credentialId: partial },
+        ])
+      )?.outcome,
+    ).toBe('mismatch');
     expect(world.posted).toHaveLength(0);
     const entries = await vault.shares();
     expect(entries.map((e) => [e.result, e.claimNames])).toEqual([
@@ -359,14 +444,52 @@ describe('sharePendingRequest() and the share history', () => {
     ]);
   });
 
+  it('optional claims: the presentation has exactly the required and the chosen disclosures; the history their names', async () => {
+    vault.openVault();
+    const id = await vault.put(await credential({ ...CLAIMS, work_location: 'Zyx Branch Office' }));
+    const disclosed = () => {
+      const body = new URLSearchParams(world.posted.at(-1)!.body).get('vp_token')!;
+      const [presentation] = (JSON.parse(body) as Record<string, string[]>)[
+        'employment-verification'
+      ]!;
+      return decodeDisclosures(presentation!).disclosures.map(({ name }) => name);
+    };
+    const share = async (optional?: string[]) => {
+      await readyRequest({ payload: { dcql_query: optionalDcql() } });
+      world.answers[RESPONSE_URI] = { text: '{}' };
+      return sharePendingRequest(proof(), [
+        {
+          queryId: 'employment-verification',
+          credentialId: id,
+          ...(optional ? { optional } : {}),
+        },
+      ]);
+    };
+    expect((await share())?.outcome).toBe('shared');
+    expect(disclosed()).toEqual(['full_name', 'employee_id']);
+    expect((await share(['work_location']))?.outcome).toBe('shared');
+    expect(disclosed()).toEqual(['full_name', 'employee_id', 'work_location']);
+    expect((await share(['designation', 'work_location']))?.outcome).toBe('shared');
+    expect(disclosed()).toEqual(['full_name', 'employee_id', 'designation', 'work_location']);
+    // never department, which nobody asked for
+    expect((await share(['department']))?.outcome).toBe('shared');
+    expect(disclosed()).toEqual(['full_name', 'employee_id']);
+    expect((await vault.shares()).map((entry) => entry.claimNames)).toEqual([
+      ['full_name', 'employee_id'],
+      ['full_name', 'employee_id', 'designation', 'work_location'],
+      ['full_name', 'employee_id', 'work_location'],
+      ['full_name', 'employee_id'],
+    ]);
+  });
+
   it('a refusal and an unknown outcome are kept as failed and unknown', async () => {
     const id = await storedCredential();
     await readyRequest();
     world.answers[RESPONSE_URI] = { status: 400, text: '{"error":"invalid_request"}' };
-    await sharePendingRequest([{ queryId: 'employment-verification', credentialId: id }]);
+    await sharePendingRequest(proof(), [{ queryId: 'employment-verification', credentialId: id }]);
     await readyRequest();
     world.answers[RESPONSE_URI] = { status: 500, text: '{}' };
-    await sharePendingRequest([{ queryId: 'employment-verification', credentialId: id }]);
+    await sharePendingRequest(proof(), [{ queryId: 'employment-verification', credentialId: id }]);
     expect((await vault.shares()).map((e) => e.result)).toEqual(['unknown', 'failed']);
   });
 
@@ -374,7 +497,9 @@ describe('sharePendingRequest() and the share history', () => {
     const id = await storedCredential();
     await readyRequest();
     world.answers[RESPONSE_URI] = { text: '{}' };
-    const sharing = sharePendingRequest([{ queryId: 'employment-verification', credentialId: id }]);
+    const sharing = sharePendingRequest(proof(), [
+      { queryId: 'employment-verification', credentialId: id },
+    ]);
     vault.closeVault();
     expect((await sharing)?.outcome).toBe('not-sent'); // the vault was locked before the credential was read
   });
