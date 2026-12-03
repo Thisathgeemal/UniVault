@@ -292,7 +292,7 @@ export const en = {
       businessRegistrationNo: 'Business registration number',
       website: 'Website',
       privacyPolicyUrl: 'Privacy policy',
-      purpose: 'Purpose',
+      purpose: 'Internal description (not shown to holders)',
       contactEmail: 'Contact email',
     },
     hints: {
@@ -302,7 +302,8 @@ export const en = {
       businessRegistrationNo: 'For UniVault. Holders do not see it.',
       website: 'Starts with https://. Holders see the host.',
       privacyPolicyUrl: 'Starts with https://. Holders can open it.',
-      purpose: 'Why you ask holders for data, in one sentence.',
+      purpose:
+        'For your staff and UniVault only. Holders see the fixed purpose of the request template instead, never this text.',
       contactEmail: 'For UniVault. Holders do not see it.',
     },
     problems: {
@@ -314,6 +315,8 @@ export const en = {
       url: 'Enter an address that starts with https://.',
       email: 'Enter a valid email address.',
       registration: 'Use letters, digits, spaces and / . - only.',
+      mixedScripts:
+        'Don’t mix alphabets in a name (for example Latin with Cyrillic or Greek letters). Sinhala and Tamil may be used with English letters.',
       server: 'The server did not accept this value.',
     },
     form: {
@@ -338,6 +341,7 @@ export const en = {
       pending: 'Pending verification',
       privacy: 'Privacy policy',
       fallback: 'Without a Sinhala name, holders see the English one.',
+      legalName: 'Legal name: {{name}}',
     },
     keys: {
       title: 'Signing key',

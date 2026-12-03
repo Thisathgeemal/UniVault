@@ -18,6 +18,7 @@ import { ROUTES } from '../src/navigation/routes';
 import { getPublicJwk } from '../src/security/keys';
 import type { NewVaultRecord, StatusCache } from '../src/vault/record';
 import * as vault from '../src/vault/vault';
+import * as verificationRequest from '../src/verifier/verification-request';
 import { VaultRecordUnreadable } from '../src/vault/errors';
 import {
   clearPendingRequest,
@@ -138,6 +139,8 @@ const claimLabels = () =>
 const matchIds = () =>
   screen.getAllByTestId(/^request-match-/).map((card) => card.props.testID as string);
 const shown = () => JSON.stringify(screen.toJSON());
+/** A decline is handed to sendDecline() at once (in the background), so a spy sees whether one was sent. */
+const declines = () => jest.spyOn(verificationRequest, 'sendDecline');
 
 // ---------------------------------------------------------------------------
 describe('a genuine request', () => {
@@ -148,7 +151,14 @@ describe('a genuine request', () => {
     expect(screen.getByRole('header', { name: NAME })).toBeOnTheScreen();
     expect(screen.getByText('lanka-talent-bridge.example')).toBeOnTheScreen();
     expect(screen.getByText(en.verifier.verified)).toBeOnTheScreen();
-    expect(screen.getByText('To check where you work before a job interview.')).toBeOnTheScreen();
+    expect(screen.getByTestId('request-verifier-legal')).toHaveTextContent(
+      'Legal name: Lanka Talent Bridge (Private) Limited',
+    );
+    // the template's purpose in the wallet's words; the profile's free text is not shown (Decision 046)
+    expect(screen.getByTestId('request-purpose-text')).toHaveTextContent(
+      'Confirm your employment details',
+    );
+    expect(shown()).not.toContain('To check where you work before a job interview.');
     expect(screen.getByText('Asks for: Employment credential')).toBeOnTheScreen();
     expect(claimLabels()).toEqual([
       'Full name, Required',
@@ -199,6 +209,200 @@ describe('a genuine request', () => {
     await u.press(screen.getByTestId('paste-submit'));
     expect(await screen.findByTestId('request-verifier', {}, SLOW)).toBeOnTheScreen();
     expect(screen).toHavePathname(ROUTES.verificationRequest);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('the review screen (Decision 046): who, why, what', () => {
+  /** Where each part is on the screen, top to bottom. */
+  const order = (...ids: string[]) => {
+    const text = shown();
+    return ids.map((id) => text.indexOf(`"testID":"${id}"`));
+  };
+
+  it('in this order: who asks, the purpose, the type and names of the claims, the credentials, the buttons', async () => {
+    await stored();
+    await ready();
+    const at = order(
+      'request-verifier',
+      'request-verifier-legal',
+      'request-verifier-verified',
+      'request-purpose',
+      'request-fields',
+      'request-credentials',
+      'request-continue',
+      'request-decline',
+    );
+    expect(at.every((position) => position >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  it('the names of the claims only: no value, and nothing in them says whether the wallet holds them', async () => {
+    await stored();
+    await ready();
+    const fields = within(screen.getByTestId('request-fields'));
+    expect(fields.getByText('Asks for: Employment credential')).toBeOnTheScreen();
+    expect(claimLabels()).toEqual([
+      'Full name, Required',
+      'Employee ID, Required',
+      'Designation, Required',
+    ]);
+    for (const value of Object.values(CLAIMS))
+      expect(fields.queryByText(value, { exact: false })).toBeNull();
+    expect(fields.queryByTestId(/^request-match-/)).toBeNull();
+  });
+
+  it('a KYC request: "Confirm your identity", the KYC type and its claims', async () => {
+    await ready({
+      payload: {
+        dcql_query: dcql(['full_name', 'date_of_birth'], KYC),
+        univault_purpose: { template_id: 'kyc-verification', version: 1 },
+      },
+    });
+    expect(screen.getByTestId('request-purpose-text')).toHaveTextContent('Confirm your identity');
+    expect(screen.getByText('Asks for: KYC credential')).toBeOnTheScreen();
+    expect(claimLabels()).toEqual(['Full name, Required', 'Date of birth, Required']);
+  });
+
+  it('an age request in Sinhala: the Sinhala purpose', async () => {
+    await ready({
+      payload: {
+        dcql_query: dcql(['age_over_18'], KYC),
+        univault_purpose: { template_id: 'age-verification', version: 1 },
+      },
+    });
+    expect(screen.getByTestId('request-purpose-text')).toHaveTextContent(
+      'Confirm you are 18 or older',
+    );
+    await act(async () => void (await i18n.changeLanguage('si')));
+    expect(screen.getByTestId('request-purpose-text')).toHaveTextContent(
+      si.purposes['age-verification'].v1,
+    );
+    expect(screen.getByText(si.request.purposeTitle)).toBeOnTheScreen();
+  });
+
+  it.each<[string, unknown]>([
+    ['a template the wallet has no words for', { template_id: 'loan-verification', version: 1 }],
+    ['a newer version', { template_id: 'employment-verification', version: 2 }],
+    ['a text instead of an id (never shown)', 'Share your NIC to win a prize'],
+    ['no purpose at all', undefined],
+  ])('%s: "Purpose not provided"; Continue and Decline still work', async (_label, purpose) => {
+    await stored();
+    const u = user();
+    await ready({ payload: { univault_purpose: purpose } });
+    expect(screen.getByTestId('request-purpose-unknown')).toHaveTextContent(
+      en.request.purposeUnknown,
+    );
+    expect(screen.queryByTestId('request-purpose-text')).toBeNull();
+    expect(shown()).not.toContain('Share your NIC');
+    expect(screen.getByTestId('request-continue')).toBeEnabled();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    await u.press(screen.getByTestId('request-decline'));
+    await waitFor(() => expect(world.posted).toHaveLength(1));
+    expect(world.posted[0]!.body).toBe(`error=access_denied&state=${STATE}`);
+  });
+
+  it('"Purpose not provided" in Sinhala', async () => {
+    await ready({ payload: { univault_purpose: undefined } });
+    await act(async () => void (await i18n.changeLanguage('si')));
+    expect(screen.getByTestId('request-purpose-unknown')).toHaveTextContent(
+      si.request.purposeUnknown,
+    );
+  });
+
+  it('an unverified organisation: the warning, announced, and no badge', async () => {
+    await ready({ attestation: { verification_status: 'unverified' } });
+    expect(screen.getByRole('alert', { name: en.verifier.unverified })).toBeOnTheScreen();
+    expect(screen.queryByTestId('request-verifier-verified')).toBeNull();
+  });
+
+  it('a name that mixes alphabets: the caution line, with the badge the platform gave', async () => {
+    await ready({ attestation: { display_name: 'Lanka Тalent Bridge' } }); // Cyrillic Т
+    expect(screen.getByRole('alert', { name: en.verifier.mixedScripts })).toBeOnTheScreen();
+    expect(screen.getByTestId('request-verifier-verified')).toBeOnTheScreen();
+  });
+
+  it("an identity that can't be checked: the error, no name, no purpose, no Continue", async () => {
+    await scan({ attestedBy: strangerKey });
+    expect(await screen.findByTestId('request-untrusted', {}, SLOW)).toBeOnTheScreen();
+    expect(shown()).not.toContain(NAME);
+    expect(screen.queryByTestId('request-purpose')).toBeNull();
+    expect(screen.queryByTestId('request-continue')).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('nothing leaves the phone before consent', () => {
+  /** The platform's public keys: needed to check the attestation; no data of the holder. */
+  const GETS = [
+    { url: REQUEST_URI, method: 'GET', accept: 'application/oauth-authz-req+jwt' },
+    { url: `${PLATFORM}/.well-known/univault-platform`, method: 'GET', accept: 'application/json' },
+  ];
+
+  it('scan → review → consent: only GET request_uri and the platform keys; matching is local; no POST', async () => {
+    await stored({}, { claims: { ...CLAIMS, department: 'Zyx Secret Department' } });
+    const u = user();
+    await ready();
+    // the matching is over (ready() waited for it): it asked nothing
+    expect(world.asked).toEqual(GETS);
+    await u.press(screen.getByTestId('request-continue'));
+    await screen.findByTestId('share-claims-employment-verification', {}, SLOW);
+    expect(world.asked).toEqual(GETS);
+    expect(world.posted).toEqual([]);
+    // nothing in a request: no claim value, no wallet metadata, no credential
+    const sent = JSON.stringify(world.asked);
+    for (const value of Object.values(CLAIMS)) expect(sent).not.toContain(value);
+  });
+
+  it('a later scan with the platform keys cached: ONLY GET request_uri, through review and consent', async () => {
+    await stored();
+    // an earlier scan of this session fetched the keys (cached in memory for an hour)
+    expect(
+      (
+        await verificationRequest.loadVerificationRequest({
+          clientId: CLIENT_ID,
+          requestUri: REQUEST_URI,
+        })
+      ).ok,
+    ).toBe(true);
+    world.asked.splice(0);
+    const u = user();
+    await ready();
+    expect(world.asked).toEqual([GETS[0]]);
+    await u.press(screen.getByTestId('request-continue'));
+    await screen.findByTestId('share-claims-employment-verification', {}, SLOW);
+    expect(world.asked).toEqual([GETS[0]]);
+    expect(world.posted).toEqual([]);
+  });
+
+  it('Decline: exactly one POST, error=access_denied and state, and nothing else', async () => {
+    const u = user();
+    const send = declines(); // the spy the "nothing is sent" tests rely on sees a decline
+    await stored();
+    await ready();
+    world.answers[RESPONSE_URI] = { text: '{}' };
+    await u.press(screen.getByTestId('request-decline'));
+    expect(send).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(world.posted).toHaveLength(1));
+    expect(world.asked).toEqual([
+      ...GETS,
+      { url: RESPONSE_URI, method: 'POST', accept: 'application/json' },
+    ]);
+    expect(Object.fromEntries(new URLSearchParams(world.posted[0]!.body))).toEqual({
+      error: 'access_denied',
+      state: STATE,
+    });
+  });
+
+  it('Back without a choice: nothing is sent, the request is forgotten', async () => {
+    const u = user();
+    const send = declines();
+    await ready();
+    await u.press(screen.getByTestId('stack-header-back'));
+    expect(getPendingRequest()).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    expect(world.posted).toEqual([]);
+    expect(world.asked).toEqual(GETS);
   });
 });
 
@@ -415,14 +619,50 @@ describe('Continue, Decline, expiry', () => {
     await waitFor(() => expect(world.posted).toHaveLength(1));
   });
 
-  it('when its time is over: says so, and Continue is off', async () => {
+  it('when its time is over: "This request has expired", Continue is off, Decline sends nothing', async () => {
     await stored();
+    const u = user();
     const at = Math.floor(Date.now() / 1000);
     await ready({ at, payload: { exp: at + 2 }, attestation: { exp: at + 2 } });
-    expect(await screen.findByTestId('request-expired', {}, SLOW)).toBeOnTheScreen();
+    expect(await screen.findByTestId('request-expired', {}, SLOW)).toHaveTextContent(
+      /^This request has expired/,
+    );
+    expect(screen.getByTestId('request-expired').props.accessibilityRole).toBe('alert');
     expect(screen.queryByTestId('request-countdown')).toBeNull();
     expect(screen.getByTestId('request-continue')).toBeDisabled();
     expect(screen.getByTestId('request-decline')).toBeEnabled();
+    const send = declines();
+    await u.press(screen.getByTestId('request-decline'));
+    expect(getPendingRequest()).toBeNull();
+    expect(await screen.findByText(en.request.declined)).toBeOnTheScreen();
+    expect(send).not.toHaveBeenCalled();
+    expect(world.posted).toEqual([]);
+  });
+
+  it('expired a few seconds before its end (the answer needs time to arrive)', async () => {
+    await stored();
+    const at = Math.floor(Date.now() / 1000);
+    // 4 s left by the verifier's clock: less than the margin
+    await ready({ at, payload: { exp: at + 4 }, attestation: { exp: at + 4 } });
+    expect(screen.getByTestId('request-expired')).toBeOnTheScreen();
+    expect(screen.getByTestId('request-continue')).toBeDisabled();
+  });
+
+  it('expiring on the consent: Share is off, and Decline there sends nothing either', async () => {
+    await stored();
+    const u = user();
+    await ready();
+    await u.press(screen.getByTestId('request-continue'));
+    await screen.findByTestId('share-claims-employment-verification', {}, SLOW);
+    const later = Date.now() + 10 * 60_000;
+    jest.spyOn(Date, 'now').mockReturnValue(later);
+    expect(await screen.findByTestId('request-expired', {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByTestId('share-confirm')).toBeDisabled();
+    const send = declines();
+    await u.press(screen.getByTestId('share-decline'));
+    expect(getPendingRequest()).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    expect(world.posted).toEqual([]);
   });
 });
 

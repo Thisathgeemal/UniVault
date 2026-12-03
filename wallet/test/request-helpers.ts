@@ -112,6 +112,7 @@ export function requestObject(changes: Changes = {}): string {
       nonce: NONCE,
       state: STATE,
       dcql_query: dcql(),
+      univault_purpose: { template_id: 'employment-verification', version: 1 },
       client_metadata: {
         vp_formats_supported: {
           'dc+sd-jwt': { 'sd-jwt_alg_values': ['RS256'], 'kb-jwt_alg_values': ['ES256'] },

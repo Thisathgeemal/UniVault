@@ -2,7 +2,7 @@
 
 **Sprint:** S3 · **Requirements:** FR-VER-01, NFR-01, NFR-06, NFR-08 · **Decision:**
 [039](../dev-log/decisions.md#decision-039-verifier-identity-platform-verified-profiles-verifier-signing-keys-and-signed-request-objects)
-**Code:** `backend/src/services/verifier-profile.service.ts`, `verifier-keys.service.ts`, `verifier-metadata.service.ts`, `request-object.ts`;
+**Code:** `claims-validation/src/names.ts` (name rule), `backend/src/routes/verifier.routes.ts` (`verifierProfileBody`), `backend/src/services/verifier-profile.service.ts`, `verifier-keys.service.ts`, `verifier-metadata.service.ts`, `request-object.ts`;
 `backend/src/keys/key-store.ts`; `wallet/src/verifier/verifier-identity.ts`, `wallet/src/components/VerifierIdentityCard.tsx`
 **Migration:** `0014_verifier_identity.sql` · **Tests:** `backend/test/verifier-identity.test.ts`, `wallet-verifier.test.ts`, `org-verify-cli.test.ts`,
 `wallet/test/verifier-identity.test.tsx`, `verifier-portal/test/profile.test.tsx`
@@ -22,10 +22,39 @@ with a stranger. If the wallet showed a name from the request, anybody could cho
 | A look-alike organisation registers with UniVault        | It is **unverified**: the holder sees a warning, not a badge. Verifying is the operator's decision, with the registration documents |
 | A code that names another "platform"                     | The wallet's platform is its own configuration. Another origin is refused before anything is sent                                   |
 | HTML, hidden or reordering characters in a name          | Refused by the API and the database, removed by the wallet (`displayText()`)                                                        |
+| A name with look-alike letters of another alphabet       | Refused by the API (section 1.1); the wallet adds a caution line to any such name it is shown                                       |
+| A purpose text that lures ("Share your NIC to win")      | No free text: the request names a template, the wallet shows its own words for it (Decision 046, section 1.2)                       |
 | A stolen verifier key                                    | Rotation: only the active key is published, so requests of the old one are refused (caches: 60 s)                                   |
 | A member of staff at the verifier who edits the profile  | Only administrators may; every edit is recorded (field names, staff, time); names take the badge away                               |
 
-**Not stopped:** a verified verifier that asks for more than it needs, or misuses what it gets; an operator who verifies the wrong organisation; a compromised platform (section 6).
+**Not stopped:** a verified verifier that asks for more than it needs, or misuses what it gets; an operator who verifies the wrong organisation; a compromised platform (section 6); a look-alike name in ONE alphabet (section 1.1).
+
+### 1.1 Look-alike names: the name rule (3 Dec 2026)
+
+A Cyrillic "С" or "о", or a Greek "ο", looks like the Latin letter. "Сeylon Bank" with a Cyrillic С is another name than "Ceylon Bank", but the holder cannot see it.
+
+- **Rule** (`mixesScripts()`, `claims-validation/src/names.ts`; the wallet's copy `wallet/src/lib/scripts.ts`, compared by `wallet/test/purpose.test.ts`): take the Unicode script of every character, ignoring Common (digits, spaces,
+  punctuation, symbols) and Inherited (combining marks, ZWJ, ZWNJ). A name is accepted when at most one script is left, **or every script left is Latin, Sinhala or Tamil** (Sri Lankan names use them alone and together: "ලංකා Bank", "இலங்கை Bank").
+  Anything else is a mixed name: Latin with Cyrillic, Greek, Armenian …; Sinhala with Cyrillic; Cyrillic with Greek; a script the rule does not list (`Other`) together with any other.
+- **Where:** `PATCH /verifier/profile` refuses `displayName`, `displayNameSi` and `legalName` that break it (`400 VALIDATION_ERROR`, the field and a clear message; [verifier-api.md](../api/verifier-api.md) §4.1); the verifier portal shows its own words on the field.
+  Issuers have no profile to save (their names come from the seed and the operator); a test checks that every organisation, display, Sinhala and legal name of the seed passes.
+- **Wallet:** whatever it is shown (a name signed before the rule, or by a platform that does not have it) gets an extra **caution line** in the identity card ("Check this name carefully: it mixes different alphabets …", expired colours, announced as an alert). The badge stays
+  what the platform said.
+- **Not covered:** a whole name in one other alphabet that looks Latin ("Рау" in Cyrillic only), confusable letters within one script (rn / m, l / I), and look-alike website hosts (only the host is shown; IDN hosts are not checked). The operator's check before `org:verify`
+  is the defence there (section 3).
+
+### 1.2 Where each value on the holder's screen comes from
+
+| Shown on the review screen (`app/(tabs)/scan/request.tsx`) | Source                                                                                        | Never from          |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------- |
+| Display name (large), Sinhala name                         | The attestation, signed by the **platform** key (`verifyAttestedRequest()`)                   | The QR code         |
+| Legal name, website host, verified / unverified            | The same attestation                                                                          | The QR code         |
+| "We can't confirm who is asking" / "can't check"           | A failed check (no name), or no platform configured in the wallet                             |                     |
+| Purpose                                                    | `univault_purpose` of the **verifier-signed** request → the wallet's own words (Decision 046) | Any text of anybody |
+| Credential type, claim names                               | The signed request's DCQL → the wallet's own labels (`credentialTypes.*`, `claimLabel()`)     | The request's words |
+| Time left                                                  | The request's lifetime (`exp − iat`), counted from the fetch on the phone                     | The phone's clock   |
+
+The QR code gives only `client_id` and `request_uri`, which say where to fetch; nothing of it is displayed. The profile's own `purpose` (free text of the verifier, in the metadata and attestation) is **not shown** by the wallet since Decision 046.
 
 ## 2. How it works
 
@@ -48,7 +77,8 @@ flowchart LR
 ```
 
 1. The wallet takes the verifier's identifier (`client_id` of a request without its prefix). It must be exactly `<its platform>/api/v1/verifiers/<id>`.
-2. It fetches the request, then the platform's keys from the fixed address, both with `safeFetch()`. The statement about the verifier is the **attestation** in the request's header (`verifyAttestedRequest()`). (`fetchVerifierIdentity()` reads the same from the signed metadata; no screen uses it.)
+2. It fetches the request, then the platform's keys from the fixed address, both with `safeFetch()`. **The keys are cached in memory for an hour** (`PLATFORM_KEYS_TTL_MS`, phone clock; a clock that went backwards fetches again; gone when the
+   app ends); a statement whose `kid` the cached keys do not know (a rotated platform key) fetches them **once** more, anything else (a bad signature) is not retried. A failed fetch is never cached. The statement about the verifier is the **attestation** in the request's header (`verifyAttestedRequest()`). (`fetchVerifierIdentity()` reads the same from the signed metadata; no screen uses it.)
 3. It checks the platform's signature, `typ`, `iss`, `sub`, the key in `cnf`, the addresses in `redirect_uris`, the time (phone's clock ± 10 minutes, at most an hour long) and every member.
 4. It checks the request object with the key of that statement: `typ`, kid, signature, `client_id`, `aud`, time, `response_mode`, nonce, query; the `response_uri` must be on the platform and one of the attested addresses ([mobile-wallet.md](../frontend/mobile-wallet.md) section 30).
 5. The card shows the identity. Without a valid one there is an error and no name.
@@ -153,6 +183,7 @@ the first `keys:init` with verifiers. A key in a retired state verifies nothing:
 - Every request makes the wallet ask the platform about that verifier: **the platform learns which verifier a wallet is dealing with, and when** (not the holder, no credential, no request). Since Decision 041 the request carries a verifier attestation (§12) and the wallet asks for no metadata; but the platform **hosts the request**, so it still learns that some wallet fetched one of that verifier.
 - UniVault's own types (`univault-verifier+jwt`, the well-known names) are not registered, and other wallets do not know them. The `verifier_attestation` prefix (§5.9.3, §12), the standard way to say nearly the same, is used for requests (Decision 041).
 - The registration number is not checked against anything by software, and may change without a new verification.
+- The name rule (section 1.1) catches mixed alphabets only, not a look-alike in one alphabet; it is applied when a profile is saved, so names saved before 3 Dec 2026 are not re-checked (the seed's pass; the wallet's caution line covers the rest).
 - The operator's name in the events is what was typed; access to the server is what counts.
 - A profile has no version: two administrators who save at once do not notice.
 - Disclosed claims are kept in plain JSONB for the retention period: encryption at rest is future work (§7).

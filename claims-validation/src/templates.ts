@@ -36,8 +36,15 @@ export interface VerificationTemplate {
   id: string;
   version: number;
   name: TemplateText;
-  /** What the verifier uses the answer for. */
+  /** What the verifier uses the answer for (for staff: the verifier portal). */
   purpose: TemplateText;
+  /**
+   * The purpose in the holder's words, shown by the wallet before anything is shared (Decision 046). Display only: not
+   * in the DCQL query, so it may be stated for a released version (docs/verification/templates.md §4). The wallet ships
+   * its own copy of every one (wallet/src/verifier/purpose.ts, a test compares them) and shows it for the
+   * `univault_purpose` claim of the signed request: a verifier names a template, never a text.
+   */
+  holderPurpose: TemplateText;
   /** The credential types that answer it: vct values (a test compares them with the schema files). */
   credentialTypes: readonly string[];
   attributes: readonly TemplateAttribute[];
@@ -59,6 +66,10 @@ export const VERIFICATION_TEMPLATES: readonly VerificationTemplate[] = [
     purpose: {
       en: 'To check where a person works and in which position.',
       si: 'පුද්ගලයෙකු සේවය කරන ස්ථානය සහ තනතුර පරීක්ෂා කිරීමට.',
+    },
+    holderPurpose: {
+      en: 'Confirm your employment details',
+      si: 'ඔබගේ රැකියා විස්තර තහවුරු කරන්න',
     },
     credentialTypes: [EMPLOYMENT_VCT],
     attributes: [
@@ -98,6 +109,7 @@ export const VERIFICATION_TEMPLATES: readonly VerificationTemplate[] = [
       en: 'To identify a new customer (customer due diligence).',
       si: 'නව පාරිභෝගිකයෙකු හඳුනා ගැනීමට (පාරිභෝගික නිසි විමසුම).',
     },
+    holderPurpose: { en: 'Confirm your identity', si: 'ඔබගේ අනන්‍යතාව තහවුරු කරන්න' },
     credentialTypes: [KYC_VCT],
     attributes: [
       {
@@ -156,6 +168,11 @@ export const VERIFICATION_TEMPLATES: readonly VerificationTemplate[] = [
       en: 'To check that a person is 18 or older, without the date of birth.',
       si: 'උපන් දිනය නොමැතිව, පුද්ගලයෙකු වයස අවුරුදු 18 හෝ ඊට වැඩි දැයි පරීක්ෂා කිරීමට.',
     },
+    // "18 or older", not "over 18": age_over_18 is true from the 18th birthday (Decision 005)
+    holderPurpose: {
+      en: 'Confirm you are 18 or older',
+      si: 'ඔබ වයස අවුරුදු 18 හෝ ඊට වැඩි බව තහවුරු කරන්න',
+    },
     credentialTypes: [KYC_VCT],
     attributes: [
       {
@@ -188,6 +205,27 @@ export function findTemplate(
 ): VerificationTemplate | undefined {
   return all.filter((t) => t.id === id && (version === undefined || t.version === version)).at(-1);
 }
+
+// ---------------------------------------------------------------------------
+// The purpose of a request (Decision 046)
+
+/**
+ * UniVault's extension claim of a signed request object: WHICH template's purpose applies, never its text. Not an
+ * OpenID4VP parameter; wallets that do not know it ignore it (OpenID4VP 1.0 §5: unknown parameters are ignored).
+ */
+export const PURPOSE_CLAIM = 'univault_purpose';
+
+/** snake_case, like the other claims of a request object. */
+export interface PurposeClaim {
+  template_id: string;
+  version: number;
+}
+
+/** The value of `univault_purpose` for a request made from this template. */
+export const purposeClaim = ({ id, version }: VerificationTemplate): PurposeClaim => ({
+  template_id: id,
+  version,
+});
 
 // ---------------------------------------------------------------------------
 // DCQL (OpenID4VP 1.0, section 6)
@@ -290,6 +328,8 @@ export function checkTemplate(template: VerificationTemplate, schemas: TemplateS
   const problems: string[] = [];
   if (!/^[a-z][a-z0-9-]{2,59}$/.test(template.id)) problems.push('the id is not accepted');
   if (template.credentialTypes.length === 0) problems.push('no credential type');
+  if (!template.holderPurpose.en.trim() || !template.holderPurpose.si.trim())
+    problems.push('no purpose for holders in both languages');
   const paths = template.attributes.map(({ path }) => claimId(path));
   // OpenID4VP 1.0, section 6.1: the same claim must not be pointed to more than once
   if (new Set(paths).size !== paths.length) problems.push('a claim is asked for twice');

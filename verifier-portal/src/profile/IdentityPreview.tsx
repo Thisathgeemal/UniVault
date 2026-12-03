@@ -1,6 +1,7 @@
 /**
  * "How holders will see you": the wallet's VerifierIdentityCard (wallet/src/components), drawn with the portal's
- * tokens: the brand-soft disclosure panel, name in English or Sinhala, host, verification, purpose, privacy link.
+ * tokens: the brand-soft disclosure panel, name in English or Sinhala, legal name (when it differs), host, verification,
+ * privacy link. Not the profile's purpose: the wallet does not show it (Decision 046; holders see the template's purpose).
  */
 import { FilterTabs } from '@univault/portal-ui';
 import { CircleAlert, ShieldCheck } from 'lucide-react';
@@ -13,6 +14,7 @@ export function IdentityPreview({ form, verified }: { form: ProfileForm; verifie
   const [language, setLanguage] = useState<'en' | 'si'>('en');
   const english = form.displayName.trim();
   const name = (language === 'si' && form.displayNameSi.trim()) || english;
+  const legalName = form.legalName.trim();
   const host = hostOf(form.website);
   return (
     <section aria-labelledby="identity-preview" className="flex flex-col gap-3">
@@ -35,6 +37,11 @@ export function IdentityPreview({ form, verified }: { form: ProfileForm; verifie
         <p className="break-words text-h3 text-text" lang={name === english ? 'en' : 'si'}>
           {name || t('profile.preview.noName')}
         </p>
+        {legalName && legalName !== name ? (
+          <p className="break-words text-body-sm text-text-muted">
+            {t('profile.preview.legalName', { name: legalName })}
+          </p>
+        ) : null}
         <p className="break-all text-body-sm text-text-muted">
           {host ?? t('profile.preview.noWebsite')}
         </p>
@@ -49,9 +56,6 @@ export function IdentityPreview({ form, verified }: { form: ProfileForm; verifie
             {t('profile.preview.pending')}
           </p>
         )}
-        {form.purpose.trim() ? (
-          <p className="break-words text-body-sm text-text-muted">{form.purpose.trim()}</p>
-        ) : null}
         {hostOf(form.privacyPolicyUrl) ? (
           <p className="text-body-sm text-accent-text-on-soft underline">
             {t('profile.preview.privacy')}

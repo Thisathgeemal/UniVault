@@ -15,6 +15,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   findTemplate,
+  PURPOSE_CLAIM,
+  purposeClaim,
   toDcqlQuery,
   type TemplateText,
 } from '@univault/claims-validation/templates';
@@ -432,6 +434,8 @@ export function createVerificationSessionsService(
           nonce,
           state: session.state,
           dcql_query: toDcqlQuery(template),
+          // which template's purpose, never a text: the wallet shows its own words for it (Decision 046)
+          [PURPOSE_CLAIM]: purposeClaim(template),
           client_metadata: CLIENT_METADATA,
         },
         session.expiresAt,

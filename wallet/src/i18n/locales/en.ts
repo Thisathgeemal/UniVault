@@ -256,6 +256,15 @@ export const en = {
       'We couldn’t confirm whether {{verifier}} received your details. Ask the organisation whether it arrived.',
   },
   /** Verification request (app/(tabs)/scan/request.tsx). */
+  /**
+   * The purpose of a request, by template and version (src/verifier/purpose.ts, Decision 046). The SAME words as
+   * holderPurpose in claims-validation/src/templates.ts (test/purpose.test.ts). Never from a request.
+   */
+  purposes: {
+    'employment-verification': { v1: 'Confirm your employment details' },
+    'kyc-verification': { v1: 'Confirm your identity' },
+    'age-verification': { v1: 'Confirm you are 18 or older' },
+  },
   request: {
     title: 'Verification request',
     checking: 'Checking who is asking…',
@@ -272,6 +281,11 @@ export const en = {
     minutesLeft_one: '{{count}} minute left',
     minutesLeft_other: '{{count}} minutes left',
     expired: 'This request has expired. Ask the organisation for a new QR code.',
+    purposeTitle: 'Purpose',
+    purposeUnknown: 'Purpose not provided',
+    purposeUnknownHint: 'The organisation didn’t say what this is for. You can still decline.',
+    purposeHint: 'Set by UniVault for this kind of request, not written by the organisation.',
+    fieldsTitle: 'Details requested',
     continue: 'Continue',
     decline: 'Decline',
     declined: 'Declined. Nothing was shared.',
@@ -847,6 +861,10 @@ export const en = {
   verifier: {
     verified: 'Verified by UniVault',
     unverified: 'This organisation hasn’t been verified by UniVault',
+    verifiedLabel: 'Verified by UniVault: UniVault checked who this organisation is',
+    legalName: 'Legal name: {{name}}',
+    mixedScripts:
+      'Check this name carefully: it mixes different alphabets, so it could imitate another organisation’s name.',
     privacy: 'Privacy policy',
     open: {
       title: 'Open the privacy policy?',

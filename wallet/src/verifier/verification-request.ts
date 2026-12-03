@@ -11,6 +11,7 @@ import { privateHttpOffersAllowed } from '../config/app-info';
 import { checkUrl, safeFetch } from '../offers/safe-fetch';
 import { parseDcql, type CredentialQuery } from './dcql';
 import type { RequestLink } from './parse-request';
+import { readPurpose, type RequestPurpose } from './purpose';
 import {
   CLIENT_ID_PREFIX,
   ownPlatform,
@@ -25,6 +26,11 @@ export type { RequestCheck } from './verifier-identity';
 export interface VerificationRequest {
   identity: VerifierIdentity;
   queries: readonly CredentialQuery[];
+  /**
+   * Which template's purpose (signed by the verifier: `univault_purpose`); the words are the wallet's own (purpose.ts).
+   * null: the request names none, or a malformed one.
+   */
+  purpose: RequestPurpose | null;
   /** With its prefix: the audience of the answer. */
   clientId: string;
   nonce: string;
@@ -164,6 +170,7 @@ export async function loadVerificationRequest(
     request: {
       identity,
       queries,
+      purpose: readPurpose(payload),
       clientId: link.clientId,
       nonce,
       state: state ?? null,

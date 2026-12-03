@@ -4,9 +4,11 @@
  * (src/verifier/pending-request.ts), never from the route. Leaving it, Decline and every lock forget it; opened without
  * one (a deep link, or after a lock) it says so. Nothing is shown of a request that was not verified.
  *
- * Steps on this one route (a route change would forget the request): review → consent (exactly the claims that will be
- * shared, with their values, and the credential used) → Share = authenticate() → sending → outcome. Decline tells the
- * verifier `access_denied` (in the background). Development builds add "Details" under a refusal: the code of the check
+ * Steps on this one route (a route change would forget the request): review (who asks, the purpose, the credential type
+ * and the names of the claims asked for) → consent (exactly the claims that will be shared, with their values, and the
+ * credential used) → Share = authenticate() → sending → outcome. Decline tells the verifier `access_denied` (in the
+ * background). Back, another tab or a lock without a choice send NOTHING: the request is forgotten and the verifier's
+ * session expires (mobile-wallet.md §30.1). Once the request has expired, nothing is sent at all, Decline included. Development builds add "Details" under a refusal: the code of the check
  * that failed (never an address, key or value); release builds show the generic message only.
  */
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -46,6 +48,7 @@ import type { CredentialQuery } from '../../../src/verifier/dcql';
 import {
   clearPendingRequest,
   declineRequest,
+  REQUEST_EXPIRY_MARGIN_MS,
   getPendingRequest,
   retryRequest,
   sharePendingRequest,
@@ -53,6 +56,7 @@ import {
   type ShareChoice,
   type ShareSummary,
 } from '../../../src/verifier/pending-request';
+import { purposeKey } from '../../../src/verifier/purpose';
 import { claimsToShare } from '../../../src/verifier/share';
 import type {
   RequestCheck,
@@ -176,7 +180,8 @@ function Ready({
   const { identity, queries } = request;
   const { data } = useVaultMatches(queries);
   const [consent, setConsent] = useState(false);
-  const left = Math.ceil((request.endsAt - now) / 1000);
+  // ends a little before the verifier's clock says so: an answer sent in the last seconds would arrive too late
+  const left = Math.ceil((request.endsAt - REQUEST_EXPIRY_MARGIN_MS - now) / 1000);
   const expired = left <= 0;
 
   const matches = data.state === 'ready' ? data.value : null;
@@ -189,7 +194,9 @@ function Ready({
   const answerable = matches !== null && queries.every((query) => usableFor(query).length > 0);
 
   const decline = () => {
-    void declineRequest(); // forgets it now; the verifier is told in the background
+    // expired: the verifier's session is over, so nothing is sent (it is only forgotten)
+    if (expired) clearPendingRequest();
+    else void declineRequest(); // forgets it now; the verifier is told in the background
     toast.show({ message: t('request.declined') });
     onLeave();
   };
@@ -226,9 +233,12 @@ function Ready({
   return (
     <>
       <VerifierIdentityCard testID="request-verifier" result={{ ok: true, identity }} />
-      {queries.map((query) => (
-        <Requested key={query.id} query={query} />
-      ))}
+      <Purpose request={request} testID="request-purpose" />
+      <Section title={t('request.fieldsTitle')} testID="request-fields">
+        {queries.map((query) => (
+          <Requested key={query.id} query={query} />
+        ))}
+      </Section>
       <AppText tone="muted">{t('request.issuerShown')}</AppText>
       <Section title={t('request.yours')} testID="request-credentials">
         {data.state === 'failed' || data.state === 'unreadable' ? (
@@ -268,7 +278,31 @@ function Ready({
   );
 }
 
-/** What is asked for, in the holder's words. */
+/**
+ * Why the verifier asks: the wallet's own words for the template the signed request names (src/verifier/purpose.ts),
+ * never a text of the request. Unknown or missing: "Purpose not provided" (Continue and Decline stay as they are).
+ */
+function Purpose({ request, testID }: { request: VerificationRequest; testID: string }) {
+  const { t } = useTranslation();
+  const key = purposeKey(request.purpose);
+  return (
+    <Section title={t('request.purposeTitle')} testID={testID}>
+      {key ? (
+        <>
+          <AppText testID={`${testID}-text`}>{t(key)}</AppText>
+          <AppText tone="muted">{t('request.purposeHint')}</AppText>
+        </>
+      ) : (
+        <>
+          <AppText testID={`${testID}-unknown`}>{t('request.purposeUnknown')}</AppText>
+          <AppText tone="muted">{t('request.purposeUnknownHint')}</AppText>
+        </>
+      )}
+    </Section>
+  );
+}
+
+/** What is asked for: the credential type and the names of the claims, in the holder's words (no values). */
 function Requested({ query }: { query: CredentialQuery }) {
   const { t, i18n } = useTranslation();
   const locale = isLanguage(i18n.language) ? i18n.language : 'en';
@@ -334,7 +368,7 @@ function Matches({
 }
 
 /**
- * Consent: who asks (with the platform's verified badge or the unverified warning, and its purpose), the credential used
+ * Consent: who asks (with the platform's verified badge or the unverified warning) and the request's purpose, the credential used
  * for each query (a choice when there are several), and EXACTLY the claims that will be shared, with their values. Share
  * asks the holder to authenticate first; a cancelled or failed authentication sends nothing.
  */
@@ -386,6 +420,7 @@ function Consent({
         testID="share-verifier"
         result={{ ok: true, identity: request.identity }}
       />
+      <Purpose request={request} testID="share-purpose" />
       {request.queries.map((query) => {
         const options = usable[query.id]!;
         return (

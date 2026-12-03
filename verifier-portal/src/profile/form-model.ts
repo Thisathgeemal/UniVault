@@ -21,6 +21,8 @@ export type ProfileProblem =
   | 'url'
   | 'email'
   | 'registration'
+  /** A name that mixes alphabets (the backend's name rule, verifier-identity.md §1.1): only the backend decides it. */
+  | 'mixedScripts'
   | 'server';
 
 export const REQUIRED_FIELDS: readonly ProfileField[] = ['displayName', 'legalName'];
@@ -88,12 +90,22 @@ export function validateProfile(form: ProfileForm): ProfileErrors {
   return errors;
 }
 
+/**
+ * The backend's message of its name rule (claims-validation MIXED_SCRIPTS_MESSAGE): recognised, not re-checked here, so
+ * that the rule lives in one place. The test of this portal and the backend's test pin the same words.
+ */
+export const MIXED_SCRIPTS_PREFIX = 'must not mix alphabets';
+
 /** The fields a 400 of the backend names. */
 export function serverErrors(details: unknown): ProfileErrors {
   const errors: ProfileErrors = {};
-  for (const item of Array.isArray(details) ? (details as { path?: unknown }[]) : []) {
+  for (const item of Array.isArray(details)
+    ? (details as { path?: unknown; message?: unknown }[])
+    : []) {
     const field = PROFILE_FIELDS.find((name) => name === item.path);
-    if (field) errors[field] = 'server';
+    if (!field) continue;
+    const mixed = typeof item.message === 'string' && item.message.startsWith(MIXED_SCRIPTS_PREFIX);
+    errors[field] = mixed ? 'mixedScripts' : 'server';
   }
   return errors;
 }

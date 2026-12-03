@@ -219,6 +219,35 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `wallet/test/classify.test.ts`, `wallet/test/scan-routing.test.tsx`, `wallet/test/scan.test.tsx`, `wallet/test/parse-offer.test.ts`.
 
+### Thu 3 Dec (who asks and why: the verifier identity and purpose screen)
+
+- **Found (audit, Step 0):** the first screen after a scan showed the verifier's display name (h3), host, the badge or the unverified warning, and the **profile's free-text purpose** (written by the verifier, signed by the platform but checked by nobody); no legal name. Every
+  value came from the platform-signed attestation or the verifier-signed request, nothing from the QR code. The templates had a purpose for staff (en, si), but the request did not say which template it was for. Decline was on both screens; Back sent nothing (undocumented).
+- **Done:**
+  - **Purpose (Decision 046):** `holderPurpose` per template (en, si: "Confirm your employment details", "Confirm your identity", "Confirm you are 18 or older"); `univault_purpose: { template_id, version }` in the signed request object; the wallet shows its own words
+    (`src/verifier/purpose.ts`), "Purpose not provided" for an unknown one. No new template version (display only, templates.md §4.2 and changelog). The wallet no longer shows the profile's free text.
+  - **Review screen** (mobile-wallet.md §30.1): name large, legal name, host, badge / warning, purpose, "Details requested" (type and claim names), credentials, Continue / Decline; expired 5 s early and then nothing is sent (Decline only forgets); Back sends nothing.
+  - **Name rule** (verifier-identity.md §1.1): `mixesScripts()` in claims-validation; `PATCH /verifier/profile` refuses mixed alphabets in the three names (Latin, Sinhala, Tamil may be combined); the portal says so on the field; the wallet adds a caution line.
+  - **Tests:** only two GETs before consent (request_uri, platform keys), one POST after Decline, matching local; identity states, purpose known / unknown / malformed, Sinhala, expiry on both screens, mixed names; backend: the claim is signed, name-rule tests, every seed name passes.
+- **Note:** the task asked for "only GET request_uri" before consent; the wallet also GETs the platform's public keys (`/.well-known/univault-platform`) to check the attestation. No holder data; the test asserts exactly these two.
+- **Next:** screenshots ([s3-verifier-identity-guide.md](evidence/s3-verifier-identity-guide.md)) on a phone; Sinhala review of `purposes.*`, `request.purpose*`, `request.fieldsTitle`, `verifier.verifiedLabel`, `verifier.legalName`, `verifier.mixedScripts` and the portal's
+  `profile.problems.mixedScripts`.
+- **Blockers:** None.
+- **Evidence:** `wallet/test/verification-request-ui.test.tsx`, `wallet/test/purpose.test.ts`, `wallet/test/verifier-identity.test.tsx`, `backend/test/verification-sessions.test.ts`, `backend/test/verifier-portal.test.ts`, `claims-validation/test/names.test.ts`,
+  `claims-validation/test/templates.test.ts`, `verifier-portal/test/profile.test.tsx`.
+
+### Thu 3 Dec (follow-up: claim name, line endings, internal description, key cache)
+
+- **Done:**
+  - `univault_purpose` now carries `template_id` (snake_case, like the other request claims); the wallet maps it to its own `templateId`. Nothing was released, so no shim.
+  - `.gitattributes` already had `* text=auto eol=lf`; added binary rules for fonts, webp and zip. The index is all LF, so `git add --renormalize .` would change no line endings, but it would stage every modified file: not run. CLAUDE.md: files use LF.
+  - Verifier portal: the profile's `purpose` is "Internal description (not shown to holders)" with a hint (Sinhala for review); the "How holders will see you" preview no longer shows it and shows the legal name, as the wallet does.
+  - **Found:** the wallet fetched the platform's keys at every check. Now an in-memory cache of an hour, with one refresh on an unknown `kid`; a later scan makes only the GET of the `request_uri` (tested).
+- **Found:** editing files with Python on Windows wrote CRLF (Prettier and an exact-line test failed); scripts now write with `newline=''`.
+- **Next:** as above; Sinhala review of `profile.fields.purpose`, `profile.hints.purpose`, `profile.preview.legalName`.
+- **Blockers:** None.
+- **Evidence:** `wallet/test/verification-request.test.ts` ("the platform keys are cached"), `wallet/test/verification-request-ui.test.tsx`, `verifier-portal/test/profile.test.tsx`.
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.

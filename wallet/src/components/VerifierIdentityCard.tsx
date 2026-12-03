@@ -2,6 +2,7 @@ import { componentTokens } from '@univault/portal-ui/tokens';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { mixesScripts } from '../lib/scripts';
 import { MIN_TOUCH_TARGET } from '../theme';
 import { useTheme } from '../theme/use-theme';
 import type { IdentityResult, VerifierIdentity } from '../verifier/verifier-identity';
@@ -22,8 +23,12 @@ export interface VerifierIdentityCardProps {
 
 /**
  * Who asks: the brand-soft panel at the top of the disclosure screen (design system). The name in the holder's
- * language (else English), the host, whether UniVault has verified it, the purpose and the privacy policy.
+ * language (else English), large; the legal name; the host; whether UniVault has verified it; a caution when a name
+ * mixes alphabets (a possible look-alike); the privacy policy. Every value was signed by the platform.
  * Without a valid identity: an error, and never a name.
+ *
+ * The profile's own `purpose` is NOT shown (Decision 046): it is the verifier's free text. The request screen shows the
+ * purpose of the request's template, in the wallet's own words (src/verifier/purpose.ts).
  */
 export function VerifierIdentityCard({ result, onRetry, testID }: VerifierIdentityCardProps) {
   const { t } = useTranslation();
@@ -52,6 +57,10 @@ function IdentityPanel({
   const theme = useTheme();
   const [asking, setAsking] = useState(false);
   const name = (i18n.language === 'si' && identity.displayNameSi) || identity.displayName;
+  // any name the holder may read: the one shown, the other language's and the legal name
+  const mixed = [identity.displayName, identity.displayNameSi, identity.legalName].some(
+    (text) => text !== null && mixesScripts(text),
+  );
   const { privacyPolicyUrl } = identity;
   const link = theme.colors[PANEL.link];
   const body = { color: theme.colors[PANEL.body] };
@@ -72,9 +81,14 @@ function IdentityPanel({
         },
       ]}
     >
-      <AppText variant="h3" accessibilityRole="header" style={{ color: theme.colors[PANEL.title] }}>
+      <AppText variant="h2" accessibilityRole="header" style={{ color: theme.colors[PANEL.title] }}>
         {name}
       </AppText>
+      {identity.legalName !== name ? (
+        <AppText variant="bodySm" style={body} testID={testID ? `${testID}-legal` : undefined}>
+          {t('verifier.legalName', { name: identity.legalName })}
+        </AppText>
+      ) : null}
       {identity.host ? (
         <AppText variant="bodySm" style={body}>
           {identity.host}
@@ -82,7 +96,12 @@ function IdentityPanel({
       ) : null}
       {identity.isVerified ? (
         // accent, not the status green: it is not the status of a credential
-        <View style={[styles.row, { gap: theme.space(2) }]}>
+        <View
+          accessible
+          accessibilityLabel={t('verifier.verifiedLabel')}
+          style={[styles.row, { gap: theme.space(2) }]}
+          testID={testID ? `${testID}-verified` : undefined}
+        >
           <Icon name="shield-checkmark" size={20} color={link} />
           <AppText variant="label" style={[styles.text, { color: link }]}>
             {t('verifier.verified')}
@@ -93,6 +112,7 @@ function IdentityPanel({
           accessible
           accessibilityRole="alert"
           accessibilityLabel={t('verifier.unverified')}
+          testID={testID ? `${testID}-unverified` : undefined}
           style={[
             styles.row,
             {
@@ -109,10 +129,27 @@ function IdentityPanel({
           </AppText>
         </View>
       )}
-      {identity.purpose ? (
-        <AppText variant="bodySm" style={body}>
-          {identity.purpose}
-        </AppText>
+      {mixed ? (
+        <View
+          accessible
+          accessibilityRole="alert"
+          accessibilityLabel={t('verifier.mixedScripts')}
+          testID={testID ? `${testID}-mixed-scripts` : undefined}
+          style={[
+            styles.row,
+            {
+              backgroundColor: theme.colors.statusExpiredBg,
+              borderRadius: theme.radius.sm,
+              padding: theme.space(2),
+              gap: theme.space(2),
+            },
+          ]}
+        >
+          <Icon name="alert-circle-outline" size={20} color={theme.colors.statusExpired} />
+          <AppText variant="label" style={[styles.text, { color: theme.colors.statusExpiredText }]}>
+            {t('verifier.mixedScripts')}
+          </AppText>
+        </View>
       ) : null}
       {privacy ? (
         <>

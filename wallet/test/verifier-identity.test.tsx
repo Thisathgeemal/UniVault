@@ -358,16 +358,64 @@ describe('VerifierIdentityCard', () => {
       <VerifierIdentityCard result={result} testID="card" {...(onRetry ? { onRetry } : {})} />,
     );
 
-  it('verified: name, host, badge in the accent, purpose, on the brand-soft panel', async () => {
+  it('verified: the name large, the legal name, host, the badge in the accent (announced), on the brand-soft panel', async () => {
     await show({ ok: true, identity: await identity() });
-    expect(screen.getByRole('header', { name: 'Lanka Talent Bridge (Demo)' })).toBeOnTheScreen();
+    const name = screen.getByRole('header', { name: 'Lanka Talent Bridge (Demo)' });
+    expect(name).toHaveStyle({ fontSize: 20 }); // h2: the largest heading of the wallet
+    expect(screen.getByTestId('card-legal')).toHaveTextContent(
+      'Legal name: Lanka Talent Bridge (Private) Limited',
+    );
     expect(screen.getByText('lanka-talent-bridge.example')).toBeOnTheScreen();
-    expect(screen.getByText('To check where you work.')).toBeOnTheScreen();
     expect(screen.getByText(en.verifier.verified)).toHaveStyle({
       color: lightColors.accentTextOnSoft,
     });
+    expect(screen.getByTestId('card-verified').props.accessibilityLabel).toBe(
+      en.verifier.verifiedLabel,
+    );
     expect(screen.getByTestId('card')).toHaveStyle({ backgroundColor: lightColors.brandSoft });
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByTestId('card-mixed-scripts')).toBeNull();
+  });
+
+  it("never shows the profile's own purpose: it is the verifier's free text (Decision 046)", async () => {
+    await show({ ok: true, identity: await identity() });
+    expect(JSON.stringify(screen.toJSON())).not.toContain('To check where you work.');
+  });
+
+  it('a legal name equal to the name shown is not repeated', async () => {
+    await show({
+      ok: true,
+      identity: await identity({ legal_name: 'Lanka Talent Bridge (Demo)' }),
+    });
+    expect(screen.queryByTestId('card-legal')).toBeNull();
+  });
+
+  it.each([
+    ['the name shown (Latin with Cyrillic С)', { display_name: 'Сeylon Bank' }],
+    ['the legal name (Latin with Greek ο)', { legal_name: 'Bank οf Ceylon Limited' }],
+    ['the Sinhala name (Sinhala with Cyrillic)', { display_name_si: 'ලංකා Банк' }],
+  ])('a name that mixes alphabets: a caution line, announced (%s)', async (_label, changes) => {
+    await show({ ok: true, identity: await identity(changes) });
+    const caution = screen.getByRole('alert', { name: en.verifier.mixedScripts });
+    expect(caution).toHaveStyle({ backgroundColor: lightColors.statusExpiredBg });
+    expect(screen.getByText(en.verifier.mixedScripts)).toBeOnTheScreen();
+    // the badge stays what the platform said: the caution is in addition
+    expect(screen.getByText(en.verifier.verified)).toBeOnTheScreen();
+  });
+
+  it('Sinhala, Tamil and Latin together are no mixed name; the caution in Sinhala', async () => {
+    const first = await show({
+      ok: true,
+      identity: await identity({ display_name: 'ලංකා இலங்கை Bank', display_name_si: 'ලංකා Bank' }),
+    });
+    expect(screen.queryByTestId('card-mixed-scripts')).toBeNull();
+    await first.unmount();
+    await i18n.changeLanguage('si');
+    await show({ ok: true, identity: await identity({ display_name: 'Сeylon Bank' }) });
+    expect(screen.getByRole('alert', { name: si.verifier.mixedScripts })).toBeOnTheScreen();
+    expect(screen.getByTestId('card-legal')).toHaveTextContent(
+      si.verifier.legalName.replace('{{name}}', 'Lanka Talent Bridge (Private) Limited'),
+    );
   });
 
   it('in Sinhala: the Sinhala name, else the English one', async () => {

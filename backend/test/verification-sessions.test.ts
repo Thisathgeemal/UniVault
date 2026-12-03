@@ -274,6 +274,7 @@ describe('the request object (request_uri)', () => {
       nonce: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
       state: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
       dcql_query: toDcqlQuery(findTemplate(EMPLOYMENT)!),
+      univault_purpose: { template_id: EMPLOYMENT, version: 1 },
       client_metadata: {
         vp_formats_supported: {
           'dc+sd-jwt': { 'sd-jwt_alg_values': ['RS256'], 'kb-jwt_alg_values': ['ES256'] },
@@ -310,9 +311,35 @@ describe('the request object (request_uri)', () => {
       expect(payload.dcql_query).toEqual(
         JSON.parse(JSON.stringify(toDcqlQuery(findTemplate(id)!))),
       );
+      // the purpose: the template and the version that was stored, never a text (Decision 046)
+      expect(payload.univault_purpose).toEqual({ template_id: id, version: 1 });
+      expect(JSON.stringify(payload)).not.toContain(findTemplate(id)!.holderPurpose.en);
+      expect(JSON.stringify(payload)).not.toContain(findTemplate(id)!.purpose.en);
       expect(payload.client_id).toBe(`verifier_attestation:${BASE}/api/v1/verifiers/bank-a`);
     },
   );
+
+  it('the purpose is part of what the verifier signed: another one breaks the signature', async () => {
+    const { path } = await opened();
+    const jws = (await fetchRequest(path)).body as string;
+    const { attestation } = await verified(jws);
+    const [header, body, signature] = jws.split('.') as [string, string, string];
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString()) as Record<
+      string,
+      unknown
+    >;
+    expect(payload.univault_purpose).toEqual({ template_id: EMPLOYMENT, version: 1 });
+    const forged = Buffer.from(
+      JSON.stringify({
+        ...payload,
+        univault_purpose: { template_id: 'kyc-verification', version: 1 },
+      }),
+    ).toString('base64url');
+    const { jwk } = attestation.payload.cnf as { jwk: EcPublicJwk };
+    expect(
+      verifyEs256Jwt(`${header}.${forged}.${signature}`, [jwk], REQUEST_OBJECT_TYP).valid,
+    ).toBe(false);
+  });
 
   it('keys of other verifiers do not verify it', async () => {
     const { path } = await opened();

@@ -94,6 +94,8 @@ describe('GET /verifier/templates', () => {
       version: 1,
       name: { en: expect.any(String), si: expect.any(String) },
       purpose: { en: expect.any(String), si: expect.any(String) },
+      // what the wallet shows holders for it (Decision 046): staff see the same words
+      holderPurpose: { en: 'Confirm you are 18 or older', si: expect.stringMatching(/[඀-෿]/) },
       credentialTypes: [
         {
           vct: schemas.metadata('KYCCredential').vct,

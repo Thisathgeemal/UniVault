@@ -474,12 +474,14 @@ describe('secrets and untrusted text', () => {
       'src/components/VerifierIdentityCard.tsx',
     ]);
     // untrusted JSON is read by the offer parser, the issuer metadata reader, the status client, the live channel and the verification request only
+    // (purpose.ts: the univault_purpose claim of a request whose signature verification-request.ts has checked)
     expect(matching(/from 'zod'|JSON\.parse\(.*offer/i).sort()).toEqual([
       'src/offers/issuer-metadata.ts',
       'src/scan/classify.ts',
       'src/status/live-channel.ts',
       'src/status/status-client.ts',
       'src/verifier/dcql.ts',
+      'src/verifier/purpose.ts',
       'src/verifier/verification-request.ts',
       'src/verifier/verifier-identity.ts',
     ]);

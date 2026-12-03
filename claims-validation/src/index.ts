@@ -227,3 +227,12 @@ export function checkExternalRef(
   }
   return { externalRef, issues: [] };
 }
+
+// The organisation name rule (mixed alphabets): see names.ts
+export {
+  MIXED_SCRIPTS_MESSAGE,
+  mixesScripts,
+  NAME_SCRIPTS_ALLOWED_TOGETHER,
+  nameScripts,
+  type NameScript,
+} from './names.js';

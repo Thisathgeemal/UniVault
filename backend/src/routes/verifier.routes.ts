@@ -1,3 +1,4 @@
+import { MIXED_SCRIPTS_MESSAGE, mixesScripts } from '@univault/claims-validation';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
@@ -35,6 +36,13 @@ const text = (min: number, max: number) =>
     .refine((value) => !UNSAFE_TEXT.test(value), 'must not contain control characters')
     .refine((value) => !/[<>]/.test(value), 'must not contain < or >');
 
+/**
+ * A name holders are shown: also no mixed alphabets (Latin with Cyrillic or Greek …; Sinhala and Tamil may go with
+ * Latin), so that a look-alike of another organisation's name is refused (docs/security/verifier-identity.md §1.1).
+ */
+const name = (min: number, max: number) =>
+  text(min, max).refine((value) => !mixesScripts(value), MIXED_SCRIPTS_MESSAGE);
+
 /** https, a public host name (no IP address, no localhost), an optional path, nothing else. */
 const httpsUrl = z
   .string()
@@ -52,12 +60,12 @@ const httpsUrl = z
 
 export const verifierProfileBody = z
   .strictObject({
-    displayName: text(2, 120).optional(),
-    displayNameSi: text(2, 120)
+    displayName: name(2, 120).optional(),
+    displayNameSi: name(2, 120)
       .refine((value) => /\p{Script=Sinhala}/u.test(value), 'must be in Sinhala')
       .nullable()
       .optional(),
-    legalName: text(2, 200).optional(),
+    legalName: name(2, 200).optional(),
     businessRegistrationNo: z
       .string()
       .trim()

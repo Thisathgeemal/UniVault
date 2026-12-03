@@ -51,7 +51,8 @@ claims-validation/ @univault/claims-validation (Decision 018): the ONE Ajv confi
                   mapping (path + code + message) and reference rule for holder claims; index.ts is
                   browser-safe, node.ts reads docs/schemas and generates standalone validator code,
                   runtime.ts = the helpers that code needs. Used by the backend and the issuer portal.
-                  templates.ts (`/templates`, browser-safe) = the verification templates and toDcqlQuery() (Decision 040); an attribute's `expected` = the only value accepted
+                  templates.ts (`/templates`, browser-safe) = the verification templates and toDcqlQuery() (Decision 040); an attribute's `expected` = the only value accepted;
+                  `holderPurpose` + purposeClaim() (Decision 046). names.ts = THE name rule (mixesScripts(): no mixed alphabets; wallet copy src/lib/scripts.ts)
 backend/          Node.js + Express 5 API (TypeScript)
   src/config/env.ts         all settings from env vars, validated with zod
   src/app.ts, server.ts     app factory / entry point
@@ -169,7 +170,7 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
                     use-offer-reader, Viewfinder, camera-permission, safe-fetch.ts (THE fetch), issuer-metadata,
                     receive-flow.ts (OpenID4VCI), verify-credential.ts (before every save)
   src/benchmark/    crypto benchmark screen (only with EXPO_PUBLIC_CRYPTO_BENCHMARK=true): platform, compatibility, environment, its own texts
-  src/verifier/     parse-request.ts (THE reader of openid4vp links), verification-request.ts (THE fetch and check of a request), verifier-identity.ts (attestation,
+  src/verifier/     purpose.ts (`univault_purpose` → the wallet's own words, Decision 046), parse-request.ts (THE reader of openid4vp links), verification-request.ts (THE fetch and check of a request), verifier-identity.ts (attestation,
                     signature, platform metadata), dcql.ts (query, matching), pending-request.ts (memory only; sharePendingRequest()), share.ts (THE presentation:
                     claimsToShare, buildPresentation, vpTokenOf, sendPresentation)
   src/status/       status-client.ts (THE signed batch status request), live-channel.ts (THE WebSocket), sync.ts + StatusSync (while
@@ -289,10 +290,10 @@ migrations by hand.
 
 ```
 cd crypto-core && npm test                  # crypto-core tests (823) + coverage: npm run test:coverage
-cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation and templates (60 tests)
+cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation, templates and the name rule (87 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (102 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 2199 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 2343 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd wallet && npm run check:benchmark-bundle   # two real exports: nothing of the benchmark in a normal bundle (PowerShell)
 cd crypto-core && npm run bench | bench:interpreter [-- --runs 100]   # PC baseline of the crypto benchmark
@@ -302,9 +303,9 @@ cd issuer-portal && npm run test:e2e        # Playwright (19 tests), Chromium; o
                                             # (first time: npx playwright install chromium)
 cd portal-core && npm run build | typecheck | test | test:coverage   # shared portal foundation (66 tests; thresholds 98 / 94 / 98 / 99)
 cd verifier-portal && npm run dev           # http://localhost:5174
-cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 164 tests (99 / 99 / 99 / 99); 13 e2e on :4101 and :5181
+cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 166 tests (99 / 99 / 99 / 99); 13 e2e on :4101 and :5181
 cd issuer-portal && npm run test:e2e:delivery   # only: portal click → test wallet told and pulls (Decision 036)
-cd backend && npm test                      # backend tests (1487; rebuilds crypto-core and claims-validation first)
+cd backend && npm test                      # backend tests (1497; rebuilds crypto-core and claims-validation first)
 cd backend && npm run test:fast             # only the fast (parallel) project; test:heavy = only the heavy one
 cd backend && npm run test:coverage         # fails below thresholds: 90 / 86 / 93 / 90 (stmts/branches/funcs/lines)
 cd backend && npm run typecheck             # tsc --noEmit (also rebuilds crypto-core first)
@@ -372,12 +373,16 @@ of `D:/...`. See Sprint 1, Issue 6.
   - Keys: ES256 through the key store (`verifierKeyOwner(id)`, `PLATFORM_KEY_OWNER`); only the ACTIVE key is published. A verifier's identifier comes from `verifierIdentifier()` alone; the `client_id` of requests is `verifier_attestation:` + it (`verifierClientId()`, OpenID4VP 1.0 §5.9.3).
   - Sign requests only with `signRequestObject()` (it sets client_id, aud, iat, exp and the `jwt` header = the platform's attestation). `typ`: `univault-verifier+jwt` and `verifier-attestation+jwt` (platform), `oauth-authz-req+jwt` (verifier), each required by every check.
   - Nothing of staff, contact email or registration number in public metadata.
+  - **Name rule (verifier-identity.md §1.1):** `displayName`, `displayNameSi`, `legalName` must not mix alphabets (`mixesScripts()` of `@univault/claims-validation`: one script, or only Latin / Sinhala / Tamil together). The API refuses (`MIXED_SCRIPTS_MESSAGE`, the portal
+    recognises it by its first words); the wallet's copy (`src/lib/scripts.ts`, a test compares) only adds a caution line. Change the rule in BOTH and in the doc.
   - Wallet: `verifyAttestedRequest()` (requests), `fetchVerifierIdentity()` (metadata) and `verifyRequestObject()` (`src/verifier/verifier-identity.ts`) are the ONLY ways; the platform is the wallet's own configuration, never the request's. `VerifierIdentityCard` takes their result; an invalid one
-    shows an error, never a name. Badge = accent, unverified = expired colours. `Linking.openURL` only there (https, confirmed).
+    shows an error, never a name. Badge = accent, unverified = expired colours. `Linking.openURL` only there (https, confirmed). It never shows the profile's free-text `purpose` (Decision 046).
 - **Verification templates (Decision 040, `docs/verification/templates.md`):** what a verifier may ask for is code (`claims-validation/src/templates.ts`), never a row or a request's own list of claims.
   - Never edit a released version: append a new one (same or fewer claims; more = a new id) and a line in `RELEASED` (`templates.test.ts`). Every claim needs a reason in both languages; labels come from the schema files.
   - Queries only from `toDcqlQuery()`. Before every verification request: `assertTemplateEnabled(organisationId, templateId)`; store id and version. No row in `organisation_templates` = not enabled. Change it only through `setEnabled()` (state and history entry in one transaction).
   - Never `department`, `portrait`, `mobile_number` or `occupation` in a template (data minimisation; a test).
+  - **Purpose (Decision 046, templates.md §4.2):** every version has `holderPurpose` (en, si); requests carry ONLY `univault_purpose: { template_id, version }` (`purposeClaim()`), never a text. The wallet shows its own words (`src/verifier/purpose.ts` + `purposes.*`;
+    `wallet/test/purpose.test.ts` compares them with templates.ts): a new template version needs its words in the wallet. Never a free-text purpose in a request. Display only: no new version for a wording change (changelog line).
   - `acceptedIssuers` is not in the DCQL: whoever checks a presentation enforces it. `age_over_18` may be `false`: read the value.
 - **Verification sessions (Decisions 041 and 042, `docs/api/verification-sessions-api.md`):** no holder data in `verification_sessions`.
   - **Lifecycle:** `pending` → `request_retrieved` → `response_received` → `verified` | `rejected`; `request_retrieved` → `declined`; any non-final → `expired` | `cancelled`. Change a status ONLY through `verification-session-lifecycle.ts` (`TRANSITIONS`; `withSession()` /
@@ -412,7 +417,9 @@ of `D:/...`. See Sprint 1, Issue 6.
     the portal; only hide the Started by column and filter for officers). No claim in history; its data never in localStorage / sessionStorage. Result words and colours only through `ResultBadge` (`STATE_PRESENTATION`).
   - **Wallet (mobile-wallet.md §30):** links only through `parseRequestLink()`, requests only through `loadVerificationRequest()`; it contacts its own platform only; a query it does not support is refused as a whole (never shown in part). The request (nonce, state, addresses) lives ONLY in
     `pending-request.ts`: never in route params, storage, the vault, logs or on screen; cleared on lock, on leaving, by Decline. Decline = `declineRequest()`: forget at once, then `sendDecline()` (`error=access_denied` + `state`, form-encoded, to the attested response_uri) in the background; never blocks leaving. Matching = `useVaultMatches()`
-    (names of claims only). Time left from the fetch, never from the phone's clock.
+    (names of claims only). Time left from the fetch, never from the phone's clock; expired `REQUEST_EXPIRY_MARGIN_MS` (5 s) early, and then NOTHING is sent (Decline only forgets). Back / another tab / lock without a choice send nothing.
+    Review screen order (mobile-wallet.md §30.1): identity card → purpose → type and claim names → credentials → Continue / Decline. Before consent only two GETs (request_uri, platform keys), one once the keys are cached: `verification-request-ui.test.tsx` asserts it.
+    Platform keys: in-memory cache in `verifier-identity.ts` (`PLATFORM_KEYS_TTL_MS` 1 h, one refresh on an unknown kid, failures not cached); `test/setup.ts` clears it before each test (`clearPlatformKeysCache()`).
   - **Sharing (mobile-wallet.md §31):** consent on the request's own route (a route change forgets the request), values only through `useVaultRecord()`; Share ONLY after `authenticate()`; then ONLY `sharePendingRequest()` (takes the request out of memory at
     once) → `claimsToShare()` (the verifier's preferred claim set, disclosures only, never one more) → `buildPresentation()` (crypto-core `createPresentation()` + `createKeyBindingJwt()`, `aud` = whole `client_id`, the request's nonce, signed by `keys.sign()` of
     the credential's own key) → `sendPresentation()` (form-encoded `vp_token` = `{ <query id>: [presentation] }` and `state`; one more try ONLY when no answer came, never after an answer). Outcomes `shared` | `refused` | `not-sent` | `unknown`: say "nothing was
@@ -1138,6 +1145,9 @@ secrets or personal data may appear in responses or logs.
   (ngrok, no Expo login). The backend already listens on all interfaces.
 - **Lock files:** never commit a lock file generated on another operating
   system.
+- **Line endings: every text file uses LF** (`.gitattributes`: `* text=auto eol=lf`; only `*.ps1`, `*.bat`, `*.cmd` are CRLF; Prettier `endOfLine: lf`).
+  Editing files with a script on Windows: write with `newline=''` (Python) or the file gets CRLF and Prettier / exact-line tests fail (3 Dec 2026). Never run
+  `git add --renormalize .` with other changes in the tree: it stages every tracked file.
 - **Tests:** run Vitest from PowerShell or cmd, not Git Bash (see Commands).
 
 ## Documentation and evidence
@@ -1203,6 +1213,7 @@ secrets or personal data may appear in responses or logs.
   | 043 | Disclosed attributes stored only for accepted results, for a limited time     | Accepted |
   | 044 | Over-disclosure fails policy                                                  | Accepted |
   | 045 | Officers see only their own verification sessions                             | Accepted |
+  | 046 | Purpose is template-defined and signed; no free text                          | Accepted |
 
 - **Evidence screenshots:** `docs/dev-log/evidence/s<sprint>-<YYYY-MM-DD>-<feature>-<what>.png`.
 - **Commits:** include the Jira key, e.g. `SCRUM-XX: <summary>`.
@@ -1210,14 +1221,14 @@ secrets or personal data may appear in responses or logs.
 ## Done so far (Sprint 1, Sprint 2 from 27 Nov, Sprint 3 from 1 Dec)
 
 Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-validation 1 Dec; the portals and their packages 1 Dec): **crypto-core 823 tests** (15 files; 99.54% statements, 98.01% branches, 100% functions, 99.74% lines), **backend
-1487 tests** (40 files in two Vitest projects; 94.68% statements, 92.46% branches, 97.17% functions, 94.89% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
+1497 tests** (40 files in two Vitest projects; 94.68% statements, 92.46% branches, 97.17% functions, 94.89% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
 files; 98.2% statements, 92.86% branches, 98.46% functions, 98.82% lines;
 thresholds 96 / 91 / 97 / 98) plus **19 Playwright e2e tests**, **portal-core 66 tests** (6 files; 98.64% statements,
-94.71% branches, 98.31% functions, 99.46% lines; thresholds 98 / 94 / 98 / 99), **verifier-portal 164 tests** (8 files; 99.69% statements,
+94.71% branches, 98.31% functions, 99.46% lines; thresholds 98 / 94 / 98 / 99), **verifier-portal 166 tests** (8 files; 99.69% statements,
 99.45% branches, 99.08% functions, 99.83% lines; thresholds 99 / 99 / 99 / 99) plus **13 Playwright e2e tests**, **portal-ui 102
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 2199 tests** (49 files, Jest + RNTL; 99.52% statements, 97.27% branches, 99.36% functions, 99.93% lines; thresholds 99 / 96 / 99 / 99) and
-**claims-validation 60 tests** (2 files; 99.29%
+thresholds 99 / 94 / 99 / 99), **wallet 2343 tests** (52 files, Jest + RNTL; 99.55% statements, 97.62% branches, 99.37% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
+**claims-validation 87 tests** (3 files, 3 Dec; 99.29%
 statements, 93.75% branches, 100% functions, 99.18% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
 
@@ -1481,3 +1492,7 @@ replaces }`.
   disabled until the result page), "View all history" on Active verifications, `e2e/history.spec.ts` on the seeded history. Evidence guide `docs/dev-log/evidence/s3-verification-history-guide.md`; screenshots not taken; Sinhala not reviewed.
 - **Wallet QR scanner: one classifier** (2 Dec, Sprint 3, `docs/frontend/mobile-wallet.md` §23.3, `docs/security/offer-scanning.md`): `classifyScannedCode()` for every scanned or pasted string (no network, 14 fixed reasons), routing through it, the newest code replaces an open flow,
   POST `request_uri_method` and http request_uri other than the own platform refused, "This isn't a UniVault code"; `scripts/evidence/s3-qr-samples.mjs`. Not run on a phone; Sinhala not reviewed.
+- **Who asks and why: the review screen** (3 Dec, Sprint 3, Decision 046, `docs/frontend/mobile-wallet.md` §30.1, `docs/security/verifier-identity.md` §1.1–§1.2, `docs/verification/templates.md` §4.2): `holderPurpose` per template and `univault_purpose`
+  in the signed request (no new template version); the wallet's own purpose words ("Purpose not provided" otherwise), legal name, large name, accessible badge, mixed-alphabet caution; the profile's free-text purpose no longer shown; expired 5 s early, then nothing sent;
+  Back sends nothing; tests for the network before consent (two GETs) and after Decline (one POST); name rule (`mixesScripts()`) refused by `PATCH /verifier/profile`, worded by the verifier portal. Evidence guide
+  `docs/dev-log/evidence/s3-verifier-identity-guide.md`; screenshots not taken; Sinhala not reviewed; not run on a phone.

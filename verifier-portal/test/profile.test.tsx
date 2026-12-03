@@ -36,8 +36,10 @@ const open = async (who = ADMIN) => {
   return view;
 };
 const card = () => within(screen.getByTestId('identity-preview-card'));
+/** Labels such as "Internal description (not shown to holders)" have regex characters. */
+const escaped = (label: string) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const field = (name: keyof typeof text.fields) =>
-  screen.getByRole('textbox', { name: new RegExp(`^${text.fields[name]}\\*?$`) });
+  screen.getByRole('textbox', { name: new RegExp(`^${escaped(text.fields[name])}\\*?$`) });
 const save = () => screen.getByRole('button', { name: text.form.save });
 const patches = () => requests.filter((r) => r.method === 'PATCH').map((r) => r.body);
 
@@ -58,7 +60,11 @@ describe('the form (administrators)', () => {
     expect(save()).toBeDisabled();
     expect(screen.getByText(/^Verified by UniVault on /)).toBeInTheDocument();
     // and the history is read again
-    expect(await screen.findByText('Changed: Purpose and Contact email')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'Changed: Internal description (not shown to holders) and Contact email',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('says what a change of a name, the legal name or the website does, before and after', async () => {
@@ -124,6 +130,33 @@ describe('the form (administrators)', () => {
     expect(screen.queryByText('not shown')).not.toBeInTheDocument();
   });
 
+  it('a name that mixes alphabets: says so on its field (the backend decides; its words are recognised)', async () => {
+    server.use(
+      http.patch(`${API}/verifier/profile`, () =>
+        HttpResponse.json(
+          errorBody('VALIDATION_ERROR', 'x', [
+            {
+              path: 'displayName',
+              // the backend's MIXED_SCRIPTS_MESSAGE (claims-validation/src/names.ts)
+              message:
+                'must not mix alphabets (for example Latin with Cyrillic or Greek); Sinhala and Tamil may be used with Latin',
+              code: 'custom',
+            },
+          ]),
+          { status: 400 },
+        ),
+      ),
+    );
+    const { user } = await open();
+    await user.clear(field('displayName'));
+    await user.type(field('displayName'), 'Сeylon Shop');
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `${text.fields.displayName}: ${text.problems.mixedScripts}`,
+    );
+    expect(field('displayName')).toHaveAttribute('aria-invalid', 'true');
+  });
+
   it.each([
     ['a refusal without a field', 400, errorBody('VALIDATION_ERROR', 'x', [{ path: '' }])],
     ['a failure', 500, errorBody('INTERNAL', 'x')],
@@ -170,10 +203,25 @@ describe('the form (administrators)', () => {
   });
 });
 
+describe('the internal description (the profile purpose, Decision 046)', () => {
+  it('is labelled as not shown to holders, with a hint, in English and Sinhala', async () => {
+    await open();
+    const input = field('purpose');
+    expect(input).toHaveAccessibleName(text.fields.purpose);
+    expect(text.fields.purpose).toBe('Internal description (not shown to holders)');
+    expect(input).toHaveAccessibleDescription(new RegExp(text.hints.purpose.slice(0, 40)));
+    expect(si.profile.fields.purpose).toMatch(/[඀-෿]/);
+    expect(si.profile.hints.purpose).toMatch(/[඀-෿]/);
+  });
+});
+
 describe('the preview', () => {
-  it('follows the form: name per language, host, purpose, privacy link', async () => {
+  it('follows the form: name per language, legal name, host, privacy link; never the internal description', async () => {
     const { user } = await open();
     expect(card().getByText(PROFILE.displayName)).toHaveAttribute('lang', 'en');
+    expect(card().getByText(`Legal name: ${PROFILE.legalName}`)).toBeInTheDocument();
+    // the wallet does not show the profile's purpose (Decision 046), so neither does the preview
+    expect(card().queryByText(PROFILE.purpose!)).not.toBeInTheDocument();
     expect(card().getByText('lanka-talent-bridge.example')).toBeInTheDocument();
     expect(card().getByText(text.preview.privacy)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: text.preview.si }));
@@ -184,10 +232,11 @@ describe('the preview', () => {
     await user.click(screen.getByRole('button', { name: text.preview.en }));
     await user.clear(field('displayName'));
     await user.clear(field('website'));
-    await user.clear(field('purpose'));
+    await user.clear(field('legalName'));
     await user.clear(field('privacyPolicyUrl'));
     expect(card().getByText(text.preview.noName)).toBeInTheDocument();
     expect(card().getByText(text.preview.noWebsite)).toBeInTheDocument();
+    expect(card().queryByText(/^Legal name:/)).not.toBeInTheDocument();
     expect(card().queryByText(text.preview.privacy)).not.toBeInTheDocument();
     expect(card().queryByRole('link')).not.toBeInTheDocument();
   });

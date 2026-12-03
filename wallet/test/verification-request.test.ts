@@ -6,7 +6,12 @@ import * as appInfo from '../src/config/app-info';
 import { answers, parseDcql, typeOfVct } from '../src/verifier/dcql';
 import { parseRequestLink } from '../src/verifier/parse-request';
 import { loadVerificationRequest, sendDecline } from '../src/verifier/verification-request';
-import { verifyAttestedRequest } from '../src/verifier/verifier-identity';
+import {
+  clearPlatformKeysCache,
+  fetchVerifierIdentity,
+  PLATFORM_KEYS_TTL_MS,
+  verifyAttestedRequest,
+} from '../src/verifier/verifier-identity';
 import {
   CLIENT_ID,
   dcql,
@@ -14,6 +19,7 @@ import {
   jws,
   KYC,
   link,
+  newKey,
   NONCE,
   PLATFORM,
   PLATFORM_URL,
@@ -196,6 +202,7 @@ describe('loadVerificationRequest', () => {
           isVerified: true,
         }),
         queries: parseDcql(dcql()),
+        purpose: { templateId: 'employment-verification', version: 1 },
         clientId: CLIENT_ID,
         nonce: NONCE,
         state: STATE,
@@ -471,6 +478,137 @@ describe('loadVerificationRequest', () => {
     expect((await check(requestObject({ at: NOW }), VERIFIER_ID)).problem).toBe('untrusted');
     const bare = jws({ alg: 'ES256', typ: 'oauth-authz-req+jwt' }, {}, strangerKey.privateKey);
     expect((await check(bare)).problem).toBe('untrusted');
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('the platform keys are cached in memory (1 hour), refreshed on an unknown kid', () => {
+  const KEYS = { url: PLATFORM_URL, method: 'GET', accept: 'application/json' };
+  const REQUEST = { url: REQUEST_URI, method: 'GET', accept: 'application/oauth-authz-req+jwt' };
+  const at = (ms: number) => () => NOW * 1000 + ms;
+  const loadAt = (ms: number) => loadVerificationRequest(LINK, { now: at(ms) });
+  /** The platform publishes this key from now on (a rotation). */
+  const publish = (key: { jwk: object }) => {
+    world.answers[PLATFORM_URL] = {
+      text: JSON.stringify({ platform: PLATFORM, jwks: { keys: [key.jwk] } }),
+    };
+  };
+
+  it('a second request within the hour fetches only the request', async () => {
+    expect((await loadAt(0)).ok).toBe(true);
+    // a new request, made just before the hour is over
+    world.change({ at: NOW + (PLATFORM_KEYS_TTL_MS - 1000) / 1000 });
+    expect((await loadAt(PLATFORM_KEYS_TTL_MS - 1000)).ok).toBe(true);
+    expect(world.asked).toEqual([REQUEST, KEYS, REQUEST]);
+  });
+
+  it('after an hour, or with a clock that went backwards, they are fetched again', async () => {
+    await loadAt(0);
+    await loadAt(PLATFORM_KEYS_TTL_MS);
+    expect(world.asked).toEqual([REQUEST, KEYS, REQUEST, KEYS]);
+    await loadAt(PLATFORM_KEYS_TTL_MS - 60_000); // earlier than the fetch just made
+    expect(world.asked.filter((a) => a.url === PLATFORM_URL)).toHaveLength(3);
+  });
+
+  it('a rotated platform key (unknown kid): fetched again once, and the request is trusted', async () => {
+    await loadAt(0);
+    const rotated = newKey();
+    publish(rotated);
+    world.change({ at: NOW, attestedBy: rotated });
+    expect((await loadAt(1000)).ok).toBe(true);
+    expect(world.asked).toEqual([REQUEST, KEYS, REQUEST, KEYS]);
+    // and the new keys are the cached ones now
+    await loadAt(2000);
+    expect(world.asked.filter((a) => a.url === PLATFORM_URL)).toHaveLength(2);
+  });
+
+  it('a kid the platform does not have even after the refresh: untrusted, with ONE refresh only', async () => {
+    await loadAt(0);
+    world.change({ at: NOW, attestedBy: strangerKey });
+    expect(await loadAt(1000)).toMatchObject({
+      ok: false,
+      problem: 'untrusted',
+      check: 'attestation-key-unknown',
+    });
+    expect(world.asked.filter((a) => a.url === PLATFORM_URL)).toHaveLength(2);
+  });
+
+  it('a known kid with a bad signature is not a reason to fetch again', async () => {
+    await loadAt(0);
+    world.change({
+      at: NOW,
+      attestedBy: strangerKey,
+      attestationHeader: { kid: platformKey.jwk.kid },
+    });
+    expect(await loadAt(1000)).toMatchObject({ ok: false, check: 'attestation-signature' });
+    expect(world.asked.filter((a) => a.url === PLATFORM_URL)).toHaveLength(1);
+  });
+
+  it('the refresh fails: no connection says network', async () => {
+    await loadAt(0);
+    world.change({ at: NOW, attestedBy: newKey() });
+    world.answers[PLATFORM_URL] = new TypeError('Network request failed');
+    expect(await loadAt(1000)).toMatchObject({ ok: false, problem: 'network' });
+  });
+
+  it('a failed fetch is not cached; another platform is not served from the cache', async () => {
+    world.answers[PLATFORM_URL] = new TypeError('Network request failed');
+    expect((await loadAt(0)).ok).toBe(false);
+    publish(platformKey);
+    expect((await loadAt(1000)).ok).toBe(true);
+    expect(world.asked.filter((a) => a.url === PLATFORM_URL)).toHaveLength(2);
+    // a wallet configured for another platform never uses this platform's cached keys
+    const OTHER = 'http://192.168.1.21:4000';
+    process.env.EXPO_PUBLIC_API_BASE_URL = `${OTHER}/api/v1`;
+    await fetchVerifierIdentity(`${OTHER}/api/v1/verifiers/agency-a`, { now: at(2000) });
+    expect(world.asked.at(-1)!.url).toBe(`${OTHER}/.well-known/univault-platform`);
+  });
+
+  it('clearPlatformKeysCache() forgets them', async () => {
+    await loadAt(0);
+    clearPlatformKeysCache();
+    await loadAt(1000);
+    expect(world.asked.filter((a) => a.url === PLATFORM_URL)).toHaveLength(2);
+  });
+
+  describe('fetchVerifierIdentity (the signed metadata) uses the same cache', () => {
+    const METADATA_URL = `${PLATFORM}/.well-known/univault-verifier/api/v1/verifiers/agency-a`;
+    const metadata = (by: { jwk: { kid: string }; privateKey: Parameters<typeof jws>[2] }) =>
+      jws(
+        { alg: 'ES256', typ: 'univault-verifier+jwt', kid: by.jwk.kid },
+        {
+          iss: PLATFORM,
+          sub: VERIFIER_ID,
+          verifier_id: VERIFIER_ID,
+          iat: NOW,
+          exp: NOW + 900,
+          display_name: 'Lanka Talent Bridge (Demo)',
+          display_name_si: null,
+          legal_name: 'Lanka Talent Bridge (Private) Limited',
+          website: null,
+          privacy_policy_url: null,
+          purpose: null,
+          verification_status: 'verified',
+          jwks: { keys: [] },
+        },
+        by.privateKey,
+      );
+    const fetchAt = (ms: number) => fetchVerifierIdentity(VERIFIER_ID, { now: at(ms) });
+
+    it('cached keys; a rotation fetches them once more; a failed refresh is a problem', async () => {
+      world.answers[METADATA_URL] = { text: metadata(platformKey), type: 'application/jwt' };
+      expect((await fetchAt(0)).ok).toBe(true);
+      expect((await fetchAt(1000)).ok).toBe(true);
+      expect(world.asked.filter((a) => a.url === PLATFORM_URL)).toHaveLength(1);
+      const rotated = newKey();
+      publish(rotated);
+      world.answers[METADATA_URL] = { text: metadata(rotated), type: 'application/jwt' };
+      expect((await fetchAt(2000)).ok).toBe(true);
+      expect(world.asked.filter((a) => a.url === PLATFORM_URL)).toHaveLength(2);
+      world.answers[METADATA_URL] = { text: metadata(newKey()), type: 'application/jwt' };
+      world.answers[PLATFORM_URL] = new TypeError('Network request failed');
+      expect(await fetchAt(3000)).toEqual({ ok: false, problem: 'network' });
+    });
   });
 });
 

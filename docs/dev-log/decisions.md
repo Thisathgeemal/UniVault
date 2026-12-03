@@ -60,6 +60,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [043](#decision-043-disclosed-attributes-are-stored-only-for-accepted-results-for-a-limited-retention-period)                                                       | Disclosed attributes are stored only for accepted results, for a limited retention period                                                         | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-VER-03, NFR-01, NFR-08                          |
 | [044](#decision-044-over-disclosure-fails-policy)                                                                                                                   | Over-disclosure fails policy                                                                                                                      | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-VER-03, NFR-08                                  |
 | [045](#decision-045-officers-see-only-their-own-verification-sessions)                                                                                              | Officers see only their own verification sessions                                                                                                 | Wed 2 Dec 2026  | S3                       | Accepted                 | FR-VER-01, NFR-06, NFR-08                                     |
+| [046](#decision-046-the-purpose-of-a-request-is-template-defined-and-signed-no-free-text)                                                                           | Purpose is template-defined and signed; no free text                                                                                              | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-01, NFR-01, NFR-08                                     |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -3507,3 +3508,47 @@ result and cancel. A history makes that visible far longer and in bulk: who was 
 - Existing tests that read sessions as an officer across colleagues were changed to read as an administrator, with the officer's own view added.
 - Staff are not deleted, so a session always has its creator; moving a session to another officer is not possible (backlog if needed).
 - **Future work:** an auditor role, teams or branches, a reassignment of open sessions.
+
+## Decision 046: The purpose of a request is template-defined and signed; no free text
+
+- **Date:** Thu 3 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (3 Dec 2026)
+- **Requirements:** FR-VER-01, NFR-01, NFR-08
+- **Related:** Decisions 039 (verifier identity), 040 (templates), 041 (signed requests); [templates.md](../verification/templates.md) §4.2, [verification-sessions-api.md](../api/verification-sessions-api.md) §3, [mobile-wallet.md](../frontend/mobile-wallet.md) §30.1,
+  [verifier-identity.md](../security/verifier-identity.md) §1.1–§1.2
+- **Evidence:** `claims-validation/test/templates.test.ts` ("the purpose shown to holders"), `backend/test/verification-sessions.test.ts` (the claim, signed), `wallet/test/purpose.test.ts`, `wallet/test/verification-request-ui.test.tsx` ("the review screen")
+
+### Context
+
+The holder must know why data is asked for before deciding (OpenID4VP 1.0 §15.3; PDPA purpose limitation). Until now the wallet showed the `purpose` of the verifier's PROFILE: a free text of up to 200 characters that the verifier writes, carried in the platform's
+attestation. The platform signs it but checks nothing in it: "Share your NIC to win a prize" would have been shown as the purpose. The templates (Decision 040) already have a purpose for staff, but the request did not say which applied.
+
+### Options considered
+
+- **Keep the profile's free text:** flexible; any wording, unchecked, in front of every holder.
+- **A free-text purpose per request:** the same problem, per request.
+- **The template's purpose, by reference:** the signed request names `{ template_id, version }` (snake_case, like the other claims of a request object); the wallet shows words it ships itself.
+- **The template's purpose text inside the request:** fixed today, but the wallet would show whatever text a request carries.
+
+### Decision
+
+- Every template version has a `holderPurpose` in English and Sinhala, in the holder's words ("Confirm your employment details", "Confirm your identity", "Confirm you are 18 or older"). `checkTemplate()` requires it.
+- The backend puts `univault_purpose: { template_id, version }` (the session's stored template and version) in the **verifier-signed** request object: a documented UniVault extension claim, ignored by other wallets.
+- The wallet maps the pair to its own words (`src/verifier/purpose.ts`, `purposes.*`); a test fails when they differ from the templates'. An unknown pair or a malformed claim: "Purpose not provided", and the holder can still decline or continue. **No free text is ever shown.**
+- The profile's own `purpose` stays in the profile, the metadata and the attestation (for the portal and other readers) but the wallet no longer shows it.
+- **Templates: no new version.** The purpose is display only: not in the DCQL query, not read by `verifyPresentation()`; a version records what is asked for (templates.md §4.2, changelog 3 Dec).
+
+### Reason
+
+- **Nothing the verifier writes reaches the holder as an explanation:** the same principle as names (Decision 039: only what the platform vouches for) applied to the purpose.
+- **Reviewed wording in both languages**, written once for every holder, instead of each verifier's wording in one language.
+- **Signed:** changing the claim breaks the verifier's signature; the purpose cannot be swapped on the way.
+- **Standards:** an extension parameter is allowed (unknown parameters are ignored, OpenID4VP 1.0 §5); the DCQL query stays standard and unchanged.
+
+### Consequences
+
+- A new template version needs its words in the wallet too (and wallets released before it show "Purpose not provided" for it).
+- A verifier cannot explain a special case in its own words; that is what its privacy policy (linked from the identity card) is for.
+- A verifier with its own software could pair one template's purpose with other claims; the holder still sees every claim asked for, and the platform's own requests always match. A wallet-side check that the claims fit the named template is future work.
+- **Also decided with it (look-alike names, verifier-identity.md §1.1):** display and legal names that mix alphabets (Latin with Cyrillic or Greek …; Latin, Sinhala and Tamil together are allowed) are refused when a profile is saved; the wallet adds a caution line to any such name it is shown.

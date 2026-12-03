@@ -31,6 +31,13 @@ export type PendingRequest =
   | { phase: 'problem'; problem: RequestProblem; check: RequestCheck }
   | { phase: 'ready'; request: VerificationRequest };
 
+/**
+ * A request counts as expired this long before its end (counted from the fetch with its own lifetime): an answer sent
+ * in the last seconds would reach the verifier after its session ended. Expired: Continue and Share are off and nothing
+ * is sent, not even a Decline.
+ */
+export const REQUEST_EXPIRY_MARGIN_MS = 5_000;
+
 let pending: PendingRequest | null = null;
 let link: RequestLink | null = null;
 let running: AbortController | null = null;

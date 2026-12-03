@@ -1,9 +1,9 @@
 # Verification request templates
 
 **Sprint:** S3 · **Requirements:** FR-VER-01, FR-VER-03, NFR-08 · **Decision:**
-[040](../dev-log/decisions.md#decision-040-built-in-versioned-verification-templates-that-compile-to-dcql-per-organisation-enablement)
-**Code:** `claims-validation/src/templates.ts` (definitions, DCQL, checks), `backend/src/services/templates.service.ts` (enablement), `verifier-portal/src/pages/TemplatesPage.tsx`
-**Tests:** `claims-validation/test/templates.test.ts`, `backend/test/verifier-templates.test.ts`, `verifier-portal/test/templates.test.tsx`, `verifier-portal/e2e/templates.spec.ts`
+[040](../dev-log/decisions.md#decision-040-built-in-versioned-verification-templates-that-compile-to-dcql-per-organisation-enablement), [046](../dev-log/decisions.md#decision-046-the-purpose-of-a-request-is-template-defined-and-signed-no-free-text) (purpose shown to holders)
+**Code:** `claims-validation/src/templates.ts` (definitions, DCQL, checks, `purposeClaim()`), `backend/src/services/templates.service.ts` (enablement), `verifier-portal/src/pages/TemplatesPage.tsx`, `wallet/src/verifier/purpose.ts` (the holder's words)
+**Tests:** `claims-validation/test/templates.test.ts`, `backend/test/verifier-templates.test.ts`, `verifier-portal/test/templates.test.tsx`, `verifier-portal/e2e/templates.spec.ts`, `wallet/test/purpose.test.ts`
 
 ## 1. What a template is
 
@@ -13,7 +13,8 @@ A built-in, versioned list of claims for one purpose. Verifiers choose a templat
 | Member            | Meaning                                                                                               |
 | ----------------- | ----------------------------------------------------------------------------------------------------- |
 | `id`, `version`   | The id is enabled; the version says what exactly was asked for                                        |
-| `name`, `purpose` | English and Sinhala                                                                                   |
+| `name`, `purpose` | English and Sinhala (`purpose` is written for staff: the verifier portal)                             |
+| `holderPurpose`   | The purpose in the **holder's** words, English and Sinhala, shown by the wallet (section 4.2)         |
 | `credentialTypes` | `vct` values that can answer                                                                          |
 | `attributes`      | Claim path, required or optional, and the reason (English and Sinhala); the **label** is the schema's |
 | `acceptedIssuers` | `any` (any UniVault issuer of the type), or issuer ids                                                |
@@ -141,6 +142,23 @@ the issuers' RS256 is not in its minimum set of algorithms (§7: ES256; an ecosy
 | ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1 Dec 2026 | all three, v1         | Released.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 2 Dec 2026 | `age-verification` v1 | Gained the value rule `age_over_18 = true` (`expected: true` on the attribute; checked by the policy check of `verifyPresentation()`, `claim_value_not_accepted`). **No new version:** a version records what is ASKED for, and this asks for exactly the same claim (the DCQL query is unchanged, a test checks it); it only states what the template's purpose already meant (18 or older), so organisations that enabled v1 enabled this. A new version would also have left sessions of v1 accepting `false`. |
+| 3 Dec 2026 | all three, v1         | Gained `holderPurpose` (section 4.2), carried as `univault_purpose` in the signed request. **No new version:** display only, not part of the DCQL query (tested); see section 4.2.                                                                                                                                                                                                                                                                                                                                |
+
+### 4.2 The purpose shown to holders (Decision 046)
+
+| Template                     | `holderPurpose` (English)       | Sinhala (needs native-speaker review) |
+| ---------------------------- | ------------------------------- | ------------------------------------- |
+| `employment-verification` v1 | Confirm your employment details | ඔබගේ රැකියා විස්තර තහවුරු කරන්න             |
+| `kyc-verification` v1        | Confirm your identity           | ඔබගේ අනන්‍යතාව තහවුරු කරන්න               |
+| `age-verification` v1        | Confirm you are 18 or older     | ඔබ වයස අවුරුදු 18 හෝ ඊට වැඩි බව තහවුරු කරන්න |
+
+- **How it reaches the holder:** the signed request object carries `univault_purpose: { template_id, version }` (snake_case, like the other request claims) (an extension claim, [verification-sessions-api.md](../api/verification-sessions-api.md) §3); the wallet looks the pair up in its OWN copy of these words
+  (`wallet/src/verifier/purpose.ts` and `purposes.*` in its locales; `wallet/test/purpose.test.ts` fails when they differ from this file). Unknown pair → "Purpose not provided". **No free text**: a verifier names a template, never words.
+- **"18 or older", not "over 18":** `age_over_18` is true from the 18th birthday (Decision 005); "over 18" would be wrong for an 18-year-old.
+- **Versioning: no new version.** A version records what is **asked for** (section 4: the DCQL query and the claims). `holderPurpose` is display only: it is not in the DCQL query (a test changes it and compares the query), `verifyPresentation()`
+  does not read it, and it says in the holder's words what `purpose` already said. Organisations that enabled v1 enabled this purpose. A new version would have made the three templates v2 without asking for anything different, and sessions of v1 would have had no
+  words in the wallet. **A later change of the wording** is also no new version, but needs the same change in the wallet (the test) and a changelog line; old wallets show their old words (or "Purpose not provided" for a version they do not know).
+- `checkTemplate()` refuses a template without `holderPurpose` in both languages.
 
 ## 5. Enabling
 
@@ -152,7 +170,8 @@ again, and disabling what was never enabled, is no change and no entry. The API 
 
 ## 6. Limitations
 
-- The purpose is the template's; whether a verifier really uses the data for it, nobody can check.
+- The purpose is the template's; whether a verifier really uses the data for it, nobody can check. The wallet shows it from a signed id, but a verifier with its own software could name another template's purpose than the claims it asks for
+  would suggest: the holder still sees every claim asked for (the review screen), and the platform's own requests always match (one template per session).
 - An administrator can enable any template for the organisation: UniVault does not approve it per organisation or sector.
 - The history has no version, and for the time before migration 0016 only the last change.
 - No custom templates. The Sinhala texts need native-speaker review.

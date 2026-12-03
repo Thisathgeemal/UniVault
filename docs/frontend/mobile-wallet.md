@@ -1296,8 +1296,9 @@ The pieces of section 30. Threat model and diagram: [verifier-identity.md](../se
   (`safeFetch()`, `Accept: application/jwt`). Checked: ES256 signature of the platform, `typ`, `iss`, `sub` and `verifier_id`, time (± 10 minutes), every member, https addresses. The result is a `VerifierIdentity` (branded: nothing else makes one, but the
   UI kit's samples) or a problem: `not-configured`, `unknown-verifier`, `network`, `invalid`. Never throws.
 - **`verifyRequestObject(token, identity)`:** `typ` `oauth-authz-req+jwt`, kid and signature by a key of that identity, `client_id`, `aud`, time. Nonce, response address and query are for the flow to check.
-- **`VerifierIdentityCard`:** brand-soft panel (`componentTokens.disclosurePanel`): name in the holder's language (else English), host, "Verified by UniVault" (accent) or "This organisation hasn't been verified by UniVault" (expired colours, announced), purpose, privacy policy
-  (https only, opens the browser after a confirmation that names the host: the only `Linking.openURL` of the wallet, a test). Without a valid identity: an error, **never a name**; Try again only for `network`.
+- **`VerifierIdentityCard`:** brand-soft panel (`componentTokens.disclosurePanel`): name in the holder's language (else English) as an h2, "Legal name: …" (when it differs), host, "Verified by UniVault" (accent; its accessibility label says what it means) or "This
+  organisation hasn't been verified by UniVault" (expired colours, announced), a **caution line when a name mixes alphabets** (§30.1), privacy policy (https only, opens the browser after a confirmation that names the host: the only `Linking.openURL` of the wallet, a test).
+  The profile's free-text `purpose` is no longer shown (Decision 046: the request screen shows the template's purpose). Without a valid identity: an error, **never a name**; Try again only for `network`.
 - **UI kit:** verified, unverified, invalid.
 - The wallet's address and the backend's `PUBLIC_BASE_URL` must be the same, also on the LAN.
 - Not run on a phone yet. Sinhala texts need review.
@@ -1345,7 +1346,7 @@ sequenceDiagram
 | DCQL             | `dc+sd-jwt`, UniVault's `vct` values only, claims at the top level; no `credential_sets`, `trusted_authorities`, `values`. **Refused as a whole**, never in part | unsupported |
 | Answer           | 4xx: ended · 429, 5xx, no connection: network (Try again)                                                                                                        |             |
 
-**Screen:** `VerifierIdentityCard` (name in the holder's language, host, badge or warning, purpose, privacy policy); per query a card with the claims' names and **Required** / Optional (wallet's own labels, a claim in no `claim_sets` entry is not asked for); "The organisation
+**Screen** (order and rules: §30.1): `VerifierIdentityCard` (name in the holder's language, legal name, host, badge or warning, mixed-alphabet caution, privacy policy); the **purpose**; per query a card with the claims' names and **Required** / Optional (wallet's own labels, a claim in no `claim_sets` entry is not asked for); "The organisation
 that issued the credential is always shown too."; the matching credentials with their status, no values; time left. **Continue** only with a usable credential (valid or not checked yet) for every query and time left; otherwise "You don't have a credential that matches this request." or "… is no longer valid …", with Decline.
 
 - **A refusal names its check** (`RequestCheck`, `src/verifier/verifier-identity.ts`: a fixed code such as `attestation-key-unknown` or `response-uri-platform`, never an address, key or value). Development builds show it under a closed **Details**
@@ -1359,6 +1360,33 @@ that issued the credential is always shown too."; the matching credentials with 
 - Not run on a phone yet. Sinhala texts need review.
 
 Evidence guide: [s3-verification-request-guide.md](../dev-log/evidence/s3-verification-request-guide.md).
+
+### 30.1 The review screen: who, why, what (3 Dec 2026, Decision 046)
+
+The first screen after a scan. Top to bottom (`test/verification-request-ui.test.tsx` checks the order):
+
+| Part                         | What                                                                                                                                                                                                                                                                                                                           | Source (never the QR code)                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Who asks                     | Display name (h2, Sinhala name in Sinhala), "Legal name: …", website **host** only; "Verified by UniVault" / the unverified warning; a refused identity: "We can't confirm who is asking" (no name); no platform: "UniVault can't check this request"                                                                          | The platform-signed attestation ([verifier-identity.md](../security/verifier-identity.md) §1.2) |
+| Caution                      | "Check this name carefully: it mixes different alphabets …" when the display, Sinhala or legal name mixes alphabets (`mixesScripts()`, `src/lib/scripts.ts`; same rule the backend refuses, §1.1 there)                                                                                                                        | The same names                                                                                  |
+| Purpose                      | The wallet's words for `univault_purpose: { template_id, version }` (`src/verifier/purpose.ts`): "Confirm your employment details" / "Confirm your identity" / "Confirm you are 18 or older", with "Set by UniVault for this kind of request, not written by the organisation." Unknown or missing: **"Purpose not provided"** | The verifier-signed request; words shipped in the wallet                                        |
+| Details requested            | "Asks for: <type>" (`credentialTypes.*`) and the claim **names** with Required / Optional; no value, and nothing in this list says whether the wallet holds them                                                                                                                                                               | The signed DCQL; the wallet's labels                                                            |
+| Your credentials             | The matching credentials (status, no values): matched **on the phone**, no request                                                                                                                                                                                                                                             | The vault                                                                                       |
+| Time left, Continue, Decline | Continue → the consent (§31); Decline → `access_denied`                                                                                                                                                                                                                                                                        |                                                                                                 |
+
+- **Decline is on both screens** (review and consent); both call `declineRequest()` (exactly one POST: `error=access_denied` and `state`).
+- **Expired:** the request counts as expired `REQUEST_EXPIRY_MARGIN_MS` (5 s) before its end (counted from the fetch with its own lifetime: an answer sent in the last seconds would arrive late). Then "This request has expired. Ask the organisation for a new QR code." (an alert),
+  Continue and Share are off, and **nothing is sent, Decline included** (the verifier's session is over; Decline only forgets the request). Within the 10-minute tolerance a request whose `exp` has passed by the phone's clock is still judged by its lifetime, not by the clock.
+- **Back, another tab, a lock, closing the app without a choice: no response is sent.** The request is forgotten (memory only) and the verifier's session expires (Decision 042). The holder may not want the verifier to learn even that they looked; declining is a choice.
+- **Nothing before consent** (tests): from the scan to the review and the consent the wallet makes at most two requests, both GET: the `request_uri` and the **platform's public keys** (`/.well-known/univault-platform`, needed to check the attestation; no holder data).
+  The keys are cached in memory for an hour (refreshed once on an unknown `kid`, [verifier-identity.md](../security/verifier-identity.md) §2), so **a later scan makes only the GET of the `request_uri`** (tested). No POST,
+  no wallet metadata, no credential data; matching makes no request. After Decline: exactly one POST (`error`, `state`), nothing else.
+- **Accessibility:** the badge, the unverified warning and the caution have labels (the last two are alerts); the expired line is an alert; strings in English and Sinhala.
+- **Sinhala strings for review** (marked in `si.ts`, new on 3 Dec 2026): `purposes.*`, `request.purposeTitle`, `request.purposeUnknown`, `request.purposeUnknownHint`, `request.purposeHint`, `request.fieldsTitle`, `verifier.verifiedLabel`, `verifier.legalName`, `verifier.mixedScripts`;
+  verifier portal `profile.problems.mixedScripts`.
+- **Limitations:** the purpose comes from a signed id, but a verifier with its own software could pair one template's purpose with other claims (the holder still sees every claim); the name rule does not catch look-alikes in one alphabet; not run on a phone.
+
+Evidence guide: [s3-verifier-identity-guide.md](../dev-log/evidence/s3-verifier-identity-guide.md).
 
 ## 31. Sharing a credential (consent, presentation, history)
 
@@ -1390,7 +1418,7 @@ sequenceDiagram
 | `app/(tabs)/history/index.tsx`, `[id].tsx` | Sharings in the History tab and their page                                                                                                                            |
 
 - **Matching** (`useVaultMatches()`, §30): the `vct` and every claim of a claim set; usable = valid or not checked yet. None: "You don't have a credential that matches this request." and Decline (sends `access_denied`). Several: a radio choice per query (type and issuer).
-- **Consent:** `VerifierIdentityCard` (verified badge, or the unverified warning; the purpose); per query the credential ("From your Employment credential, issued by …") and **exactly the claims that will be shared** with the wallet's labels and their values
+- **Consent:** `VerifierIdentityCard` (verified badge, or the unverified warning) and the purpose (§30.1); per query the credential ("From your Employment credential, issued by …") and **exactly the claims that will be shared** with the wallet's labels and their values
   (decrypted through `useVaultRecord()` only while shown, dropped on lock and leaving; ID numbers masked as everywhere); "Only these details will be shared."; Share, Decline, Back.
 - **Share requires `authenticate({ reason })`** (Decision 026): cancelled or failed → nothing is built or sent, the consent stays.
 - **Presentation** (crypto-core, nothing hand-rolled): `createPresentation(sdJwt, names)` with ONLY the chosen disclosures (a name the credential cannot disclose is an error, never left out), `createKeyBindingJwt()`: `typ` `kb+jwt`, `alg` ES256 (the holder key's), `iat` now,

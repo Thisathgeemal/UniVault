@@ -26,6 +26,7 @@ import { resetReduceMotionCache } from '../src/theme/reduce-motion';
 import { closeVault } from '../src/vault/vault';
 import { blockNetwork, isNoNetworkTest, takeNetworkAttempts } from './no-network';
 import { seedCompletedSetup } from './setup-state';
+import { clearPlatformKeysCache } from '../src/verifier/verifier-identity';
 import { deleteVaultDirectory } from './vault-helpers';
 
 // expo-screen-capture: a native module; mocked for every test (src/security/screen-capture.ts is
@@ -260,6 +261,8 @@ const noNetwork = isNoNetworkTest(expect.getState().testPath);
 let unblockNetwork: () => void = () => undefined;
 
 beforeEach(async () => {
+  // every test fetches the platform keys anew (verifier-identity.ts caches them for an hour)
+  clearPlatformKeysCache();
   unexpected = [];
   if (noNetwork) unblockNetwork = blockNetwork();
   for (const level of LEVELS) {

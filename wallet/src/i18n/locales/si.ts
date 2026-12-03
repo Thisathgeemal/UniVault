@@ -379,6 +379,15 @@ export const si: Messages = {
     unknownMessage:
       '{{verifier}} ඔබගේ විස්තර ලැබුණාදැයි අපට තහවුරු කළ නොහැකි විය. එය ලැබුණාදැයි ආයතනයෙන් විමසන්න.',
   },
+  /** Same words as holderPurpose in claims-validation/src/templates.ts (test/purpose.test.ts). */
+  purposes: {
+    // needs native-speaker review (3 Dec 2026)
+    'employment-verification': { v1: 'ඔබගේ රැකියා විස්තර තහවුරු කරන්න' },
+    // needs native-speaker review (3 Dec 2026)
+    'kyc-verification': { v1: 'ඔබගේ අනන්‍යතාව තහවුරු කරන්න' },
+    // needs native-speaker review (3 Dec 2026)
+    'age-verification': { v1: 'ඔබ වයස අවුරුදු 18 හෝ ඊට වැඩි බව තහවුරු කරන්න' },
+  },
   request: {
     title: 'සත්‍යාපන ඉල්ලීම',
     checking: 'ඉල්ලන්නේ කවුරුන්දැයි පරීක්ෂා කරමින්…',
@@ -395,6 +404,16 @@ export const si: Messages = {
     minutesLeft_one: 'මිනිත්තු {{count}} ක් ඉතිරියි',
     minutesLeft_other: 'මිනිත්තු {{count}} ක් ඉතිරියි',
     expired: 'මෙම ඉල්ලීම කල් ඉකුත් වී ඇත. ආයතනයෙන් නව QR කේතයක් ඉල්ලන්න.',
+    // needs native-speaker review (3 Dec 2026)
+    purposeTitle: 'අරමුණ',
+    // needs native-speaker review (3 Dec 2026)
+    purposeUnknown: 'අරමුණ සඳහන් කර නැත',
+    // needs native-speaker review (3 Dec 2026)
+    purposeUnknownHint: 'මෙය කුමක් සඳහාදැයි ආයතනය සඳහන් කර නැත. ඔබට තවමත් ප්‍රතික්ෂේප කළ හැක.',
+    // needs native-speaker review (3 Dec 2026)
+    purposeHint: 'මෙය ආයතනය විසින් නොව, මෙවැනි ඉල්ලීම් සඳහා UniVault විසින් සකසා ඇත.',
+    // needs native-speaker review (3 Dec 2026)
+    fieldsTitle: 'ඉල්ලන විස්තර',
     continue: 'ඉදිරියට',
     decline: 'ප්‍රතික්ෂේප කරන්න',
     declined: 'ප්‍රතික්ෂේප කරන ලදී. කිසිවක් බෙදා නොගත්තේය.',
@@ -1033,6 +1052,13 @@ export const si: Messages = {
   verifier: {
     verified: 'UniVault විසින් සත්‍යාපිතයි',
     unverified: 'මෙම ආයතනය UniVault විසින් සත්‍යාපනය කර නැත',
+    // needs native-speaker review (3 Dec 2026)
+    verifiedLabel: 'UniVault විසින් සත්‍යාපිතයි: මෙම ආයතනය කවුදැයි UniVault පරීක්ෂා කළේය',
+    // needs native-speaker review (3 Dec 2026)
+    legalName: 'නීතිමය නම: {{name}}',
+    // needs native-speaker review (3 Dec 2026)
+    mixedScripts:
+      'මෙම නම හොඳින් පරීක්ෂා කරන්න: එහි විවිධ අක්ෂර මාලා මිශ්‍ර වී ඇති බැවින්, එය වෙනත් ආයතනයක නමක් අනුකරණය කළ හැක.',
     privacy: 'රහස්‍යතා ප්‍රතිපත්තිය',
     open: {
       title: 'රහස්‍යතා ප්‍රතිපත්තිය විවෘත කරන්නද?',

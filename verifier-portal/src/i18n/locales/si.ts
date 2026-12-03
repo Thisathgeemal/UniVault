@@ -297,7 +297,8 @@ export const si: Messages = {
       businessRegistrationNo: 'ව්‍යාපාර ලියාපදිංචි අංකය',
       website: 'වෙබ් අඩවිය',
       privacyPolicyUrl: 'රහස්‍යතා ප්‍රතිපත්තිය',
-      purpose: 'අරමුණ',
+      // needs native-speaker review (3 Dec 2026)
+      purpose: 'අභ්‍යන්තර විස්තරය (හිමිකරුවන්ට නොපෙන්වයි)',
       contactEmail: 'සම්බන්ධතා විද්‍යුත් තැපෑල',
     },
     hints: {
@@ -307,7 +308,9 @@ export const si: Messages = {
       businessRegistrationNo: 'UniVault සඳහා පමණි. හිමිකරුවන්ට නොපෙනේ.',
       website: 'https:// වලින් ආරම්භ වේ. හිමිකරුවන්ට සත්කාරක නම පෙනේ.',
       privacyPolicyUrl: 'https:// වලින් ආරම්භ වේ. හිමිකරුවන්ට එය විවෘත කළ හැක.',
-      purpose: 'ඔබ හිමිකරුවන්ගෙන් දත්ත ඉල්ලන්නේ ඇයිදැයි එක් වාක්‍යයකින්.',
+      // needs native-speaker review (3 Dec 2026)
+      purpose:
+        'ඔබගේ කාර්ය මණ්ඩලයට සහ UniVault වෙත පමණි. හිමිකරුවන්ට මෙම පෙළ වෙනුවට ඉල්ලීම් සැකිල්ලේ ස්ථාවර අරමුණ පෙනේ.',
       contactEmail: 'UniVault සඳහා පමණි. හිමිකරුවන්ට නොපෙනේ.',
     },
     problems: {
@@ -319,6 +322,9 @@ export const si: Messages = {
       url: 'https:// වලින් ආරම්භ වන ලිපිනයක් ඇතුළත් කරන්න.',
       email: 'වලංගු විද්‍යුත් තැපැල් ලිපිනයක් ඇතුළත් කරන්න.',
       registration: 'අකුරු, ඉලක්කම්, හිස්තැන් සහ / . - පමණක් භාවිත කරන්න.',
+      // needs native-speaker review (3 Dec 2026)
+      mixedScripts:
+        'නමක අක්ෂර මාලා මිශ්‍ර නොකරන්න (උදාහරණයක් ලෙස ලතින් අකුරු සමඟ සිරිලික් හෝ ග්‍රීක අකුරු). සිංහල සහ දෙමළ ඉංග්‍රීසි අකුරු සමඟ භාවිත කළ හැක.',
       server: 'සේවාදායකය මෙම අගය පිළිගත්තේ නැත.',
     },
     form: {
@@ -343,6 +349,8 @@ export const si: Messages = {
       pending: 'සත්‍යාපනය බලාපොරොත්තුවෙන්',
       privacy: 'රහස්‍යතා ප්‍රතිපත්තිය',
       fallback: 'සිංහල නමක් නොමැති නම් හිමිකරුවන්ට ඉංග්‍රීසි නම පෙනේ.',
+      // needs native-speaker review (3 Dec 2026)
+      legalName: 'නීතිමය නම: {{name}}',
     },
     keys: {
       title: 'අත්සන් යතුර',

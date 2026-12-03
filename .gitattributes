@@ -16,3 +16,9 @@
 *.pdf binary
 *.joblib binary
 *.pkl binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.zip binary

@@ -30,7 +30,9 @@ test('edit, re-verification notice, key rotation, history and metadata', async (
   const card = page.getByTestId('identity-preview-card');
   await expect(card).toContainText('Verified by UniVault');
 
-  await page.getByLabel('Purpose').fill('To check your age for a contract.');
+  await page
+    .getByLabel('Internal description (not shown to holders)')
+    .fill('To check your age for a contract.');
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('The profile was saved.')).toBeVisible();
   await expect(card).toContainText('Verified by UniVault');
@@ -63,7 +65,9 @@ test('edit, re-verification notice, key rotation, history and metadata', async (
   const history = page.getByRole('list', { name: 'Change history' });
   await expect(history.getByText('Changed: Display name')).toBeVisible();
   await expect(history.getByText('Verification removed')).toBeVisible();
-  await expect(history.getByText('Changed: Purpose')).toBeVisible();
+  await expect(
+    history.getByText('Changed: Internal description (not shown to holders)'),
+  ).toBeVisible();
 });
 
 test('an officer sees the profile read-only', async ({ page }) => {

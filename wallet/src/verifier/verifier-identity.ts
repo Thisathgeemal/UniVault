@@ -232,9 +232,30 @@ async function load(url: string, options: SafeRequest): Promise<Loaded> {
   return { ok: false, problem: response.status === 404 ? 'unknown-verifier' : 'network' };
 }
 
+/**
+ * The platform's public keys are kept IN MEMORY between checks for this long (phone clock), so that a second scan
+ * fetches only its request. A key the cache does not know (a rotated platform key) fetches them once more: see
+ * withPlatformKeys(). Public data only; gone when the app ends. A clock that went backwards fetches again.
+ */
+export const PLATFORM_KEYS_TTL_MS = 60 * 60 * 1000;
+let cachedKeys: { platform: string; keys: EcPublicJwk[]; at: number } | null = null;
+
+/** Forgets the cached platform keys (tests; the next check fetches them). */
+export function clearPlatformKeysCache(): void {
+  cachedKeys = null;
+}
+
 type PlatformKeys =
-  { ok: true; keys: EcPublicJwk[] } | { ok: false; problem: IdentityProblem; check: RequestCheck };
-async function platformKeys(platform: string, options: SafeRequest): Promise<PlatformKeys> {
+  | { ok: true; keys: EcPublicJwk[]; cached: boolean }
+  | { ok: false; problem: IdentityProblem; check: RequestCheck };
+async function platformKeys(
+  platform: string,
+  options: SafeRequest,
+  { now, fresh = false }: { now: number; fresh?: boolean },
+): Promise<PlatformKeys> {
+  const age = cachedKeys ? now - cachedKeys.at : -1;
+  if (!fresh && cachedKeys?.platform === platform && age >= 0 && age < PLATFORM_KEYS_TTL_MS)
+    return { ok: true, keys: cachedKeys.keys, cached: true };
   const loaded = await load(`${platform}/.well-known/univault-platform`, options);
   if (!loaded.ok) {
     return loaded.problem === 'network'
@@ -248,9 +269,34 @@ async function platformKeys(platform: string, options: SafeRequest): Promise<Pla
     // the parser's message would quote the text
     return { ok: false, problem: 'invalid', check: 'platform-keys-invalid' };
   }
-  return document.platform === platform
-    ? { ok: true, keys: document.jwks.keys }
-    : { ok: false, problem: 'invalid', check: 'platform-keys-other-platform' };
+  if (document.platform !== platform)
+    return { ok: false, problem: 'invalid', check: 'platform-keys-other-platform' };
+  cachedKeys = { platform, keys: document.jwks.keys, at: now };
+  return { ok: true, keys: document.jwks.keys, cached: false };
+}
+
+/**
+ * Verifies a statement of the platform with its keys: cached ones first; if they do not know its kid (the platform
+ * rotated its key), fetched again once. Anything else (a bad signature, a malformed token) is not retried.
+ */
+async function withPlatformKeys(
+  token: string,
+  typ: string,
+  platform: string,
+  options: SafeRequest,
+  now: number,
+): Promise<
+  | { ok: true; result: ReturnType<typeof verifyEs256Jwt> }
+  | { ok: false; problem: IdentityProblem; check: RequestCheck }
+> {
+  const keys = await platformKeys(platform, options, { now });
+  if (!keys.ok) return keys;
+  const result = verifyEs256Jwt(token, keys.keys, typ);
+  if (result.valid || result.error !== 'KEY_ID_MISMATCH' || !keys.cached)
+    return { ok: true, result };
+  const fresh = await platformKeys(platform, options, { now, fresh: true });
+  if (!fresh.ok) return fresh;
+  return { ok: true, result: verifyEs256Jwt(token, fresh.keys, typ) };
 }
 
 /** What the platform says about this verifier (its identifier, e.g. the client_id of a request). Never throws. */
@@ -265,15 +311,21 @@ export async function fetchVerifierIdentity(
   if (!ownPlatform()) return failed('not-configured');
 
   const options: SafeRequest = { allowPrivateHttp: privateHttpOffersAllowed(), signal };
-  const keys = await platformKeys(own.platform, options);
+  const at = now();
+  const keys = await platformKeys(own.platform, options, { now: at });
   if (!keys.ok) return failed(keys.problem);
   const loaded = await load(
     `${own.platform}/.well-known/univault-verifier${API_PATH}/verifiers/${id}`,
     { ...options, accept: 'jwt' },
   );
   if (!loaded.ok) return failed(loaded.problem);
-
-  const jwt = verifyEs256Jwt(loaded.text, keys.keys, VERIFIER_METADATA_TYP);
+  let jwt = verifyEs256Jwt(loaded.text, keys.keys, VERIFIER_METADATA_TYP);
+  if (!jwt.valid && jwt.error === 'KEY_ID_MISMATCH' && keys.cached) {
+    // a rotated platform key: fetch the keys once more
+    const fresh = await platformKeys(own.platform, options, { now: at, fresh: true });
+    if (!fresh.ok) return failed(fresh.problem);
+    jwt = verifyEs256Jwt(loaded.text, fresh.keys, VERIFIER_METADATA_TYP);
+  }
   if (!jwt.valid) return failed('invalid');
   const parsed = statementSchema.safeParse(jwt.payload);
   if (!parsed.success) return failed('invalid');
@@ -376,12 +428,15 @@ export async function verifyAttestedRequest(
   const attestation = attestationOf(token);
   if (attestation === null) return refused('untrusted', 'attestation-missing');
 
-  const keys = await platformKeys(own.platform, {
-    allowPrivateHttp: privateHttpOffersAllowed(),
-    signal,
-  });
+  const keys = await withPlatformKeys(
+    attestation,
+    VERIFIER_ATTESTATION_TYP,
+    own.platform,
+    { allowPrivateHttp: privateHttpOffersAllowed(), signal },
+    now(),
+  );
   if (!keys.ok) return refused(keys.problem === 'network' ? 'network' : 'untrusted', keys.check);
-  const statement = verifyEs256Jwt(attestation, keys.keys, VERIFIER_ATTESTATION_TYP);
+  const statement = keys.result;
   if (!statement.valid) {
     const check =
       statement.error === 'KEY_ID_MISMATCH'

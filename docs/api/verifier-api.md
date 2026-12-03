@@ -69,19 +69,23 @@ What wallets read (no login) is in [verifier-identity.md](../security/verifier-i
 
 Administrators only. Only the fields given are changed; `null` removes an optional one. Answer `200` with the whole profile.
 
-| Field                           | Rule                                                                                                                                              |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `displayName` ◆                 | 2–120 characters; required (cannot be `null`)                                                                                                     |
-| `displayNameSi` ◆               | 2–120 characters with Sinhala script, or `null`                                                                                                   |
-| `legalName` ◆                   | 2–200 characters; required                                                                                                                        |
-| `businessRegistrationNo`        | 2–40 letters, digits, spaces and `/ . -`, or `null`                                                                                               |
-| `website` ◆, `privacyPolicyUrl` | `https://` + a host name (no IP address, no `localhost`), optional path; no port, user name, query or fragment; at most 200 characters; or `null` |
-| `purpose`                       | 2–200 characters, or `null`                                                                                                                       |
-| `contactEmail`                  | An email address of at most 254 characters, or `null`                                                                                             |
-| Texts                           | Trimmed. No `<` or `>`, control characters, line breaks or bidirectional overrides. ZWJ and ZWNJ are allowed: Sinhala needs them                  |
-| Body                            | At least one field; unknown fields are refused (also `verificationStatus` and `verifiedAt`)                                                       |
+| Field                           | Rule                                                                                                                                                                                    |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `displayName` ◆                 | 2–120 characters; required (cannot be `null`)                                                                                                                                           |
+| `displayNameSi` ◆               | 2–120 characters with Sinhala script, or `null`                                                                                                                                         |
+| `legalName` ◆                   | 2–200 characters; required                                                                                                                                                              |
+| `businessRegistrationNo`        | 2–40 letters, digits, spaces and `/ . -`, or `null`                                                                                                                                     |
+| `website` ◆, `privacyPolicyUrl` | `https://` + a host name (no IP address, no `localhost`), optional path; no port, user name, query or fragment; at most 200 characters; or `null`                                       |
+| `purpose`                       | 2–200 characters, or `null`                                                                                                                                                             |
+| `contactEmail`                  | An email address of at most 254 characters, or `null`                                                                                                                                   |
+| Texts                           | Trimmed. No `<` or `>`, control characters, line breaks or bidirectional overrides. ZWJ and ZWNJ are allowed: Sinhala needs them                                                        |
+| Names (◆ the three names)       | No mixed alphabets: Latin with Cyrillic, Greek or any other script is refused; Latin, Sinhala and Tamil may be combined ([verifier-identity.md](../security/verifier-identity.md) §1.1) |
+| Body                            | At least one field; unknown fields are refused (also `verificationStatus` and `verifiedAt`)                                                                                             |
 
 **◆ A change of one of these sets `verificationStatus` to `unverified`** (the same value is no change). Logged: organisation id, staff id, field **names**.
+
+A name that mixes alphabets is `400 VALIDATION_ERROR` with `details: [{ "path": "displayName", "message": "must not mix alphabets (for example Latin with Cyrillic or Greek); Sinhala and Tamil may be used with Latin", "code": "custom" }]`
+(the message is `MIXED_SCRIPTS_MESSAGE` of `@univault/claims-validation`; the verifier portal recognises it and shows its own words on the field).
 
 ### 4.2 `GET /api/v1/verifier/profile/history`
 
@@ -158,6 +162,7 @@ Every built-in template in its newest version, also those that are not enabled.
         "en": "To check that a person is 18 or older, without the date of birth.",
         "si": "…"
       },
+      "holderPurpose": { "en": "Confirm you are 18 or older", "si": "…" },
       "credentialTypes": [
         { "vct": "urn:univault:vct:KYCCredential:1", "name": { "en": "KYC credential", "si": "…" } }
       ],

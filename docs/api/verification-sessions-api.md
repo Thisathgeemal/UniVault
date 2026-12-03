@@ -280,20 +280,26 @@ a fixed code (a wallet's OpenID4VP error code from the whitelist, or a reason of
 
 **Header:** `alg` `ES256`, `typ` `oauth-authz-req+jwt` (§5), `kid`, `jwt` = the verifier attestation (§12).
 
-| Claim             | Value                                                                                                | Section       |
-| ----------------- | ---------------------------------------------------------------------------------------------------- | ------------- |
-| `response_type`   | `vp_token`                                                                                           | 5.6           |
-| `response_mode`   | `direct_post`                                                                                        | 8.2           |
-| `response_uri`    | `<PUBLIC_BASE_URL>/api/v1/verifications/<handle>/response`; no `redirect_uri`                        | 8.2           |
-| `client_id`       | `verifier_attestation:` + the verifier identifier; the same as in the QR code                        | 5.9.3, 5.10.1 |
-| `nonce`           | 32 random bytes, Base64URL; new with every fetch                                                     | 5.2, 14.1.2   |
-| `state`           | 32 random bytes, Base64URL                                                                           | 5.2, 14.3.2   |
-| `dcql_query`      | `toDcqlQuery()` of the session's template and version ([templates.md](../verification/templates.md)) | 5.1, 6        |
-| `client_metadata` | `vp_formats_supported`: `dc+sd-jwt` with `sd-jwt_alg_values` `RS256` and `kb-jwt_alg_values` `ES256` | 5.1, B.3.4    |
-| `aud`             | `https://self-issued.me/v2`                                                                          | 5.8           |
-| `iat`, `exp`      | `exp` = the end of the session                                                                       | RFC 9101      |
+| Claim              | Value                                                                                                                                                                                | Section                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
+| `response_type`    | `vp_token`                                                                                                                                                                           | 5.6                                    |
+| `response_mode`    | `direct_post`                                                                                                                                                                        | 8.2                                    |
+| `response_uri`     | `<PUBLIC_BASE_URL>/api/v1/verifications/<handle>/response`; no `redirect_uri`                                                                                                        | 8.2                                    |
+| `client_id`        | `verifier_attestation:` + the verifier identifier; the same as in the QR code                                                                                                        | 5.9.3, 5.10.1                          |
+| `nonce`            | 32 random bytes, Base64URL; new with every fetch                                                                                                                                     | 5.2, 14.1.2                            |
+| `state`            | 32 random bytes, Base64URL                                                                                                                                                           | 5.2, 14.3.2                            |
+| `dcql_query`       | `toDcqlQuery()` of the session's template and version ([templates.md](../verification/templates.md))                                                                                 | 5.1, 6                                 |
+| `univault_purpose` | **UniVault extension** (Decision 046): `{ "template_id": "<the session's template>", "version": <its version> }` (snake_case like the other claims). Names the purpose, never a text | – (§5: unknown parameters are ignored) |
+| `client_metadata`  | `vp_formats_supported`: `dc+sd-jwt` with `sd-jwt_alg_values` `RS256` and `kb-jwt_alg_values` `ES256`                                                                                 | 5.1, B.3.4                             |
+| `aud`              | `https://self-issued.me/v2`                                                                                                                                                          | 5.8                                    |
+| `iat`, `exp`       | `exp` = the end of the session                                                                                                                                                       | RFC 9101                               |
 
 No `iss` (§5: a wallet ignores it).
+
+**`univault_purpose` (extension claim, Decision 046):** which template's purpose the request is for, as the id and version stored with the session (`purposeClaim()` of `@univault/claims-validation/templates`). It is inside the
+verifier-signed payload, so it cannot be changed without breaking the signature (`backend/test/verification-sessions.test.ts`). The **wallet maps it to words it ships itself** (`holderPurpose` of the template, English and Sinhala;
+`wallet/src/verifier/purpose.ts`), so a verifier cannot show the holder a text of its own. An id or version the wallet has no words for, or a malformed value, is shown as "Purpose not provided"; the request can still be declined or continued. There is no
+free-text purpose in a request. Other wallets ignore the claim (OpenID4VP 1.0 §5). It is display only: not part of the DCQL query and not checked by `verifyPresentation()`.
 
 **Verifier attestation** (`typ` `verifier-attestation+jwt`, signed by the **platform** key): `iss` the platform, `sub` the verifier identifier (= `client_id` without its prefix), `iat`, `exp` (= the request's), `cnf.jwk` the key that signed the request,
 `redirect_uris` with exactly this `response_uri` (§5.9.3, §8.2), and what UniVault says about the verifier: `display_name`, `display_name_si`, `legal_name`, `website`, `privacy_policy_url`, `purpose`, `verification_status`. No staff, contact or registration number.

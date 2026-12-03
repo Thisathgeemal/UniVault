@@ -212,6 +212,19 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **Strengths:** one rule in one place, tested on every endpoint; administrators keep oversight; the history is paged by a keyset cursor (stable with equal times, indexed).
 - **Limitations:** two roles only (no auditor role, no teams or branches); a running session cannot be handed to a colleague; sessions and their history are not deleted yet. How other verifier products limit staff access: (verify).
 
+### 2.21 Telling the holder who asks and why: the review screen
+
+- **What we do:** the first screen after a scan shows who asks (name, legal name, website host, verified / unverified, all from the platform's signed attestation), the purpose and the claim names; Continue or Decline (both screens). The purpose is not text from the
+  verifier: the signed request names a template and version (`univault_purpose`), and the wallet shows reviewed words it ships itself, in English and Sinhala; an unknown one is "Purpose not provided" (Decision 046). Names that mix alphabets are refused when a profile
+  is saved, and the wallet adds a caution line to any it is shown (verifier-identity.md §1.1). Nothing is sent before consent except fetching the request and the platform's keys; closing without a choice sends nothing.
+- **Why:** informed consent (OpenID4VP 1.0 §15.3, PDPA purpose limitation) without letting the asker write the explanation; look-alike names are a known phishing trick.
+- **Strengths:** no free text from a verifier on the decision screen; the purpose is covered by the verifier's signature; wording reviewed once for everybody and in both languages; a test ties the wallet's words to the templates; the network behaviour before consent is
+  asserted by tests (exactly two GETs).
+- **Limitations:** fixed purposes only (three templates); a verifier with its own software could pair a purpose with other claims (the holder still sees every claim); the name rule misses look-alikes within one alphabet and look-alike hosts; the Sinhala wording is
+  not reviewed yet; not run on a phone.
+- **Others:** in the EU framework a relying party is registered, and its registration states the intended use (purposes) and the data it intends to request, which a wallet can show and compare with a request (verify; ARF and the implementing acts on relying-party
+  registration, add a source before using). UniVault's templates are a much smaller, built-in version of the same idea, without a registrar or a legal basis.
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")

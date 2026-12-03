@@ -1,6 +1,9 @@
 /**
  * Verifier organisations, portal logins and the verifier API (Decision 037).
  */
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { MIXED_SCRIPTS_MESSAGE, mixesScripts } from '@univault/claims-validation';
 import { eq } from 'drizzle-orm';
 import express, { type RequestHandler } from 'express';
 import { pino } from 'pino';
@@ -19,7 +22,7 @@ import {
 import { organisations, organisationStaff, verifierProfiles } from '../src/db/schema.js';
 import { hashPassword } from '../src/lib/passwords.js';
 import { createErrorHandler } from '../src/middleware/error-handler.js';
-import { verifierRouter } from '../src/routes/verifier.routes.js';
+import { verifierProfileBody, verifierRouter } from '../src/routes/verifier.routes.js';
 import { authedTestApp, PASSWORD, STAFF, type AuthedTestApp } from './auth-helpers.js';
 import { testConfig } from './helpers.js';
 
@@ -556,6 +559,72 @@ describe('GET and PATCH /verifier/profile', () => {
       .find((l) => l.msg === 'Verifier profile changed');
     expect(line).toMatchObject({ organisationId: AGENCY, fields: ['purpose'] });
     expect(logged.join('')).not.toContain('A-TEXT-NOT-TO-LOG');
+  });
+});
+
+describe('the name rule: no mixed alphabets (verifier-identity.md §1.1)', () => {
+  it.each([
+    ['displayName', 'Latin with Cyrillic', { displayName: 'Сeylon Phone Shop' }],
+    ['displayName', 'Latin with Greek', { displayName: 'Phοne Shop' }],
+    ['legalName', 'Latin with Cyrillic', { legalName: 'Phone Shop (Private) Limitеd' }],
+    ['displayNameSi', 'Sinhala with Cyrillic', { displayNameSi: 'දුරකථන Шop' }],
+  ])(
+    'refuses %s: %s (400 with the field and a clear message; nothing saved)',
+    async (field, _l, body) => {
+      const token = await verifierToken(STAFF.shopAdmin);
+      const before = (await get('/verifier/profile', token)).body.profile;
+      const res = await patch(token, body);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      expect(res.body.error.details).toEqual([
+        expect.objectContaining({ path: field, message: MIXED_SCRIPTS_MESSAGE }),
+      ]);
+      expect((await get('/verifier/profile', token)).body.profile).toEqual(before);
+    },
+  );
+
+  it.each([
+    ['Latin with Sinhala', { displayName: 'ලංකා Phone Shop' }],
+    ['Latin with Tamil', { displayName: 'இலங்கை Phone Shop' }],
+    ['Sinhala, Tamil and Latin', { legalName: 'ලංකා இலங்கை Phone Shop (Private) Limited' }],
+    ['Sinhala with Latin', { displayNameSi: 'ලංකා Phone Shop' }],
+  ])('accepts %s', async (_label, body) => {
+    const token = await verifierToken(STAFF.shopAdmin);
+    const before = (await get('/verifier/profile', token)).body.profile;
+    expect((await patch(token, body)).status).toBe(200);
+    const restore = Object.fromEntries(Object.keys(body).map((key) => [key, before[key]]));
+    expect((await patch(token, restore)).status).toBe(200);
+  });
+
+  it('every name of the seed passes: organisations, display, Sinhala and legal names', async () => {
+    const dir = fileURLToPath(new URL('../seed-data/', import.meta.url));
+    const issuers = JSON.parse(await readFile(`${dir}issuers.json`, 'utf8')) as {
+      issuers: { name: string }[];
+    };
+    const verifiers = JSON.parse(await readFile(`${dir}verifiers.json`, 'utf8')) as {
+      verifiers: { name: string; profile: Record<string, string> }[];
+    };
+    const names = [
+      ...issuers.issuers.map((issuer) => issuer.name),
+      ...verifiers.verifiers.flatMap(({ name, profile }) => [
+        name,
+        profile.display_name!,
+        profile.display_name_si!,
+        profile.legal_name!,
+      ]),
+    ];
+    expect(names.length).toBeGreaterThan(5);
+    expect(names.filter(mixesScripts)).toEqual([]);
+    // and the API accepts them as they are
+    for (const { profile } of verifiers.verifiers) {
+      expect(
+        verifierProfileBody.safeParse({
+          displayName: profile.display_name,
+          displayNameSi: profile.display_name_si,
+          legalName: profile.legal_name,
+        }).success,
+      ).toBe(true);
+    }
   });
 });
 

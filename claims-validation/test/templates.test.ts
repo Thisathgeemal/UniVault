@@ -11,6 +11,8 @@ import {
   describeTemplate,
   findTemplate,
   MAX_OPTIONAL_ATTRIBUTES,
+  PURPOSE_CLAIM,
+  purposeClaim,
   templateSchemaOf,
   toDcqlQuery,
   VERIFICATION_TEMPLATES,
@@ -37,6 +39,7 @@ const template = (changes: Partial<VerificationTemplate> = {}): VerificationTemp
   version: 1,
   name: { en: 'n', si: 'n' },
   purpose: { en: 'p', si: 'p' },
+  holderPurpose: { en: 'h', si: 'h' },
   credentialTypes: [KYC],
   attributes: [attribute(['full_name'])],
   acceptedIssuers: 'any',
@@ -510,5 +513,59 @@ describe('toDcqlQuery', () => {
         }),
       ),
     ).toThrow('more than 4 optional attributes');
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('the purpose shown to holders (Decision 046)', () => {
+  /** Reviewed wording (3 Dec 2026). A change is display only: no new version, a changelog line in templates.md. */
+  const WORDING: Record<string, string> = {
+    'employment-verification@1': 'Confirm your employment details',
+    'kyc-verification@1': 'Confirm your identity',
+    'age-verification@1': 'Confirm you are 18 or older',
+  };
+
+  it('every version has one, in English and in Sinhala script, short and without a full stop', () => {
+    expect(
+      Object.fromEntries(
+        VERIFICATION_TEMPLATES.map((t) => [`${t.id}@${t.version}`, t.holderPurpose.en]),
+      ),
+    ).toEqual(WORDING);
+    for (const { holderPurpose } of VERIFICATION_TEMPLATES) {
+      expect(holderPurpose.si).toMatch(/\p{Script=Sinhala}/u);
+      for (const text of [holderPurpose.en, holderPurpose.si]) {
+        expect(text.length).toBeLessThanOrEqual(60);
+        expect(text).not.toMatch(/[.<>]$|[<>]/);
+      }
+    }
+  });
+
+  it('is not part of the query: the DCQL of a template does not change with it', () => {
+    for (const t of VERIFICATION_TEMPLATES) {
+      const other = { ...t, holderPurpose: { en: 'Something else', si: 'වෙනත්' } };
+      expect(toDcqlQuery(other)).toEqual(toDcqlQuery(t));
+    }
+  });
+
+  it('a template without one in both languages is a problem', () => {
+    expect(checkTemplate(template({ holderPurpose: { en: ' ', si: 'h' } }), schemas)).toContain(
+      'no purpose for holders in both languages',
+    );
+    expect(checkTemplate(template({ holderPurpose: { en: 'h', si: '' } }), schemas)).toContain(
+      'no purpose for holders in both languages',
+    );
+    expect(checkTemplate(template(), schemas)).toEqual([]);
+  });
+
+  it('the signed claim names the template and version, never a text', () => {
+    expect(PURPOSE_CLAIM).toBe('univault_purpose');
+    const kyc = findTemplate('kyc-verification')!;
+    expect(purposeClaim(kyc)).toEqual({ template_id: 'kyc-verification', version: 1 });
+    expect(JSON.stringify(purposeClaim(kyc))).not.toContain(kyc.holderPurpose.en);
+  });
+
+  it('describeTemplate() keeps it', () => {
+    const age = findTemplate('age-verification')!;
+    expect(describeTemplate(age, schemas).holderPurpose).toEqual(age.holderPurpose);
   });
 });
