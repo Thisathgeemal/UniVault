@@ -1389,6 +1389,23 @@ The first screen after a scan. Top to bottom (`test/verification-request-ui.test
 
 Evidence guide: [s3-verifier-identity-guide.md](../dev-log/evidence/s3-verifier-identity-guide.md).
 
+### 30.2 The wallet header for verification events (4 Dec 2026, Decision 062)
+
+The verifier records verification events for security analytics ([docs/analytics/verification-events.md](../analytics/verification-events.md)). So that it does not have to read a
+User-Agent, the wallet tells it its platform and app version, and nothing else:
+
+```
+UniVault-Wallet: android/0.1.0
+```
+
+- **Built only by `walletHeader()`** (`src/config/app-info.ts`): `Platform.OS` android / ios, anything else `unknown`; `expoConfig.version` if it is `x.y.z`, else `0.0.0`. No installation id, device model, OS version, language
+  or build commit.
+- **Sent only on the verification calls:** the GET of the `request_uri` (`loadVerificationRequest()`), the decline POST (`sendDecline()`) and the presentation POST (`sendPresentation()`, both tries). Not on the platform keys,
+  offers, issuer metadata, statuses or the live channel. The request still goes through `safeFetch()` (the request_uri) or the attested `response_uri` rules; the header adds no new address.
+- **Server side:** parsed strictly (`^(android|ios)/\d{1,3}\.\d{1,3}\.\d{1,3}$`, ≤ 32 characters), else `unknown`; the raw header is never stored.
+- **Tests:** `test/wallet-header.test.ts` (values per platform and version, sent on the three calls and only there, the only header names `accept`, `content-type`, `univault-wallet`);
+  `backend/test/wallet-verifier.test.ts` runs the wallet's code against the real backend.
+
 ## 31. Sharing a credential (consent, presentation, history)
 
 After Continue (§30), on the same route (a route change would forget the request): **consent → Share = `authenticateForShare()` (a fresh check, an AuthProof: §31.2) → sending → outcome**. Backend side: `verifyPresentation()`

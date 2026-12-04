@@ -10,6 +10,8 @@
  *   (expireOverdue()). There is no scheduler in the backend, so there is no sweep.
  * - `version` + 1 with every change; one row in verification_session_events per change (ids, states, a fixed reason
  *   code, the time). Nothing a wallet sent is stored except a code from a whitelist; nothing here logs.
+ * - One verification event per change too (recordEvent(), migration 0024, Decision 062), in the SAME transaction:
+ *   creation, every transition and every lazy expiry. If the event cannot be written, the change rolls back with it.
  */
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
@@ -17,9 +19,17 @@ import {
   VERIFICATION_SESSION_STATES,
   verificationSessionEvents,
   verificationSessions,
+  type VerificationEventType,
   type VerificationSession,
   type VerificationSessionState,
 } from '../db/schema.js';
+import {
+  OUTCOME_OF,
+  recordEvent,
+  sessionFields,
+  type EventInput,
+  type WalletContext,
+} from './verification-events.js';
 
 export type SessionState = VerificationSessionState;
 export const SESSION_STATES = VERIFICATION_SESSION_STATES;
@@ -61,7 +71,6 @@ export const allowedFrom = (to: SessionState): SessionState[] =>
 export const REASON_CODE = /^[a-z][a-z0-9_]{1,39}$/;
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
-type Executor = Db | Tx;
 type Columns = Partial<
   Pick<
     typeof verificationSessions.$inferInsert,
@@ -70,11 +79,51 @@ type Columns = Partial<
 >;
 type FetchesSql = { fetches: SQL };
 
+/** What a transition's verification event holds beyond the session's own fields (Decision 062). */
+export interface TransitionEvent {
+  /** The wallet request that caused it: its device and network hints. */
+  wallet?: WalletContext;
+  /** Default: the transition's reason code, if any. */
+  reasonCodes?: readonly string[];
+  details?: Pick<
+    EventInput,
+    | 'credentialType'
+    | 'issuerOrgId'
+    | 'statusResult'
+    | 'statusAgeSeconds'
+    | 'verificationDurationMs'
+  >;
+}
+
 export interface TransitionOptions {
   /** verified, rejected or declined only. */
   reasonCode?: string;
   /** Other columns that change with this transition. */
   set?: Columns | (Omit<Columns, 'fetches'> & FetchesSql);
+  event?: TransitionEvent;
+}
+
+/**
+ * The verification event of a session (in the caller's transaction): the session's organisation, template, fetch count
+ * and timings, the outcome of a final state, plus `extra`.
+ */
+export async function recordSessionEvent(
+  tx: Tx,
+  row: VerificationSession,
+  type: VerificationEventType,
+  at: Date,
+  event: TransitionEvent & { reasonCodes?: readonly string[] } = {},
+): Promise<void> {
+  await recordEvent(tx, {
+    ...sessionFields(row),
+    type,
+    occurredAt: at,
+    outcome: OUTCOME_OF[type] ?? null,
+    reasonCodes: event.reasonCodes ?? [],
+    ...event.details,
+    device: event.wallet?.device ?? null,
+    networkHint: event.wallet?.networkHint ?? null,
+  });
 }
 
 export type TransitionResult =
@@ -102,13 +151,13 @@ const scopeWhere = (scope: { sessionId: string } | { handleHash: string }) =>
  * Lazy expiry: every session of the scope that is not final and is past expires_at (inclusive) becomes `expired`, in
  * one statement with its history entries. Returns how many did.
  */
-export async function expireOverdue(db: Executor, scope: SessionScope, at: Date): Promise<number> {
+export async function expireOverdue(tx: Tx, scope: SessionScope, at: Date): Promise<number> {
   const active = sql.join(
     ACTIVE_STATES.map((state) => sql`${state}`),
     sql`, `,
   );
   const when = sql`${at.toISOString()}::timestamptz`;
-  const result = (await db.execute(sql`
+  const result = (await tx.execute(sql`
     WITH overdue AS (
       SELECT id, status FROM verification_sessions
       WHERE ${scopeSql(scope)} AND status IN (${active}) AND expires_at <= ${when}
@@ -122,8 +171,21 @@ export async function expireOverdue(db: Executor, scope: SessionScope, at: Date)
     )
     INSERT INTO verification_session_events (session_id, organisation_id, from_status, to_status, created_at)
     SELECT id, organisation_id, from_status, 'expired', ${when} FROM expired
-    RETURNING id
-  `)) as unknown as { rows: unknown[] };
+    RETURNING session_id
+  `)) as unknown as { rows: { session_id: string }[] };
+  if (result.rows.length === 0) return 0;
+  // their verification events, in the same transaction (Decision 062)
+  const rows = await tx
+    .select()
+    .from(verificationSessions)
+    .where(
+      inArray(
+        verificationSessions.id,
+        result.rows.map((r) => r.session_id),
+      ),
+    )
+    .orderBy(verificationSessions.createdAt, verificationSessions.id);
+  for (const row of rows) await recordSessionEvent(tx, row, 'expired', at);
   return result.rows.length;
 }
 
@@ -163,6 +225,11 @@ async function apply(
     toStatus: to,
     reasonCode,
     createdAt: at,
+  });
+  // every target state is also an event type of the same name
+  await recordSessionEvent(tx, updated, to as VerificationEventType, at, {
+    ...options.event,
+    reasonCodes: options.event?.reasonCodes ?? (reasonCode === null ? [] : [reasonCode]),
   });
   return updated;
 }
@@ -221,7 +288,7 @@ export function createSessionLifecycle(db: Db, { now }: { now: () => Date }) {
 
     /** Lazy expiry of every overdue session of an organisation (before a list), or of one session. */
     expireOverdue(scope: SessionScope): Promise<number> {
-      return expireOverdue(db, scope, now());
+      return db.transaction((tx) => expireOverdue(tx, scope, now()));
     },
 
     /** The history entry of a new session (in the transaction that inserted it). */
@@ -234,6 +301,7 @@ export function createSessionLifecycle(db: Db, { now }: { now: () => Date }) {
         reasonCode: null,
         createdAt: row.createdAt,
       });
+      await recordSessionEvent(tx, row, 'session_created', row.createdAt);
     },
   };
 }

@@ -1,0 +1,248 @@
+/**
+ * The analytics dataset of verification events (Decision 062, docs/analytics/verification-events.md): the columns of
+ * `npm run analytics:export` and of the synthetic dataset (`npm run analytics:generate-synthetic`, which adds three
+ * label columns), their data dictionary, and the CSV / JSON Lines writers.
+ *
+ * Pseudonymised by default: organisation and session ids are replaced by stable PER-EXPORT pseudonyms (HMAC-SHA256
+ * with a random key that exists only while the export runs), so one export can be analysed (the same verifier, the
+ * same session) but two exports cannot be joined and the pseudonyms cannot be turned back. Never a column that the
+ * events table does not hold either: no claims, tokens, nonces, handles, credential ids, addresses or User-Agents.
+ */
+import { createHmac, randomBytes } from 'node:crypto';
+import { EVENT_SCHEMA_VERSION } from '../services/verification-events.js';
+import type { VerificationEvent } from '../db/schema.js';
+
+/** One dataset row. Arrays only in reason_codes. */
+export interface DatasetRow {
+  occurred_at: string;
+  event_type: string;
+  org: string | null;
+  session: string | null;
+  template_id: string | null;
+  template_version: number | null;
+  credential_type: string | null;
+  issuer_org: string | null;
+  outcome: string | null;
+  reason_codes: string[];
+  status_result: string | null;
+  status_age_seconds: number | null;
+  fetch_after_create_ms: number | null;
+  response_after_fetch_ms: number | null;
+  verification_duration_ms: number | null;
+  request_fetch_count: number | null;
+  device_platform: string | null;
+  wallet_version: string | null;
+  network_hint: string | null;
+  schema_version: number;
+}
+export interface SyntheticRow extends DatasetRow {
+  is_anomaly: boolean;
+  anomaly_type: string | null;
+  is_synthetic: true;
+}
+
+/** THE data dictionary: every column, its type and meaning (the export's sidecar and the doc). */
+export const DATASET_COLUMNS: readonly {
+  name: keyof SyntheticRow;
+  type: string;
+  description: string;
+}[] = [
+  {
+    name: 'occurred_at',
+    type: 'string (ISO 8601, UTC)',
+    description: 'When it happened (the backend clock).',
+  },
+  {
+    name: 'event_type',
+    type: 'string (code)',
+    description:
+      'session_created, request_retrieved, request_fetch_limit_exceeded, response_received, verified, rejected, declined, expired, cancelled, submission_refused, result_viewed.',
+  },
+  {
+    name: 'org',
+    type: 'string | null',
+    description:
+      'The verifier organisation: a per-export pseudonym (org-…) unless --keep-org-ids; null for a refusal that names no session.',
+  },
+  {
+    name: 'session',
+    type: 'string | null',
+    description: 'The verification session: a per-export pseudonym (ses-…) unless --keep-org-ids.',
+  },
+  {
+    name: 'template_id',
+    type: 'string | null',
+    description: 'The verification template (Decision 040).',
+  },
+  { name: 'template_version', type: 'integer | null', description: 'Its version.' },
+  {
+    name: 'credential_type',
+    type: 'string | null',
+    description: 'The vct of a presented credential whose signature was checked; null otherwise.',
+  },
+  {
+    name: 'issuer_org',
+    type: 'string | null',
+    description: 'The issuer of a presented credential (pseudonymised like org).',
+  },
+  {
+    name: 'outcome',
+    type: 'string | null',
+    description:
+      'accepted, rejected, declined, expired, cancelled, refused; null for non-final events.',
+  },
+  {
+    name: 'reason_codes',
+    type: 'string[] (CSV: joined with |)',
+    description:
+      'Fixed codes: EVERY failed check of a rejected presentation, a wallet error code, or the refusal reason.',
+  },
+  {
+    name: 'status_result',
+    type: 'string | null',
+    description:
+      'active, revoked, superseded, expired, unknown, unavailable, stale (Decision 061).',
+  },
+  {
+    name: 'status_age_seconds',
+    type: 'integer | null',
+    description: 'Age of the status data used.',
+  },
+  {
+    name: 'fetch_after_create_ms',
+    type: 'integer | null',
+    description: 'Milliseconds from session creation to the first request fetch.',
+  },
+  {
+    name: 'response_after_fetch_ms',
+    type: 'integer | null',
+    description: 'Milliseconds from the first fetch to the answer.',
+  },
+  {
+    name: 'verification_duration_ms',
+    type: 'integer | null',
+    description: 'Milliseconds the presentation check took.',
+  },
+  {
+    name: 'request_fetch_count',
+    type: 'integer | null',
+    description: 'How often the request had been handed out (at most 3).',
+  },
+  {
+    name: 'device_platform',
+    type: 'string | null',
+    description: "android, ios or unknown, from the wallet's own header (never a User-Agent).",
+  },
+  { name: 'wallet_version', type: 'string | null', description: 'The wallet app version (x.y.z).' },
+  {
+    name: 'network_hint',
+    type: 'string | null',
+    description:
+      'HMAC-SHA256 of the client address /24 (IPv4) or /48 (IPv6) with a key of the UTC day (32 hex): equal within a day for one network, unrelated across days. Never an address.',
+  },
+  { name: 'schema_version', type: 'integer', description: 'The event schema version (1).' },
+  {
+    name: 'is_anomaly',
+    type: 'boolean',
+    description: 'Synthetic dataset only: the row belongs to an injected anomaly.',
+  },
+  {
+    name: 'anomaly_type',
+    type: 'string | null',
+    description:
+      'Synthetic only: burst_sessions, high_failure_rate, odd_hour_activity, replay_attempts, fetch_limit_abuse, stale_status_spike.',
+  },
+  { name: 'is_synthetic', type: 'boolean', description: 'Synthetic only: always true.' },
+];
+
+export const EXPORT_COLUMN_NAMES = DATASET_COLUMNS.slice(0, 20).map((c) => c.name);
+export const SYNTHETIC_COLUMN_NAMES = DATASET_COLUMNS.map((c) => c.name);
+
+/** Stable pseudonyms within one export, unrelated across exports (the key is random and never kept). */
+export function createPseudonymiser(key: Buffer = randomBytes(32)) {
+  return (kind: 'org' | 'ses', id: string | null): string | null =>
+    id === null
+      ? null
+      : `${kind}-${createHmac('sha256', key)
+          .update(`${kind}|${id}`)
+          .digest('hex')
+          .slice(0, kind === 'org' ? 10 : 12)}`;
+}
+
+/** An event as a dataset row: pseudonymised unless keepIds. Nothing but the listed columns. */
+export function datasetRow(
+  event: VerificationEvent,
+  pseudonym: ReturnType<typeof createPseudonymiser> | null,
+): DatasetRow {
+  return {
+    occurred_at: event.occurredAt.toISOString(),
+    event_type: event.eventType,
+    org: pseudonym ? pseudonym('org', event.orgId) : event.orgId,
+    session: pseudonym ? pseudonym('ses', event.sessionId) : event.sessionId,
+    template_id: event.templateId,
+    template_version: event.templateVersion,
+    credential_type: event.credentialType,
+    issuer_org: pseudonym ? pseudonym('org', event.issuerOrgId) : event.issuerOrgId,
+    outcome: event.outcome,
+    reason_codes: event.reasonCodes,
+    status_result: event.statusResult,
+    status_age_seconds: event.statusAgeSeconds,
+    fetch_after_create_ms: event.fetchAfterCreateMs,
+    response_after_fetch_ms: event.responseAfterFetchMs,
+    verification_duration_ms: event.verificationDurationMs,
+    request_fetch_count: event.requestFetchCount,
+    device_platform: event.devicePlatform,
+    wallet_version: event.walletVersion,
+    network_hint: event.networkHint,
+    schema_version: event.schemaVersion,
+  };
+}
+
+const csvCell = (value: unknown): string => {
+  if (value === null || value === undefined) return '';
+  const text = Array.isArray(value) ? value.join('|') : String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
+/** CSV (header row first, RFC 4180 quoting, LF) or JSON Lines, of the given columns only. */
+export function formatRows(
+  rows: readonly object[],
+  columns: readonly string[],
+  format: 'csv' | 'jsonl',
+): string {
+  if (format === 'jsonl')
+    return rows
+      .map(
+        (row) =>
+          `${JSON.stringify(Object.fromEntries(columns.map((c) => [c, (row as Record<string, unknown>)[c] ?? null])))}\n`,
+      )
+      .join('');
+  const lines = [columns.join(',')];
+  for (const row of rows)
+    lines.push(columns.map((c) => csvCell((row as Record<string, unknown>)[c])).join(','));
+  return `${lines.join('\n')}\n`;
+}
+
+/** The sidecar data dictionary of a file (<out>.dictionary.json). */
+export function dataDictionary(options: {
+  columns: readonly string[];
+  kind: 'export' | 'synthetic';
+  pseudonymised: boolean;
+  rows: number;
+  generatedAt: Date;
+  extra?: Record<string, unknown>;
+}) {
+  return {
+    dataset:
+      options.kind === 'export'
+        ? 'univault-verification-events'
+        : 'univault-verification-events-synthetic',
+    schema_version: EVENT_SCHEMA_VERSION,
+    generated_at: options.generatedAt.toISOString(),
+    rows: options.rows,
+    pseudonymised: options.pseudonymised,
+    documentation: 'docs/analytics/verification-events.md',
+    columns: DATASET_COLUMNS.filter((c) => options.columns.includes(c.name)),
+    ...options.extra,
+  };
+}

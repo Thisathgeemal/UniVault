@@ -97,6 +97,8 @@ const envSchema = z
     VERIFICATION_RESULT_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),
     // How often the disclosed claims past their retention are deleted by the timer (minutes; Decision 054)
     VERIFICATION_PURGE_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1440).default(60),
+    // How long verification events are kept (days; then deleted by the same timer, with a chain checkpoint; Decision 062)
+    VERIFICATION_EVENT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(180),
     // How old status data may be before a presentation's revocation check fails with status_stale (seconds; Decision 057)
     STATUS_MAX_AGE_SECONDS: z.coerce.number().int().min(1).max(86400).default(300),
     // DEVELOPMENT ONLY (TEMPORARY, remove in Sprint 2): mount /api/v1/dev/credentials/:id/

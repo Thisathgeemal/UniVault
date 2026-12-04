@@ -135,3 +135,6 @@ test-results/
 **/reports/mutation/
 stryker.log
 stryker-setup-*.js
+
+# Analytics exports and synthetic datasets (npm run analytics:*): never commit event data (Decision 062)
+**/analytics-out/

@@ -36,7 +36,11 @@ vi.mock('../../wallet/src/lib/crypto-setup.ts', async () => {
   const { randomBytes } = await import('node:crypto');
   return { secureRandomBytes: (length: number) => new Uint8Array(randomBytes(length)) };
 });
-vi.mock('../../wallet/src/config/app-info.ts', () => ({ privateHttpOffersAllowed: () => true }));
+vi.mock('../../wallet/src/config/app-info.ts', () => ({
+  privateHttpOffersAllowed: () => true,
+  // the wallet's own header (Decision 063), as an Android phone sends it
+  walletHeader: () => ({ 'UniVault-Wallet': 'android/1.0.0' }),
+}));
 vi.mock('../../wallet/src/security/secure-items.ts', () => ({
   SECURE_STORE_OPTIONS: {},
   SECURE_STORE_PREFIX: 'univault.',

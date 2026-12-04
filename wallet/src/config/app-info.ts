@@ -19,6 +19,21 @@ export function getAppInfo(): AppInfo {
   };
 }
 
+/** The header a verifier's backend reads for its verification events (Decision 063, mobile-wallet.md). */
+export const WALLET_HEADER = 'UniVault-Wallet';
+const WALLET_VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+
+/**
+ * `UniVault-Wallet: <android|ios>/<x.y.z>`: the platform and the app version, NOTHING else (no device model, OS version,
+ * installation id or anything personal). Sent only with the request_uri fetch and the response POST of a verification.
+ * Any other platform is `unknown`; a version that is not x.y.z is sent as 0.0.0.
+ */
+export function walletHeader(): Record<string, string> {
+  const platform = Platform.OS === 'android' || Platform.OS === 'ios' ? Platform.OS : 'unknown';
+  const version = Constants.expoConfig?.version ?? '';
+  return { [WALLET_HEADER]: `${platform}/${WALLET_VERSION.test(version) ? version : '0.0.0'}` };
+}
+
 /**
  * Diagnostics exist in development builds only. `__DEV__` is false in release builds, and
  * Metro removes the code behind it there.

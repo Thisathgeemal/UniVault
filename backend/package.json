@@ -39,7 +39,10 @@
     "keys:rotate-data-key": "tsx src/db/cli.ts rotate-data-key",
     "keys:compromise": "tsx src/db/cli.ts compromise-key",
     "org:verify": "tsx src/db/cli.ts org-verify",
-    "org:unverify": "tsx src/db/cli.ts org-unverify"
+    "org:unverify": "tsx src/db/cli.ts org-unverify",
+    "analytics:export": "tsx src/analytics/cli.ts export",
+    "analytics:verify-chain": "tsx src/analytics/cli.ts verify-chain",
+    "analytics:generate-synthetic": "tsx src/analytics/cli.ts generate-synthetic"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.17",

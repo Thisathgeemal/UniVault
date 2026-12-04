@@ -8,6 +8,8 @@ import type { Db } from '../db/client.js';
 import { AppError } from '../lib/errors.js';
 import { getValidated, validate } from '../middleware/validate.js';
 import { listPortalStaff } from '../services/organisation-staff.service.js';
+import { EVENTS_MAX_LIMIT, listOrganisationEvents } from '../services/verification-events-api.js';
+import { VERIFICATION_EVENT_OUTCOMES, VERIFICATION_EVENT_TYPES } from '../db/schema.js';
 import {
   HISTORY_MAX_LIMIT,
   HISTORY_RESULTS,
@@ -124,6 +126,24 @@ export const sessionHistoryQuery = z.strictObject({
   cursor: z.string().min(1).max(200).optional(),
 });
 
+/** GET /events (Decision 062): comma lists of types and outcomes, day bounds with an offset, a cursor. */
+export const eventsQuery = z.strictObject({
+  from: instant.optional(),
+  to: instant.optional(),
+  type: z
+    .string()
+    .transform((value) => [...new Set(value.split(','))])
+    .pipe(z.array(z.enum(VERIFICATION_EVENT_TYPES)).min(1))
+    .optional(),
+  outcome: z
+    .string()
+    .transform((value) => [...new Set(value.split(','))])
+    .pipe(z.array(z.enum(VERIFICATION_EVENT_OUTCOMES)).min(1))
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(EVENTS_MAX_LIMIT).optional(),
+  cursor: z.string().min(1).max(100).optional(),
+});
+
 /**
  * /api/v1/verifier – the verifier portal (Decision 037, docs/api/verifier-api.md). The organisation
  * is always the signed-in staff member's own: no path, query or body names one.
@@ -146,6 +166,8 @@ export const sessionHistoryQuery = z.strictObject({
  *   GET   /sessions/:id/result                    the checked presentation (Decision 043); 409 until there is one
  *   POST  /sessions/:id/cancel                    only while not final; the request_uri is refused after it
  *   GET   /staff    verifier_admin      staff with a role in the verifier portal; read-only
+ *   GET   /events   verifier_admin      the organisation's verification events (Decision 062): codes, times, device hints;
+ *                                       never a network hint or hash; filters from, to, type, outcome; cursor, limit ≤ 100
  */
 export function verifierRouter(deps: {
   auth: VerifierAuthMiddleware;
@@ -414,6 +436,28 @@ export function verifierRouter(deps: {
         'Verification session cancelled',
       );
       res.json(session);
+    },
+  );
+
+  // The organisation's own verification events (Decision 062): administrators only; never a network hint or a hash
+  router.get(
+    '/events',
+    deps.auth.requireRole('verifier_admin'),
+    statusLimiter,
+    validate({ query: eventsQuery }),
+    async (req, res) => {
+      const { query } = getValidated<{ query: z.infer<typeof eventsQuery> }>(res);
+      if (query.from && query.to && query.from > query.to)
+        throw new AppError(400, 'VALIDATION_ERROR', 'from must not be after to');
+      const page = await listOrganisationEvents(service().db, staffOf(req).organisation.id, {
+        ...(query.from ? { from: query.from } : {}),
+        ...(query.to ? { to: query.to } : {}),
+        ...(query.type ? { types: query.type } : {}),
+        ...(query.outcome ? { outcomes: query.outcome } : {}),
+        ...(query.limit ? { limit: query.limit } : {}),
+        ...(query.cursor ? { cursor: query.cursor } : {}),
+      });
+      res.json({ ...page, serverTime: deps.now() });
     },
   );
 

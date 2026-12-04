@@ -76,6 +76,9 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [059](#decision-059-full-rfc-9901-disclosure-processing-in-the-verifier-and-a-16-character-minimum-salt)                                                            | Full RFC 9901 disclosure processing in the verifier and a 16-character minimum salt                                                               | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-01                                             |
 | [060](#decision-060-a-per-template-status-age-limit-stricter-than-the-platform-never-looser)                                                                        | A per-template status age limit, stricter than the platform, never looser                                                                         | Fri 4 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-REV-03                                          |
 | [061](#decision-061-the-status-evidence-is-stored-with-every-verification-result-no-soft-fail-mode)                                                                 | The status evidence is stored with every verification result; no soft-fail mode                                                                   | Fri 4 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-REV-03, NFR-08                                  |
+| [062](#decision-062-verification-events-a-minimised-event-model-for-analytics-and-audit)                                                                            | Verification events: a minimised event model for analytics and audit                                                                              | Fri 4 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-08                                             |
+| [063](#decision-063-a-pseudonymous-network-hint-with-a-daily-key-instead-of-ip-addresses)                                                                           | A pseudonymous network hint with a daily key instead of IP addresses                                                                              | Fri 4 Dec 2026  | S3                       | Accepted                 | NFR-08                                                        |
+| [064](#decision-064-verification-events-are-append-only-and-hash-chained-per-organisation)                                                                          | Verification events are append-only and hash-chained per organisation                                                                             | Fri 4 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-08                                             |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -4085,3 +4088,143 @@ The status freshness of Decision 057 was computed and thrown away: a stored resu
 - The portal's result page shows "Status at the time of verification", "Status checked at <local time> (+05:30) (live)", the limit and, for a stale status, the age; the history's outcome step shows the status where its own data tell it (verified = active; a status failure = that status), without a new field in the history.
 - A lookup error that used to leave the check `not_checked` (an answer that is no status) is now a failed check with `status_unavailable`: still rejected, now with a reason.
 - Results recorded before migration 0023 show "No status details were recorded".
+
+## Decision 062: Verification events: a minimised event model for analytics and audit
+
+- **Date:** Fri 4 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (4 Dec 2026)
+- **Requirements:** FR-VER-02, NFR-08; the Sprint 4 anomaly service (Isolation Forest)
+- **Related:** Decisions 042, 043, 049, 051, 052, 061, 063, 064; migration `0024_verification_events.sql`; [docs/analytics/verification-events.md](../analytics/verification-events.md); [docs/security/verification-events.md](../security/verification-events.md)
+- **Evidence:** `backend/test/verification-events.test.ts`, `backend/test/verification-events-unit.test.ts`, `wallet/test/wallet-header.test.ts`, [s3-verification-events-guide.md](evidence/s3-verification-events-guide.md)
+
+### Context
+
+Sprint 4 adds an anomaly detection service, which needs a dataset. What existed was built for the product, not for
+analytics: session status history with one reason code per change, results with the first failure only, and nothing
+at all for refused submissions (malformed, oversized, wrong media type, unknown or closed session, rate-limited) or
+fetches beyond the limit of three. Those were log lines, and log lines are neither a stable schema nor reviewed for
+personal data. There were no timings and no device or network signal.
+
+### Decision
+
+- **One append-only table, `verification_events`,** with 11 event types: `session_created`, `request_retrieved`,
+  `request_fetch_limit_exceeded`, `response_received`, `verified`, `rejected`, `declined`, `expired`, `cancelled`,
+  `submission_refused` (exactly one of `unknown_state`, `malformed`, `oversized`, `unsupported_content_type`,
+  `rate_limited`, `session_closed`) and `result_viewed`.
+- **An allow-list, not a deny-list:** the row holds only fixed codes, numbers (timings, fetch count, status age), ids
+  of organisations, sessions and templates, the credential type (`urn:…`, only after the issuer signature was checked),
+  the wallet's own platform and version header, and a network hint (Decision 063). `recordEvent()` is the one insert
+  and builds the row field by field; every column has a CHECK. **Never:** claims, disclosures, `vp_token`, KB-JWT,
+  nonce, `state`, handle, credential id, holder key or thumbprint, IP address, User-Agent, staff ids or free text. A
+  deny-list test searches every stored row and a full export for known secret values and compares the columns with
+  the allow-list.
+- **Same transaction as the change:** an event of a state change is written in the transaction that makes the change
+  (in the lifecycle module, the one place for transitions), so there is never a change without its event. Events with
+  no change (refusals, over-limit fetches) are written in their own transaction after the answer is decided; a failure
+  is a warning and never changes the answer. A rate-limited client causes one event per window, not one per request.
+- **The wallet identifies itself minimally:** `UniVault-Wallet: <android|ios>/<x.y.z>` on the request_uri fetch and
+  the response POST only. The backend never reads the User-Agent.
+- **Retrieval:** `GET /verifier/events` (administrators, own organisation, no hints or hashes), `npm run
+analytics:export` (CSV or JSON Lines, per-export pseudonyms unless `--keep-org-ids`, data dictionary sidecar),
+  `npm run analytics:generate-synthetic` (labelled, deterministic, never in the table).
+
+### Reason
+
+- **Fit for the model:** refusals, bursts, timings and per-network counts are what distinguishes abuse from normal
+  traffic; the first failure alone hides patterns such as "signature fine, status stale" across many sessions.
+- **Minimisation (PDPA):** an allow-list fails safe. A new field needs a migration, a CHECK, the allow-list and a
+  test change, so personal data cannot arrive by accident (as a log line or a JSON blob could).
+- **Same transaction:** analytics and audit that can miss events are worse than none for an auditor; writing in the
+  lifecycle module means no route can change a status without its event.
+- **Synthetic data:** there is no real traffic before the demo; a labelled, deterministic generator lets Sprint 4 train
+  and evaluate the model reproducibly, and is kept out of the table so it can never mix with real data.
+
+### Consequences
+
+- Every status change costs one more insert and a row lock on the organisation's chain head (Decision 064).
+- An event's failure to write fails the state change it belongs to (a database problem would fail it anyway).
+- A schema change of the event (a new field) is a new migration and `schema_version` 2.
+- The wallet sends one extra header; the privacy text should mention the logging at its next version change.
+
+## Decision 063: A pseudonymous network hint with a daily key instead of IP addresses
+
+- **Date:** Fri 4 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (4 Dec 2026)
+- **Requirements:** NFR-08
+- **Related:** Decisions 050, 055, 062; [docs/security/verification-events.md](../security/verification-events.md) §2
+- **Evidence:** `backend/test/verification-events-unit.test.ts` (prefixes, day keys, IPv4-mapped addresses, no key), `backend/test/verification-events.test.ts` (no address stored)
+
+### Context
+
+"Many sessions or refusals from one network" is a useful anomaly signal, but storing IP addresses of holders is
+personal data with little benefit for the product, and an unkeyed hash of an IPv4 address (or /24) is reversed by
+brute force in seconds.
+
+### Decision
+
+- `hint = HMAC-SHA256(dayKey, prefix)` truncated to 32 hex characters, where `prefix` is the IPv4 /24 or IPv6 /48 of the
+  TCP peer (IPv4-mapped IPv6 counts as IPv4) and `dayKey = HMAC-SHA256(masterKey, "univault-network-hint|v1|<UTC date>")`.
+- The master key is a key store data key (`network-hint`, Decision 050's mechanism), made by `keys:init`; never in
+  `.env`, logs, answers, exports or git. No key → no hint; recording continues.
+- The hint is in the table and in exports, never in `GET /verifier/events`.
+
+### Reason
+
+- **Prefix:** groups subscribers of a provider (carrier-grade NAT is common on Sri Lankan mobile networks), so a hint
+  stands for a network, not a person, while still showing "one network drives many sessions".
+- **Keyed:** cannot be recomputed from a guess without the key.
+- **Daily key:** hints of different days are unrelated, so no long-term profile of a network (or a holder on it) can be
+  built from the dataset; the anomaly service compares within a day, which is the time scale of the attacks it looks for.
+
+### Consequences
+
+- Cross-day features per network are impossible by design.
+- Within a day, someone holding the master key can test whether a hint belongs to a suspected prefix (accepted; the
+  key stays in the key store).
+- Behind a reverse proxy, the proxy's address would be hashed until `trust proxy` is configured for it.
+- Rotation of the master key is not built (old hints are not re-derivable anyway); it can reuse the data key rotation
+  of Decision 055 if needed.
+
+## Decision 064: Verification events are append-only and hash-chained per organisation
+
+- **Date:** Fri 4 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (4 Dec 2026)
+- **Requirements:** FR-VER-02, NFR-08
+- **Related:** Decisions 012, 054, 062; migration `0024_verification_events.sql`; [database-design.md](../database/database-design.md) §3.2
+- **Evidence:** `backend/test/verification-events-unit.test.ts` (trigger, concurrent inserts, tampering, purge and checkpoint), `npm run analytics:verify-chain`
+
+### Context
+
+The events are an audit trail as well as a dataset. Other append-only tables (Decision 012) refuse UPDATE and DELETE
+by trigger, but a trigger can be lifted, and the events also need deleting after a retention period.
+
+### Decision
+
+- **Append-only trigger** (UPDATE, DELETE, TRUNCATE refused), except DELETE inside `purge_verification_events(cutoff)`,
+  which sets a transaction-local flag.
+- **Hash chain per organisation** (`org:<id>`; `platform` for refusals that name no session): `event_hash = SHA-256(
+canonical JSON ‖ prev_hash)`, `chain_seq` without gaps, `UNIQUE (chain_key, chain_seq)`. The chain head
+  (`verification_event_chains`) is locked `FOR UPDATE` by every insert, so concurrent events are serialised per
+  organisation (different organisations do not wait for each other).
+- **Retention:** `VERIFICATION_EVENT_RETENTION_DAYS` (default 180), run by the existing purge scheduler (Decision 054).
+  The purge deletes only a prefix of each chain and stores the last deleted hash as the chain's checkpoint, so what
+  remains still verifies.
+- **Verification:** `npm run analytics:verify-chain` recomputes every chain from its checkpoint and names the first
+  broken event (sequence, `prev_hash`, `event_hash` or head).
+
+### Reason
+
+- **Per organisation, not global:** a global chain would serialise every verification on the platform on one row lock;
+  per organisation keeps the lock local and matches who audits whom.
+- **Checkpoint purge:** retention (PDPA) and verifiability are both needed; deleting a prefix and anchoring the rest at
+  a checkpoint gives both without re-hashing.
+
+### Consequences
+
+- Partial edits, deletions and insertions are detected. A database superuser who rewrites a whole chain consistently is
+  not detected: there is no external anchor yet (future work: publish chain heads daily outside the database, signed).
+- Events cannot be corrected; a wrong event stays, and a correction would be a new event type.
+- One row lock per organisation per event: fine for the expected traffic; a busy verifier would see contention first.

@@ -297,6 +297,21 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
   EUDI Architecture and Reference Framework expects relying parties to check revocation through such status lists or short-lived attestations (verify the current ARF wording and whether it sets a maximum age). Whether EUDI or other verifier implementations allow a
   soft-fail mode when the status cannot be fetched, and whether they keep status evidence with a result: (verify). For contrast, browsers' handling of certificate revocation (OCSP) has mostly been soft-fail (verify the current state).
 
+### 2.28 Verification events: a minimised, tamper-evident dataset for anomaly detection
+
+- **What we do:** every step of a verification (created, fetched, answered, verified, rejected, declined, expired, cancelled, viewed) and every refused submission or over-limit fetch becomes one row of an append-only `verification_events` table with an
+  explicit allow-list of columns: fixed codes, timings, counts, organisation / session / template ids, the credential type, the wallet's own `android|ios/x.y.z` header and a network hint (Decision 062, migration 0024). The network hint is an HMAC of the /24 or /48 prefix with
+  a key that changes every UTC day (Decision 063). Events are hash-chained per organisation with a row lock on the chain head, and purged after 180 days with a checkpoint so the rest still verifies (Decision 064). Exports are pseudonymised per export; a deterministic
+  generator makes labelled synthetic data (six anomaly types) that never enters the table.
+- **Why:** the Sprint 4 anomaly service needs refusals, bursts and timings that the product tables never kept; an allow-list (not a deny-list) makes personal data unable to arrive by accident (PDPA minimisation); writing the event in the same transaction as the change
+  makes the audit trail complete; a daily key keeps the network signal useful within a day without building long-term profiles.
+- **Strengths:** a deny-list test with known secret values (claims, nonce, state, handle, credential id, holder thumbprint, address, User-Agent, staff ids) over every stored row and a full export; CHECK constraints on every column; logging can never change a wallet's
+  answer (own transaction, failure swallowed) and a rate-limited client causes one row per window; tampering (edit, delete, wrong `prev_hash`, moved head) is found by `analytics:verify-chain`; concurrent inserts tested.
+- **Limitations:** no external anchor for the chain heads (a database superuser can rewrite a whole chain consistently); within a day, someone with the hint key can test a suspected prefix; behind a proxy the hint needs `trust proxy`; cross-day per-network features are
+  impossible by design; the synthetic traffic is modelled, not measured; a failure to write a state-change event fails the change.
+- **Others (verify):** EUDI relying parties and wallet providers are expected to keep logs of presentations, and the ARF describes a holder-side transaction log (verify the current ARF requirements and what they may contain). Whether other verifier products hash-chain
+  their audit logs or pseudonymise network data for analytics: (verify). Certificate Transparency uses Merkle trees with signed tree heads published outside the log, which is the kind of external anchor UniVault lacks (verify the details before citing).
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")

@@ -25,6 +25,7 @@ import { userInfo } from 'node:os';
 import { resolve } from 'node:path';
 import { count, sql } from 'drizzle-orm';
 import { loadConfig } from '../config/env.js';
+import { backendIsRunning } from '../lib/backend-running.js';
 import { createDatabase, PGLITE_PREFIX, type Database } from './client.js';
 import { runMigrations } from './migrate.js';
 import * as schema from './schema.js';
@@ -34,6 +35,7 @@ import {
   VERIFICATION_DATA_KEY,
 } from '../keys/key-store.js';
 import { rotateVerificationDataKey } from '../services/data-key-rotation.js';
+import { NETWORK_HINT_DATA_KEY } from '../services/verification-events.js';
 import { createIssuerKeysService } from '../services/issuer-keys.service.js';
 import { createVerifierKeysService } from '../services/verifier-keys.service.js';
 import { printable, setVerification } from '../services/verifier-profile.service.js';
@@ -116,16 +118,6 @@ async function inspect(database: Database): Promise<void> {
       recordType: h.recordType,
     })),
   );
-}
-
-/** Whether a backend answers on this port (any HTTP answer counts); 1.5 s at most. */
-async function backendIsRunning(port: number): Promise<boolean> {
-  try {
-    await fetch(`http://127.0.0.1:${port}/api/v1/health`, { signal: AbortSignal.timeout(1500) });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function main(): Promise<void> {
@@ -214,6 +206,13 @@ async function main(): Promise<void> {
           dataKey === 'created'
             ? '  generated the verification data key (encrypted with the passphrase)'
             : '  the verification data key already exists',
+        );
+        // The key of network hints (Decision 063): day keys are derived from it, never printed
+        const hintKey = await keyStore.ensureDataKey(NETWORK_HINT_DATA_KEY);
+        console.log(
+          hintKey === 'created'
+            ? '  generated the network-hint key (encrypted with the passphrase)'
+            : '  the network-hint key already exists',
         );
         console.log(`\nPrivate keys (encrypted): ${resolve(config.ISSUER_KEYS_DIR)}`);
         console.log(`Public keys: ${config.PUBLIC_BASE_URL}/api/v1/issuers/<issuer-id>/keys`);

@@ -372,6 +372,27 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `docs/dev-log/evidence/s3-status-freshness-guide.md` (7 screenshots, not taken yet).
 
+### Fri 4 Dec (verification events for analytics and audit: the dataset of the Sprint 4 anomaly service)
+
+- **Done:**
+  - **Carried over:** `docs/database/database-design.md` documents migrations 0018–0024 (purpose, tables, columns, constraints, indexes) and the ER diagram has every verification table; `backend/tmp-check.mjs` was an unreferenced scratch file and is deleted; the session API
+    evidence guide says that `evidence:decode-request` needs a request JWT from a running backend (no code change).
+  - **Audit (Step 0):** recorded per verification were the session's status history (one reason code per change), the result (outcome, checks, first failure, status evidence), result views and encrypted disclosures (24 h). Not recorded: every refused submission (unknown
+    or closed session, malformed, oversized, wrong media type, rate-limited: log lines only), fetches beyond the limit, fetch counts per fetch, timings, device and network hints, all failed reason codes of a rejection, the verification duration.
+  - **Event model (Decision 062, migration 0024):** append-only `verification_events`, 11 event types, `submission_refused` with six codes; an allow-list of columns with a CHECK on each; written by `recordEvent()` only, in the same transaction as every session change
+    (lifecycle module), refusals and over-limit fetches in their own transaction after the answer (never changing it; rate-limited once per window). Never claims, tokens, nonces, state, handles, credential ids, keys, addresses, User-Agents or staff ids (deny-list test over
+    every row and a full export).
+  - **Hints (Decision 063):** the wallet's `UniVault-Wallet: android|ios/x.y.z` header (wallet: request_uri fetch, decline, presentation only); network hint = HMAC of the /24 or /48 with a daily key from the key store data key `network-hint` (`keys:init`).
+  - **Tamper evidence and retention (Decision 064):** hash chain per organisation (head row lock; concurrent inserts tested), `npm run analytics:verify-chain`, `VERIFICATION_EVENT_RETENTION_DAYS` (180) through the existing purge scheduler with a checkpoint per chain.
+  - **Retrieval:** `GET /verifier/events` (administrators, own organisation, filters, cursor, max 100, no hints or hashes); `npm run analytics:export` (CSV / JSON Lines, per-export pseudonyms unless `--keep-org-ids`, data dictionary; refuses while the backend runs with
+    PGlite); `npm run analytics:generate-synthetic` (labelled, deterministic, six anomaly types, never in the table: seed 42 → 13 856 rows, 3.11 % anomalous). The seed's synthetic history writes its events (106 on a fresh database, one chain OK).
+  - **Docs:** `docs/analytics/verification-events.md`, `docs/security/verification-events.md` (never logged, hint, tamper evidence, retention, DPIA-style PDPA note), verifier-api.md §6a, mobile-wallet.md §30.2, decisions 062–064, comparison notes §2.28, backend README.
+  - **Tests:** `backend/test/verification-events.test.ts` (every flow, every refusal, same transaction, hints, deny-list, chain, API) and `verification-events-unit.test.ts` (hints, canonical JSON, CHECKs, trigger, concurrency, tampering, purge, dataset, synthetic, CLI);
+    `wallet/test/wallet-header.test.ts`. Backend 1952 tests (95.1 / 92.93 / 96.95 / 95.24), wallet 2468 (99.58 / 97.79 / 99.39 / 99.95); every new or changed backend file ≥ 90 % branches except `src/db/cli.ts` (untested before, unchanged rule).
+- **Next:** screenshots of `docs/dev-log/evidence/s3-verification-events-guide.md`; Sprint 4: the anomaly service on exported data; an external anchor for the chain heads (future work); privacy text line about verification logging at the next `PRIVACY_POLICY_VERSION`.
+- **Blockers:** None.
+- **Evidence:** `docs/dev-log/evidence/s3-verification-events-guide.md` (9 screenshots, not taken yet).
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.

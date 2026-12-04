@@ -33,7 +33,11 @@ import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
 import { captureLogger, testConfig } from './helpers.js';
 import { WALLET_NOT_INSTALLED, walletInstalled } from './wallet-installed.js';
 
-vi.mock('../../wallet/src/config/app-info.ts', () => ({ privateHttpOffersAllowed: () => true }));
+vi.mock('../../wallet/src/config/app-info.ts', () => ({
+  privateHttpOffersAllowed: () => true,
+  // the wallet's own header (Decision 063), as an Android phone sends it
+  walletHeader: () => ({ 'UniVault-Wallet': 'android/1.0.0' }),
+}));
 // Only what needs a phone is replaced (as in wallet-receive.test.ts): the secure store and its randomness
 const secureStore = vi.hoisted(() => new Map<string, string>());
 vi.mock('../../wallet/node_modules/expo-secure-store/build/SecureStore.js', () => ({

@@ -7,9 +7,13 @@
  * - stop(): no further runs; it waits for a run in progress, so the database can be closed after it.
  * - The timer is unref'd: it never keeps the process alive. Logged: the number deleted (info) or the error's class
  *   (warn); never a session id or a value.
+ * - With `eventRetentionDays` (VERIFICATION_EVENT_RETENTION_DAYS, Decision 062) each run also deletes the verification
+ *   events older than that (purgeVerificationEvents(): each chain keeps a checkpoint hash). A failure of one purge
+ *   never stops the other.
  */
 import type { Logger } from 'pino';
 import type { Db } from '../db/client.js';
+import { purgeVerificationEvents } from './verification-events.js';
 import { purgeExpiredDisclosures } from './verification-results.service.js';
 
 export interface DisclosurePurge {
@@ -26,15 +30,40 @@ export function startDisclosurePurge(options: {
   now?: () => Date;
   /** Tests only: the purge itself. */
   purge?: (db: Db, at: Date) => Promise<number>;
+  /** VERIFICATION_EVENT_RETENTION_DAYS: also purge verification events older than this. */
+  eventRetentionDays?: number;
+  /** Tests only: the event purge itself. */
+  purgeEvents?: (db: Db, cutoff: Date) => Promise<number>;
 }): DisclosurePurge {
   const { db, logger } = options;
   const now = options.now ?? (() => new Date());
   const purge = options.purge ?? purgeExpiredDisclosures;
+  const purgeEvents = options.purgeEvents ?? purgeVerificationEvents;
   let running: Promise<number | null> | null = null;
+
+  /** The event purge of one run: logged on its own, never fails the run. */
+  const runEventPurge = async (at: Date): Promise<void> => {
+    if (options.eventRetentionDays === undefined) return;
+    try {
+      const deleted = await purgeEvents(
+        db,
+        new Date(at.getTime() - options.eventRetentionDays * 86_400_000),
+      );
+      if (deleted > 0)
+        logger.info({ purged: deleted }, 'Verification events past their retention deleted');
+    } catch (error) {
+      logger.warn(
+        { errorClass: error instanceof Error ? error.constructor.name : typeof error },
+        'Scheduled purge of verification events failed: tried again at the next interval',
+      );
+    }
+  };
 
   const runOnce = (): Promise<number | null> => {
     if (running) return running; // never two at once
-    running = purge(db, now())
+    const at = now();
+    running = purge(db, at)
+      .finally(() => runEventPurge(at))
       .then((deleted) => {
         if (deleted > 0)
           logger.info({ purged: deleted }, 'Expired verification disclosures deleted');

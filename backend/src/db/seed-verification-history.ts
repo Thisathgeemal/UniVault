@@ -16,6 +16,12 @@ import {
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { hashBase64Url } from '../services/dpop-proof.js';
 import { CHECK_IDS, SUB_CHECKS, type CheckId } from '../services/presentation-verification.js';
+import {
+  failedReasonCodes,
+  OUTCOME_OF,
+  recordEvent,
+  type EventInput,
+} from '../services/verification-events.js';
 import type { Db } from './client.js';
 import {
   organisationStaff,
@@ -24,6 +30,7 @@ import {
   verificationSessions,
   type StoredCheck,
   type StoredStatusResult,
+  type VerificationEventType,
   type VerificationSessionState,
 } from './schema.js';
 
@@ -188,6 +195,9 @@ export async function seedVerificationHistory(
   };
 
   let added = 0;
+  // the verification events of the new sessions (Decision 062), written oldest first after the loop, so that each
+  // organisation's chain follows the time line
+  const events: EventInput[] = [];
   for (const session of file.sessions) {
     const template = findTemplate(session.template);
     if (!template) throw new Error(`seed: unknown template ${session.template}`);
@@ -249,6 +259,67 @@ export async function seedVerificationHistory(
       })),
     );
 
+    // the same events the backend would have written, from the same values
+    const base = {
+      orgId: organisationId,
+      sessionId: session.id,
+      templateId: template.id,
+      templateVersion: template.version,
+    };
+    const fetched = retrieved ? { fetchAfterCreateMs: 20_000, requestFetchCount: 1 } : {};
+    const answered = checked ? { responseAfterFetchMs: 25_000 } : {};
+    const wallet = retrieved
+      ? { device: { platform: 'android' as const, walletVersion: '1.0.0' } }
+      : {};
+    events.push({ ...base, type: 'session_created', occurredAt: createdAt, requestFetchCount: 0 });
+    if (retrieved)
+      events.push({
+        ...base,
+        ...fetched,
+        ...wallet,
+        type: 'request_retrieved',
+        occurredAt: at(20),
+      });
+    if (checked)
+      events.push({
+        ...base,
+        ...fetched,
+        ...answered,
+        ...wallet,
+        type: 'response_received',
+        occurredAt: at(45),
+      });
+    const finalType: VerificationEventType = status;
+    const finalReason = session.result === 'rejected' ? session.reason! : null;
+    const finalStatus = checked ? seededStatus(finalReason, template, completedAt) : null;
+    const finalChecks = checked ? seededChecks(finalReason) : [];
+    const finalTrusted =
+      checked && finalChecks[0]!.status === 'passed' && finalChecks[1]!.status === 'passed';
+    events.push({
+      ...base,
+      ...fetched,
+      ...answered,
+      ...(checked || session.result === 'declined' ? wallet : {}),
+      requestFetchCount: retrieved ? 1 : 0,
+      type: finalType,
+      occurredAt: completedAt,
+      outcome: OUTCOME_OF[finalType] ?? null,
+      reasonCodes: checked
+        ? failedReasonCodes(finalChecks)
+        : session.result === 'declined' && session.reason
+          ? [session.reason]
+          : [],
+      ...(checked
+        ? {
+            credentialType: finalTrusted ? template.credentialTypes[0]! : null,
+            issuerOrgId: session.issuer ?? null,
+            statusResult: finalStatus!.statusResult,
+            statusAgeSeconds: finalStatus!.statusAgeSeconds,
+            verificationDurationMs: 4,
+          }
+        : {}),
+    });
+
     if (checked) {
       const reason = session.result === 'rejected' ? session.reason! : null;
       const checks = seededChecks(reason);
@@ -269,5 +340,7 @@ export async function seedVerificationHistory(
       });
     }
   }
+  events.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+  for (const event of events) await recordEvent(tx, event);
   return added;
 }

@@ -22,6 +22,7 @@ import { createNotificationStats, type NotificationStats } from './events/notifi
 import { createStatusAnnouncer } from './events/status-announcer.js';
 import type { StatusEventPublisher } from './events/status-events.js';
 import { keyStoreFromConfig, VERIFICATION_DATA_KEY, type KeyStore } from './keys/key-store.js';
+import { createNetworkHinter, NETWORK_HINT_DATA_KEY } from './services/verification-events.js';
 import { AppError } from './lib/errors.js';
 import { createErrorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { apiRouter } from './routes/index.js';
@@ -272,8 +273,21 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
           ...(deps.verification?.timeoutMs === undefined
             ? {}
             : { verificationTimeoutMs: deps.verification.timeoutMs }),
+          // an event written on its own failed (Decision 062): the type and the error's class, never data
+          onEventFailure: (eventType, error) =>
+            logger.warn(
+              {
+                eventType,
+                errorClass: error instanceof Error ? error.constructor.name : typeof error,
+              },
+              'Verification event not recorded',
+            ),
         })
       : undefined;
+  // network hints (Decision 063): keyed with a day key of the key store's NETWORK_HINT_DATA_KEY; none without a key store
+  const networkHint = keyStore
+    ? createNetworkHinter(() => keyStore.getDataKey(NETWORK_HINT_DATA_KEY))
+    : undefined;
   const verificationResults =
     deps.database && templates && verificationSessions
       ? createVerificationResultsService(deps.database.db, {
@@ -348,6 +362,8 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
         windowMinutes: config.VERIFICATION_RATE_LIMIT_WINDOW_MINUTES,
       },
       ...(verificationSessions ? { sessions: verificationSessions } : {}),
+      ...(networkHint ? { networkHint } : {}),
+      now,
     }),
   );
   app.use(express.json({ limit: config.REQUEST_BODY_LIMIT }));

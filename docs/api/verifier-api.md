@@ -33,6 +33,7 @@ for it (its staff) and what it may ask for (its request templates). Verification
 | `PATCH /verifier/templates/:id`               | ❌ (403)         | ✅             |
 | `POST /verifier/sessions`                     | ✅               | ✅             |
 | `GET /verifier/sessions/:id`, `POST …/cancel` | ✅               | ✅             |
+| `GET /verifier/events`                        | ❌ (403)         | ✅             |
 
 What wallets read (no login) is in [verifier-identity.md](../security/verifier-identity.md) §5.
 
@@ -210,6 +211,61 @@ Every built-in template in its newest version, also those that are not enabled.
 
 `assertTemplateEnabled(organisationId, templateId)` (`templates.service.ts`) returns the newest version, or throws `404 TEMPLATE_NOT_FOUND` / `403 TEMPLATE_NOT_ENABLED` (also when the organisation may not verify any more).
 
+## 6a. `GET /api/v1/verifier/events` (Decision 062)
+
+The organisation's verification events (`verification_events`, migration 0024), newest first, for audit and for the
+analytics screens of Sprint 4. **Administrators only** (`verifier_admin`; officers 403). The organisation comes from the
+token; there is no organisation parameter. Field meanings: [docs/analytics/verification-events.md](../analytics/verification-events.md) §3.
+
+**Query** (all optional; anything else → 400 `VALIDATION_ERROR`):
+
+| Parameter | Value                                                                                                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------- |
+| `from`    | ISO 8601 instant with an offset, inclusive                                                                          |
+| `to`      | ISO 8601 instant with an offset, inclusive; `from` after `to` → 400                                                 |
+| `type`    | comma-separated event types (`session_created`, …, `result_viewed`)                                                 |
+| `outcome` | comma-separated outcomes (`accepted`, `rejected`, `declined`, `expired`, `cancelled`, `refused`)                    |
+| `limit`   | 1–100, default 50                                                                                                   |
+| `cursor`  | `nextCursor` of the previous page (base64url of `{"v":1,"s":<position>}`, read strictly; else 400 `INVALID_CURSOR`) |
+
+**Answer** `200`, `Cache-Control: no-store`, rate limited like the status endpoint (`VERIFIER_STATUS_RATE_LIMIT_MAX` per staff member):
+
+```json
+{
+  "events": [
+    {
+      "id": "7b1c…",
+      "occurredAt": "2026-12-04T05:12:09.990Z",
+      "type": "rejected",
+      "sessionId": "8bfe66a8-…",
+      "templateId": "employment-verification",
+      "templateVersion": 1,
+      "credentialType": "urn:univault:vct:EmploymentCredential:1",
+      "issuerOrgId": "employer-a",
+      "outcome": "rejected",
+      "reasonCodes": ["credential_superseded"],
+      "statusResult": "superseded",
+      "statusAgeSeconds": 0,
+      "timings": {
+        "fetchAfterCreateMs": 27653,
+        "responseAfterFetchMs": 40864,
+        "verificationDurationMs": 7
+      },
+      "requestFetchCount": 1,
+      "device": null
+    }
+  ],
+  "nextCursor": "eyJ2IjoxLCJzIjo0MX0",
+  "serverTime": "2026-12-04T05:20:00.000Z"
+}
+```
+
+- **Never in the answer:** the network hint, the chain position and hashes, staff ids, and anything the table does not
+  hold (claims, tokens, nonces, state, handles, credential ids, addresses, User-Agents). A test checks the keys.
+- **Not filtered by officer:** the events are the organisation's; refusals that named no session are on the platform
+  chain and are not listed for any organisation.
+- `device` is `{ platform, walletVersion }` for events caused by a wallet request (fetch, answer, decline, refusal), else null.
+
 ## 7. Errors
 
 | Situation                                                                                                 | Status | Code                   |
@@ -219,6 +275,7 @@ Every built-in template in its newest version, also those that are not enabled.
 | Token expired                                                                                             | 401    | `TOKEN_EXPIRED`        |
 | Officer on an administrator's endpoint                                                                    | 403    | `FORBIDDEN`            |
 | Body refused                                                                                              | 400    | `VALIDATION_ERROR`     |
+| Events cursor not valid                                                                                   | 400    | `INVALID_CURSOR`       |
 | Unknown template                                                                                          | 404    | `TEMPLATE_NOT_FOUND`   |
 | Template not enabled (verification requests)                                                              | 403    | `TEMPLATE_NOT_ENABLED` |
 | No database connected                                                                                     | 503    | `AUTH_UNAVAILABLE`     |

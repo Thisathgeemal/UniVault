@@ -1,10 +1,11 @@
 /**
  * Drizzle ORM table definitions – typed access to the tables created by
- * migrations/0001–0020. The SQL migrations are the source of truth for
+ * migrations/0001–0024. The SQL migrations are the source of truth for
  * structure and constraints; test/db/schema.test.ts checks the two match.
  */
 import { relations } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   integer,
   jsonb,
@@ -490,6 +491,88 @@ export const verificationResultViews = pgTable('verification_result_views', {
 });
 
 export type DisclosuresShown = 'shown' | 'none' | 'expired' | 'unavailable';
+
+/**
+ * Migration 0024 (Decision 064): the head of each hash chain of verification events ('org:<id>' or 'platform') and
+ * the checkpoint left by the retention purge. Row-locked by every insert (recordEvent()).
+ */
+export const verificationEventChains = pgTable('verification_event_chains', {
+  chainKey: text('chain_key').primaryKey(),
+  lastSeq: bigint('last_seq', { mode: 'number' }).notNull().default(0),
+  lastHash: text('last_hash'),
+  checkpointSeq: bigint('checkpoint_seq', { mode: 'number' }).notNull().default(0),
+  checkpointHash: text('checkpoint_hash'),
+});
+
+export const VERIFICATION_EVENT_TYPES = [
+  'session_created',
+  'request_retrieved',
+  'request_fetch_limit_exceeded',
+  'response_received',
+  'verified',
+  'rejected',
+  'declined',
+  'expired',
+  'cancelled',
+  'submission_refused',
+  'result_viewed',
+] as const;
+export type VerificationEventType = (typeof VERIFICATION_EVENT_TYPES)[number];
+export const VERIFICATION_EVENT_OUTCOMES = [
+  'accepted',
+  'rejected',
+  'declined',
+  'expired',
+  'cancelled',
+  'refused',
+] as const;
+export type VerificationEventOutcome = (typeof VERIFICATION_EVENT_OUTCOMES)[number];
+export const SUBMISSION_REFUSALS = [
+  'unknown_state',
+  'malformed',
+  'oversized',
+  'unsupported_content_type',
+  'rate_limited',
+  'session_closed',
+] as const;
+export type SubmissionRefusal = (typeof SUBMISSION_REFUSALS)[number];
+export type DevicePlatform = 'android' | 'ios' | 'unknown';
+
+/**
+ * Migration 0024 (Decisions 062-064): what happened to verifications, for analytics and audit. Append-only (a
+ * trigger), hash-chained per organisation, written ONLY by recordEvent() (services/verification-events.ts). Codes,
+ * times, counts and coarse hints: never a claim, token, nonce, state, handle, credential id, IP address or User-Agent.
+ */
+export const verificationEvents = pgTable('verification_events', {
+  id: uuid('id').primaryKey(),
+  chainKey: text('chain_key')
+    .notNull()
+    .references(() => verificationEventChains.chainKey),
+  chainSeq: bigint('chain_seq', { mode: 'number' }).notNull(),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+  eventType: text('event_type').$type<VerificationEventType>().notNull(),
+  orgId: text('org_id').references(() => organisations.id),
+  sessionId: uuid('session_id').references(() => verificationSessions.id),
+  templateId: text('template_id'),
+  templateVersion: integer('template_version'),
+  credentialType: text('credential_type'),
+  issuerOrgId: text('issuer_org_id').references(() => organisations.id),
+  outcome: text('outcome').$type<VerificationEventOutcome>(),
+  reasonCodes: text('reason_codes').array().notNull().default([]),
+  statusResult: text('status_result').$type<StoredStatusResult>(),
+  statusAgeSeconds: integer('status_age_seconds'),
+  fetchAfterCreateMs: integer('fetch_after_create_ms'),
+  responseAfterFetchMs: integer('response_after_fetch_ms'),
+  verificationDurationMs: integer('verification_duration_ms'),
+  requestFetchCount: smallint('request_fetch_count'),
+  devicePlatform: text('device_platform').$type<DevicePlatform>(),
+  walletVersion: text('wallet_version'),
+  networkHint: text('network_hint'),
+  schemaVersion: smallint('schema_version').notNull(),
+  prevHash: text('prev_hash'),
+  eventHash: text('event_hash').notNull(),
+});
+export type VerificationEvent = typeof verificationEvents.$inferSelect;
 
 /** PUBLIC signing keys (ES256) of the platform: they sign the metadata of verifiers. */
 export const platformKeys = pgTable('platform_keys', {

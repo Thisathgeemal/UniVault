@@ -16,7 +16,7 @@
  * for the request's nonce nothing can be signed (Decision 048).
  */
 import { createKeyBindingJwt, createPresentation } from '@univault/crypto-core';
-import { privateHttpOffersAllowed } from '../config/app-info';
+import { privateHttpOffersAllowed, walletHeader } from '../config/app-info';
 import { safeFetch } from '../offers/safe-fetch';
 import type { AuthProof } from '../security/auth-proof';
 import { signKeyBinding } from '../security/keys';
@@ -140,7 +140,7 @@ export async function sendPresentation(
     const response = await safeFetch(request.responseUri, {
       allowPrivateHttp: privateHttpOffersAllowed(),
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...walletHeader() },
       body,
       maxBytes: 4096,
       fetchImpl: options.fetchImpl,

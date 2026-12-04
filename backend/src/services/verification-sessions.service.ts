@@ -13,6 +13,7 @@
  *   verified or rejected with the first failure's reason code, and the result (verification-results.service.ts).
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import {
   findTemplate,
   PURPOSE_CLAIM,
@@ -30,6 +31,7 @@ import {
   issuers,
   organisationStaff,
   verificationSessions,
+  type SubmissionRefusal,
   type VerificationSession,
 } from '../db/schema.js';
 import {
@@ -50,11 +52,19 @@ import {
 import type { RequestObjectSigner } from './request-object.js';
 import type { TemplatesService } from './templates.service.js';
 import { recordResult, sealDisclosures } from './verification-results.service.js';
+import {
+  failedReasonCodes,
+  recordEvent,
+  refusalCodes,
+  sessionFields,
+  type WalletContext,
+} from './verification-events.js';
 import { createVerificationHistory } from './verification-history.js';
 import {
   ACTIVE_STATES,
   createSessionLifecycle,
   isTerminal,
+  recordSessionEvent,
   TERMINAL_STATES,
   type SessionState,
 } from './verification-session-lifecycle.js';
@@ -152,7 +162,14 @@ export type ResponseResult =
       /** Accepted, but the claims could not be encrypted (no data key): recorded without them. */
       disclosuresNotStored?: true;
     }
-  | { ok: false; error: 'invalid_request'; description: string; sessionId?: string };
+  | {
+      ok: false;
+      error: 'invalid_request';
+      description: string;
+      sessionId?: string;
+      /** Why it was refused (its submission_refused event, Decision 062). */
+      refusal: SubmissionRefusal;
+    };
 
 const secret = () => randomBytes(32).toString('base64url');
 
@@ -215,6 +232,11 @@ export function createVerificationSessionsService(
     presentationDeps?: Partial<PresentationDeps>;
     /** Tests only: the time limit of a check (default VERIFICATION_TIMEOUT_MS). */
     verificationTimeoutMs?: number;
+    /**
+     * An event that is written on its own (a refusal, a fetch over the limit) could not be written: told here (app.ts
+     * logs a warning with the event type), never to the wallet, whose answer stays the same.
+     */
+    onEventFailure?: (eventType: string, error: unknown) => void;
   },
 ) {
   const { publicBaseUrl, now } = options;
@@ -308,6 +330,39 @@ export function createVerificationSessionsService(
     return expired!;
   };
 
+  /**
+   * A refused submission's event, written on its own (nothing changed): the session's organisation and template when
+   * the handle names one, else the platform chain. Never throws (onEventFailure).
+   */
+  const recordRefusal = async (
+    handle: string | null,
+    reason: SubmissionRefusal,
+    wallet: WalletContext,
+  ): Promise<void> => {
+    try {
+      const at = now();
+      await db.transaction(async (tx) => {
+        const [row] = handle
+          ? await tx
+              .select()
+              .from(verificationSessions)
+              .where(eq(verificationSessions.requestHandleHash, hashBase64Url(handle)))
+          : [];
+        await recordEvent(tx, {
+          ...(row ? sessionFields(row) : { orgId: null, sessionId: null }),
+          type: 'submission_refused',
+          occurredAt: at,
+          outcome: 'refused',
+          reasonCodes: refusalCodes(reason),
+          device: wallet.device,
+          networkHint: wallet.networkHint,
+        });
+      });
+    } catch (error) {
+      options.onEventFailure?.('submission_refused', error);
+    }
+  };
+
   /** A wallet may (still) get the request of this session. */
   const handOutAllowed = (row: VerificationSession) =>
     row.status === 'pending' ||
@@ -316,6 +371,8 @@ export function createVerificationSessionsService(
   return {
     /** Final sessions the staff member may see, newest first, with filters and a cursor (Decision 045). */
     history: history.history,
+    /** A submission the router refused before the service saw it (too large, wrong media type, rate limit, bad address). */
+    recordRefusal,
     /** The status changes of one session the staff member may see. */
     events: history.events,
 
@@ -444,13 +501,29 @@ export function createVerificationSessionsService(
      * a failure to sign uses up nothing, and a cancellation in between wins. The first fetch moves the session from
      * pending to request_retrieved; the next (at most MAX_REQUEST_FETCHES in all) renew the nonce only.
      */
-    async requestObject(handle: string): Promise<{ jws: string; session: VerificationSession }> {
+    async requestObject(
+      handle: string,
+      /** The wallet's device and network hints (the routes' walletContext()). */
+      wallet: WalletContext,
+    ): Promise<{ jws: string; session: VerificationSession }> {
       const handleHash = hashBase64Url(handle);
       await lifecycle.expireOverdue({ handleHash });
       const [session] = await db
         .select()
         .from(verificationSessions)
         .where(eq(verificationSessions.requestHandleHash, handleHash));
+      if (session?.status === 'request_retrieved' && session.fetches >= MAX_REQUEST_FETCHES) {
+        // one more fetch than allowed: recorded on its own (Decision 062), the answer stays the same 404
+        await db
+          .transaction((tx) =>
+            recordSessionEvent(tx, session, 'request_fetch_limit_exceeded', now(), {
+              wallet,
+            }),
+          )
+          .catch((error: unknown) =>
+            options.onEventFailure?.('request_fetch_limit_exceeded', error),
+          );
+      }
       if (!session || !handOutAllowed(session)) throw requestNotAvailable();
       // A template that was disabled since, or an organisation that may not verify any more, asks nothing
       await options.templates
@@ -483,6 +556,7 @@ export function createVerificationSessionsService(
           if (row?.status === 'pending') {
             const first = await transition('request_retrieved', {
               set: { nonceHash, fetches: 1, requestRetrievedAt: at },
+              event: { wallet },
             });
             /* v8 ignore next -- the row is locked and pending: the transition is allowed */
             return first.ok ? first.session : null;
@@ -501,7 +575,9 @@ export function createVerificationSessionsService(
             )
             .returning();
           /* v8 ignore next -- the row is locked and allowed a hand-out: the conditional UPDATE matches */
-          return again ?? null;
+          if (!again) return null;
+          await recordSessionEvent(tx, again, 'request_retrieved', at, { wallet });
+          return again;
         },
       );
       if (!handedOut) throw requestNotAvailable();
@@ -517,38 +593,61 @@ export function createVerificationSessionsService(
      * expiry). Never throws for anything a wallet sends. Whether the presentation was accepted is the verifier's
      * business: the wallet gets the same answer either way.
      */
-    async receiveResponse(handle: string, form: unknown): Promise<ResponseResult> {
+    async receiveResponse(
+      handle: string,
+      form: unknown,
+      /** The wallet's device and network hints (the routes' walletContext()). */
+      wallet: WalletContext,
+    ): Promise<ResponseResult> {
+      const event = { wallet };
       const parsed = responseForm.safeParse(form);
-      if (!parsed.success)
-        return { ok: false, error: 'invalid_request', description: RESPONSE_MALFORMED };
+      if (!parsed.success) {
+        await recordRefusal(handle, 'malformed', wallet);
+        return {
+          ok: false,
+          error: 'invalid_request',
+          description: RESPONSE_MALFORMED,
+          refusal: 'malformed',
+        };
+      }
       const answer = parsed.data;
 
       const received = await lifecycle.withSession(
         { handleHash: hashBase64Url(handle) },
         async ({ row, at, transition }): Promise<ResponseResult> => {
-          const refused = (sessionId?: string): ResponseResult => ({
+          const refused = (refusal: SubmissionRefusal, sessionId?: string): ResponseResult => ({
             ok: false,
             error: 'invalid_request',
             description: RESPONSE_NOT_AVAILABLE,
+            refusal,
             ...(sessionId ? { sessionId } : {}),
           });
-          if (!row) return refused();
-          if (!sameState(answer.state, row.state)) return refused(row.id);
+          if (!row) return refused('unknown_state');
+          if (!sameState(answer.state, row.state)) return refused('unknown_state', row.id);
           const result =
             answer.error !== undefined
-              ? await transition('declined', { reasonCode: walletErrorCode(answer.error) })
-              : await transition('response_received', { set: { responseReceivedAt: at } });
-          if (!result.ok) return refused(row.id);
+              ? await transition('declined', { reasonCode: walletErrorCode(answer.error), event })
+              : await transition('response_received', {
+                  set: { responseReceivedAt: at },
+                  event,
+                });
+          if (!result.ok) return refused('session_closed', row.id);
           return { ok: true, session: result.session, from: result.from };
         },
       );
-      if (!received.ok || answer.vp_token === undefined) return received;
+      if (!received.ok) {
+        // on its own, after the transaction: a refusal changes nothing, and its event never changes the answer
+        await recordRefusal(handle, received.refusal, wallet);
+        return received;
+      }
+      if (answer.vp_token === undefined) return received;
 
       // Outside the transaction: the lookups use the database (PGlite has one connection)
       const session = received.session;
       const template = findTemplate(session.templateId, session.templateVersion);
       /* v8 ignore next -- a session is only created for a known template (assertTemplateEnabled) */
       if (!template) throw new Error('verification session without a known template');
+      const started = performance.now();
       const verification = await verifyPresentationWithin(
         answer.vp_token,
         {
@@ -560,6 +659,7 @@ export function createVerificationSessionsService(
         presentationDeps,
         options.verificationTimeoutMs,
       );
+      const verificationDurationMs = performance.now() - started;
       // Encrypted before the transaction (the data key may be read from a file the first time)
       const disclosures = await sealDisclosures(verification, session.id, () =>
         options.keyStore.getDataKey(VERIFICATION_DATA_KEY),
@@ -569,7 +669,23 @@ export function createVerificationSessionsService(
         async ({ tx, at, transition }) => {
           const result = await transition(
             verification.outcome === 'accepted' ? 'verified' : 'rejected',
-            verification.firstFailureCode ? { reasonCode: verification.firstFailureCode } : {},
+            {
+              ...(verification.firstFailureCode
+                ? { reasonCode: verification.firstFailureCode }
+                : {}),
+              // the event has EVERY failed check's code, the session only the first (Decision 062)
+              event: {
+                ...event,
+                reasonCodes: failedReasonCodes(verification.checks),
+                details: {
+                  credentialType: verification.credentialType,
+                  issuerOrgId: verification.issuerOrgId,
+                  statusResult: verification.status?.result ?? null,
+                  statusAgeSeconds: verification.status?.ageSeconds ?? null,
+                  verificationDurationMs,
+                },
+              },
+            },
           );
           // Cancelled (or expired) while it was being checked: that stays, and nothing is kept
           /* v8 ignore next -- not-found: the session was there a moment ago */

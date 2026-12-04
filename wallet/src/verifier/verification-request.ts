@@ -7,7 +7,7 @@
  * anybody. Nothing here logs or stores; no result quotes an address, a token or an answer. Never throws.
  */
 import { z } from 'zod';
-import { privateHttpOffersAllowed } from '../config/app-info';
+import { privateHttpOffersAllowed, walletHeader } from '../config/app-info';
 import { checkUrl, safeFetch } from '../offers/safe-fetch';
 import { readDcql, type CredentialQuery } from './dcql';
 import type { RequestLink } from './parse-request';
@@ -110,7 +110,7 @@ export async function sendDecline(
     const response = await safeFetch(request.responseUri, {
       allowPrivateHttp: privateHttpOffersAllowed(),
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...walletHeader() },
       body: form.toString(),
       maxBytes: 4096,
     });
@@ -138,6 +138,7 @@ export async function loadVerificationRequest(
   const response = await safeFetch(link.requestUri, {
     ...options,
     accept: 'oauth-authz-req+jwt',
+    headers: walletHeader(),
   });
   if (!response.ok) {
     return response.reason === 'fetch-failed'

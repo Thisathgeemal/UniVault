@@ -25,6 +25,13 @@ How to take each screenshot ([verification-sessions-api.md](../../api/verificati
 
    Do not open `$u` in the browser: every fetch counts (§4.2).
 
+> **`evidence:decode-request` needs a running backend.** The file it reads is a request object (a JWT) that a
+> running backend signed: fetch it from `$u` while `npm run dev` runs (screenshot 2), within the session's
+> lifetime and before the third fetch. The script then checks the signature and the attestation against that
+> same backend's platform keys (`GET <origin>/.well-known/univault-platform`), so the backend must still be running.
+> Without a backend, `npm run evidence:decode-request` only prints its usage; there is no offline fixture on
+> purpose (a request signed by a throwaway key would not prove the platform's signature).
+
 ## Screenshots
 
 | #   | File name                       | What to do                                                                                                                                                                                                                                            | What must be visible                                                                                                                                                                                                                                                            |

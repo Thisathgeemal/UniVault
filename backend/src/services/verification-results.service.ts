@@ -32,6 +32,7 @@ import { AppError } from '../lib/errors.js';
 import { openClaims, sealClaims, storedKid } from './disclosure-cipher.js';
 import type { Check, PresentationVerification } from './presentation-verification.js';
 import type { TemplatesService } from './templates.service.js';
+import { failedReasonCodes, recordEvent } from './verification-events.js';
 import { isTerminal, type SessionState } from './verification-session-lifecycle.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -264,13 +265,30 @@ export function createVerificationResultsService(
             ? 'expired'
             : 'unavailable';
       const shown = claims ? Object.keys(claims) : [];
-      await db.insert(verificationResultViews).values({
-        sessionId,
-        organisationId,
-        staffId: staff.id,
-        claimNames: shown,
-        viewedAt: at,
-        disclosures: shownState,
+      // the view audit and its verification event (Decision 062) together: codes only, never a claim or staff text
+      await db.transaction(async (tx) => {
+        await tx.insert(verificationResultViews).values({
+          sessionId,
+          organisationId,
+          staffId: staff.id,
+          claimNames: shown,
+          viewedAt: at,
+          disclosures: shownState,
+        });
+        await recordEvent(tx, {
+          type: 'result_viewed',
+          occurredAt: at,
+          orgId: organisationId,
+          sessionId,
+          templateId: session.templateId,
+          templateVersion: session.templateVersion,
+          credentialType: result.credentialType,
+          issuerOrgId: result.issuerOrgId,
+          outcome: result.outcome,
+          reasonCodes: failedReasonCodes(result.checks),
+          statusResult: result.statusResult,
+          statusAgeSeconds: result.statusAgeSeconds,
+        });
       });
       const signature = result.checks.find((c) => c.id === 'issuer_signature');
       return {

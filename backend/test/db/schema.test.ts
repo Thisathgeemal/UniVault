@@ -53,6 +53,7 @@ describe('migrations', () => {
       '0021_verification_disclosures_encrypted.sql',
       '0022_issuer_key_compromise.sql',
       '0023_verification_status_evidence.sql',
+      '0024_verification_events.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -77,6 +78,8 @@ describe('migrations', () => {
       'platform_keys',
       'schema_migrations',
       'verification_disclosures',
+      'verification_event_chains',
+      'verification_events',
       'verification_result_views',
       'verification_results',
       'verification_session_events',
@@ -116,6 +119,7 @@ describe('migrations', () => {
         '0021_verification_disclosures_encrypted.sql',
         '0022_issuer_key_compromise.sql',
         '0023_verification_status_evidence.sql',
+        '0024_verification_events.sql',
       ],
     });
   });
