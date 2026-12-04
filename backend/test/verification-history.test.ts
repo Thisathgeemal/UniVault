@@ -13,7 +13,7 @@ import { count, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedDatabase } from '../src/db/seed.js';
-import { seededChecks } from '../src/db/seed-verification-history.js';
+import { seededChecks, seededStatus } from '../src/db/seed-verification-history.js';
 import {
   organisationStaff,
   verificationDisclosures,
@@ -150,6 +150,7 @@ async function finished(options: Finished): Promise<string> {
       issuerOrgId: 'employer-a',
       verifiedAt: completedAt,
       retentionExpiresAt: state === 'verified' ? new Date(completedAt.getTime() + 3600_000) : null,
+      ...seededStatus(state === 'verified' ? null : reason, undefined, completedAt),
     });
   }
   return id;

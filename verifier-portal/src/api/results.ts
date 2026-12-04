@@ -9,6 +9,18 @@ import { z } from 'zod';
 
 const text = z.object({ en: z.string(), si: z.string() });
 const status = z.enum(['passed', 'failed', 'not_checked']);
+/** What the revocation check concluded (the backend's StatusResult; migration 0023). */
+export const STATUS_RESULTS = [
+  'active',
+  'revoked',
+  'superseded',
+  'expired',
+  'unknown',
+  'unavailable',
+  'stale',
+] as const;
+const statusResult = z.enum(STATUS_RESULTS);
+export type StatusResult = (typeof STATUS_RESULTS)[number];
 const subCheck = z.object({ id: z.string(), status, reasonCode: z.string().nullable() });
 const check = z.object({
   id: z.string(),
@@ -39,10 +51,25 @@ const resultSchema = z.object({
   disclosuresUnavailable: z.boolean().default(false),
   verifiedAt: z.string(),
   retentionExpiresAt: z.string().nullable(),
+  /**
+   * The status evidence AT THE TIME OF VERIFICATION (Decision 061): what the revocation check saw, where from, when, how
+   * old and the limit applied. null when the status was not checked (or the result is older than this field).
+   */
+  status: z
+    .object({
+      result: statusResult,
+      source: z.enum(['live', 'cached', 'signed_list']).nullable(),
+      checkedAt: z.string().nullable(),
+      ageSeconds: z.number().int().nonnegative().nullable(),
+      maxAgeSeconds: z.number().int().positive(),
+    })
+    .nullable()
+    .default(null),
 });
 export type VerificationResult = z.infer<typeof resultSchema>;
 export type ResultCheck = z.infer<typeof check>;
 export type CheckStatus = z.infer<typeof status>;
+export type StatusEvidence = NonNullable<VerificationResult['status']>;
 
 export const resultQueryKey = (id: string) => ['verifier', 'sessions', 'result', id] as const;
 

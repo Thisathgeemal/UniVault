@@ -12,7 +12,9 @@
  *   3 holder_binding        the key-binding JWT (crypto-core verifyKeyBinding): typ kb+jwt, signed by cnf.jwk, aud =
  *                           the session's client_id, nonce = the session's, iat 5 min old at most, sd_hash
  *   4 revocation_status     the credential's status, looked up inside the backend (no request, no record, no log),
- *                           and fresh: live, or checked at most STATUS_MAX_AGE_SECONDS ago
+ *                           checked at most the effective limit ago (STATUS_MAX_AGE_SECONDS, or the template's
+ *                           stricter maxStatusAgeSeconds: Decisions 057, 060), not dated in the future; the evidence
+ *                           (result, source, checkedAt, age, limit) is returned for the stored result (Decision 061)
  *   5 policy                the session's template: type, accepted issuer, one presentation, every required claim,
  *                           NO claim beyond the template (= one of its claim sets, Decision 047), expected values
  *
@@ -24,7 +26,10 @@
  *   answer only, the template's claims. Never a part of a token.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import type { VerificationTemplate } from '@univault/claims-validation/templates';
+import {
+  effectiveStatusMaxAge,
+  type VerificationTemplate,
+} from '@univault/claims-validation/templates';
 import {
   base64UrlToBytes,
   ISSUER_KEY_ALG,
@@ -149,6 +154,8 @@ export interface PresentationVerification {
   issuerOrgId: string | null;
   /** The reason of the first failed check in CHECK_IDS order; null when accepted. */
   firstFailureCode: ReasonCode | null;
+  /** What the revocation_status check saw (Decision 061); null when it did not run (no UniVault issuer named). */
+  status: StatusEvidence | null;
 }
 
 /** What the session says the answer must match. */
@@ -173,6 +180,32 @@ export interface StatusLookup {
   source: StatusSource;
   /** When the status was true: for `live` the lookup itself; for the others when it was read or signed. */
   checkedAt: Date;
+  /**
+   * When the issuer last changed the status (issued, revoked, replaced), if known. Informational only: never stored,
+   * never compared (a near-unique value per credential: storing it would let a verifier link sessions of one holder).
+   */
+  statusUpdatedAt?: Date | null;
+}
+
+/**
+ * The status as the revocation_status check concluded it (Decision 061; migration 0023's CHECK lists them): `active` =
+ * valid and fresh; `stale` = valid but older than the limit; `unavailable` = no usable answer (the lookup failed, or
+ * answered nothing known, or its checkedAt is no time or in the future beyond the skew); `unknown` = the issuer has no
+ * status for it. Only `active` passes.
+ */
+export type StatusResult =
+  'active' | 'revoked' | 'superseded' | 'expired' | 'unknown' | 'unavailable' | 'stale';
+
+/** The status evidence kept with a result: the verifier's own clock and codes, never a credential id. */
+export interface StatusEvidence {
+  result: StatusResult;
+  /** null when no lookup answered (failed, or not made for a jti that is no id). */
+  source: StatusSource | null;
+  checkedAt: Date | null;
+  /** now − checkedAt in whole seconds, rounded up (0 when checkedAt is at or after now); null without checkedAt. */
+  ageSeconds: number | null;
+  /** The limit applied: min(STATUS_MAX_AGE_SECONDS, the template's maxStatusAgeSeconds). */
+  maxAgeSeconds: number;
 }
 
 /** An issuer's published key with what decides whether it may still be trusted (Decision 058). */
@@ -193,8 +226,13 @@ export interface PresentationDeps {
   findIssuerKey: (issuerId: string, kid: string) => Promise<IssuerKeyRecord | null>;
   /** The credential's status, internally: nothing an issuer can see is written. */
   lookupStatus: (issuerId: string, credentialId: string, at: Date) => Promise<StatusLookup>;
-  /** STATUS_MAX_AGE_SECONDS: how old a status that is not `live` may be (default 300). */
+  /**
+   * STATUS_MAX_AGE_SECONDS: the platform's limit on how old a status may be (default 300). A template may only make it
+   * stricter (maxStatusAgeSeconds, Decision 060).
+   */
   statusMaxAgeSeconds?: number;
+  /** How long the status lookup may take before it counts as failed (status_unavailable); default STATUS_LOOKUP_TIMEOUT_MS. */
+  statusLookupTimeoutMs?: number;
 }
 
 /** Issuer signatures UniVault accepts (CLIENT_METADATA's sd-jwt_alg_values). */
@@ -205,8 +243,13 @@ export const ISSUER_ALG_ALLOW_LIST: readonly string[] = [ISSUER_KEY_ALG];
  * every lifetime it is applied to (5 min KB-JWT, 5 min status, a year of credential).
  */
 export const CLOCK_SKEW_SECONDS = 60;
-/** How old a status that is not looked up live may be (Decision 057; the config's STATUS_MAX_AGE_SECONDS). */
+/** How old a status may be (Decision 057; the config's STATUS_MAX_AGE_SECONDS); a template may make it stricter. */
 export const STATUS_MAX_AGE_SECONDS = 300;
+/**
+ * How long the status lookup may take (Decision 061): a lookup that has not answered by then is status_unavailable, well
+ * inside VERIFICATION_TIMEOUT_MS, so a slow status source is reported as what it is and not as internal_error.
+ */
+export const STATUS_LOOKUP_TIMEOUT_MS = 2_000;
 /**
  * Claims SD-JWT VC (draft-ietf-oauth-sd-jwt-vc §3.2.2.2) forbids to disclose selectively: the verifier must read them from
  * the signed payload itself.
@@ -438,6 +481,7 @@ interface Disclosed {
 
 interface Evaluated {
   checks: Record<Exclude<CheckId, 'policy'>, Check>;
+  statusEvidence: StatusEvidence | null;
   parsed: Parsed | null;
   issuerId: string | null;
   disclosed: Disclosed | null;
@@ -618,50 +662,99 @@ const STATUS_REASONS: Record<Exclude<LookedUpStatus, 'valid'>, ReasonCode> = {
   expired: 'credential_expired',
   unknown: 'credential_status_unknown',
 };
+const STATUS_RESULTS: Record<Exclude<LookedUpStatus, 'valid'>, StatusResult> = {
+  revoked: 'revoked',
+  superseded: 'superseded',
+  expired: 'expired',
+  unknown: 'unknown',
+};
+const isKnownStatus = (status: unknown): status is LookedUpStatus =>
+  status === 'valid' || (typeof status === 'string' && Object.hasOwn(STATUS_REASONS, status));
+const SOURCES: readonly unknown[] = ['live', 'cached', 'signed_list'] satisfies StatusSource[];
 
+interface StatusOutcome {
+  check: Check;
+  evidence: StatusEvidence | null;
+}
+
+/**
+ * THE status rules (presentation-verification.md §3.4; Decisions 057, 060, 061). All fail closed; no setting softens
+ * them, and there is no soft-fail mode: only a `valid` status that is fresh passes.
+ *
+ *   lookup threw / timed out, or answered no known status or source           → status_unavailable
+ *   checkedAt no time, or more than CLOCK_SKEW_SECONDS ahead (clock problem)  → status_unavailable
+ *   revoked / superseded / expired                                            → credential_revoked / _superseded / _expired
+ *   no status record (unknown, never signed, another issuer's; jti no id)     → credential_status_unknown
+ *   valid, now − checkedAt > maxAgeSeconds                                    → status_stale (sub-check status_fresh)
+ *   valid, within the limit                                                   → passed
+ *
+ * The clock is checked before the status: an answer dated in the future cannot be trusted for anything. A revoked or
+ * superseded status is final, so its age does not matter; only `valid` needs to be fresh. Every source is held to the
+ * same age (a `live` lookup is seconds old at most).
+ */
 async function revocationStatus(
   parsed: Parsed | null,
   issuerId: string | null,
   deps: PresentationDeps,
   now: Date,
-): Promise<Check> {
+  maxAgeSeconds: number,
+): Promise<StatusOutcome> {
   // Without an issuer there is nobody whose status could be asked
-  if (!parsed || !issuerId) return notChecked('revocation_status');
+  if (!parsed || !issuerId) return { check: notChecked('revocation_status'), evidence: null };
+  const failed = (
+    reason: ReasonCode,
+    result: StatusResult,
+    seen: Pick<StatusEvidence, 'source' | 'checkedAt' | 'ageSeconds'> = {
+      source: null,
+      checkedAt: null,
+      ageSeconds: null,
+    },
+    at: SubCheckId<'revocation_status'> = 'status',
+  ): StatusOutcome => ({
+    check: sequence('revocation_status', at, reason),
+    evidence: { result, ...seen, maxAgeSeconds },
+  });
   const { jti } = parsed.payload;
   if (typeof jti !== 'string' || !UUID.test(jti))
-    return check('revocation_status', { status: 'credential_status_unknown' });
+    return failed('credential_status_unknown', 'unknown');
   let lookup: StatusLookup;
+  let timer: NodeJS.Timeout | undefined;
   try {
-    lookup = await deps.lookupStatus(issuerId, jti, now);
+    lookup = await Promise.race([
+      deps.lookupStatus(issuerId, jti, now),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('status lookup timed out')),
+          deps.statusLookupTimeoutMs ?? STATUS_LOOKUP_TIMEOUT_MS,
+        );
+      }),
+    ]);
   } catch {
-    return check('revocation_status', { status: 'status_unavailable' });
+    return failed('status_unavailable', 'unavailable');
+  } finally {
+    clearTimeout(timer);
   }
-  const { status } = lookup;
-  if (status !== 'valid')
-    // anything that is not a known status (a broken lookup) has no reason: not_checked, so never accepted
-    return check('revocation_status', { status: STATUS_REASONS[status] });
-  return check('revocation_status', {
-    status: 'passed',
-    status_fresh: freshness(lookup, deps, now),
-  });
-}
-
-/**
- * Decision 057: a `live` status is fresh by definition; any other must have been true at most statusMaxAgeSeconds ago
- * (and not in the future beyond the skew). A revoked status is final and needs no freshness: only `valid` is checked.
- */
-function freshness(
-  lookup: StatusLookup,
-  deps: PresentationDeps,
-  now: Date,
-): CheckStatus | ReasonCode {
-  if (lookup.source === 'live') return 'passed';
-  const checkedAt = lookup.checkedAt.getTime();
-  const maxAgeMs = (deps.statusMaxAgeSeconds ?? STATUS_MAX_AGE_SECONDS) * 1000;
-  const age = now.getTime() - checkedAt;
-  return Number.isFinite(checkedAt) && age <= maxAgeMs && age >= -CLOCK_SKEW_SECONDS * 1000
-    ? 'passed'
-    : 'status_stale';
+  const checkedAtMs = lookup?.checkedAt instanceof Date ? lookup.checkedAt.getTime() : Number.NaN;
+  if (
+    !isKnownStatus(lookup?.status) ||
+    !SOURCES.includes(lookup.source) ||
+    !Number.isFinite(checkedAtMs)
+  )
+    return failed('status_unavailable', 'unavailable');
+  const ageMs = now.getTime() - checkedAtMs;
+  const seen = {
+    source: lookup.source,
+    checkedAt: new Date(checkedAtMs),
+    ageSeconds: ageMs > 0 ? Math.ceil(ageMs / 1000) : 0,
+  };
+  if (ageMs < -CLOCK_SKEW_SECONDS * 1000) return failed('status_unavailable', 'unavailable', seen);
+  if (lookup.status !== 'valid')
+    return failed(STATUS_REASONS[lookup.status], STATUS_RESULTS[lookup.status], seen);
+  if (ageMs > maxAgeSeconds * 1000) return failed('status_stale', 'stale', seen, 'status_fresh');
+  return {
+    check: sequence('revocation_status', null),
+    evidence: { result: 'active', ...seen, maxAgeSeconds },
+  };
 }
 
 async function evaluate(
@@ -673,9 +766,25 @@ async function evaluate(
   const { check: signature, issuerId } = await issuerSignature(parsed, deps, context.now);
   const { check: integrity, disclosed } = credentialIntegrity(parsed, context.now);
   const binding = holderBinding(token, context);
-  const status = await guarded('revocation_status', () =>
-    revocationStatus(parsed, issuerId, deps, context.now),
+  const maxAgeSeconds = effectiveStatusMaxAge(
+    deps.statusMaxAgeSeconds ?? STATUS_MAX_AGE_SECONDS,
+    context.template,
   );
+  let statusEvidence: StatusEvidence | null = null;
+  const status = await guarded('revocation_status', async () => {
+    const outcome = await revocationStatus(parsed, issuerId, deps, context.now, maxAgeSeconds);
+    statusEvidence = outcome.evidence;
+    return outcome.check;
+  });
+  // A check that threw (internal_error) had no usable status either: recorded as unavailable, never as active
+  if (status.reasonCode === 'internal_error')
+    statusEvidence = {
+      result: 'unavailable',
+      source: null,
+      checkedAt: null,
+      ageSeconds: null,
+      maxAgeSeconds,
+    };
   return {
     checks: {
       issuer_signature: signature,
@@ -683,6 +792,7 @@ async function evaluate(
       holder_binding: binding,
       revocation_status: status,
     },
+    statusEvidence,
     parsed,
     issuerId,
     disclosed,
@@ -768,6 +878,7 @@ function rejectedBefore(
     credentialType: null,
     issuerOrgId: null,
     firstFailureCode: reason,
+    status: null,
   };
 }
 
@@ -813,19 +924,14 @@ export async function verifyPresentation(
     evaluated.push(await evaluate(token, context, deps));
 
   const merged = (id: Exclude<CheckId, 'policy'>) => merge(evaluated.map((e) => e.checks[id]));
+  const revocation = merged('revocation_status');
   const signature = merged('issuer_signature');
   const integrity = merged('credential_integrity');
   const trusted = signature.status === 'passed' && integrity.status === 'passed';
   const policy = trusted
     ? await guarded('policy', () => policyOf(queries, evaluated, context.template))
     : notChecked('policy'); // claims that are not trusted are not compared with anything
-  const checks = [
-    signature,
-    integrity,
-    merged('holder_binding'),
-    merged('revocation_status'),
-    policy,
-  ];
+  const checks = [signature, integrity, merged('holder_binding'), revocation, policy];
   const outcome = computeOutcome(checks);
   const [first] = evaluated;
   const disclosedClaims =
@@ -845,5 +951,8 @@ export async function verifyPresentation(
     credentialType: trusted ? (first!.parsed!.payload.vct as string) : null,
     issuerOrgId: first?.issuerId ?? null,
     firstFailureCode: outcome === 'accepted' ? null : (firstFailure(checks) ?? 'internal_error'),
+    // the evidence of the presentation whose status check is the one that counts (the worst, merge())
+    status:
+      evaluated.find((e) => e.checks.revocation_status === revocation)?.statusEvidence ?? null,
   };
 }

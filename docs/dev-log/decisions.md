@@ -71,9 +71,11 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [054](#decision-054-the-retention-purge-also-runs-on-a-schedule)                                                                                                    | The retention purge also runs on a schedule                                                                                                       | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-03, NFR-08                                             |
 | [055](#decision-055-the-verification-data-key-is-rotated-offline-in-batches-old-keys-retired-not-deleted)                                                           | The verification data key is rotated offline in batches; old keys retired, not deleted                                                            | Thu 3 Dec 2026  | S3                       | Accepted                 | NFR-08                                                        |
 | [056](#decision-056-issuer-signatures-are-rs256-only-the-algorithm-is-bound-to-the-key-type-haip-es256-is-future-work)                                              | Issuer signatures are RS256 only, the algorithm is bound to the key type; HAIP ES256 is future work                                               | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-01                                             |
-| [057](#decision-057-a-credential-status-must-be-fresh-live-or-at-most-status_max_age_seconds-old)                                                                      | A credential status must be fresh: live, or at most STATUS_MAX_AGE_SECONDS old                                                                    | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-REV-03                                          |
+| [057](#decision-057-a-credential-status-must-be-fresh-live-or-at-most-status_max_age_seconds-old)                                                                   | A credential status must be fresh: live, or at most STATUS_MAX_AGE_SECONDS old                                                                    | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-REV-03                                          |
 | [058](#decision-058-issuer-key-validity-windows-and-compromised-keys)                                                                                               | Issuer key validity windows and compromised keys                                                                                                  | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-01                                             |
 | [059](#decision-059-full-rfc-9901-disclosure-processing-in-the-verifier-and-a-16-character-minimum-salt)                                                            | Full RFC 9901 disclosure processing in the verifier and a 16-character minimum salt                                                               | Thu 3 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-01                                             |
+| [060](#decision-060-a-per-template-status-age-limit-stricter-than-the-platform-never-looser)                                                                        | A per-template status age limit, stricter than the platform, never looser                                                                         | Fri 4 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-REV-03                                          |
+| [061](#decision-061-the-status-evidence-is-stored-with-every-verification-result-no-soft-fail-mode)                                                                 | The status evidence is stored with every verification result; no soft-fail mode                                                                   | Fri 4 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-REV-03, NFR-08                                  |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -4017,3 +4019,69 @@ A verifier must accept what the standard allows and refuse what it forbids; fail
 
 - UniVault's own credentials are unchanged (flat). Credentials of other SD-JWT implementations verify (checked with `@meeco/sd-jwt`).
 - A salt of 16 characters from a weak generator still passes (length is no entropy measure); Meeco's default salts are exactly 16 characters from `Math.random()`.
+
+## Decision 060: A per-template status age limit, stricter than the platform, never looser
+
+- **Date:** Fri 4 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (4 Dec 2026)
+- **Requirements:** FR-VER-02, FR-REV-03
+- **Related:** Decisions 040, 057; [templates.md](../verification/templates.md) §4.1, §4.3; [presentation-verification.md](../verification/presentation-verification.md) §3.4
+- **Evidence:** `claims-validation/test/templates.test.ts` (`maxStatusAgeSeconds`), `backend/test/presentation-verification.test.ts` (status rules and evidence), `scripts/evidence/s3-status-demo.mjs`
+
+### Context
+
+Decision 057 set one platform-wide limit on how old a credential status may be (`STATUS_MAX_AGE_SECONDS`, 300 s). Uses differ: a bank opening an account (KYC) relies on the answer more than a shop checking an age, and may want a fresher status.
+
+### Options
+
+1. One platform limit only (as before).
+2. A per-organisation setting in the database.
+3. **A per-template limit in code**, only stricter than the platform.
+
+### Decision
+
+- Option 3. A template may have `maxStatusAgeSeconds` (claims-validation `templates.ts`): a whole number from 1 to `PLATFORM_STATUS_MAX_AGE_SECONDS` (300, the default of `STATUS_MAX_AGE_SECONDS`). `checkTemplate()` refuses anything else, so the backend does not start with such a template.
+- The limit applied = `effectiveStatusMaxAge()` = the smaller of the platform's `STATUS_MAX_AGE_SECONDS` and the template's own. A template can never loosen the platform limit (also tested with a template that says 3600 s); a deployment that sets `STATUS_MAX_AGE_SECONDS` lower gets the lower limit.
+- **Synthetic example:** `kyc-verification` v1 and v2 = 60 s. **No new version** (templates.md §4.1): a version records what is ASKED for, and the DCQL query is unchanged (a test compares it). The precedent is `age-verification`'s `expected: true` (2 Dec 2026). Both KYC versions get it because sessions keep their stored version.
+
+### Reason
+
+Templates are code and versioned (Decision 040), so a stricter rule is reviewed like any other change, and a verifier cannot weaken it by configuration. The only direction allowed is stricter, so the platform's guarantee holds for every template.
+
+### Consequences
+
+- The verifier portal shows a template's own limit on its card ("Must be no older than 60 seconds"); the limit applied is stored with each result (Decision 061).
+- With UniVault's live lookup (seconds old at most) a 60 s limit always passes today. It matters when a status comes from a cache or a signed list.
+
+## Decision 061: The status evidence is stored with every verification result; no soft-fail mode
+
+- **Date:** Fri 4 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (4 Dec 2026)
+- **Requirements:** FR-VER-02, FR-REV-03, NFR-08
+- **Related:** Decisions 043, 057, 060; migration `0023_verification_status_evidence.sql`; [presentation-verification.md](../verification/presentation-verification.md) §3.4, §6; [verification-status.md](../security/verification-status.md)
+- **Evidence:** `backend/test/verification-results.test.ts` (status evidence, migration 0023), `backend/test/presentation-verification.test.ts`, `verifier-portal/test/result.test.tsx`, `scripts/evidence/s3-status-demo.mjs`
+
+### Context
+
+The status freshness of Decision 057 was computed and thrown away: a stored result said `revocation_status: passed` but not when the status was checked, from where, how old it was or which limit was applied. A verifier asked later ("was this credential valid when you accepted it?") could not show it. Two rules were also loose: a `live` status passed whatever its `checkedAt`, and a status dated in the future was reported as `status_stale`.
+
+### Decision
+
+- `lookupStatus()` returns `{ status, source, checkedAt, statusUpdatedAt? }`; UniVault's live lookup sets `checkedAt` to the moment the read happened (`credentialStatus.lookupForVerification()`: one SELECT, nothing written, logged or published).
+- **Rules (all fail closed; no setting softens them):** lookup error, timeout (`STATUS_LOOKUP_TIMEOUT_MS` 2 s) or no known status / source / time → `status_unavailable`; `checkedAt` more than 60 s ahead → `status_unavailable` (a clock problem, checked first); revoked / superseded / expired → their codes; no record → `credential_status_unknown`; valid but older than the limit → `status_stale`; **every source** is held to the age (a live status is seconds old). No new reason code.
+- **Stored with every result** (migration 0023, written only by `recordResult()`): `status_result` (active | revoked | superseded | expired | unknown | unavailable | stale), `status_source`, `status_checked_at`, `status_age_seconds` (rounded up), `status_max_age_seconds` (the limit applied). CHECKs: complete or absent, stale ⇒ age > limit, active ⇒ age ≤ limit, and an accepted result needs `active` (`NOT VALID`: older results have no evidence). Returned ONLY by `GET /verifier/sessions/:id/result` (`status`), never by a list, the history, the events or a status.
+- **Not stored:** the credential id (`jti`) and `statusUpdatedAt` (when the issuer last changed the status). Both are near-unique per credential and would let a verifier link two sessions of the same holder. `status_checked_at` is the verifier's own clock (seconds from `verified_at`), so it adds nothing a verifier did not already have.
+- **No soft-fail mode:** `unknown` and `unavailable` are never treated as valid, and there is no setting that would.
+
+### Reason
+
+- **Accountability:** under the PDPA (Sri Lanka, No. 9 of 2022) and as a matter of verifier liability, a verifier that relies on a credential should be able to show what it relied on. "Status checked at 10:00:02 (live), limit 60 s" is that record. Results are append-only, so a later revocation never changes what was seen.
+- **No soft-fail:** a soft-fail mode (accept when the status cannot be checked) turns every outage, timeout or blocked lookup into an acceptance of possibly revoked credentials, and an attacker who can delay the lookup chooses that outcome. Revocation that can be skipped is no revocation. Browsers' soft-fail OCSP is the standard example of why. The cost is availability: when the status source is down, verifications fail ("Try again later") instead of passing.
+
+### Consequences
+
+- The portal's result page shows "Status at the time of verification", "Status checked at <local time> (+05:30) (live)", the limit and, for a stale status, the age; the history's outcome step shows the status where its own data tell it (verified = active; a status failure = that status), without a new field in the history.
+- A lookup error that used to leave the check `not_checked` (an answer that is no status) is now a failed check with `status_unavailable`: still rejected, now with a reason.
+- Results recorded before migration 0023 show "No status details were recorded".

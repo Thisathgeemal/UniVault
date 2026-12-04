@@ -293,6 +293,31 @@ export const en = {
       unavailable: 'These details are unavailable.',
       retention: 'These details are deleted automatically on {{date}}.',
     },
+    // The status evidence of the revocation check (Decision 061): what was seen AT THE TIME of the verification
+    statusEvidence: {
+      heading: 'Status at the time of verification',
+      result: 'Status: {{result}}',
+      checkedAt: 'Status checked at {{time}} ({{source}})',
+      limit: 'Must be no older than {{seconds}} seconds.',
+      age: 'It was {{seconds}} seconds old when it was checked.',
+      noLookup: 'No status answer was received.',
+      notRecorded: 'No status details were recorded for this verification.',
+      unchanged: 'A later revocation does not change this result.',
+      sources: {
+        live: 'live',
+        cached: 'cached',
+        signed_list: 'signed status list',
+      },
+      results: {
+        active: 'Active',
+        revoked: 'Revoked',
+        superseded: 'Replaced by a newer credential',
+        expired: 'Expired',
+        unknown: 'No status on record',
+        unavailable: 'Could not be checked',
+        stale: 'Too old to rely on',
+      },
+    },
   },
   history: {
     description:
@@ -355,6 +380,7 @@ export const en = {
       started: 'Started',
       ended: 'Ended',
       timeline: 'What happened',
+      statusAtVerification: 'Status at the time of verification: {{result}}',
       loadFailed: 'This verification could not be loaded.',
       notFound: {
         title: 'Verification not found',
@@ -411,6 +437,8 @@ export const en = {
     credentialTypes: 'Credential type',
     acceptedIssuers: 'Accepted issuers',
     anyIssuer: 'Any UniVault issuer of this credential type',
+    statusAgeLimit: 'Credential status',
+    statusAgeLimitValue: 'Must be no older than {{seconds}} seconds',
     fromIssuer: 'Shown as the issuer of the credential',
     attributes: 'What is asked for',
     attributesOf: 'What is asked for: {{name}}',

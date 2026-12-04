@@ -2,10 +2,10 @@
  * EVIDENCE ONLY: the shared, self-contained fixtures of s3-verify-benchmark.mjs and s3-attack-demo.mjs.
  *
  * Throwaway keys made at run time (RS256 issuer, ES256 holder), synthetic claims, a fixed clock, injected lookups: no
- * network, no database, no real data, never reads .env or backend/keys. Run under the backend's tsx (it imports the
- * engine's TypeScript source):
+ * network, no database, no real data, never reads .env or backend/keys. Runs under the backend's tsx (it imports the
+ * engine's TypeScript source; plain node fails with ERR_MODULE_NOT_FOUND for backend/src/lib/issuer-identifier.js):
  *
- *   cd backend && npx tsx ../scripts/evidence/s3-verify-benchmark.mjs
+ *   npm run evidence:benchmark | evidence:attacks | evidence:status-demo     (from the repository root)
  */
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import {
@@ -47,7 +47,8 @@ export function holderKey() {
   return {
     jwk: { kty: 'EC', crv: 'P-256', x, y },
     privateKey,
-    sign: (data) => new Uint8Array(sign('sha256', data, { key: privateKey, dsaEncoding: 'ieee-p1363' })),
+    sign: (data) =>
+      new Uint8Array(sign('sha256', data, { key: privateKey, dsaEncoding: 'ieee-p1363' })),
   };
 }
 

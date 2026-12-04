@@ -1562,5 +1562,5 @@ protection is the key manager's gate, not encryption.
   `iat` now, `aud` = the whole `client_id`, `nonce`, `sd_hash` recomputed; the signature verifies with the credential's `cnf.jwk` (not with another key); `vp_token` = `{ <query id>: [presentation] }`; the form body has exactly `vp_token` and `state`.
 - **Independent verification** (`test/presentation-interop.test.ts`): `@meeco/sd-jwt` 1.3.2 (Apache-2.0, no dependencies; a **dev dependency only**, imported by no file in `src/` or `app/`, and not in the exported bundle) accepts the wallet's presentation (issuer signature,
   disclosures, KB signature and `sd_hash`; `aud` and `nonce` read from its `decodeSDJWT()`, as the library does not check them) and refuses the same 13 forgeries as UniVault's own verifier. **No disagreement found.** `@sd-jwt/core` was not used: crypto-core
-  ships it, so it is not independent. Decoded view: `node scripts/evidence/s3-decode-presentation.mjs` (synthetic keys and claims).
+  ships it, so it is not independent. Decoded view: `npm run evidence:decode-presentation` from the repository root (synthetic keys and claims).
 - Evidence guide: [s3-presentation-guide.md](../dev-log/evidence/s3-presentation-guide.md). Not run on a phone yet; Sinhala not reviewed.

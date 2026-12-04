@@ -2,9 +2,9 @@
  * EVIDENCE ONLY: decodes a verification request object (the JWT a wallet gets from a request_uri) and checks it the way
  * a wallet does (docs/dev-log/evidence/s3-session-api-guide.md, docs/api/verification-sessions-api.md §4.1).
  *
- *   node scripts/evidence/s3-decode-request.mjs request.jwt                       (a file with the JWT)
- *   Get-Content request.jwt | node scripts/evidence/s3-decode-request.mjs         (or from stdin)
- *   node scripts/evidence/s3-decode-request.mjs request.jwt http://192.168.1.3:4000   (another backend; default
+ *   npm run evidence:decode-request -- request.jwt                         (a file with the JWT; repository root)
+ *   Get-Content request.jwt | npm run evidence:decode-request              (or from stdin)
+ *   npm run evidence:decode-request -- request.jwt http://192.168.1.3:4000 (another backend; default
  *                                                                                    http://localhost:4000)
  *
  * The platform's public keys come from <origin>/.well-known/univault-platform; the verifier's key is the one the
@@ -35,8 +35,8 @@ async function readStdin() {
 const jws = (file ? await readFile(file, 'utf8') : await readStdin()).trim();
 if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(jws)) {
   console.error(
-    'Usage: node scripts/evidence/s3-decode-request.mjs <file with the request JWT> [backend origin]\n' +
-      '   or: <JWT on stdin> | node scripts/evidence/s3-decode-request.mjs [backend origin]\n' +
+    'Usage: npm run evidence:decode-request -- <file with the request JWT> [backend origin]\n' +
+      '   or: <JWT on stdin> | npm run evidence:decode-request [-- <backend origin>]\n' +
       '(no compact JWT found)',
   );
   process.exit(2);

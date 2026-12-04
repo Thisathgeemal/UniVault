@@ -2,9 +2,9 @@
  * EVIDENCE ONLY (read-only): shows that the disclosed claims of an accepted verification are stored ENCRYPTED
  * (Decision 050, docs/security/verification-data-encryption.md, docs/dev-log/evidence/s3-response-result-guide.md).
  *
- *   node scripts/evidence/s3-db-encrypted.mjs                                  (backend/.data/univault, the dev default)
- *   node scripts/evidence/s3-db-encrypted.mjs pglite://./backend/.data/univault
- *   node scripts/evidence/s3-db-encrypted.mjs postgres://user@host/db           (password from PGPASSWORD, never an argument)
+ *   npm run evidence:db-encrypted                                     (repository root; backend/.data/univault, the dev default)
+ *   npm run evidence:db-encrypted -- pglite://./backend/.data/univault
+ *   npm run evidence:db-encrypted -- postgres://user@host/db           (password from PGPASSWORD, never an argument)
  *
  * It runs ONE SELECT on verification_disclosures and prints, for the newest row: the session id's first 8 characters,
  * the first 20 characters of the stored value, its length and whether it has the v1.<kid>.<iv>.<ct> shape, plus the
@@ -36,9 +36,7 @@ async function query() {
     }
   }
   if (!target.startsWith('pglite://') || target === 'pglite://memory') {
-    console.error(
-      'Usage: node scripts/evidence/s3-db-encrypted.mjs [pglite://<folder> | postgres://…]',
-    );
+    console.error('Usage: npm run evidence:db-encrypted [-- pglite://<folder> | postgres://…]');
     process.exit(2);
   }
   const folder = resolve(target.slice('pglite://'.length));

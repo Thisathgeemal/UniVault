@@ -28,6 +28,7 @@ import {
   resultQueryKey,
   type CheckStatus,
   type ResultCheck,
+  type StatusEvidence,
   type VerificationResult,
 } from '../api/results.js';
 import { shortReference } from '../api/sessions.js';
@@ -234,7 +235,17 @@ function Result({
           </h2>
           <ol aria-labelledby="result-checks" className="flex flex-col gap-3">
             {checks.map((check) => (
-              <CheckItem key={check.id} check={check} />
+              <CheckItem
+                key={check.id}
+                check={check}
+                {...(check.id === 'revocation_status'
+                  ? {
+                      evidence: (
+                        <StatusEvidenceLines check={check} status={result.status} when={when} />
+                      ),
+                    }
+                  : {})}
+              />
             ))}
           </ol>
         </section>
@@ -252,7 +263,65 @@ function Result({
   );
 }
 
-function CheckItem({ check }: { check: ResultCheck }) {
+/**
+ * The revocation row's evidence (Decision 061): the status seen AT THE TIME of the verification, when and where it was
+ * checked, the limit applied and, for a stale status, its age. A later revocation does not change a past result.
+ */
+function StatusEvidenceLines({
+  check,
+  status,
+  when,
+}: {
+  check: ResultCheck;
+  status: StatusEvidence | null;
+  when: (iso: string) => string;
+}) {
+  const { t } = useTranslation();
+  if (!status) {
+    // not checked (no issuer to ask): nothing to say; checked but older than the evidence: say so
+    return check.status === 'not_checked' ? null : (
+      <p className="text-body-sm text-text-muted" data-status-evidence="none">
+        {t('result.statusEvidence.notRecorded')}
+      </p>
+    );
+  }
+  return (
+    <div
+      className="flex flex-col gap-0.5 border-t border-border pt-2 text-body-sm"
+      data-status-evidence={status.result}
+    >
+      <p className="font-medium">{t('result.statusEvidence.heading')}</p>
+      <p>
+        {t('result.statusEvidence.result', {
+          result: t(`result.statusEvidence.results.${status.result}`),
+        })}
+      </p>
+      {status.checkedAt && status.source ? (
+        <p>
+          <time dateTime={status.checkedAt}>
+            {t('result.statusEvidence.checkedAt', {
+              time: when(status.checkedAt),
+              source: t(`result.statusEvidence.sources.${status.source}`),
+            })}
+          </time>
+        </p>
+      ) : (
+        <p>{t('result.statusEvidence.noLookup')}</p>
+      )}
+      {status.result === 'stale' && status.ageSeconds !== null ? (
+        <p data-status-age={status.ageSeconds}>
+          {t('result.statusEvidence.age', { seconds: status.ageSeconds })}
+        </p>
+      ) : null}
+      <p data-status-limit={status.maxAgeSeconds}>
+        {t('result.statusEvidence.limit', { seconds: status.maxAgeSeconds })}
+      </p>
+      <p className="text-text-muted">{t('result.statusEvidence.unchanged')}</p>
+    </div>
+  );
+}
+
+function CheckItem({ check, evidence }: { check: ResultCheck; evidence?: ReactNode }) {
   const { t } = useTranslation();
   const id = check.id as CheckId;
   const Icon = STATUS_ICON[check.status];
@@ -293,6 +362,7 @@ function CheckItem({ check }: { check: ResultCheck }) {
           <p className="text-body-sm">{reason}</p>
         </div>
       </div>
+      {evidence}
       <details className="text-body-sm">
         <summary className="cursor-pointer text-accent-text-on-soft">
           {t('result.checks.details', { check: name })}

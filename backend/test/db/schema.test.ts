@@ -52,6 +52,7 @@ describe('migrations', () => {
       '0020_verification_history_indexes.sql',
       '0021_verification_disclosures_encrypted.sql',
       '0022_issuer_key_compromise.sql',
+      '0023_verification_status_evidence.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -114,6 +115,7 @@ describe('migrations', () => {
         '0020_verification_history_indexes.sql',
         '0021_verification_disclosures_encrypted.sql',
         '0022_issuer_key_compromise.sql',
+        '0023_verification_status_evidence.sql',
       ],
     });
   });

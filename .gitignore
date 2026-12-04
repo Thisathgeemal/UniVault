@@ -129,3 +129,9 @@ docs/dev-log/evidence/test-qr/
 # Playwright (issuer-portal e2e) reports and traces
 playwright-report/
 test-results/
+# Stryker mutation testing (verification-test-matrix.md §5: run by hand, never in a script): its sandbox, its
+# reports and its log, in any package
+.stryker-tmp/
+**/reports/mutation/
+stryker.log
+stryker-setup-*.js

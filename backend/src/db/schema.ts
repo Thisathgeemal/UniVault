@@ -442,7 +442,20 @@ export const verificationResults = pgTable('verification_results', {
   verifiedAt: timestamp('verified_at', { withTimezone: true }).notNull(),
   /** When the disclosed claims are (or were) deleted; accepted results only. */
   retentionExpiresAt: timestamp('retention_expires_at', { withTimezone: true }),
+  /**
+   * Migration 0023 (Decision 061): the status evidence of the revocation_status check, at the time of verification.
+   * All null when the status was not checked (or the result is older than the migration). Never a credential id.
+   */
+  statusResult: text('status_result').$type<StoredStatusResult>(),
+  statusSource: text('status_source').$type<'live' | 'cached' | 'signed_list'>(),
+  statusCheckedAt: timestamp('status_checked_at', { withTimezone: true }),
+  statusAgeSeconds: integer('status_age_seconds'),
+  statusMaxAgeSeconds: integer('status_max_age_seconds'),
 });
+
+/** What the revocation_status check saw (migration 0023's CHECK lists them). */
+export type StoredStatusResult =
+  'active' | 'revoked' | 'superseded' | 'expired' | 'unknown' | 'unavailable' | 'stale';
 
 /** The template's claims of an ACCEPTED result, until expires_at (then deleted lazily). */
 export const verificationDisclosures = pgTable('verification_disclosures', {

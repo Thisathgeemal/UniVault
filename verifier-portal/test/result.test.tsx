@@ -385,6 +385,161 @@ describe('accessibility and Sinhala', () => {
   });
 });
 
+describe('status at the time of verification (Decision 061)', () => {
+  const evidence = () => document.querySelector<HTMLElement>('[data-status-evidence]');
+  const statusText = text.statusEvidence;
+  const at = '2026-12-03T04:29:58.000Z';
+  const localTime = () => `${formatColomboDateTime(at, 'en')} (+05:30)`;
+  const revoked = (status: unknown, reason = 'credential_revoked') => ({
+    ...rejectedBody(ID, 'revocation_status', reason),
+    status,
+  });
+
+  it('live, active: the label, "Status checked at <local time, +05:30> (live)", the limit; no age', async () => {
+    serve(
+      resultBody(ID, {
+        status: {
+          result: 'active',
+          source: 'live',
+          checkedAt: at,
+          ageSeconds: 0,
+          maxAgeSeconds: 60,
+        },
+      }),
+    );
+    await open();
+    await screen.findByRole('heading', { level: 2, name: text.accepted });
+    const row = within(checkItem('revocation_status'));
+    expect(evidence()).toHaveAttribute('data-status-evidence', 'active');
+    expect(row.getByText(statusText.heading)).toBeInTheDocument();
+    expect(row.getByText('Status: Active')).toBeInTheDocument();
+    expect(row.getByText(`Status checked at ${localTime()} (live)`)).toBeInTheDocument();
+    expect(row.getByText('Status checked at', { exact: false }).closest('time')).toHaveAttribute(
+      'datetime',
+      at,
+    );
+    expect(row.getByText('Must be no older than 60 seconds.')).toBeInTheDocument();
+    expect(row.getByText(statusText.unchanged)).toBeInTheDocument();
+    expect(document.querySelector('[data-status-age]')).toBeNull();
+    // only in the revocation row
+    expect(checkItem('issuer_signature').querySelector('[data-status-evidence]')).toBeNull();
+  });
+
+  it('stale: the age and the limit (cached)', async () => {
+    serve(
+      revoked(
+        { result: 'stale', source: 'cached', checkedAt: at, ageSeconds: 301, maxAgeSeconds: 300 },
+        'status_stale',
+      ),
+    );
+    await open();
+    await screen.findByRole('heading', { level: 2, name: text.rejected });
+    const row = within(checkItem('revocation_status'));
+    expect(row.getByText('Status: Too old to rely on')).toBeInTheDocument();
+    expect(row.getByText(`Status checked at ${localTime()} (cached)`)).toBeInTheDocument();
+    expect(row.getByText('It was 301 seconds old when it was checked.')).toBeInTheDocument();
+    expect(row.getByText('Must be no older than 300 seconds.')).toBeInTheDocument();
+    expect(row.getByText(en.reasons.revocation_status.status_stale)).toBeInTheDocument();
+  });
+
+  it('revoked (signed list): the result, the time, the limit', async () => {
+    serve(
+      revoked({
+        result: 'revoked',
+        source: 'signed_list',
+        checkedAt: at,
+        ageSeconds: 2,
+        maxAgeSeconds: 300,
+      }),
+    );
+    await open();
+    await screen.findByRole('heading', { level: 2, name: text.rejected });
+    const row = within(checkItem('revocation_status'));
+    expect(row.getByText('Status: Revoked')).toBeInTheDocument();
+    expect(
+      row.getByText(`Status checked at ${localTime()} (signed status list)`),
+    ).toBeInTheDocument();
+    expect(document.querySelector('[data-status-age]')).toBeNull();
+  });
+
+  it.each<[string, string, string]>([
+    ['unknown', 'credential_status_unknown', 'Status: No status on record'],
+    ['unavailable', 'status_unavailable', 'Status: Could not be checked'],
+  ])(
+    '%s without a lookup answer: says no answer was received, still the limit',
+    async (result, reason, line) => {
+      serve(
+        revoked(
+          { result, source: null, checkedAt: null, ageSeconds: null, maxAgeSeconds: 60 },
+          reason,
+        ),
+      );
+      await open();
+      await screen.findByRole('heading', { level: 2, name: text.rejected });
+      const row = within(checkItem('revocation_status'));
+      expect(evidence()).toHaveAttribute('data-status-evidence', result);
+      expect(row.getByText(line)).toBeInTheDocument();
+      expect(row.getByText(statusText.noLookup)).toBeInTheDocument();
+      expect(row.getByText('Must be no older than 60 seconds.')).toBeInTheDocument();
+      expect(row.queryByText(/Status checked at/)).toBeNull();
+    },
+  );
+
+  it.each(['superseded', 'expired'] as const)('%s: its words', async (result) => {
+    serve(revoked({ result, source: 'live', checkedAt: at, ageSeconds: 0, maxAgeSeconds: 300 }));
+    await open();
+    await screen.findByRole('heading', { level: 2, name: text.rejected });
+    expect(
+      within(checkItem('revocation_status')).getByText(`Status: ${statusText.results[result]}`),
+    ).toBeInTheDocument();
+  });
+
+  it('a result recorded before the evidence existed: "no status details were recorded"', async () => {
+    serve(resultBody(ID, { status: null }));
+    await open();
+    await screen.findByRole('heading', { level: 2, name: text.accepted });
+    expect(evidence()).toHaveAttribute('data-status-evidence', 'none');
+    expect(screen.getByText(statusText.notRecorded)).toBeInTheDocument();
+  });
+
+  it('an older backend without the field: the same', async () => {
+    const { status: _status, ...older } = resultBody(ID);
+    serve(older);
+    await open();
+    await screen.findByRole('heading', { level: 2, name: text.accepted });
+    expect(screen.getByText(statusText.notRecorded)).toBeInTheDocument();
+  });
+
+  it('not checked (no issuer to ask): nothing about the status', async () => {
+    serve({ ...rejectedBody(ID, 'issuer_signature', 'unknown_issuer'), status: null });
+    await open();
+    await screen.findByRole('heading', { level: 2, name: text.rejected });
+    expect(evidence()).toBeNull();
+    expect(screen.queryByText(statusText.notRecorded)).toBeNull();
+  });
+
+  it('in Sinhala: the label, the line, the source and the limit', async () => {
+    await i18n.changeLanguage('si');
+    serve(
+      revoked(
+        { result: 'stale', source: 'live', checkedAt: at, ageSeconds: 90, maxAgeSeconds: 60 },
+        'status_stale',
+      ),
+    );
+    renderApp(resultPath(ID), { signedInAs: OFFICER });
+    await screen.findByRole('heading', { level: 2, name: si.result.rejected });
+    const row = checkItem('revocation_status');
+    const ss = si.result.statusEvidence;
+    expect(row).toHaveTextContent(ss.heading);
+    expect(row).toHaveTextContent(ss.result.replace('{{result}}', ss.results.stale));
+    expect(row).toHaveTextContent(ss.sources.live);
+    expect(row).toHaveTextContent(ss.limit.replace('{{seconds}}', '60'));
+    expect(row).toHaveTextContent(ss.age.replace('{{seconds}}', '90'));
+    expect(row).toHaveTextContent(ss.unchanged);
+    expect(row.textContent).toMatch(/[\u0D80-\u0DFF]/);
+  });
+});
+
 describe('claims never leave the page', () => {
   it('no claim value in the console, localStorage or sessionStorage', async () => {
     const consoleCalls: unknown[][] = [];

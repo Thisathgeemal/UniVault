@@ -82,6 +82,16 @@ export interface CredentialStatusService {
     credentialIds: readonly string[],
     at: Date,
   ): Promise<BatchCredentialStatus[]>;
+  /**
+   * The verifier's INTERNAL lookup of one credential (verifyPresentation(), Decision 061): the same rule as lookupMany(),
+   * plus when the issuer last changed the status (issued, revoked or replaced; the expiry for an expired one), if known.
+   * One SELECT: nothing is written, logged or published, so the issuer cannot see that a verification happened.
+   */
+  lookupForVerification(
+    issuerId: string,
+    credentialId: string,
+    at: Date,
+  ): Promise<{ status: BatchCredentialStatus['status']; statusUpdatedAt: Date | null }>;
 }
 
 /**
@@ -154,6 +164,33 @@ export function createCredentialStatusService(
         // the database returns UUIDs in lower case, whatever case was asked for
         status: publicStatus(byId.get(credentialId.toLowerCase()), at) ?? 'unknown',
       }));
+    },
+
+    async lookupForVerification(issuerId, credentialId, at) {
+      const [row] = await db
+        .select({
+          status: credentialRecords.status,
+          expiresAt: credentialRecords.expiresAt,
+          issuedAt: credentialRecords.issuedAt,
+          revokedAt: credentialRecords.revokedAt,
+          supersededAt: credentialRecords.supersededAt,
+        })
+        .from(credentialRecords)
+        .where(
+          and(
+            eq(credentialRecords.issuerId, issuerId),
+            eq(credentialRecords.id, credentialId.toLowerCase()),
+          ),
+        );
+      const status = publicStatus(row, at);
+      if (!row || !status) return { status: 'unknown', statusUpdatedAt: null };
+      const updatedAt = {
+        valid: row.issuedAt,
+        revoked: row.revokedAt,
+        superseded: row.supersededAt,
+        expired: row.expiresAt,
+      }[status];
+      return { status, statusUpdatedAt: updatedAt ?? null };
     },
   };
 }

@@ -282,6 +282,21 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
   (verify).
 - **Found:** a duplicate digest in `_sd` made crypto-core's `verifySdJwt()` throw (sprint-3.md Issue 8); fixed.
 
+### 2.27 Status freshness and the status evidence kept by the verifier
+
+- **What we do:** every status, from any source, must be at most the limit old: the platform's `STATUS_MAX_AGE_SECONDS` (300 s) or a template's stricter `maxStatusAgeSeconds` (KYC: 60 s), never looser (Decision 060). A lookup error, a 2 s timeout, an unusable
+  answer or a status dated more than 60 s ahead is `status_unavailable`; no record is `credential_status_unknown`; **no soft-fail mode** exists. Each result stores the status seen at the time of verification: result, source, when it was checked, its age and the limit
+  applied; the verifier portal shows "Status checked at 10:00 am (+05:30) (live), must be no older than 60 seconds" (Decision 061, migration 0023).
+- **Why:** a status is a fact at a time, so accepting one needs an upper bound on its age; a check that fails open can be switched off by whoever blocks it; and a verifier that relies on a credential should be able to show what it relied on (accountability; PDPA No.
+  9 of 2022).
+- **Strengths:** the rules are tested at each boundary (exactly the limit passes, one second more fails) and with 90 failure cases that must never pass; the evidence holds no credential id and not the issuer's status time (both would let a verifier link sessions of
+  one holder); the status lookup leaves no record the issuer can see (tested table by table); a past result never changes when the credential is revoked later.
+- **Limitations:** availability is the price of failing closed (a status outage stops verifications); UniVault's own lookup is live, so the age limit only matters for caches or signed lists, which UniVault does not have yet; a per-template limit is code, not a
+  verifier's own setting (deliberately); the evidence is as trustworthy as the backend's clock.
+- **Others (verify):** the IETF Token Status List draft gives a status list token an expiry (`exp`) and a time to live (`ttl`) that tell a verifier how long it may cache the list before fetching it again (verify the claim names and semantics in the current draft). The
+  EUDI Architecture and Reference Framework expects relying parties to check revocation through such status lists or short-lived attestations (verify the current ARF wording and whether it sets a maximum age). Whether EUDI or other verifier implementations allow a
+  soft-fail mode when the status cannot be fetched, and whether they keep status evidence with a result: (verify). For contrast, browsers' handling of certificate revocation (OCSP) has mostly been soft-fail (verify the current state).
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")

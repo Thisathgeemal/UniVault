@@ -133,6 +133,14 @@ export function TemplateCard({
                 <dd>{t('templates.fromIssuer')}</dd>
               </div>
             ) : null}
+            {template.maxStatusAgeSeconds !== undefined ? (
+              <div data-status-age-limit={template.maxStatusAgeSeconds}>
+                <dt className="text-caption text-text-muted">{t('templates.statusAgeLimit')}</dt>
+                <dd>
+                  {t('templates.statusAgeLimitValue', { seconds: template.maxStatusAgeSeconds })}
+                </dd>
+              </div>
+            ) : null}
           </dl>
           <div className="flex flex-col gap-2">
             <h3 className="text-h3">{t('templates.attributes')}</h3>

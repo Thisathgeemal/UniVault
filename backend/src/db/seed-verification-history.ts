@@ -7,7 +7,12 @@
  * Idempotent: the sessions have fixed ids; a session that exists is left as it is (its dates included).
  */
 import { randomBytes } from 'node:crypto';
-import { findTemplate } from '@univault/claims-validation/templates';
+import {
+  effectiveStatusMaxAge,
+  findTemplate,
+  PLATFORM_STATUS_MAX_AGE_SECONDS,
+  type VerificationTemplate,
+} from '@univault/claims-validation/templates';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { hashBase64Url } from '../services/dpop-proof.js';
 import { CHECK_IDS, SUB_CHECKS, type CheckId } from '../services/presentation-verification.js';
@@ -18,6 +23,7 @@ import {
   verificationSessionEvents,
   verificationSessions,
   type StoredCheck,
+  type StoredStatusResult,
   type VerificationSessionState,
 } from './schema.js';
 
@@ -56,6 +62,60 @@ const FAILED_AT: Record<string, [CheckId, string]> = {
 };
 
 /** The five checks of a seeded result: all passed, or one failed (policy not checked after a failed 1 or 2). */
+/** The status a seeded rejection's reason stands for (presentation-verification.md §3.4); other reasons: no status. */
+const STATUS_OF: Record<string, StoredStatusResult> = {
+  credential_revoked: 'revoked',
+  credential_superseded: 'superseded',
+  credential_status_unknown: 'unknown',
+  status_unavailable: 'unavailable',
+  status_stale: 'stale',
+};
+
+/**
+ * The status evidence of a seeded result (Decision 061, migration 0023's CHECKs): an accepted one was active and live at
+ * `verifiedAt`; a rejection for a status reason carries that status; any other rejection none (as an older result).
+ */
+export function seededStatus(
+  reason: string | null,
+  template: VerificationTemplate | undefined,
+  verifiedAt: Date,
+): {
+  statusResult: StoredStatusResult | null;
+  statusSource: 'live' | null;
+  statusCheckedAt: Date | null;
+  statusAgeSeconds: number | null;
+  statusMaxAgeSeconds: number | null;
+} {
+  const result = reason === null ? 'active' : STATUS_OF[reason];
+  if (!result) {
+    return {
+      statusResult: null,
+      statusSource: null,
+      statusCheckedAt: null,
+      statusAgeSeconds: null,
+      statusMaxAgeSeconds: null,
+    };
+  }
+  const max = effectiveStatusMaxAge(PLATFORM_STATUS_MAX_AGE_SECONDS, template ?? {});
+  if (result === 'unknown' || result === 'unavailable') {
+    return {
+      statusResult: result,
+      statusSource: null,
+      statusCheckedAt: null,
+      statusAgeSeconds: null,
+      statusMaxAgeSeconds: max,
+    };
+  }
+  const age = result === 'stale' ? max + 1 : 0;
+  return {
+    statusResult: result,
+    statusSource: 'live',
+    statusCheckedAt: new Date(verifiedAt.getTime() - age * 1000),
+    statusAgeSeconds: age,
+    statusMaxAgeSeconds: max,
+  };
+}
+
 export function seededChecks(reason: string | null): StoredCheck[] {
   const failed = reason === null ? null : FAILED_AT[reason];
   if (reason !== null && !failed) throw new Error(`seed: no check for the reason ${reason}`);
@@ -205,6 +265,7 @@ export async function seedVerificationHistory(
         // the claims were kept for 24 hours and are gone (no verification_disclosures row)
         retentionExpiresAt:
           reason === null ? new Date(completedAt.getTime() + 24 * 3600_000) : null,
+        ...seededStatus(reason, template, completedAt),
       });
     }
   }

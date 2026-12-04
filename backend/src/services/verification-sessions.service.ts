@@ -249,9 +249,14 @@ export function createVerificationSessionsService(
     },
     async lookupStatus(issuerId, credentialId, at) {
       // The same rule as the public endpoints, without a request: no log, no record, nothing an issuer can see. Read
-      // from the issuer's own records at this moment: `live` (Decision 057)
-      const [entry] = await options.credentialStatus.lookupMany(issuerId, [credentialId], at);
-      return { status: entry!.status, source: 'live', checkedAt: at };
+      // from the issuer's own records at this moment: `live` (Decision 057), checkedAt = when the read happened
+      // (Decision 061), not the start of the check
+      const { status, statusUpdatedAt } = await options.credentialStatus.lookupForVerification(
+        issuerId,
+        credentialId,
+        at,
+      );
+      return { status, source: 'live', checkedAt: now(), statusUpdatedAt };
     },
     statusMaxAgeSeconds: options.statusMaxAgeSeconds ?? STATUS_MAX_AGE_SECONDS,
     ...options.presentationDeps,

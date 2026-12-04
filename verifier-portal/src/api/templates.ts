@@ -21,6 +21,8 @@ const templateSchema = z.object({
   ),
   acceptedIssuers: z.union([z.literal('any'), z.array(z.string())]),
   issuerLabel: textSchema.optional(),
+  /** Decision 060: the template's own, stricter status age limit (seconds); absent = the platform's. */
+  maxStatusAgeSeconds: z.number().int().positive().optional(),
   // only shown: what is in it is the backend's business
   dcql: z.record(z.string(), z.unknown()),
   enabled: z.boolean(),

@@ -130,6 +130,8 @@ export const TEMPLATES: RequestTemplate[] = [
       },
     ],
     acceptedIssuers: ['bank-a', 'bank-b'],
+    // Decision 060: a template's own, stricter status age limit
+    maxStatusAgeSeconds: 60,
     dcql: { credentials: [{ id: 'age-verification', format: 'dc+sd-jwt' }] },
     enabled: false,
     history: [],
@@ -376,6 +378,14 @@ export function resultBody(id: string, changes: Record<string, unknown> = {}) {
     disclosuresUnavailable: false,
     verifiedAt: '2026-12-03T04:30:00.000Z',
     retentionExpiresAt: '2026-12-04T04:30:00.000Z',
+    // Decision 061: the status evidence at the time of verification
+    status: {
+      result: 'active',
+      source: 'live',
+      checkedAt: '2026-12-03T04:30:00.000Z',
+      ageSeconds: 0,
+      maxAgeSeconds: 300,
+    },
     ...changes,
   };
 }

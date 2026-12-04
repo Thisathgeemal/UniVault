@@ -1,6 +1,6 @@
 # Verification engine: test matrix
 
-**Sprint:** S3 · **Task:** 10 (verification engine) · **Decisions:** 056–059 · **Engine:** [presentation-verification.md](presentation-verification.md)
+**Sprint:** S3 · **Task:** 10 (verification engine), status freshness and evidence (4 Dec) · **Decisions:** 056–061 · **Engine:** [presentation-verification.md](presentation-verification.md)
 
 What proves that `verifyPresentation()` refuses every attack and edge case it should, and accepts what RFC 9901 / SD-JWT VC allow. Every row below is a test that asserts **the check and sub-check that fail, the reason code, and the status of all five checks**.
 
@@ -21,62 +21,62 @@ Run: `cd backend && npx vitest run test/presentation-negative-matrix.test.ts tes
 
 Statuses in check order: issuer_signature, credential_integrity, holder_binding, revocation_status, policy (P passed, F failed, N not checked). When signature or integrity fails, the policy is not checked (the claims are not trusted).
 
-| #   | Case                                                              | Fails at (check / sub-check)               | Reason                          | Statuses  |
-| --- | ----------------------------------------------------------------- | ------------------------------------------ | ------------------------------- | --------- |
-| 1   | alg none                                                          | `issuer_signature` / `algorithm`           | `unsupported_algorithm`         | F P P P N |
-| 2   | HS256 keyed with the issuer’s public key                          | `issuer_signature` / `algorithm`           | `unsupported_algorithm`         | F P P P N |
-| 3   | ES256 issuer signature                                            | `issuer_signature` / `algorithm`           | `unsupported_algorithm`         | F P P P N |
-| 4   | PS256 issuer signature                                            | `issuer_signature` / `algorithm`           | `unsupported_algorithm`         | F P P P N |
-| 5   | RS256 header, an EC key under the kid (alg confusion)             | `issuer_signature` / `issuer_key`          | `unsupported_algorithm`         | F P P P N |
-| 6   | RS256 header, a key that names PS256                              | `issuer_signature` / `issuer_key`          | `unsupported_algorithm`         | F P P P N |
-| 7   | a crit header                                                     | `issuer_signature` / `algorithm`           | `unsupported_algorithm`         | F P P P N |
-| 8   | no kid                                                            | `issuer_signature` / `issuer_key`          | `unknown_issuer_key`            | F P P P N |
-| 9   | an empty kid                                                      | `issuer_signature` / `issuer_key`          | `unknown_issuer_key`            | F P P P N |
-| 10  | a kid nobody published                                            | `issuer_signature` / `issuer_key`          | `unknown_issuer_key`            | F P P P N |
-| 11  | a compromised key, iat inside its active period                   | `issuer_signature` / `issuer_key`          | `issuer_key_revoked`            | F P P P N |
-| 12  | a retired key, iat after it was retired                           | `issuer_signature` / `issuer_key`          | `issuer_key_not_active`         | F P P P N |
-| 13  | an issuer UniVault does not know                                  | `issuer_signature` / `issuer`              | `unknown_issuer`                | F P P N N |
-| 14  | a payload changed after signing                                   | `issuer_signature` / `signature`           | `invalid_signature`             | F P P P N |
-| 15  | typ JWT                                                           | `credential_integrity` / `type`            | `invalid_typ`                   | P F P P N |
-| 16  | typ vc+sd-jwt (the old name)                                      | `credential_integrity` / `type`            | `invalid_typ`                   | P F P P N |
-| 17  | _sd_alg sha-512                                                   | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F F P N |
-| 18  | a disclosure that is not base64url                                | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F F P N |
-| 19  | a disclosure of 4 elements                                        | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F P P N |
-| 20  | a salt of 8 characters                                            | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F P P N |
-| 21  | a disclosure named _sd                                            | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F P P N |
-| 22  | a disclosure named ...                                            | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F P P N |
-| 23  | a claim both plain and disclosed                                  | `credential_integrity` / `disclosures`     | `duplicate_disclosure`          | P F P P N |
-| 24  | the same disclosure twice                                         | `credential_integrity` / `disclosures`     | `duplicate_disclosure`          | P F P P N |
-| 25  | a digest twice in _sd                                             | `credential_integrity` / `disclosures`     | `duplicate_disclosure`          | P F P P N |
-| 26  | a disclosure no digest references (a changed value)               | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F P P N |
-| 27  | an array-element disclosure referenced from _sd                   | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F P P N |
-| 28  | a tampered array element                                          | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F P P N |
-| 29  | vct disclosed selectively (SD-JWT VC forbids it)                  | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F P P N |
-| 30  | cnf disclosed selectively                                         | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F F P N |
-| 31  | no vct                                                            | `credential_integrity` / `vct`             | `missing_vct`                   | P F P P N |
-| 32  | expired more than 60 s ago                                        | `credential_integrity` / `validity_period` | `credential_expired`            | P F P P N |
-| 33  | iat more than 60 s in the future                                  | `credential_integrity` / `validity_period` | `invalid_issued_at`             | P F P P N |
-| 34  | nbf more than 60 s in the future                                  | `credential_integrity` / `validity_period` | `credential_not_yet_valid`      | P F P P N |
-| 35  | cnf.jwk with a private member d                                   | `holder_binding` / `holder_key`            | `holder_key_missing`            | P P F P P |
-| 36  | cnf.jwk of kty RSA                                                | `holder_binding` / `holder_key`            | `holder_key_missing`            | P P F P P |
-| 37  | cnf.jwk on P-384                                                  | `holder_binding` / `holder_key`            | `holder_key_missing`            | P P F P P |
-| 38  | no KB-JWT                                                         | `holder_binding` / `key_binding`           | `key_binding_missing`           | P P F P P |
-| 39  | the KB-JWT not last (something after it)                          | `credential_integrity` / `disclosures`     | `invalid_disclosure`            | P F F P N |
-| 40  | KB-JWT typ JWT                                                    | `holder_binding` / `key_binding_header`    | `wrong_key_binding_type`        | P P F P P |
-| 41  | KB-JWT alg HS256                                                  | `holder_binding` / `key_binding_header`    | `unsupported_algorithm`         | P P F P P |
-| 42  | KB-JWT alg none                                                   | `holder_binding` / `key_binding_header`    | `unsupported_algorithm`         | P P F P P |
-| 43  | KB-JWT signed by another key                                      | `holder_binding` / `key_binding_signature` | `invalid_key_binding_signature` | P P F P P |
-| 44  | KB-JWT for another audience                                       | `holder_binding` / `audience`              | `wrong_audience`                | P P F P P |
-| 45  | KB-JWT with an older nonce (replay)                               | `holder_binding` / `nonce`                 | `wrong_nonce`                   | P P F P P |
-| 46  | KB-JWT 301 s old (+60 s skew)                                     | `holder_binding` / `freshness`             | `key_binding_stale`             | P P F P P |
-| 47  | KB-JWT 61 s in the future                                         | `holder_binding` / `freshness`             | `key_binding_from_future`       | P P F P P |
-| 48  | KB-JWT sd_hash over other disclosures                             | `holder_binding` / `sd_hash`               | `sd_hash_mismatch`              | P P F P P |
-| 49  | a cached status 301 s old                                         | `revocation_status` / `status_fresh`       | `status_stale`                  | P P P F P |
-| 50  | a signed-list status dated 2 min in the future                    | `revocation_status` / `status_fresh`       | `status_stale`                  | P P P F P |
-| 51  | a revoked credential (even with a stale status: revoked is final) | `revocation_status` / `status`             | `credential_revoked`            | P P P F P |
-| 52  | a disclosure nested under a claim not asked for                   | `policy` / `no_extra_claims`               | `extra_claim`                   | P P P P F |
-| 53  | an array element disclosed under a claim not asked for            | `policy` / `no_extra_claims`               | `extra_claim`                   | P P P P F |
-| 54  | a required claim not disclosed                                    | `policy` / `required_claims`               | `missing_claim`                 | P P P P F |
+| #   | Case                                                              | Fails at (check / sub-check)               | Reason                                                              | Statuses  |
+| --- | ----------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------- | --------- |
+| 1   | alg none                                                          | `issuer_signature` / `algorithm`           | `unsupported_algorithm`                                             | F P P P N |
+| 2   | HS256 keyed with the issuer’s public key                          | `issuer_signature` / `algorithm`           | `unsupported_algorithm`                                             | F P P P N |
+| 3   | ES256 issuer signature                                            | `issuer_signature` / `algorithm`           | `unsupported_algorithm`                                             | F P P P N |
+| 4   | PS256 issuer signature                                            | `issuer_signature` / `algorithm`           | `unsupported_algorithm`                                             | F P P P N |
+| 5   | RS256 header, an EC key under the kid (alg confusion)             | `issuer_signature` / `issuer_key`          | `unsupported_algorithm`                                             | F P P P N |
+| 6   | RS256 header, a key that names PS256                              | `issuer_signature` / `issuer_key`          | `unsupported_algorithm`                                             | F P P P N |
+| 7   | a crit header                                                     | `issuer_signature` / `algorithm`           | `unsupported_algorithm`                                             | F P P P N |
+| 8   | no kid                                                            | `issuer_signature` / `issuer_key`          | `unknown_issuer_key`                                                | F P P P N |
+| 9   | an empty kid                                                      | `issuer_signature` / `issuer_key`          | `unknown_issuer_key`                                                | F P P P N |
+| 10  | a kid nobody published                                            | `issuer_signature` / `issuer_key`          | `unknown_issuer_key`                                                | F P P P N |
+| 11  | a compromised key, iat inside its active period                   | `issuer_signature` / `issuer_key`          | `issuer_key_revoked`                                                | F P P P N |
+| 12  | a retired key, iat after it was retired                           | `issuer_signature` / `issuer_key`          | `issuer_key_not_active`                                             | F P P P N |
+| 13  | an issuer UniVault does not know                                  | `issuer_signature` / `issuer`              | `unknown_issuer`                                                    | F P P N N |
+| 14  | a payload changed after signing                                   | `issuer_signature` / `signature`           | `invalid_signature`                                                 | F P P P N |
+| 15  | typ JWT                                                           | `credential_integrity` / `type`            | `invalid_typ`                                                       | P F P P N |
+| 16  | typ vc+sd-jwt (the old name)                                      | `credential_integrity` / `type`            | `invalid_typ`                                                       | P F P P N |
+| 17  | _sd_alg sha-512                                                   | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F F P N |
+| 18  | a disclosure that is not base64url                                | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F F P N |
+| 19  | a disclosure of 4 elements                                        | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F P P N |
+| 20  | a salt of 8 characters                                            | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F P P N |
+| 21  | a disclosure named _sd                                            | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F P P N |
+| 22  | a disclosure named ...                                            | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F P P N |
+| 23  | a claim both plain and disclosed                                  | `credential_integrity` / `disclosures`     | `duplicate_disclosure`                                              | P F P P N |
+| 24  | the same disclosure twice                                         | `credential_integrity` / `disclosures`     | `duplicate_disclosure`                                              | P F P P N |
+| 25  | a digest twice in _sd                                             | `credential_integrity` / `disclosures`     | `duplicate_disclosure`                                              | P F P P N |
+| 26  | a disclosure no digest references (a changed value)               | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F P P N |
+| 27  | an array-element disclosure referenced from _sd                   | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F P P N |
+| 28  | a tampered array element                                          | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F P P N |
+| 29  | vct disclosed selectively (SD-JWT VC forbids it)                  | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F P P N |
+| 30  | cnf disclosed selectively                                         | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F F P N |
+| 31  | no vct                                                            | `credential_integrity` / `vct`             | `missing_vct`                                                       | P F P P N |
+| 32  | expired more than 60 s ago                                        | `credential_integrity` / `validity_period` | `credential_expired`                                                | P F P P N |
+| 33  | iat more than 60 s in the future                                  | `credential_integrity` / `validity_period` | `invalid_issued_at`                                                 | P F P P N |
+| 34  | nbf more than 60 s in the future                                  | `credential_integrity` / `validity_period` | `credential_not_yet_valid`                                          | P F P P N |
+| 35  | cnf.jwk with a private member d                                   | `holder_binding` / `holder_key`            | `holder_key_missing`                                                | P P F P P |
+| 36  | cnf.jwk of kty RSA                                                | `holder_binding` / `holder_key`            | `holder_key_missing`                                                | P P F P P |
+| 37  | cnf.jwk on P-384                                                  | `holder_binding` / `holder_key`            | `holder_key_missing`                                                | P P F P P |
+| 38  | no KB-JWT                                                         | `holder_binding` / `key_binding`           | `key_binding_missing`                                               | P P F P P |
+| 39  | the KB-JWT not last (something after it)                          | `credential_integrity` / `disclosures`     | `invalid_disclosure`                                                | P F F P N |
+| 40  | KB-JWT typ JWT                                                    | `holder_binding` / `key_binding_header`    | `wrong_key_binding_type`                                            | P P F P P |
+| 41  | KB-JWT alg HS256                                                  | `holder_binding` / `key_binding_header`    | `unsupported_algorithm`                                             | P P F P P |
+| 42  | KB-JWT alg none                                                   | `holder_binding` / `key_binding_header`    | `unsupported_algorithm`                                             | P P F P P |
+| 43  | KB-JWT signed by another key                                      | `holder_binding` / `key_binding_signature` | `invalid_key_binding_signature`                                     | P P F P P |
+| 44  | KB-JWT for another audience                                       | `holder_binding` / `audience`              | `wrong_audience`                                                    | P P F P P |
+| 45  | KB-JWT with an older nonce (replay)                               | `holder_binding` / `nonce`                 | `wrong_nonce`                                                       | P P F P P |
+| 46  | KB-JWT 301 s old (+60 s skew)                                     | `holder_binding` / `freshness`             | `key_binding_stale`                                                 | P P F P P |
+| 47  | KB-JWT 61 s in the future                                         | `holder_binding` / `freshness`             | `key_binding_from_future`                                           | P P F P P |
+| 48  | KB-JWT sd_hash over other disclosures                             | `holder_binding` / `sd_hash`               | `sd_hash_mismatch`                                                  | P P F P P |
+| 49  | a cached status 301 s old                                         | `revocation_status` / `status_fresh`       | `status_stale`                                                      | P P P F P |
+| 50  | a signed-list status dated 2 min in the future (clock problem)    | `revocation_status` / `status`             | `status_unavailable` (was `status_stale` until 4 Dec, Decision 061) | P P P F P |
+| 51  | a revoked credential (even with a stale status: revoked is final) | `revocation_status` / `status`             | `credential_revoked`                                                | P P P F P |
+| 52  | a disclosure nested under a claim not asked for                   | `policy` / `no_extra_claims`               | `extra_claim`                                                       | P P P P F |
+| 53  | an array element disclosed under a claim not asked for            | `policy` / `no_extra_claims`               | `extra_claim`                                                       | P P P P F |
+| 54  | a required claim not disclosed                                    | `policy` / `required_claims`               | `missing_claim`                                                     | P P P P F |
 
 Notes:
 
@@ -103,8 +103,8 @@ Exactly at each limit (accepted) and one step beyond (refused, with check, sub-c
 | Accepted at the limit                                                     | Refused one step beyond                                                                                                                                                                                                                    |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | cached status exactly 300 s old                                           | — (301 s is in §2)                                                                                                                                                                                                                         |
-| signed-list status exactly 60 s ahead                                     | 61 s ahead → `status_stale`; a `checkedAt` that is no time → `status_stale`                                                                                                                                                                |
-| a live status, whatever its `checkedAt`                                   | —                                                                                                                                                                                                                                          |
+| signed-list status exactly 60 s ahead                                     | 61 s ahead → `status_unavailable`; a `checkedAt` that is no time → `status_unavailable` (both `status_stale` until 4 Dec 2026, Decision 061)                                                                                               |
+| a live status exactly 300 s old (live is no longer exempt, Decision 061)  | a live status 301 s old → `status_stale`                                                                                                                                                                                                   |
 | `iat` exactly 60 s ahead; `nbf` exactly 60 s ahead                        | `iat` a string → `invalid_issued_at`                                                                                                                                                                                                       |
 | `exp` 59 s past                                                           | `exp` exactly 60 s past → `credential_expired`; `exp` a string → `credential_expired`                                                                                                                                                      |
 | a retired key, `iat` = `retired_at` + 60 s                                | + 61 s → `issuer_key_not_active`; `iat` missing → `issuer_key_not_active` (integrity fails too)                                                                                                                                            |
@@ -141,7 +141,7 @@ What survives, and why it is left:
 - **Equivalent or defensive mutants:** the `v8 ignore` catch of `credentialIntegrity()` (no coverage by design: crypto-core does not throw), the `failed`-without-reason branch of `check()`, and conditions that a later sub-check also refuses (for example the issuer `alg` test, when crypto-core's `verifySdJwt()` refuses a non-RS256 signature anyway).
 - Run 1 found **real gaps** that run 2 closed: exact limits of status age and skew, the envelope claims other than `vct` / `cnf`, `iss` parsing, an empty `vct`, KB-JWT claim types.
 
-Run 1 also showed a hazard of Stryker's `inPlace` mode: with its temp folder on another drive (C: vs D:) the final restore failed (`EXDEV`) and every source and test file was left with a `// @ts-nocheck` header (`disableTypeChecks`). Everything was restored from Stryker's own backup and checked byte for byte; run 2 used `disableTypeChecks: false` and a temp folder on the same drive.
+Run 1 also showed a hazard of Stryker's `inPlace` mode: with its temp folder on another drive (C: vs D:) the final restore failed (`EXDEV`) and every source and test file was left with a TypeScript "no check" comment header (the one `disableTypeChecks` adds). Everything was restored from Stryker's own backup and checked byte for byte; run 2 used `disableTypeChecks: false` and a temp folder on the same drive. Checked again on 4 Dec 2026: `git grep` finds no such header anywhere in the repository, and Stryker's sandbox (`.stryker-tmp/`), reports (`reports/mutation/`) and log are git-ignored (`git check-ignore -v`).
 
 ## 6. Coverage
 
@@ -174,9 +174,63 @@ Files changed by this task (branches; target ≥ 90 %):
 
 Closing the last gaps found two unreachable branches, which were removed rather than tested: the short-ciphertext check in `openClaims()` (the stored-value pattern already asks for more than the tag), and the `stopped` flag of the purge timer (a cleared interval never fires).
 
+**4 Dec 2026 (status evidence and freshness, Decisions 060 and 061):**
+
+| Package           | Tests           | Statements | Branches | Functions | Lines   |
+| ----------------- | --------------- | ---------- | -------- | --------- | ------- |
+| backend           | 1879 (50 files) | 94.51 %    | 92.21 %  | 97.15 %   | 94.6 %  |
+| claims-validation | 115 (3 files)   | 99.41 %    | 94.91 %  | 100 %     | 99.31 % |
+| verifier-portal   | 268 (10 files)  | 99.73 %    | 99.7 %   | 99.2 %    | 99.85 % |
+
+| File (changed on 4 Dec)                                 | Statements | Branches | Not covered, and why                                     |
+| ------------------------------------------------------- | ---------- | -------- | -------------------------------------------------------- |
+| `backend/src/services/presentation-verification.ts`     | 99.36 %    | 97.04 %  | defensive `v8 ignore` paths (crypto-core does not throw) |
+| `backend/src/services/credential-status.ts`             | 97.36 %    | 93.93 %  | older public-lookup branches (unchanged)                 |
+| `backend/src/services/verification-results.service.ts`  | 100 %      | 100 %    | –                                                        |
+| `backend/src/services/verification-sessions.service.ts` | 98.5 %     | 92.1 %   | race paths of the request-object hand-out (unchanged)    |
+| `backend/src/db/seed-verification-history.ts`           | 98.5 %     | 96.73 %  | the seed's guard for a template id that does not exist   |
+| `verifier-portal/src/pages/ResultPage.tsx`              | 100 %      | 100 %    | –                                                        |
+| `verifier-portal/src/pages/HistoryDetailPage.tsx`       | 100 %      | 97.82 %  | –                                                        |
+| `verifier-portal/src/verify/result-checks.ts`           | 100 %      | 100 %    | –                                                        |
+| `verifier-portal/src/api/results.ts`, `templates.ts`    | 100 %      | 100 %    | –                                                        |
+| `verifier-portal/src/templates/TemplateCard.tsx`        | 100 %      | 100 %    | –                                                        |
+
+## 8. Status freshness and evidence (4 Dec 2026, Decisions 060 and 061)
+
+Each acceptance criterion of the task and the tests that prove it. Files: `backend/test/presentation-verification.test.ts` (P, "status rules and evidence"), `backend/test/presentation-negative-matrix.test.ts` (M),
+`backend/test/verification-results.test.ts` (R, "status evidence stored with the result" and "the database rules"), `claims-validation/test/templates.test.ts` (T, "maxStatusAgeSeconds"), `verifier-portal/test/result.test.tsx` (PR),
+`verifier-portal/test/history.test.tsx` (PH), `verifier-portal/test/templates.test.tsx` (PT).
+
+| Criterion                                                                        | Tests                                                                                                                                                                                        |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| active + fresh → pass                                                            | P "active and fresh"; P boundaries at 300 s (live, cached, signed list) and 60 s (KYC); M §3.1                                                                                               |
+| revoked → `credential_revoked` (also when old)                                   | P "revoked", "revoked and old: revoked is final"; M #51; R "rejected (revoked)"                                                                                                              |
+| superseded → `credential_superseded`                                             | P "superseded"; R (0019 suite) "a replaced (superseded) credential"                                                                                                                          |
+| no record → `credential_status_unknown` (with and without a lookup)              | P "no status record", "a jti that is no id"                                                                                                                                                  |
+| lookup error / timeout → `status_unavailable`                                    | P "a lookup error", "a lookup that does not answer in time", "the lookup time limit is 2 s"                                                                                                  |
+| age > limit → `status_stale`; exactly the limit passes, limit + 1 s fails        | P "boundaries (injected clock)" (300 / 301 s per source, 60 / 61 s KYC, 300.001 s stored as 301); M #49, §3.1                                                                                |
+| checkedAt > 60 s ahead → `status_unavailable` (clock), before the status         | P "checkedAt 60 s ahead / 61 s ahead", "a revoked status dated in the future"; M #50, §3.1                                                                                                   |
+| per-template limit stricter than platform; the smaller one applies               | P "a template limit stricter than the platform wins", "a platform limit lower than the template wins too", "a template cannot loosen"; T `effectiveStatusMaxAge`                             |
+| template limit above platform rejected by validation                             | T "refuses 301 / 3600 / 0 / −5 / 59.5 / NaN"; T "kyc-verification has 60 s"; T "is policy only: the DCQL query does not change"                                                              |
+| a status error never yields pass (property-style)                                | P "a status error never yields a pass": 15 failure kinds × 3 sources × 2 limits = 90 cases                                                                                                   |
+| stored fields present and correct (accepted and rejected)                        | R "accepted (employment)", "accepted (KYC): 60 s stored", "rejected (revoked)", "not checked (malformed answer)"                                                                             |
+| a later revocation does not change a past result                                 | R "a valid credential revoked AFTER its verification"                                                                                                                                        |
+| never a credential id or the issuer's status time stored                         | P "statusUpdatedAt is read but never part of the evidence"; R "never a credential id or an issuer time"                                                                                      |
+| result endpoint returns them; list / history / status / events / session do not  | R "accepted (employment) … the result endpoint returns it", "list, history, status, events and the session itself carry none of it"                                                          |
+| the lookup creates no issuer-visible record                                      | R "the lookup creates no record an issuer can see" (8 issuer tables byte-identical, the issuer's credential view, logs); 0019 suite's lookup test                                            |
+| database rules (migration 0023)                                                  | R "migration 0023: an accepted result needs active, fresh status evidence", "the evidence is complete and consistent, or absent"                                                             |
+| portal: status line live / stale / revoked / unknown / unavailable, label, limit | PR "status at the time of verification": live active, stale (age), revoked (signed list), unknown and unavailable (no answer), superseded, expired, not recorded, older backend, not checked |
+| portal: Sinhala                                                                  | PR "in Sinhala: the label, the line, the source and the limit"; PH "the status line in Sinhala"                                                                                              |
+| portal: history outcome step                                                     | PH "… the outcome step shows the status at the time of verification" (9 cases: verified, 5 status failures, 2 other failures, a decline)                                                     |
+| portal: the template's own limit on its card                                     | PT "shows a template’s own status age limit"                                                                                                                                                 |
+| evidence                                                                         | `npm run evidence:status-demo` (`scripts/evidence/s3-status-demo.mjs`): 10 cases                                                                                                             |
+
 ## 7. Evidence scripts
 
 - `scripts/evidence/s3-attack-demo.mjs`: a valid presentation and 8 attacks (changed value, forged signature, alg none, replay, another audience, stolen credential, over-disclosure, revoked), as a table. Control accepted, 8/8 rejected.
+- `scripts/evidence/s3-status-demo.mjs` (`npm run evidence:status-demo`): one valid presentation against active, revoked, superseded, unknown, unavailable (error and timeout), at the limit, stale and future-dated statuses and a 60 s template limit: case → outcome →
+  reason → status, source, checkedAt, age, limit. 10/10 as expected.
+- All engine scripts run from the repository root through npm (`evidence:attacks`, `evidence:benchmark`, `evidence:status-demo`): they import the engine's TypeScript, which plain `node` cannot (`ERR_MODULE_NOT_FOUND`), so they run under the backend's tsx.
 - `scripts/evidence/s3-verify-benchmark.mjs`: N = 200 after 20 warm-up runs, lookups injected (no database). On the development laptop (i7-13620H, Windows 11, Node.js 26.13.1): min 2.45 ms, median 2.82 ms, p95 3.96 ms, max 6.73 ms.
 
 Screenshots: [s3-verification-engine-guide.md](../dev-log/evidence/s3-verification-engine-guide.md).

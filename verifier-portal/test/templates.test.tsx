@@ -38,6 +38,13 @@ describe('a card', () => {
     expect(age.queryByText(text.fromIssuer)).not.toBeInTheDocument();
   });
 
+  it('shows a template’s own status age limit (Decision 060), and nothing for one without', async () => {
+    await open();
+    expect(card(AGE).getByText(text.statusAgeLimit)).toBeInTheDocument();
+    expect(card(AGE).getByText('Must be no older than 60 seconds')).toBeInTheDocument();
+    expect(card().queryByText(text.statusAgeLimit)).not.toBeInTheDocument();
+  });
+
   it('marks each attribute Required or Optional, and gives the reason when it is opened', async () => {
     const { user } = await open();
     const items = within(

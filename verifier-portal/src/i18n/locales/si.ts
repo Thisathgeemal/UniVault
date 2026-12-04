@@ -154,10 +154,8 @@ export const si: Messages = {
       unsupported_algorithm: 'අක්තපත්‍රය හෝ පසුම්බියේ සාක්ෂිය අවසර නැති ක්‍රමයකින් අත්සන් කර ඇත.',
       unknown_issuer: 'අක්තපත්‍රය නිකුත් කළේ UniVault දන්නා ආයතනයක් නොවේ.',
       unknown_issuer_key: 'මෙම අක්තපත්‍රය අත්සන් කළ යතුර නිකුත් කරන්නා කිසි විටෙක ප්‍රකාශ කර නැත.',
-      issuer_key_revoked:
-        'මෙම අක්තපත්‍රය අත්සන් කළ යතුර අනාරක්ෂිත වූ බැවින් නිකුත් කරන්නා එය ඉවත් කර ඇත.',
-      issuer_key_not_active:
-        'නිකුත් කරන්නාගේ යතුර විශ්‍රාම ගැන්වීමෙන් පසු එයින් මෙම අක්තපත්‍රය අත්සන් කර ඇත.',
+      issuer_key_revoked: 'මෙම අක්තපත්‍රය අත්සන් කළ යතුර අනාරක්ෂිත වූ බැවින් නිකුත් කරන්නා එය ඉවත් කර ඇත.',
+      issuer_key_not_active: 'නිකුත් කරන්නාගේ යතුර විශ්‍රාම ගැන්වීමෙන් පසු එයින් මෙම අක්තපත්‍රය අත්සන් කර ඇත.',
       invalid_signature: 'අක්තපත්‍රයේ අත්සන වලංගු නැත.',
     },
     credential_integrity: {
@@ -294,6 +292,31 @@ export const si: Messages = {
       unavailable: 'මෙම විස්තර ලබා ගත නොහැක.',
       retention: 'මෙම විස්තර {{date}} දින ස්වයංක්‍රීයව මකා දැමේ.',
     },
+    // needs native-speaker review (new with Decision 061, 4 Dec 2026: the whole statusEvidence section)
+    statusEvidence: {
+      heading: 'සත්‍යාපනය කළ අවස්ථාවේ තත්ත්වය',
+      result: 'තත්ත්වය: {{result}}',
+      checkedAt: 'තත්ත්වය පරීක්ෂා කළේ {{time}} ({{source}})',
+      limit: 'තත්පර {{seconds}} කට වඩා පැරණි නොවිය යුතුය.',
+      age: 'පරීක්ෂා කළ විට එය තත්පර {{seconds}} ක් පැරණි විය.',
+      noLookup: 'තත්ත්ව පිළිතුරක් ලැබුණේ නැත.',
+      notRecorded: 'මෙම සත්‍යාපනය සඳහා තත්ත්ව විස්තර සටහන් කර නැත.',
+      unchanged: 'පසුව සිදු කරන අවලංගු කිරීමක් මෙම ප්‍රතිඵලය වෙනස් නොකරයි.',
+      sources: {
+        live: 'සජීවී',
+        cached: 'හැඹිලිගත',
+        signed_list: 'අත්සන් කළ තත්ත්ව ලැයිස්තුව',
+      },
+      results: {
+        active: 'සක්‍රීය',
+        revoked: 'අවලංගු කර ඇත',
+        superseded: 'නව අක්තපත්‍රයකින් ප්‍රතිස්ථාපනය කර ඇත',
+        expired: 'කල් ඉකුත් වී ඇත',
+        unknown: 'තත්ත්ව වාර්තාවක් නැත',
+        unavailable: 'පරීක්ෂා කළ නොහැකි විය',
+        stale: 'විශ්වාස කිරීමට තරම් නවතම නොවේ',
+      },
+    },
   },
   history: {
     description:
@@ -356,6 +379,7 @@ export const si: Messages = {
       started: 'ආරම්භ විය',
       ended: 'අවසන් විය',
       timeline: 'සිදු වූ දේ',
+      statusAtVerification: 'සත්‍යාපනය කළ අවස්ථාවේ තත්ත්වය: {{result}}', // needs native-speaker review (Decision 061)
       loadFailed: 'මෙම සත්‍යාපනය පූරණය කළ නොහැකි විය.',
       notFound: {
         title: 'සත්‍යාපනය හමු නොවීය',
@@ -413,6 +437,8 @@ export const si: Messages = {
     credentialTypes: 'අක්තපත්‍ර වර්ගය',
     acceptedIssuers: 'පිළිගන්නා නිකුත් කරන්නන්',
     anyIssuer: 'මෙම අක්තපත්‍ර වර්ගය නිකුත් කරන ඕනෑම UniVault නිකුත් කරන්නෙකු',
+    statusAgeLimit: 'අක්තපත්‍ර තත්ත්වය', // needs native-speaker review (Decision 060, 4 Dec 2026)
+    statusAgeLimitValue: 'තත්පර {{seconds}} කට වඩා පැරණි නොවිය යුතුය', // needs native-speaker review (Decision 060)
     fromIssuer: 'අක්තපත්‍රය නිකුත් කළ ආයතනය ලෙස පෙන්වයි',
     attributes: 'ඉල්ලන දේ',
     attributesOf: 'ඉල්ලන දේ: {{name}}',

@@ -7,7 +7,7 @@
 [044](../dev-log/decisions.md#decision-044-over-disclosure-fails-policy),
 [045](../dev-log/decisions.md#decision-045-officers-see-only-their-own-verification-sessions)
 **Code:** `backend/src/services/verification-sessions.service.ts`, `verification-session-lifecycle.ts` (THE transitions), `presentation-verification.ts` (THE check of a presentation), `verification-results.service.ts`, `request-object.ts`; `backend/src/routes/verifier.routes.ts` (staff), `verifications.routes.ts` (wallets); `verifier-portal/src/pages/VerifyPage.tsx`, `src/verify/`; wallet `src/verifier/verification-request.ts` (`sendDecline()`)
-**Migrations:** `0017_verification_sessions.sql`, `0018_verification_session_lifecycle.sql`, `0019_verification_results.sql`, `0020_verification_history_indexes.sql`, `0021_verification_disclosures_encrypted.sql` · **Tests:** `backend/test/verification-sessions.test.ts`, `verification-session-lifecycle.test.ts`, `presentation-verification.test.ts`, `verification-results.test.ts`, `verification-history.test.ts`, `wallet-verifier.test.ts`, `verifier-identity.test.ts`, `verifier-portal/test/verify.test.tsx`, `verifier-portal/e2e/verify.spec.ts`; **conformance (one file for the whole audit): `backend/test/verification-session-conformance.test.ts`**; the answer and the result: `backend/test/verification-response-limits.test.ts` (§4.3, items a–j), `backend/test/verification-data-encryption.test.ts` (§3.1, §5)
+**Migrations:** `0017_verification_sessions.sql`, `0018_verification_session_lifecycle.sql`, `0019_verification_results.sql`, `0020_verification_history_indexes.sql`, `0021_verification_disclosures_encrypted.sql`, `0023_verification_status_evidence.sql` · **Tests:** `backend/test/verification-sessions.test.ts`, `verification-session-lifecycle.test.ts`, `presentation-verification.test.ts`, `verification-results.test.ts`, `verification-history.test.ts`, `wallet-verifier.test.ts`, `verifier-identity.test.ts`, `verifier-portal/test/verify.test.tsx`, `verifier-portal/e2e/verify.spec.ts`; **conformance (one file for the whole audit): `backend/test/verification-session-conformance.test.ts`**; the answer and the result: `backend/test/verification-response-limits.test.ts` (§4.3, items a–j), `backend/test/verification-data-encryption.test.ts` (§3.1, §5)
 **Evidence:** `scripts/evidence/s3-verification-request.ps1`, `scripts/evidence/s3-decode-request.mjs` ([s3-session-api-guide.md](../dev-log/evidence/s3-session-api-guide.md))
 
 OpenID4VP 1.0 (Final, 9 July 2025), cross-device flow: the request is passed as a QR code (§5.7), by reference (`request_uri`, RFC 9101) and signed; the answer comes by `direct_post` (§8.2). A presentation is **checked in the request that brings it**
@@ -235,9 +235,21 @@ The result of a checked presentation, for a session that is `verified` or `rejec
   "disclosuresExpired": false,
   "disclosuresUnavailable": false,
   "verifiedAt": "2026-12-02T08:00:42.000Z",
-  "retentionExpiresAt": "2026-12-03T08:00:42.000Z"
+  "retentionExpiresAt": "2026-12-03T08:00:42.000Z",
+  "status": {
+    "result": "active",
+    "source": "live",
+    "checkedAt": "2026-12-02T08:00:41.000Z",
+    "ageSeconds": 0,
+    "maxAgeSeconds": 300
+  }
 }
 ```
+
+- **`status` (Decision 061, migration 0023): the credential status AT THE TIME OF VERIFICATION**, as the revocation check saw it ([presentation-verification.md](../verification/presentation-verification.md) §3.4.1). `result`: `active` | `revoked` | `superseded` |
+  `expired` | `unknown` | `unavailable` | `stale`; `source`: `live` | `cached` | `signed_list`, or `null` when no lookup answered (a failed or timed-out lookup, or a `jti` that is no id); `checkedAt`: ISO time or `null` (with `source`); `ageSeconds`: whole seconds,
+  rounded up, or `null`; `maxAgeSeconds`: the limit applied (the platform's `STATUS_MAX_AGE_SECONDS` or the template's stricter `maxStatusAgeSeconds`, Decision 060). `status` is `null` when the status was not checked (`iss` named no UniVault issuer, a malformed answer)
+  and for results recorded before migration 0023. A later revocation never changes it. **Only this endpoint returns it:** the lists, the history, the events, a session and its status do not (tested). Never a credential id or the issuer's status time.
 
 - `outcome` `accepted` | `rejected`; `reasonCode` = the first failed check's (the session's `outcome.reasonCode`). Every check and sub-check with its status and reason code only
   ([presentation-verification.md](../verification/presentation-verification.md) §3–§4).
@@ -448,7 +460,8 @@ The five 404 cases are **byte-for-byte the same except `requestId`**, the per-re
 ## 5. What is stored and logged
 
 - `verification_sessions`: organisation, staff member, template and version, times, status, version, number of fetches, a fixed outcome code. **Nothing of a holder.**
-- `verification_results` (migration 0019, append-only): outcome, the five checks (ids, statuses, reason codes: a CHECK refuses anything else, and an accepted result with a check that did not pass), credential type, issuer, time.
+- `verification_results` (migration 0019, append-only): outcome, the five checks (ids, statuses, reason codes: a CHECK refuses anything else, and an accepted result with a check that did not pass), credential type, issuer, time; since migration 0023 the status
+  evidence (result, source, checked at, age, limit applied; an accepted result needs `active`), never the credential id.
 - `verification_disclosures`: the template's claims of an **accepted** result only (a composite key with the result's outcome), until `expires_at`; deleted lazily on every read of a result and when the backend starts. **Encrypted** (`ciphertext`,
   `v1.<kid>.<iv>.<ciphertext+tag>`, AES-256-GCM, the session id as associated data; migration 0021 deleted the plaintext rows of before and refuses plaintext; Decision 050). `verification_result_views` (append-only): who looked, the names of the claims shown,
   and what was shown.

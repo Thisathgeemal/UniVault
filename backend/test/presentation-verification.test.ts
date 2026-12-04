@@ -25,6 +25,8 @@ import {
   CHECK_IDS,
   computeOutcome,
   REASON_CODES,
+  STATUS_LOOKUP_TIMEOUT_MS,
+  STATUS_MAX_AGE_SECONDS,
   SUB_CHECKS,
   verifyPresentation,
   type CheckStatus,
@@ -32,6 +34,8 @@ import {
   type PresentationContext,
   type PresentationDeps,
   type PresentationVerification,
+  type StatusLookup,
+  type StatusSource,
 } from '../src/services/presentation-verification.js';
 
 const BASE = 'https://univault.example';
@@ -219,6 +223,13 @@ describe('accepted: every check passed, per template', () => {
       credentialType: EMPLOYMENT_VCT,
       issuerOrgId: 'employer-a',
       firstFailureCode: null,
+      status: {
+        result: 'active',
+        source: 'live',
+        checkedAt: NOW,
+        ageSeconds: 0,
+        maxAgeSeconds: STATUS_MAX_AGE_SECONDS,
+      },
     });
     expect(statuses(result)).toEqual([P, P, P, P, P]);
     for (const check of result.checks) {
@@ -671,7 +682,7 @@ describe('revocation_status (looked up internally)', () => {
     expect(result.firstFailureCode).toBe('status_unavailable');
   });
 
-  it('an answer that is no status at all: not checked, so never accepted', async () => {
+  it('an answer that is no status at all: status_unavailable, so never accepted (Decision 061)', async () => {
     const result = await verifyPresentation(
       vp('employment-verification', await present(await credential('employment'), employmentNames)),
       context(EMPLOYMENT()),
@@ -683,7 +694,9 @@ describe('revocation_status (looked up internally)', () => {
         }),
       }).value,
     );
-    expect(statuses(result)).toEqual([P, P, P, N, P]);
+    expect(statuses(result)).toEqual([P, P, P, F, P]);
+    expect(result.firstFailureCode).toBe('status_unavailable');
+    expect(result.status?.result).toBe('unavailable');
     expect(result.outcome).toBe('rejected');
   });
 
@@ -997,5 +1010,310 @@ describe('reason codes', () => {
     for (const code of REASON_CODES) expect(code).toMatch(/^[a-z][a-z0-9_]{1,39}$/);
     for (const subs of Object.values(SUB_CHECKS))
       for (const sub of subs) expect(sub).toMatch(/^[a-z][a-z0-9_]{1,39}$/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Status evidence and freshness (Decisions 057, 060, 061; presentation-verification.md §3.4)
+
+describe('status rules and evidence (Decisions 060, 061)', () => {
+  /** A lookup answering `status` from `source`, checked `ageS` seconds before NOW (negative = after NOW). */
+  const answering = (
+    status: LookedUpStatus,
+    ageS: number,
+    source: StatusSource = 'cached',
+    extra: Partial<StatusLookup> = {},
+  ) =>
+    deps({
+      lookupStatus: async () => ({
+        status,
+        source,
+        checkedAt: new Date(NOW.getTime() - ageS * 1000),
+        ...extra,
+      }),
+    }).value;
+  const employmentAnswer = async (lookups: PresentationDeps, t = EMPLOYMENT()) =>
+    verifyPresentation(
+      vp(t.id, await present(await credential('employment'), employmentNames)),
+      context(t),
+      lookups,
+    );
+  const kycAnswer = async (lookups: PresentationDeps) =>
+    verifyPresentation(
+      vp('kyc-verification', await present(await credential('kyc'), kycNames)),
+      context(KYC()),
+      lookups,
+    );
+  const revocation = (result: PresentationVerification) =>
+    result.checks.find((c) => c.id === 'revocation_status')!;
+  const failedSub = (result: PresentationVerification) =>
+    revocation(result).subChecks.find((s) => s.status === 'failed')?.id ?? null;
+
+  it.each<
+    [string, LookedUpStatus, number, string | null, string, 'status' | 'status_fresh' | null]
+  >([
+    ['active and fresh', 'valid', 10, null, 'active', null],
+    ['revoked', 'revoked', 10, 'credential_revoked', 'revoked', 'status'],
+    ['superseded', 'superseded', 10, 'credential_superseded', 'superseded', 'status'],
+    ['expired by the status record', 'expired', 10, 'credential_expired', 'expired', 'status'],
+    ['no status record', 'unknown', 10, 'credential_status_unknown', 'unknown', 'status'],
+    ['valid but older than the limit', 'valid', 301, 'status_stale', 'stale', 'status_fresh'],
+    [
+      'revoked and old: revoked is final',
+      'revoked',
+      3600,
+      'credential_revoked',
+      'revoked',
+      'status',
+    ],
+  ])('%s', async (_label, status, ageS, reason, result, sub) => {
+    const verification = await employmentAnswer(answering(status, ageS));
+    expect(revocation(verification).reasonCode).toBe(reason);
+    expect(failedSub(verification)).toBe(sub);
+    expect(verification.outcome).toBe(reason === null ? 'accepted' : 'rejected');
+    expect(verification.status).toEqual({
+      result,
+      source: 'cached',
+      checkedAt: new Date(NOW.getTime() - ageS * 1000),
+      ageSeconds: ageS,
+      maxAgeSeconds: STATUS_MAX_AGE_SECONDS,
+    });
+  });
+
+  it('a jti that is no id: unknown, without a lookup, so no source or time', async () => {
+    const { value, calls } = deps();
+    const result = await verifyPresentation(
+      vp(
+        'employment-verification',
+        await present(
+          await credential('employment', { envelope: { jti: 'not-an-id' } }),
+          employmentNames,
+        ),
+      ),
+      context(EMPLOYMENT()),
+      value,
+    );
+    expect(calls).toEqual([]);
+    expect(result.firstFailureCode).toBe('credential_status_unknown');
+    expect(result.status).toEqual({
+      result: 'unknown',
+      source: null,
+      checkedAt: null,
+      ageSeconds: null,
+      maxAgeSeconds: 300,
+    });
+  });
+
+  it('a lookup error: status_unavailable, nothing seen', async () => {
+    const result = await employmentAnswer(
+      deps({
+        lookupStatus: async () => {
+          throw new Error('connection refused');
+        },
+      }).value,
+    );
+    expect(result.firstFailureCode).toBe('status_unavailable');
+    expect(result.status).toEqual({
+      result: 'unavailable',
+      source: null,
+      checkedAt: null,
+      ageSeconds: null,
+      maxAgeSeconds: 300,
+    });
+  });
+
+  it('a lookup that does not answer in time: status_unavailable (not internal_error)', async () => {
+    let resolveLate: ((value: StatusLookup) => void) | undefined;
+    const started = Date.now();
+    const result = await employmentAnswer({
+      ...deps({ lookupStatus: () => new Promise((resolve) => (resolveLate = resolve)) }).value,
+      statusLookupTimeoutMs: 50,
+    });
+    expect(Date.now() - started).toBeLessThan(STATUS_LOOKUP_TIMEOUT_MS);
+    expect(result.firstFailureCode).toBe('status_unavailable');
+    expect(failedSub(result)).toBe('status');
+    expect(result.status?.result).toBe('unavailable');
+    resolveLate?.({ status: 'valid', source: 'live', checkedAt: NOW }); // too late: changes nothing
+    expect(result.outcome).toBe('rejected');
+  });
+
+  it('the lookup time limit is 2 s by default, inside the 5 s limit of the whole check', () => {
+    expect(STATUS_LOOKUP_TIMEOUT_MS).toBe(2_000);
+  });
+
+  it.each<[string, number, string | null, string]>([
+    ['60 s ahead (the skew): accepted', -60, null, 'active'],
+    ['61 s ahead: a clock problem, status_unavailable', -61, 'status_unavailable', 'unavailable'],
+  ])('checkedAt %s', async (_label, ageS, reason, result) => {
+    const verification = await employmentAnswer(answering('valid', ageS));
+    expect(verification.firstFailureCode).toBe(reason);
+    expect(verification.status).toMatchObject({ result, ageSeconds: 0 });
+  });
+
+  it('a revoked status dated in the future: the clock problem comes first', async () => {
+    const result = await employmentAnswer(answering('revoked', -120, 'signed_list'));
+    expect(result.firstFailureCode).toBe('status_unavailable');
+    expect(result.status?.result).toBe('unavailable');
+  });
+
+  describe('boundaries (injected clock)', () => {
+    it.each<[StatusSource, number, string | null]>([
+      ['live', 300, null],
+      ['live', 301, 'status_stale'],
+      ['cached', 300, null],
+      ['cached', 301, 'status_stale'],
+      ['signed_list', 300, null],
+      ['signed_list', 301, 'status_stale'],
+    ])('platform limit, %s status %s s old', async (source, ageS, reason) => {
+      const result = await employmentAnswer(answering('valid', ageS, source));
+      expect(result.firstFailureCode).toBe(reason);
+      expect(result.status).toMatchObject({ source, ageSeconds: ageS, maxAgeSeconds: 300 });
+    });
+
+    it('300.001 s is stale, and is stored as 301 s (rounded up)', async () => {
+      const result = await employmentAnswer(answering('valid', 300.001));
+      expect(result.firstFailureCode).toBe('status_stale');
+      expect(result.status?.ageSeconds).toBe(301);
+    });
+
+    it.each<[number, string | null]>([
+      [60, null],
+      [61, 'status_stale'],
+    ])('template limit (kyc-verification, 60 s): %s s old', async (ageS, reason) => {
+      expect(KYC().maxStatusAgeSeconds).toBe(60);
+      const result = await kycAnswer(answering('valid', ageS, 'live'));
+      expect(result.firstFailureCode).toBe(reason);
+      expect(result.status).toMatchObject({ ageSeconds: ageS, maxAgeSeconds: 60 });
+    });
+  });
+
+  it('a template limit stricter than the platform wins: 120 s passes employment, not KYC', async () => {
+    const employment = await employmentAnswer(answering('valid', 120));
+    const kyc = await kycAnswer(answering('valid', 120));
+    expect(employment.outcome).toBe('accepted');
+    expect(employment.status?.maxAgeSeconds).toBe(300);
+    expect(kyc.firstFailureCode).toBe('status_stale');
+    expect(kyc.status?.maxAgeSeconds).toBe(60);
+  });
+
+  it('a platform limit lower than the template wins too (the smaller one applies)', async () => {
+    const result = await kycAnswer({ ...answering('valid', 45), statusMaxAgeSeconds: 30 });
+    expect(result.firstFailureCode).toBe('status_stale');
+    expect(result.status?.maxAgeSeconds).toBe(30);
+  });
+
+  it('a template cannot loosen the platform limit (applied as the platform limit)', async () => {
+    const loose = { ...EMPLOYMENT(), maxStatusAgeSeconds: 3600 };
+    const result = await employmentAnswer(answering('valid', 301), loose);
+    expect(result.firstFailureCode).toBe('status_stale');
+    expect(result.status?.maxAgeSeconds).toBe(300);
+  });
+
+  it('statusUpdatedAt is read but never part of the evidence (no linkable issuer time)', async () => {
+    const result = await employmentAnswer(
+      answering('valid', 5, 'live', { statusUpdatedAt: new Date('2026-11-20T10:11:12.345Z') }),
+    );
+    expect(result.outcome).toBe('accepted');
+    expect(Object.keys(result.status!).sort()).toEqual(
+      ['ageSeconds', 'checkedAt', 'maxAgeSeconds', 'result', 'source'].sort(),
+    );
+    expect(JSON.stringify(result)).not.toContain('2026-11-20T10:11:12');
+    expect(JSON.stringify(result)).not.toContain(CREDENTIAL_ID);
+  });
+
+  it('not checked (unknown issuer): no evidence', async () => {
+    const result = await verifyPresentation(
+      vp(
+        'employment-verification',
+        await present(await credential('employment', { issuer: 'nobody' }), employmentNames),
+      ),
+      context(EMPLOYMENT()),
+      deps().value,
+    );
+    expect(revocation(result).status).toBe('not_checked');
+    expect(result.status).toBeNull();
+  });
+
+  /**
+   * Property-style: every way a status can go wrong, from every source, for both a platform and a template limit: never
+   * accepted, the status check failed with status_unavailable, the evidence says unavailable. No soft-fail mode exists.
+   */
+  describe('a status error never yields a pass', () => {
+    type Lookup = PresentationDeps['lookupStatus'];
+    const never: Lookup = () => new Promise(() => undefined);
+    const ERRORS: [string, (source: StatusSource) => Lookup][] = [
+      ['throws an Error', () => async () => Promise.reject(new Error('down'))],
+      ['throws a non-Error', () => async () => Promise.reject('down' as unknown as Error)],
+      [
+        'throws synchronously',
+        () => () => {
+          throw new TypeError('bad');
+        },
+      ],
+      ['never answers (timeout)', () => never],
+      ['answers null', () => async () => null as unknown as StatusLookup],
+      ['answers undefined', () => async () => undefined as unknown as StatusLookup],
+      [
+        'answers an unknown status',
+        (source) => async () => ({ status: 'active' as LookedUpStatus, source, checkedAt: NOW }),
+      ],
+      [
+        'answers status "" ',
+        (source) => async () => ({ status: '' as LookedUpStatus, source, checkedAt: NOW }),
+      ],
+      [
+        'answers status "toString"',
+        (source) => async () => ({ status: 'toString' as LookedUpStatus, source, checkedAt: NOW }),
+      ],
+      [
+        'answers an unknown source',
+        () => async () => ({ status: 'valid', source: 'rumour' as StatusSource, checkedAt: NOW }),
+      ],
+      [
+        'answers no checkedAt',
+        (source) => async () => ({ status: 'valid', source }) as StatusLookup,
+      ],
+      [
+        'answers checkedAt as a string',
+        (source) => async () => ({
+          status: 'valid',
+          source,
+          checkedAt: NOW.toISOString() as unknown as Date,
+        }),
+      ],
+      [
+        'answers an invalid date',
+        (source) => async () => ({ status: 'valid', source, checkedAt: new Date(Number.NaN) }),
+      ],
+      [
+        'answers a date 1 h ahead',
+        (source) => async () => ({
+          status: 'valid',
+          source,
+          checkedAt: new Date(NOW.getTime() + 3_600_000),
+        }),
+      ],
+      [
+        'answers a date far ahead',
+        (source) => async () => ({ status: 'valid', source, checkedAt: new Date(8.64e15) }),
+      ],
+    ];
+    const SOURCES: StatusSource[] = ['live', 'cached', 'signed_list'];
+    const cases = ERRORS.flatMap(([label, make]) =>
+      SOURCES.flatMap((source) =>
+        (['employment', 'kyc'] as const).map((kind) => [label, source, kind, make] as const),
+      ),
+    );
+
+    it.each(cases)('%s (%s, %s)', async (_label, source, kind, make) => {
+      const lookups = { ...deps({ lookupStatus: make(source) }).value, statusLookupTimeoutMs: 20 };
+      const result =
+        kind === 'employment' ? await employmentAnswer(lookups) : await kycAnswer(lookups);
+      expect(result.outcome).toBe('rejected');
+      expect(revocation(result).status).toBe('failed');
+      expect(revocation(result).reasonCode).toBe('status_unavailable');
+      expect(result.status?.result).toBe('unavailable');
+      expect(result.disclosedClaims).toBeNull();
+    });
   });
 });

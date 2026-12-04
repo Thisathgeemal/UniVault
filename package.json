@@ -13,7 +13,14 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:secrets": "node scripts/check-secrets.js",
-    "seed:generate": "node scripts/generate-synthetic-data.mjs && prettier --write backend/seed-data"
+    "seed:generate": "node scripts/generate-synthetic-data.mjs && prettier --write backend/seed-data",
+    "evidence:deps": "npm --prefix backend run build:deps",
+    "evidence:attacks": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-attack-demo.mjs",
+    "evidence:benchmark": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-verify-benchmark.mjs",
+    "evidence:status-demo": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-status-demo.mjs",
+    "evidence:decode-presentation": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-decode-presentation.mjs",
+    "evidence:decode-request": "node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-decode-request.mjs",
+    "evidence:db-encrypted": "node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-db-encrypted.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

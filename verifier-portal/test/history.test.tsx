@@ -373,6 +373,55 @@ describe('a finished verification (/history/:id)', () => {
     expect(await screen.findByText(en.reasons.generic)).toBeInTheDocument();
   });
 
+  // Decision 061: the outcome step says the status at the time of verification, from the history's own data
+  it.each<[HistoryItem['state'], HistoryItem['result'], string | null, string | null]>([
+    ['verified', 'accepted', null, 'active'],
+    ['rejected', 'rejected', 'credential_revoked', 'revoked'],
+    ['rejected', 'rejected', 'credential_superseded', 'superseded'],
+    ['rejected', 'rejected', 'credential_status_unknown', 'unknown'],
+    ['rejected', 'rejected', 'status_unavailable', 'unavailable'],
+    ['rejected', 'rejected', 'status_stale', 'stale'],
+    ['rejected', 'rejected', 'wrong_nonce', null], // another check failed first: the result page tells
+    ['rejected', 'rejected', 'credential_expired', null], // also the integrity check's code
+    ['declined', 'declined', 'access_denied', null],
+  ])(
+    '%s (%s): the outcome step shows the status at the time of verification',
+    async (state, result, code, status) => {
+      const item = historyItem({ state, result });
+      withEvents(item, code);
+      await open(`/history/${item.id}`).catch(() => undefined);
+      const timeline = within(await screen.findByRole('list', { name: text.detail.timeline }));
+      const line = document.querySelector('[data-status-at-outcome]');
+      if (status === null) {
+        expect(line).toBeNull();
+        return;
+      }
+      expect(line).toHaveAttribute('data-status-at-outcome', status);
+      const words =
+        en.result.statusEvidence.results[status as keyof typeof en.result.statusEvidence.results];
+      expect(
+        timeline.getByText(`Status at the time of verification: ${words}`),
+      ).toBeInTheDocument();
+      // in the step for the outcome, never in an earlier one
+      expect(line!.closest('li')).toBe(timeline.getAllByRole('listitem').at(-1));
+    },
+  );
+
+  it('the status line in Sinhala', async () => {
+    await i18n.changeLanguage('si');
+    const item = historyItem({ state: 'rejected', result: 'rejected' });
+    withEvents(item, 'status_stale');
+    renderApp(`/history/${item.id}`, { signedInAs: OFFICER });
+    expect(
+      await screen.findByText(
+        si.history.detail.statusAtVerification.replace(
+          '{{result}}',
+          si.result.statusEvidence.results.stale,
+        ),
+      ),
+    ).toBeInTheDocument();
+  });
+
   it.each<[HistoryItem['state'], HistoryItem['result'], string | null, string | null, boolean]>([
     ['verified', 'accepted', null, null, true],
     ['declined', 'declined', 'access_denied', text.declinedReasons.access_denied, false],

@@ -9,8 +9,10 @@ import {
   checkTemplate,
   currentTemplates,
   describeTemplate,
+  effectiveStatusMaxAge,
   findTemplate,
   MAX_OPTIONAL_ATTRIBUTES,
+  PLATFORM_STATUS_MAX_AGE_SECONDS,
   PURPOSE_CLAIM,
   purposeClaim,
   templateSchemaOf,
@@ -290,6 +292,55 @@ describe('checkTemplate', () => {
     expect(
       changed({ display: { ...display, claims: { full_name: { en: 'Full name' } } } }),
     ).toEqual([`${KYC}: full_name has no label in both languages`]);
+  });
+});
+
+describe('maxStatusAgeSeconds (Decision 060)', () => {
+  const LIMIT_PROBLEM = `maxStatusAgeSeconds must be a whole number from 1 to the platform maximum (${PLATFORM_STATUS_MAX_AGE_SECONDS})`;
+
+  it.each([1, 60, PLATFORM_STATUS_MAX_AGE_SECONDS])('accepts %s s', (seconds) => {
+    expect(checkTemplate(template({ maxStatusAgeSeconds: seconds }), schemas)).toEqual([]);
+  });
+
+  it.each([PLATFORM_STATUS_MAX_AGE_SECONDS + 1, 3600, 0, -5, 59.5, Number.NaN])(
+    'refuses %s s (above the platform maximum, or no whole positive number)',
+    (seconds) => {
+      expect(checkTemplate(template({ maxStatusAgeSeconds: seconds }), schemas)).toEqual([
+        LIMIT_PROBLEM,
+      ]);
+    },
+  );
+
+  it('is 300 s, the default of the backend STATUS_MAX_AGE_SECONDS', () => {
+    expect(PLATFORM_STATUS_MAX_AGE_SECONDS).toBe(300);
+  });
+
+  it('kyc-verification (v1 and v2) has 60 s; the others use the platform limit', () => {
+    expect(
+      VERIFICATION_TEMPLATES.map((t) => [`${t.id}@${t.version}`, t.maxStatusAgeSeconds ?? null]),
+    ).toEqual([
+      ['employment-verification@1', null],
+      ['kyc-verification@1', 60],
+      ['age-verification@1', null],
+      ['kyc-verification@2', 60],
+    ]);
+  });
+
+  it('is policy only: the DCQL query does not change with it', () => {
+    const kyc = findTemplate('kyc-verification')!;
+    const { maxStatusAgeSeconds: _limit, ...without } = kyc;
+    expect(toDcqlQuery(without)).toEqual(toDcqlQuery(kyc));
+  });
+
+  it.each<[string, number, number | undefined, number]>([
+    ['no template limit: the platform', 300, undefined, 300],
+    ['a stricter template limit', 300, 60, 60],
+    ['a platform set lower than the template', 30, 60, 30],
+    ['equal', 60, 60, 60],
+  ])('effectiveStatusMaxAge: %s', (_label, platform, own, expected) => {
+    expect(
+      effectiveStatusMaxAge(platform, own === undefined ? {} : { maxStatusAgeSeconds: own }),
+    ).toBe(expected);
   });
 });
 

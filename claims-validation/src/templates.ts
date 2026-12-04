@@ -52,7 +52,21 @@ export interface VerificationTemplate {
   acceptedIssuers: 'any' | readonly string[];
   /** Set when the issuer itself is part of the answer: what it is called (it is no claim). */
   issuerLabel?: TemplateText;
+  /**
+   * How old the credential's status may be, in seconds, for this template (Decision 060): STRICTER than the platform's
+   * STATUS_MAX_AGE_SECONDS, never looser. The limit applied is the smaller of the two (and is stored with the result).
+   * Policy only, like `expected`: not in the DCQL query, so it changes what is accepted, never what is asked for
+   * (templates.md §4.1). A whole number from 1 to PLATFORM_STATUS_MAX_AGE_SECONDS: checkTemplate() refuses anything else.
+   */
+  maxStatusAgeSeconds?: number;
 }
+
+/**
+ * The platform's maximum status age (the default of the backend's STATUS_MAX_AGE_SECONDS, Decision 057): no template may
+ * allow an older status. A template's own limit must be at most this (checkTemplate(), the backend does not start
+ * otherwise); a deployment that sets STATUS_MAX_AGE_SECONDS lower gets the lower limit (the smaller one is applied).
+ */
+export const PLATFORM_STATUS_MAX_AGE_SECONDS = 300;
 
 const EMPLOYMENT_VCT = 'urn:univault:vct:EmploymentCredential:1';
 const KYC_VCT = 'urn:univault:vct:KYCCredential:1';
@@ -159,6 +173,9 @@ export const VERIFICATION_TEMPLATES: readonly VerificationTemplate[] = [
       },
     ],
     acceptedIssuers: 'any',
+    // Decision 060 (4 Dec 2026, synthetic example): a bank relies on a status at most a minute old. Policy only: no
+    // new version (templates.md §4.1 changelog)
+    maxStatusAgeSeconds: 60,
   },
   {
     id: 'age-verification',
@@ -247,6 +264,9 @@ export const VERIFICATION_TEMPLATES: readonly VerificationTemplate[] = [
       },
     ],
     acceptedIssuers: 'any',
+    // Decision 060 (4 Dec 2026, synthetic example): a bank relies on a status at most a minute old. Policy only: no
+    // new version (templates.md §4.1 changelog)
+    maxStatusAgeSeconds: 60,
   },
 ];
 
@@ -258,6 +278,18 @@ export function currentTemplates(
 }
 
 /** A template by id: the newest version, or the given one. */
+/**
+ * THE status age limit of a verification with this template (Decision 060): the platform's limit, or the template's own
+ * when it is stricter. Never more than the platform allows, whatever the template says.
+ */
+export function effectiveStatusMaxAge(
+  platformMaxSeconds: number,
+  template: Pick<VerificationTemplate, 'maxStatusAgeSeconds'>,
+): number {
+  const own = template.maxStatusAgeSeconds;
+  return own !== undefined && own < platformMaxSeconds ? own : platformMaxSeconds;
+}
+
 export function findTemplate(
   id: string,
   version?: number,
@@ -394,6 +426,16 @@ export function checkTemplate(template: VerificationTemplate, schemas: TemplateS
   if (template.credentialTypes.length === 0) problems.push('no credential type');
   if (!template.holderPurpose.en.trim() || !template.holderPurpose.si.trim())
     problems.push('no purpose for holders in both languages');
+  const { maxStatusAgeSeconds } = template;
+  if (
+    maxStatusAgeSeconds !== undefined &&
+    (!Number.isInteger(maxStatusAgeSeconds) ||
+      maxStatusAgeSeconds < 1 ||
+      maxStatusAgeSeconds > PLATFORM_STATUS_MAX_AGE_SECONDS)
+  )
+    problems.push(
+      `maxStatusAgeSeconds must be a whole number from 1 to the platform maximum (${PLATFORM_STATUS_MAX_AGE_SECONDS})`,
+    );
   const paths = template.attributes.map(({ path }) => claimId(path));
   // OpenID4VP 1.0, section 6.1: the same claim must not be pointed to more than once
   if (new Set(paths).size !== paths.length) problems.push('a claim is asked for twice');

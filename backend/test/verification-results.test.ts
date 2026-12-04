@@ -17,6 +17,7 @@ import { pino } from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  credentialRecords,
   credentialStatusEvents,
   verificationDisclosures,
   verificationResults,
@@ -706,6 +707,224 @@ describe('GET /verifier/sessions/:id/result', () => {
 });
 
 // ---------------------------------------------------------------------------
+describe('status evidence stored with the result (Decision 061, migration 0023)', () => {
+  const STATUS_KEYS = [
+    'statusResult',
+    'statusSource',
+    'maxAgeSeconds',
+    'ageSeconds',
+    'status_checked_at',
+  ];
+
+  it('accepted (employment): active, live, checked now, 0 s old, the platform limit; the result endpoint returns it', async () => {
+    const session = await fetched(STAFF.agencyOfficer, 'employment-verification');
+    await answer(
+      session,
+      vpToken(
+        'employment-verification',
+        await presentation(employment.sdJwt, EMPLOYMENT_NAMES, session),
+      ),
+    );
+    expect(await resultRow(session.sessionId)).toMatchObject({
+      outcome: 'accepted',
+      statusResult: 'active',
+      statusSource: 'live',
+      statusCheckedAt: now,
+      statusAgeSeconds: 0,
+      statusMaxAgeSeconds: 300,
+    });
+    const result = await resultOf(session.sessionId, STAFF.agencyOfficer);
+    expect(result.body.status).toEqual({
+      result: 'active',
+      source: 'live',
+      checkedAt: now.toISOString(),
+      ageSeconds: 0,
+      maxAgeSeconds: 300,
+    });
+  });
+
+  it('accepted (KYC): the template limit of 60 s is the one stored', async () => {
+    const session = await fetched(STAFF.bankVerifierOfficer, 'kyc-verification');
+    await answer(
+      session,
+      vpToken('kyc-verification', await presentation(kyc.sdJwt, KYC_NAMES, session)),
+    );
+    expect(await resultRow(session.sessionId)).toMatchObject({
+      outcome: 'accepted',
+      statusResult: 'active',
+      statusMaxAgeSeconds: 60,
+    });
+    const result = await resultOf(session.sessionId, STAFF.bankVerifierOfficer);
+    expect(result.body.status).toMatchObject({ result: 'active', maxAgeSeconds: 60 });
+  });
+
+  it('rejected (revoked): the status seen is stored; a later look does not change it', async () => {
+    const revoked = await employmentCredential();
+    await request(t.app)
+      .post(`/api/v1/credentials/${revoked.id}/revoke`)
+      .set(await bearer(STAFF.employerAdmin, 'issuer'))
+      .send({ reason: 'employment_ended' });
+    const session = await fetched(STAFF.agencyOfficer, 'employment-verification');
+    await answer(
+      session,
+      vpToken(
+        'employment-verification',
+        await presentation(revoked.sdJwt, EMPLOYMENT_NAMES, session),
+      ),
+    );
+    expect(await resultRow(session.sessionId)).toMatchObject({
+      outcome: 'rejected',
+      firstFailureCode: 'credential_revoked',
+      statusResult: 'revoked',
+      statusSource: 'live',
+      statusCheckedAt: now,
+      statusAgeSeconds: 0,
+      statusMaxAgeSeconds: 300,
+    });
+    now = new Date(NOW.getTime() + HOUR);
+    const result = await resultOf(session.sessionId, STAFF.agencyOfficer);
+    expect(result.body.status).toEqual({
+      result: 'revoked',
+      source: 'live',
+      checkedAt: NOW.toISOString(),
+      ageSeconds: 0,
+      maxAgeSeconds: 300,
+    });
+  });
+
+  it('a valid credential revoked AFTER its verification: the past result still says active', async () => {
+    const later = await employmentCredential();
+    const session = await fetched(STAFF.agencyOfficer, 'employment-verification');
+    await answer(
+      session,
+      vpToken(
+        'employment-verification',
+        await presentation(later.sdJwt, EMPLOYMENT_NAMES, session),
+      ),
+    );
+    await request(t.app)
+      .post(`/api/v1/credentials/${later.id}/revoke`)
+      .set(await bearer(STAFF.employerAdmin, 'issuer'))
+      .send({ reason: 'employment_ended' });
+    const result = await resultOf(session.sessionId, STAFF.agencyOfficer);
+    expect(result.body).toMatchObject({ outcome: 'accepted', status: { result: 'active' } });
+  });
+
+  it('not checked (malformed answer): no evidence stored, status null in the result', async () => {
+    const session = await fetched(STAFF.agencyOfficer, 'employment-verification');
+    await answer(session, 'not json');
+    expect(await resultRow(session.sessionId)).toMatchObject({
+      statusResult: null,
+      statusSource: null,
+      statusCheckedAt: null,
+      statusAgeSeconds: null,
+      statusMaxAgeSeconds: null,
+    });
+    expect((await resultOf(session.sessionId, STAFF.agencyOfficer)).body.status).toBeNull();
+  });
+
+  it('never a credential id or an issuer time in the stored result', async () => {
+    now = new Date(NOW.getTime() - HOUR); // issued an hour before the check
+    const earlier = await employmentCredential();
+    now = NOW;
+    const session = await fetched(STAFF.agencyOfficer, 'employment-verification');
+    await answer(
+      session,
+      vpToken(
+        'employment-verification',
+        await presentation(earlier.sdJwt, EMPLOYMENT_NAMES, session),
+      ),
+    );
+    const stored = await resultRow(session.sessionId);
+    expect(stored).toMatchObject({ statusResult: 'active', statusCheckedAt: NOW });
+    const [record] = await t.database.db
+      .select({ issuedAt: credentialRecords.issuedAt })
+      .from(credentialRecords)
+      .where(eq(credentialRecords.id, earlier.id));
+    expect(record!.issuedAt).toEqual(new Date(NOW.getTime() - HOUR));
+    for (const value of [earlier.id, record!.issuedAt!.toISOString()])
+      expect(JSON.stringify(stored)).not.toContain(value);
+  });
+
+  it('list, history, status, events and the session itself carry none of it', async () => {
+    const session = await fetched(STAFF.agencyOfficer, 'employment-verification');
+    await answer(
+      session,
+      vpToken(
+        'employment-verification',
+        await presentation(employment.sdJwt, EMPLOYMENT_NAMES, session),
+      ),
+    );
+    const auth = await bearer(STAFF.agencyOfficer);
+    for (const path of [
+      '/api/v1/verifier/sessions?status=recent',
+      '/api/v1/verifier/sessions?status=active',
+      '/api/v1/verifier/sessions/history',
+      `/api/v1/verifier/sessions/${session.sessionId}`,
+      `/api/v1/verifier/sessions/${session.sessionId}/status`,
+      `/api/v1/verifier/sessions/${session.sessionId}/events`,
+    ]) {
+      const res = await request(t.app).get(path).set(auth);
+      expect(res.status, path).toBe(200);
+      const body = JSON.stringify(res.body);
+      for (const key of [...STATUS_KEYS, 'maxAgeSeconds', '"source":"live"', 'checkedAt'])
+        expect(body, `${path} ${key}`).not.toContain(key);
+    }
+    // the result endpoint is the one place
+    expect(JSON.stringify((await resultOf(session.sessionId, STAFF.agencyOfficer)).body)).toContain(
+      'maxAgeSeconds',
+    );
+  });
+
+  it('the lookup creates no record an issuer can see: the credential and every issuer table unchanged', async () => {
+    const issuerTables = [
+      'credential_records',
+      'credential_status_events',
+      'credential_offers',
+      'issuance_access_tokens',
+      'issuance_nonces',
+      'holders',
+      'holder_change_events',
+      'issuer_keys',
+    ];
+    const snapshot = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          issuerTables.map(async (table) => [
+            table,
+            JSON.stringify(
+              (
+                (await t.database.db.execute(
+                  sql.raw(`select * from ${table} order by 1`),
+                )) as unknown as {
+                  rows: unknown[];
+                }
+              ).rows,
+            ),
+          ]),
+        ),
+      );
+    const issuerView = async () =>
+      (
+        await request(t.app)
+          .get(`/api/v1/credentials/${employment.id}`)
+          .set(await bearer(STAFF.employerAdmin, 'issuer'))
+      ).body;
+    const session = await fetched(STAFF.agencyOfficer, 'employment-verification');
+    const token = await presentation(employment.sdJwt, EMPLOYMENT_NAMES, session);
+    const tablesBefore = await snapshot();
+    const viewBefore = await issuerView();
+    logged = [];
+    await answer(session, vpToken('employment-verification', token));
+    const answerLogs = logged.join('\n'); // the answer's request only (the issuer's own GET below logs its path)
+    expect((await resultRow(session.sessionId))?.statusResult).toBe('active');
+    expect(await snapshot()).toEqual(tablesBefore);
+    expect(await issuerView()).toEqual(viewBefore);
+    expect(answerLogs).not.toContain(employment.id);
+  });
+});
+
+// ---------------------------------------------------------------------------
 describe('the database rules (migration 0019)', () => {
   const passedChecks = () =>
     CHECK_IDS.map((id) => ({ id, status: 'passed', reasonCode: null, subChecks: [] }));
@@ -727,6 +946,11 @@ describe('the database rules (migration 0019)', () => {
       firstFailureCode: null,
       verifiedAt: NOW,
       retentionExpiresAt: new Date(NOW.getTime() + HOUR),
+      statusResult: 'active',
+      statusSource: 'live',
+      statusCheckedAt: NOW,
+      statusAgeSeconds: 0,
+      statusMaxAgeSeconds: 300,
       ...values,
     });
 
@@ -769,6 +993,78 @@ describe('the database rules (migration 0019)', () => {
         }),
       ),
     ).toContain('check');
+  });
+
+  it('migration 0023: an accepted result needs active, fresh status evidence', async () => {
+    for (const evidence of [
+      {
+        statusResult: null,
+        statusSource: null,
+        statusCheckedAt: null,
+        statusAgeSeconds: null,
+        statusMaxAgeSeconds: null,
+      },
+      { statusResult: 'stale', statusAgeSeconds: 301 },
+      {
+        statusResult: 'unavailable',
+        statusSource: null,
+        statusCheckedAt: null,
+        statusAgeSeconds: null,
+      },
+      { statusResult: 'unknown' },
+    ])
+      expect(await dbError(insert(await finished(), evidence))).toContain('verification_results_');
+  });
+
+  it('migration 0023: the evidence is complete and consistent, or absent', async () => {
+    const rejected = (evidence: Record<string, unknown>) => ({
+      outcome: 'rejected',
+      firstFailureCode: 'credential_revoked',
+      retentionExpiresAt: null,
+      checks: passedChecks().map((c, i) =>
+        i === 3 ? { ...c, status: 'failed', reasonCode: 'credential_revoked' } : c,
+      ),
+      statusResult: 'revoked',
+      ...evidence,
+    });
+    for (const [evidence, constraint] of [
+      [{ statusResult: 'stale', statusAgeSeconds: 300 }, 'verification_results_status_evidence'], // not older than 300
+      [{ statusResult: 'active', statusAgeSeconds: 301 }, 'verification_results_status_evidence'],
+      [{ statusMaxAgeSeconds: null }, 'verification_results_status_evidence'], // no limit
+      [{ statusSource: null }, 'verification_results_status_evidence'], // a time without a source
+      [{ statusAgeSeconds: null }, 'verification_results_status_evidence'],
+      [
+        { statusCheckedAt: null, statusSource: null, statusAgeSeconds: null },
+        'verification_results_status_evidence',
+      ], // revoked needs a time
+      [{ statusResult: 'maybe' }, 'check'],
+      [{ statusSource: 'rumour' }, 'check'],
+      [{ statusAgeSeconds: -1 }, 'check'],
+      [{ statusMaxAgeSeconds: 0 }, 'check'],
+      [{ statusResult: null }, 'verification_results_status_evidence'], // evidence without a result
+    ] as const)
+      expect(await dbError(insert(await finished(), rejected(evidence)))).toContain(constraint);
+    // not checked at all: everything null
+    await insert(
+      await finished(),
+      rejected({
+        statusResult: null,
+        statusSource: null,
+        statusCheckedAt: null,
+        statusAgeSeconds: null,
+        statusMaxAgeSeconds: null,
+      }),
+    );
+    // a failed lookup: a result and the limit, nothing seen
+    await insert(
+      await finished(),
+      rejected({
+        statusResult: 'unavailable',
+        statusSource: null,
+        statusCheckedAt: null,
+        statusAgeSeconds: null,
+      }),
+    );
   });
 
   it('disclosures only of an accepted result; results never change', async () => {

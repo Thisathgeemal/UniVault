@@ -27,6 +27,7 @@ import {
 import { ResultBadge } from '../history/ResultBadge.js';
 import { useAuth } from '../portal.js';
 import { reasonText } from '../verify/reason-texts.js';
+import { statusAtOutcome } from '../verify/result-checks.js';
 import { HISTORY_PATH } from '../verify/session-states.js';
 import { StateBadge } from '../verify/StateBadge.js';
 import { ViewResultButton } from '../verify/ViewResultButton.js';
@@ -172,6 +173,18 @@ function Detail({
                 <span className="font-medium">{t(`history.timeline.${event.toState}`)}</span>
                 {stepReason(event, t) ? (
                   <span className="text-body-sm">{stepReason(event, t)}</span>
+                ) : null}
+                {statusAtOutcome(event.toState, event.reasonCode) ? (
+                  <span
+                    className="text-body-sm"
+                    data-status-at-outcome={statusAtOutcome(event.toState, event.reasonCode)!}
+                  >
+                    {t('history.detail.statusAtVerification', {
+                      result: t(
+                        `result.statusEvidence.results.${statusAtOutcome(event.toState, event.reasonCode)!}`,
+                      ),
+                    })}
+                  </span>
                 ) : null}
                 <time dateTime={event.at} className="text-body-sm text-text-muted">
                   {when(event.at)}

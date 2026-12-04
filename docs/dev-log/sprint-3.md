@@ -351,6 +351,27 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** the tests and scripts above.
 
+### Fri 4 Dec (credential status at the verifier: evidence stored with the result, per-template freshness, the result page)
+
+- **Done:**
+  - **Carried over:** every evidence script that imports TypeScript runs with one npm command from the repository root (`npm run evidence:attacks | benchmark | status-demo | decode-presentation | decode-request | db-encrypted`; the backend's tsx, crypto-core and
+    claims-validation built first); each run on the development laptop (decode-request only to its usage: it needs a request from a running backend); guides and CLAUDE.md updated. No TypeScript check is switched off by a file comment any more (`git grep` for it prints nothing); Stryker's `.stryker-tmp/`,
+    `reports/mutation/`, `stryker.log` and `stryker-setup-*.js` are git-ignored.
+  - **Audit (Step 0):** the live lookup's `checkedAt` was not stored; `unknown` (no record) and `unavailable` (lookup threw) were already told apart; a `live` status passed whatever its `checkedAt` said; a future `checkedAt` gave `status_stale`; no per-template limit; nothing
+    on the result page. No path counted a status error as active.
+  - **Status evidence (Decision 061, migration 0023):** `verification_results.status_result`, `status_source`, `status_checked_at`, `status_age_seconds`, `status_max_age_seconds`, with CHECKs (complete or absent; stale ⇒ age > limit; accepted ⇒ active, `NOT VALID`).
+    `lookupForVerification()` (one SELECT, no record the issuer can see), lookup timeout 2 s, every source held to the age limit, `checkedAt` > 60 s in the future → `status_unavailable`. Returned only by `GET /verifier/sessions/:id/result`. No soft-fail mode.
+  - **Per-template limit (Decision 060):** `maxStatusAgeSeconds` (1 to the platform's 300; `checkTemplate()` refuses more); `kyc-verification` v1 and v2 = 60 s (changelog line, no new version: the limit is the verifier's own rule, not what the holder is asked).
+    Effective limit = the smaller one, stored.
+  - **Portal:** the Revocation status row of the result page shows "Status at the time of verification", the status, "Status checked at … (+05:30) (live)", the limit and, when stale, the age; history detail shows the status at the outcome step; the KYC template card shows its limit.
+    en + si (si for review).
+  - **Seed fix:** the synthetic verification history wrote accepted results without status evidence, which migration 0023 refuses: `seededStatus()` adds it (found by the full backend run).
+  - **Tests:** `presentation-verification.test.ts` "status rules and evidence" (every rule, boundaries with an injected clock, per-template limit, timeout, skew, 90 "a status error never yields a pass" cases), `verification-results.test.ts` (stored fields, migration rules, only the
+    result endpoint, nothing the issuer can see), `credential-status-verification.test.ts`, portal result / history / templates tests; `npm run evidence:status-demo` (10/10). Test matrix §8.
+- **Next:** screenshots of `docs/dev-log/evidence/s3-status-freshness-guide.md`; Sinhala review of the status lines; a full run of `evidence:decode-request` against a running backend.
+- **Blockers:** None.
+- **Evidence:** `docs/dev-log/evidence/s3-status-freshness-guide.md` (7 screenshots, not taken yet).
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
@@ -480,3 +501,10 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Cause:** `validateDisclosures()` did not refuse a duplicate digest (the backend checked it separately); `verifySdJwt()` then counted the credential valid and handed it to `@sd-jwt/core`'s `getClaims()`, which threw.
 - **Resolution:** `validateDisclosures()` refuses it (`DUPLICATE_DIGEST`); `verifySdJwt()` also guards `getClaims()`. The engine now uses `processDisclosures()` (Decision 059). The wallet's `createPresentation()` refuses such a credential too.
 - **Tests:** `crypto-core/test/disclosures.test.ts` (both functions), the matrix row "a digest twice in _sd".
+
+### Issue 9: The synthetic verification history broke migration 0023's rule (4 Dec 2026)
+
+- **Problem:** found by the full backend run after migration 0023. Four tests in `verification-history.test.ts` failed: inserting an accepted result violated `verification_results_accepted_status`, so `npm run db:seed` would have failed on a fresh database as well.
+- **Cause:** `seed-verification-history.ts` (and the test's own insert helper) wrote accepted results without status evidence; the new CHECK requires an accepted result to carry an active, fresh status.
+- **Resolution:** `seededStatus()` in the seed gives each seeded result the evidence the engine would have stored (accepted → active, live, age 0, the template's limit; a status rejection → its status; other rejections → none); the test helper uses it too.
+- **Tests:** `verification-history.test.ts` (48 pass), the verifier portal's e2e suite (its backend runs the seed; 14 pass).

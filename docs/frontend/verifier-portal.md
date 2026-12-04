@@ -160,21 +160,34 @@ live screen: a link to the result page that carries where it came from). Back re
 - **No claim anywhere:** the history and events endpoints have none (a test checks the fixtures and the page). The data is in the TanStack Query cache (memory) only, never in localStorage or sessionStorage (tested).
 - **Accessibility:** the table has a caption and column headers; the reference is a real link (a click anywhere in the row is a mouse convenience); the timeline is a list named by its heading; filters have labels, results a fieldset with a legend.
 - Active verifications' "Ended in the last 24 hours" links to **View all history**.
+- **Status at the time of verification (Decision 061):** the outcome step of the timeline says "Status at the time of verification: <status>" where the history's own data tell it (`statusAtOutcome()` in `result-checks.ts`): verified = Active (every check passed); a
+  rejection whose first failure is the status = Revoked, Replaced by a newer credential, No status on record, Could not be checked or Too old to rely on. Otherwise (another check failed first; `credential_expired`, which the integrity check uses too; a decline) no
+  line: the result page has the details. The history and events endpoints carry no status evidence (that stays in the result endpoint), so this is derived, never fetched.
 
 ### 6.6 The result page (`/sessions/:id/result`)
 
 `src/pages/ResultPage.tsx`, `src/api/results.ts` (zod schema, `fetchResult()`), `src/verify/reason-texts.ts`, `src/verify/result-checks.ts` (`orderedChecks()`, `isAccepted()`); API: [verification-sessions-api.md](../api/verification-sessions-api.md) (`GET /verifier/sessions/:id/result`); checks and codes:
 [presentation-verification.md](../verification/presentation-verification.md).
 
-| Part           | Detail                                                                                                                                                                                                                                    |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Opened from    | **View result** (`ViewResultButton`) on the live screen and the history detail, for `verified` and `rejected` sessions. It passes `state.from` (path, query, state); **Back** returns there (filters kept), without it to the live screen |
-| Banner         | Accepted (valid set, circle-check) or Rejected (revoked set, X) with one sentence, template and version, issuer (and "Verified issuer"), credential type, time with the offset, short reference. Its heading gets the focus on load       |
-| What failed    | Rejected only, FIRST: every failed check by name with the words of its reason code                                                                                                                                                        |
-| Checks         | An ordered list of the five checks in the fixed order (`orderedChecks()`): status in words and icon (passed, failed, not checked), a sentence for each, the sub-checks in a `<details>` ("Details of …")                                  |
-| Shared details | Accepted only: a table (caption, column headers) of the template's claims; an optional one not shared = **"Not shared (optional)"**; Yes / No for booleans; the retention notice "These details are deleted automatically on …"           |
-| Other messages | Rejected: details are not shown. After the retention: "deleted after the retention period". Unavailable (`disclosuresUnavailable`, e.g. not decryptable, Decision 050): "These details are unavailable."                                  |
-| States         | Loading (spinner); 404 / 400: "Result not found"; 409: "No result yet" with a link to the live screen; any other failure: an error with **Try again** (two automatic retries first, none for 404 / 409)                                   |
+| Part           | Detail                                                                                                                                                                                                                                                        |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Opened from    | **View result** (`ViewResultButton`) on the live screen and the history detail, for `verified` and `rejected` sessions. It passes `state.from` (path, query, state); **Back** returns there (filters kept), without it to the live screen                     |
+| Banner         | Accepted (valid set, circle-check) or Rejected (revoked set, X) with one sentence, template and version, issuer (and "Verified issuer"), credential type, time with the offset, short reference. Its heading gets the focus on load                           |
+| What failed    | Rejected only, FIRST: every failed check by name with the words of its reason code                                                                                                                                                                            |
+| Checks         | An ordered list of the five checks in the fixed order (`orderedChecks()`): status in words and icon (passed, failed, not checked), a sentence for each, the sub-checks in a `<details>` ("Details of …"). The revocation row adds the status evidence (below) |
+| Shared details | Accepted only: a table (caption, column headers) of the template's claims; an optional one not shared = **"Not shared (optional)"**; Yes / No for booleans; the retention notice "These details are deleted automatically on …"                               |
+| Other messages | Rejected: details are not shown. After the retention: "deleted after the retention period". Unavailable (`disclosuresUnavailable`, e.g. not decryptable, Decision 050): "These details are unavailable."                                                      |
+| States         | Loading (spinner); 404 / 400: "Result not found"; 409: "No result yet" with a link to the live screen; any other failure: an error with **Try again** (two automatic retries first, none for 404 / 409)                                                       |
+
+**Status at the time of verification (Decision 061, revocation row, `StatusEvidenceLines`):** from the result's `status` (API §3.1):
+
+- "Status at the time of verification" (heading; a later revocation does not change a past result, which the row also says: "A later revocation does not change this result.");
+- "Status: Active / Revoked / Replaced by a newer credential / Expired / No status on record / Could not be checked / Too old to rely on";
+- "Status checked at <local time> (+05:30) (live | cached | signed status list)" in a `<time datetime>`; without a lookup answer: "No status answer was received.";
+- the limit applied: "Must be no older than 60 seconds." (the template's or the platform's); for a stale status also its age: "It was 301 seconds old when it was checked.";
+- a result recorded before the evidence existed (`status: null` while the check ran, or an older backend without the field): "No status details were recorded for this verification."; not checked (no issuer to ask): nothing.
+
+The template card (§5) shows a template's own limit ("Credential status: Must be no older than 60 seconds", Decision 060).
 
 **Reason words: ONE module.** `reason-texts.ts` has `CHECK_IDS`, `SUB_CHECKS`, `REASON_GROUPS` (each of the backend's 38 codes under the check that uses it first; `internal_error` under `any`), `reasonTextKey()` and `reasonText(t, code)` (unknown or empty → `reasons.generic`). The words are
 the top-level `reasons.*` of `en.ts` / `si.ts`. The result page, the live screen and the history timeline use it; the old `verify.reasons`, `reasonKey()`, `KNOWN_REASONS` and the development-only `dev_simulated` words are gone. `test/reason-texts.test.ts` reads the backend's
@@ -198,7 +211,8 @@ issuer portal (Decision 024). Placeholders use `ComingSoon`: a badge, a title an
 `verified.*`, `rejected.*`, `declined.*` and `expired.*` are new or changed); the whole `sessions` section (12). New on 2 Dec 2026 (Decision 045): `nav.verificationHistory` and the whole `history` section (columns, results,
 filters, counts, empty and error texts, the detail page, the timeline labels, the declined reasons). New on 3 Dec 2026 (Decision 050, the result page): the whole top-level `reasons` section (35 codes and `generic`, replacing `verify.reasons` and
 `verify.viewResultLater`) and the whole `result` section (banner, states, check names, "passed" sentences, sub-check names, shared-details texts). New on 3 Dec 2026 (Task 10, Decisions 057 and 058): `reasons.issuer_signature.issuer_key_revoked`,
-`reasons.issuer_signature.issuer_key_not_active`, `reasons.revocation_status.status_stale` and `result.checks.sub.status_fresh`.
+`reasons.issuer_signature.issuer_key_not_active`, `reasons.revocation_status.status_stale` and `result.checks.sub.status_fresh`. New on 4 Dec 2026 (Decisions 060 and 061): the whole `result.statusEvidence` section (heading, result, checked at, limit, age, no answer,
+not recorded, unchanged, 3 sources, 7 results), `history.detail.statusAtVerification`, `templates.statusAgeLimit`, `templates.statusAgeLimitValue`.
 
 ## 8. Security and hosting
 

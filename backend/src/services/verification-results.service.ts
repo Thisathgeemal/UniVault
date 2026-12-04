@@ -26,6 +26,7 @@ import {
   verificationSessions,
   type DisclosuresShown,
   type StoredCheck,
+  type StoredStatusResult,
 } from '../db/schema.js';
 import { AppError } from '../lib/errors.js';
 import { openClaims, sealClaims, storedKid } from './disclosure-cipher.js';
@@ -101,6 +102,13 @@ export async function recordResult(
     issuerOrgId: verification.issuerOrgId,
     verifiedAt: at,
     retentionExpiresAt: accepted ? retentionExpiresAt : null,
+    // Decision 061: the status evidence at the time of verification (codes and the verifier's clock; never a credential
+    // id or the issuer's status time). All null when the status was not checked
+    statusResult: verification.status?.result ?? null,
+    statusSource: verification.status?.source ?? null,
+    statusCheckedAt: verification.status?.checkedAt ?? null,
+    statusAgeSeconds: verification.status?.ageSeconds ?? null,
+    statusMaxAgeSeconds: verification.status?.maxAgeSeconds ?? null,
   });
   if (accepted && sealed) {
     await tx.insert(verificationDisclosures).values({
@@ -145,6 +153,18 @@ export interface ResultView {
   verifiedAt: Date;
   /** When the claims are (or were) deleted; null for a rejected result. */
   retentionExpiresAt: Date | null;
+  /**
+   * The status evidence AT THE TIME OF VERIFICATION (Decision 061): what the revocation_status check saw, where from,
+   * when, how old, and the limit applied. null when the status was not checked (or the result predates migration 0023).
+   * Only in this endpoint: never in a list, the history, the events or a status.
+   */
+  status: {
+    result: StoredStatusResult;
+    source: 'live' | 'cached' | 'signed_list' | null;
+    checkedAt: Date | null;
+    ageSeconds: number | null;
+    maxAgeSeconds: number;
+  } | null;
 }
 
 const notAvailable = (status: SessionState) =>
@@ -279,6 +299,16 @@ export function createVerificationResultsService(
         disclosuresUnavailable: shownState === 'unavailable',
         verifiedAt: result.verifiedAt,
         retentionExpiresAt: result.retentionExpiresAt,
+        status:
+          result.statusResult !== null && result.statusMaxAgeSeconds !== null
+            ? {
+                result: result.statusResult,
+                source: result.statusSource,
+                checkedAt: result.statusCheckedAt,
+                ageSeconds: result.statusAgeSeconds,
+                maxAgeSeconds: result.statusMaxAgeSeconds,
+              }
+            : null,
         decryptionFailed,
       };
     },

@@ -3,8 +3,7 @@
  * (crypto-core verifySdJwt() + verifyKeyBinding(), as the backend does) and with an independent library,
  * @meeco/sd-jwt (a wallet DEV dependency; docs/dev-log/evidence/s3-presentation-guide.md, Decision 049).
  *
- *   npm run build -w crypto-core     (once, if crypto-core/dist is missing)
- *   node scripts/evidence/s3-decode-presentation.mjs
+ *   npm run evidence:decode-presentation     (from the repository root; builds crypto-core first)
  *
  * Everything is made here: a throw-away RSA issuer key, a throw-away EC P-256 holder key and invented claims. It never
  * reads .env, a key file, the database or a phone; nothing leaves the process. The presentation is built with the same
