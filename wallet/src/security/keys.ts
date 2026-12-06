@@ -35,7 +35,12 @@
  * - Errors are HolderKeyErrors with a fixed message per code and no cause.
  */
 import { p256 } from '@noble/curves/nist.js';
-import { base64UrlToBytes, bytesToBase64Url, computeEcJwkThumbprint } from '@univault/crypto-core';
+import {
+  base64UrlToBytes,
+  bytesToBase64Url,
+  computeEcJwkThumbprint,
+  type HolderSigner,
+} from '@univault/crypto-core';
 import * as SecureStore from 'expo-secure-store';
 import { secureRandomBytes } from '../lib/crypto-setup';
 import { spendAuthProof, type AuthProof } from './auth-proof';
@@ -416,6 +421,20 @@ export async function signKeyBinding(
     throw new HolderKeyError('SIGN_FAILED');
   if (spendAuthProof(proof, nonce, now) !== null) throw new HolderKeyError('AUTH_REQUIRED');
   return signWith(kid, data);
+}
+
+/**
+ * THE holder signer for crypto-core's createPresentation() (Decision 065): the credential key's public JWK and a sign()
+ * that is signKeyBinding() with this share's AuthProof. crypto-core gets a function, never the key: the private key
+ * stays in this module, and every signature still needs the proof (Decision 048).
+ */
+export async function keyBindingSigner(
+  kid: string,
+  proof: AuthProof,
+  now: number = Date.now(),
+): Promise<HolderSigner> {
+  const publicJwk = await getPublicJwk(kid);
+  return { alg: 'ES256', publicJwk, sign: (data) => signKeyBinding(kid, data, proof, now) };
 }
 
 /**

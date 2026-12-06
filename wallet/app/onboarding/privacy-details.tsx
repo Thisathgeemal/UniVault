@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { AppText, Card, Screen } from '../../src/components';
 import { PRIVACY_POLICY_VERSION } from '../../src/onboarding/gate';
 
-const SECTIONS = ['onPhone', 'sharing', 'checking', 'univault', 'removing'] as const;
+const SECTIONS = ['onPhone', 'sharing', 'logging', 'checking', 'univault', 'removing'] as const;
 
 /** "Privacy details" (static text for now), opened from the Privacy step; Back returns to it. */
 export default function PrivacyDetailsScreen() {

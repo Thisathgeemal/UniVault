@@ -79,6 +79,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [062](#decision-062-verification-events-a-minimised-event-model-for-analytics-and-audit)                                                                            | Verification events: a minimised event model for analytics and audit                                                                              | Fri 4 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-08                                             |
 | [063](#decision-063-a-pseudonymous-network-hint-with-a-daily-key-instead-of-ip-addresses)                                                                           | A pseudonymous network hint with a daily key instead of IP addresses                                                                              | Fri 4 Dec 2026  | S3                       | Accepted                 | NFR-08                                                        |
 | [064](#decision-064-verification-events-are-append-only-and-hash-chained-per-organisation)                                                                          | Verification events are append-only and hash-chained per organisation                                                                             | Fri 4 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-08                                             |
+| [065](#decision-065-single-createpresentation-in-crypto-core-holder-key-passed-as-a-signer)                                                                         | Single createPresentation in crypto-core; holder key passed as a signer                                                                           | Sun 6 Dec 2026  | S3                       | Accepted                 | FR-WAL-06, FR-VER-02, NFR-01, NFR-08                          |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -4146,6 +4147,9 @@ analytics:export` (CSV or JSON Lines, per-export pseudonyms unless `--keep-org-i
 - An event's failure to write fails the state change it belongs to (a database problem would fail it anyway).
 - A schema change of the event (a new field) is a new migration and `schema_version` 2.
 - The wallet sends one extra header; the privacy text should mention the logging at its next version change.
+- **The holder is told (6 Dec 2026):** the wallet's privacy details say what the verification service records about a
+  check (times, outcome codes, platform and app version, a pseudonymous network hint that changes daily; never the
+  holder's details) and for how long (180 days): `privacy-v4`, so every holder sees the privacy step once more.
 
 ## Decision 063: A pseudonymous network hint with a daily key instead of IP addresses
 
@@ -4186,6 +4190,11 @@ brute force in seconds.
 - Behind a reverse proxy, the proxy's address would be hashed until `trust proxy` is configured for it.
 - Rotation of the master key is not built (old hints are not re-derivable anyway); it can reuse the data key rotation
   of Decision 055 if needed.
+- **Reviewed 6 Dec 2026 (no change needed):** the day key is derived from the master key and the UTC date on every
+  change of day (`createNetworkHinter()`, an HMAC-SHA256 derivation in the role of HKDF-Expand with the date as `info`);
+  no daily key is stored. `verification-events-unit.test.ts` ("the same /24 on the same day: the same hint; another
+  day or another network: another") and `verification-events.test.ts` ("the same network: the same hint within a day,
+  another the next day") prove it.
 
 ## Decision 064: Verification events are append-only and hash-chained per organisation
 
@@ -4228,3 +4237,62 @@ canonical JSON ‖ prev_hash)`, `chain_seq` without gaps, `UNIQUE (chain_key, ch
   not detected: there is no external anchor yet (future work: publish chain heads daily outside the database, signed).
 - Events cannot be corrected; a wrong event stays, and a correction would be a new event type.
 - One row lock per organisation per event: fine for the expected traffic; a busy verifier would see contention first.
+
+## Decision 065: Single createPresentation in crypto-core; holder key passed as a signer
+
+- **Date:** Sun 6 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (6 Dec 2026)
+- **Requirements:** FR-WAL-06, FR-VER-02, NFR-01, NFR-08
+- **Related:** Decisions 006, 007, 027, 043, 044, 047, 048, 049, 059; [crypto-core README](../../crypto-core/README.md) "createPresentation(input)"; [token-binding.md](../security/token-binding.md) §7; [holder-keys.md](../security/holder-keys.md) §12
+- **Evidence:** `crypto-core/test/presentation.test.ts` (rules, every error code, KB-JWT exactly, property tests), `backend/test/create-presentation-property.test.ts` (random credentials and subsets against `verifyPresentation()`), `backend/test/presentation-interop.test.ts` section D (`@meeco/sd-jwt` both ways), `wallet/test/share-signer.test.ts`, `npm run evidence:create-presentation`, `npm run evidence:benchmark-create`
+
+### Context
+
+A presentation was assembled in two steps (`createPresentation(sdJwt, names)` for the disclosures, then
+`createKeyBindingJwt()` for the KB-JWT) by four callers: the wallet's `share.ts`, the backend's test helpers (three of
+them), and the evidence scripts (`s3-present`, `s3-decode-presentation`, `s3-engine-fixtures`). Each glued the two
+steps together itself, so each could get `sd_hash`, `aud`, `iat` or the disclosure order subtly wrong in its own way,
+and nothing checked that the KB-JWT's key was the credential's. The selection knew top-level claim names only. Jira
+asks for one function `createPresentation(sdJwt, selectedDisclosures, holderKey, nonce, audience)`.
+
+### Decision
+
+- **One function** in crypto-core's universal entry, `createPresentation({ sdJwt, select, signer, nonce, audience,
+issuedAt? })` (`src/common/presentation.ts`), returns the whole SD-JWT+KB. `createKeyBindingJwt()` and the old
+  two-argument `createPresentation()` are removed: nothing else in the code base builds a presentation or a KB-JWT.
+  `createPresentationWithDetails()` also returns the disclosures and the parents added.
+- **`holderKey` is a signer** `{ alg: 'ES256', publicJwk, sign(data) }`, never a private key. The wallet passes
+  `keys.ts` `keyBindingSigner(kid, proof)`, whose `sign` is `signKeyBinding()` (Decision 048: the AuthProof of this
+  share is checked for every signature). Tests and scripts use `signerFromPrivateJwkForTesting()` from the Node.js entry,
+  which the wallet cannot bundle.
+- **Rules:** disclosures checked with `processDisclosures()` (each referenced by exactly one digest, SHA-256 only);
+  selection by claim paths (`a.b`, `a[1]`) or exact disclosures; unknown → error, duplicates removed, parents of nested
+  and array claims added and reported, nothing else; original encoding and order kept; `cnf.jwk` = the signer's key by
+  RFC 7638 thumbprint; ES256 only; nonce and audience 1–512 characters; KB-JWT header and payload exactly as RFC 9901
+  §4.3 (`{ typ, alg }`, `{ iat, aud, nonce, sd_hash }`). Typed errors (`CreatePresentationError`, 13 fixed codes, fixed
+  messages). Every check runs before the signer is called.
+- **Attacks stay hand-made:** negative tests that need what a wallet would never send (another key than `cnf`, `sd_hash`
+  over other text, a foreign or doubled disclosure) forge it explicitly (`forgeKeyBindingJwt()` in
+  `backend/test/presentations.ts` and `s3-engine-fixtures.mjs`, the negative matrix's own builder).
+
+### Reason
+
+- **One implementation, one set of tests:** the wallet, the backend's tests and the evidence produce byte-identical
+  formats, and a property test over random credentials and subsets shows the builder and the verifier agree.
+- **Signer, not key:** a raw key parameter would force the wallet to read its private key out of the secure store
+  for each share, defeating Decision 027 (keys never leave `keys.ts`) and Decision 048 (no KB-JWT without a fresh
+  authorisation). A callback costs nothing and keeps hardware-backed keys possible later.
+- **Input object instead of five positions:** `nonce` and `audience` are both strings; named members cannot be
+  swapped by mistake. Claim paths are what the consent screen knows; exact disclosures are the Jira form.
+- **Check before signing:** a refused share never spends the holder's AuthProof, and a mismatch is found before the
+  verifier would reject it.
+
+### Consequences
+
+- The wallet's share flow is unchanged in behaviour (consent, claim sets, AuthProof, outcomes, history); it now reads
+  the credential key's public JWK from the key index before signing (`getPublicJwk()`).
+- `createPresentation()` is async (the signer may be). Callers that needed only the disclosures cut the KB-JWT off.
+- Nested and array claim paths are supported although today's schemas are flat (future schemas can use them at once).
+- The phone benchmark's `kb-jwt-create` now times `createPresentation()` end to end; `presentation` times it with a
+  signer that does no ECDSA (the selection alone).

@@ -13,14 +13,13 @@ import {
 } from '@univault/claims-validation/templates';
 import {
   bytesToBase64Url,
-  createKeyBindingJwt,
-  createPresentation,
   createSdJwt,
   generateIssuerKeys,
   type IssuerKeyPair,
 } from '@univault/crypto-core/node';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { hashBase64Url } from '../src/services/dpop-proof.js';
+import { forgeKeyBindingJwt, presentClaims, withoutKb } from './presentations.js';
 import {
   CHECK_IDS,
   computeOutcome,
@@ -162,23 +161,37 @@ interface PresentOptions {
   aud?: string;
   nonce?: string;
   iat?: number;
+  /** ATTACK: the KB-JWT is signed by this key instead of cnf.jwk's (forged: createPresentation() refuses). */
   signer?: Holder;
-  /** The KB-JWT is made over this presentation instead (sd_hash). */
+  /** ATTACK: the KB-JWT is made over this presentation instead (sd_hash; forged). */
   kbOver?: string;
   noKb?: boolean;
 }
+/** createPresentation() (Decision 065), as the wallet makes it; the attacks of PresentOptions are forged. */
 async function present(sdJwt: string, names: string[], options: PresentOptions = {}) {
-  const presentation = createPresentation(sdJwt, names);
-  if (options.noKb) return presentation;
-  const kb = await createKeyBindingJwt({
-    presentation: options.kbOver ?? presentation,
-    aud: options.aud ?? CLIENT_ID,
+  const to = {
+    audience: options.aud ?? CLIENT_ID,
     nonce: options.nonce ?? NONCE,
-    iat: options.iat ?? NOW_S - 5,
-    sign: (options.signer ?? holder).sign,
-  });
-  return presentation + kb;
+    issuedAt: options.iat ?? NOW_S - 5,
+  };
+  const made = await presentClaims(sdJwt, names, holder, to);
+  if (options.noKb) return withoutKb(made);
+  if (!options.signer && options.kbOver === undefined) return made;
+  const shown = withoutKb(made);
+  return (
+    shown +
+    forgeKeyBindingJwt(options.kbOver ?? shown, (options.signer ?? holder).sign, {
+      aud: to.audience,
+      nonce: to.nonce,
+      iat: to.issuedAt,
+    })
+  );
 }
+/** ATTACKS: a KB-JWT of the holder over any text (createPresentation() refuses such a presentation). */
+const forgedKb = (presentation: string, iat = NOW_S) =>
+  forgeKeyBindingJwt(presentation, holder.sign, { aud: CLIENT_ID, nonce: NONCE, iat });
+/** createPresentation() without its KB-JWT. */
+const shownOf = async (sdJwt: string, names: string[]) => withoutKb(await present(sdJwt, names));
 
 const vp = (queryId: string, ...presentations: string[]) =>
   JSON.stringify({ [queryId]: presentations });
@@ -373,18 +386,10 @@ describe('credential_integrity', () => {
   });
 
   it('a disclosure of another credential added (and signed over by the holder): invalid_disclosure', async () => {
-    const mine = createPresentation(await credential('employment'), employmentNames);
-    const foreign = createPresentation(await credential('employment'), ['nic_number']).split(
-      '~',
-    )[1]!;
+    const mine = await shownOf(await credential('employment'), employmentNames);
+    const foreign = (await shownOf(await credential('employment'), ['nic_number'])).split('~')[1]!;
     const presentation = `${mine}${foreign}~`;
-    const kb = await createKeyBindingJwt({
-      presentation,
-      aud: CLIENT_ID,
-      nonce: NONCE,
-      iat: NOW_S,
-      sign: holder.sign,
-    });
+    const kb = forgedKb(presentation);
     const result = await verifyPresentation(
       vp('employment-verification', presentation + kb),
       context(EMPLOYMENT()),
@@ -395,16 +400,10 @@ describe('credential_integrity', () => {
   });
 
   it('the same disclosure twice: duplicate_disclosure', async () => {
-    const presentation = createPresentation(await credential('employment'), employmentNames);
+    const presentation = await shownOf(await credential('employment'), employmentNames);
     const parts = presentation.split('~');
     const doubled = [...parts.slice(0, -1), parts[1]!, ''].join('~');
-    const kb = await createKeyBindingJwt({
-      presentation: doubled,
-      aud: CLIENT_ID,
-      nonce: NONCE,
-      iat: NOW_S,
-      sign: holder.sign,
-    });
+    const kb = forgedKb(doubled);
     const result = await verifyPresentation(
       vp('employment-verification', doubled + kb),
       context(EMPLOYMENT()),
@@ -487,7 +486,7 @@ describe('credential_integrity', () => {
 
   it('a digest twice in _sd (so one disclosure could count twice): duplicate_disclosure', async () => {
     // crypto-core's createPresentation() refuses such a credential (a wallet never presents one): doubled afterwards
-    const presentation = createPresentation(await credential('employment'), employmentNames);
+    const presentation = await shownOf(await credential('employment'), employmentNames);
     const [jwt, ...rest] = presentation.split('~');
     const [head, body, signature] = jwt!.split('.');
     const payload = JSON.parse(Buffer.from(body!, 'base64url').toString('utf8')) as {
@@ -498,13 +497,7 @@ describe('credential_integrity', () => {
       `${head}.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.${signature}`,
       ...rest,
     ].join('~');
-    const kb = await createKeyBindingJwt({
-      presentation: doubled,
-      aud: CLIENT_ID,
-      nonce: NONCE,
-      iat: NOW_S - 5,
-      sign: holder.sign,
-    });
+    const kb = forgedKb(doubled, NOW_S - 5);
     const result = await verifyPresentation(
       vp('employment-verification', doubled + kb),
       context(EMPLOYMENT()),
@@ -607,7 +600,7 @@ describe('holder_binding', () => {
 
   it('sd_hash over other disclosures than were sent: sd_hash_mismatch', async () => {
     const sdJwt = await credential('employment');
-    const other = createPresentation(sdJwt, ['full_name']);
+    const other = await shownOf(sdJwt, ['full_name']);
     const result = await run({ kbOver: other });
     expect(statuses(result)).toEqual([P, P, F, P, P]);
     expect(reasonOf(result, 'holder_binding')).toBe('sd_hash_mismatch');
@@ -615,7 +608,16 @@ describe('holder_binding', () => {
 
   it('a credential without cnf: holder_key_missing', async () => {
     const sdJwt = await credential('employment', { holderJwk: null });
-    const presentation = createPresentation(sdJwt, employmentNames);
+    // createPresentation() refuses an unbound credential (HOLDER_KEY_MISSING): the disclosures are cut by hand
+    const [jwt, ...disclosures] = sdJwt.split('~').slice(0, -1);
+    const wanted = new Set(employmentNames);
+    const presentation = [
+      jwt,
+      ...disclosures.filter((d) =>
+        wanted.has((JSON.parse(Buffer.from(d, 'base64url').toString()) as string[])[1]!),
+      ),
+      '',
+    ].join('~');
     const result = await verifyPresentation(
       vp('employment-verification', `${presentation}eyJhbGciOiJFUzI1NiJ9.e30.c2ln`),
       context(EMPLOYMENT()),
@@ -629,14 +631,9 @@ describe('holder_binding', () => {
     ['typ jwt', { typ: 'JWT', alg: 'ES256' }, 'wrong_key_binding_type'],
     ['alg RS256', { typ: 'kb+jwt', alg: 'RS256' }, 'unsupported_algorithm'],
   ])('a KB-JWT with %s: %s', async (_label, header, reason) => {
-    const presentation = createPresentation(await credential('employment'), employmentNames);
-    const kb = await createKeyBindingJwt({
-      presentation,
-      aud: CLIENT_ID,
-      nonce: NONCE,
-      iat: NOW_S,
-      sign: holder.sign,
-    });
+    const made = await present(await credential('employment'), employmentNames, { iat: NOW_S });
+    const presentation = withoutKb(made);
+    const kb = made.slice(presentation.length);
     const [, body, signature] = kb.split('.');
     const head = bytesToBase64Url(new TextEncoder().encode(JSON.stringify(header)));
     const result = await verifyPresentation(

@@ -3,11 +3,11 @@
 Shared cryptography for UniVault. It wraps `@sd-jwt/core` (Decision 006) and
 holds the key-management helpers used by the backend.
 
-| Entry point                   | Runs on                         | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ----------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@univault/crypto-core`       | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, `bytesToBase64Url`, `base64UrlToBytes`, `verifySdJwt`, `verifyJwt`, `verifyRs256` (pure JavaScript RSA, Decision 030); holder binding: `validateHolderPublicJwk`, `verifyEs256`, `createPresentation`, `createKeyBindingJwt`, `verifyKeyBinding`, `sdHash`; constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `KB_JWT_TYP`, `HOLDER_KEY_ALG`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
-| `@univault/crypto-core/node`  | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `createJwt`, `verifySdJwt` (the same checks, OpenSSL)                                                                                                                                                                                                                                                              |
-| `@univault/crypto-core/bench` | Node.js and React Native (Expo) | The crypto benchmark: operations, vectors, runner, statistics, targets, report. Never imported by the other entries; the wallet bundles it only with its flag                                                                                                                                                                                                                                                                                                                                                               |
+| Entry point                   | Runs on                         | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@univault/crypto-core`       | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, `bytesToBase64Url`, `base64UrlToBytes`, `verifySdJwt`, `verifyJwt`, `verifyRs256` (pure JavaScript RSA, Decision 030); holder binding: `validateHolderPublicJwk`, `verifyEs256`, `createPresentation` / `createPresentationWithDetails` (THE presentation builder, Decision 065), `verifyKeyBinding`, `sdHash`, `parseClaimPath`; constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `KB_JWT_TYP`, `HOLDER_KEY_ALG`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
+| `@univault/crypto-core/node`  | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `createJwt`, `verifySdJwt` (the same checks, OpenSSL), `signerFromPrivateJwkForTesting` (tests and scripts only)                                                                                                                                                                                                                                                                         |
+| `@univault/crypto-core/bench` | Node.js and React Native (Expo) | The crypto benchmark: operations, vectors, runner, statistics, targets, report. Never imported by the other entries; the wallet bundles it only with its flag                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 The verifier service and the wallet's presentation screens, which call the holder-binding functions, are
 Sprint 3.
@@ -16,7 +16,7 @@ Sprint 3.
 
 ```
 npm install
-npm test          # vitest (811 tests, 259 of them Wycheproof RSA vectors)
+npm test          # vitest (916 tests, 259 of them Wycheproof RSA vectors; 2 fast-check properties of createPresentation, 200 runs each)
 npm run test:coverage # tests + coverage table (fails below the thresholds)
 npm run test:report # tests + coverage, listing every test name
 npm run test:watch # vitest in watch mode
@@ -138,23 +138,16 @@ Runs on Node.js **and** the phone. RFC 9901 (SD-JWT) sections 4.1.2, 4.3 and 7; 
 section 2.2.2.3. How it fits together: [token-binding.md](../docs/security/token-binding.md) section 7.
 
 ```ts
-import {
-  createKeyBindingJwt,
-  createPresentation,
-  validateHolderPublicJwk,
-  verifyKeyBinding,
-  verifySdJwt,
-} from '@univault/crypto-core';
+import { createPresentation, verifyKeyBinding, verifySdJwt } from '@univault/crypto-core';
 
-// Wallet: choose the claims, then prove possession of the key in cnf
-const presentation = createPresentation(sdJwt, ['designation', 'department']); // <JWT>~<D1>~<D2>~
-const kbJwt = await createKeyBindingJwt({
-  presentation,
-  aud,
-  nonce,
-  sign: (data) => sign(kid, data),
-});
-const token = presentation + kbJwt;
+// Wallet: the holder's approved claims, signed through the key manager (the key never leaves it)
+const token = await createPresentation({
+  sdJwt, // the issued credential: <JWT>~<D1>~…~<Dn>~
+  select: { claims: ['designation', 'department'] }, // or { disclosures: [exact disclosure strings] }
+  signer, // { alg: 'ES256', publicJwk, sign(data) }: wallet keys.ts keyBindingSigner(kid, authProof)
+  nonce, // the verifier's, for this request
+  audience: clientId, // the verifier's whole client_id
+}); // <JWT>~<D1>~<D2>~<KB-JWT>
 
 // Verifier: BOTH checks, always
 const credential = await verifySdJwt(token, issuerJwk);
@@ -171,12 +164,82 @@ const accepted = credential.valid && credential.header?.typ === 'dc+sd-jwt' && b
   `PRIVATE_MEMBER` (`d`, `k`, `p`, `q`, `dp`, `dq`, `qi`, `oth`, whatever their value), `WRONG_KEY_TYPE`, `WRONG_CURVE`,
   `INVALID_COORDINATE` (not exactly 32 bytes of canonical Base64URL), `NOT_ON_CURVE`, `UNEXPECTED_KEY_OPS` (only
   `["verify"]`). Messages are fixed and never repeat a value.
-- **`createPresentation(sdJwt, claimNames)`** keeps the issuer JWT and the named disclosures, in the credential's order.
-  A name the credential cannot disclose, a name given twice, or a damaged credential throws `PresentationError`: nothing
-  is left out silently.
-- **`createKeyBindingJwt()`** builds header `{ typ: "kb+jwt", alg: "ES256" }` and payload `{ iat, aud, nonce, sd_hash }`.
-  No private key enters the library: `sign` is a callback that returns the raw 64 bytes. `sd_hash` is SHA-256 over the
-  presentation up to and including its last `~`, so the KB-JWT fits these disclosures of this credential only.
+
+### `createPresentation(input)` – THE presentation builder (Decision 065)
+
+`src/common/presentation.ts`. The wallet's share flow, the backend's tests and every evidence script call it; nothing
+else in UniVault builds a presentation or a key-binding JWT (tests that forge attacks build broken ones by hand, named
+`forge…`). Returns `Promise<string>`; `createPresentationWithDetails(input)` returns
+`{ presentation, disclosures, addedParents }` (the disclosures included and the parent claims added automatically).
+
+| Input       | Type                                                     | Rule                                                                               |
+| ----------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `sdJwt`     | `string`                                                 | the issued SD-JWT `<issuer JWT>~<disclosure>~…~`, without a KB-JWT                 |
+| `select`    | `{ claims: string[] }` or `{ disclosures: string[] }`    | claim paths (`full_name`, `address.city`, `nationalities[1]`) or exact disclosures |
+| `signer`    | `HolderSigner` `{ alg: 'ES256', publicJwk, sign(data) }` | `publicJwk` must be the credential's `cnf.jwk` (RFC 7638 thumbprint)               |
+| `nonce`     | `string`                                                 | non-empty, at most 512 characters (`MAX_PRESENTATION_PARAMETER_LENGTH`)            |
+| `audience`  | `string`                                                 | non-empty, at most 512 characters; becomes `aud`                                   |
+| `issuedAt?` | `number` (seconds)                                       | default now; a positive whole number                                               |
+
+**Rules.**
+
+- The SD-JWT is parsed with `processDisclosures()` (RFC 9901 §7.1): every disclosure must hash (SHA-256 only;
+  `_sd_alg` absent or `sha-256`) to exactly one digest of the issuer JWT; decoy digests are fine.
+- Selection: an unknown claim path or a disclosure not in the SD-JWT throws; duplicates are removed; nothing outside
+  the selection is included except the **parents** a nested or array claim needs (`address.city` brings the `address`
+  disclosure, never its other members; `degrees[0]` of a disclosed array brings the array). A path ends at a disclosure:
+  an always-visible claim, or a plain member inside a disclosed object, is `PRESENTATION_NOT_DISCLOSABLE` (disclosing
+  its parent would show more than was approved). Array indexes count the elements the holder sees (decoys are not
+  elements). The included disclosures keep their original encoding and the credential's order.
+- KB-JWT: header exactly `{ "typ": "kb+jwt", "alg": "ES256" }`, payload exactly `{ iat, aud, nonce, sd_hash }`;
+  `sd_hash` = base64url(SHA-256(US-ASCII of `<issuer JWT>~<selected disclosures>~`)) (RFC 9901 §4.3.1). Output:
+  `<issuer JWT>~<d1>~…~<dn>~<KB-JWT>`.
+- Every check runs **before** the signer is called: a refused input never spends a signature (in the wallet: never
+  spends the AuthProof). A signer's own error reaches the caller unchanged. Nothing is logged; no Node-only API (it runs
+  in the Expo bundle and in Node).
+
+**Errors.** `CreatePresentationError` (a `PresentationError`) with a fixed `code` and a fixed message that never quotes
+the input:
+
+| Code                                                     | When                                                                              |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `MALFORMED_SDJWT`                                        | not `<JWT>~…~`, a KB-JWT already attached, an unreadable part, a bad disclosure   |
+| `UNSUPPORTED_SD_ALG`                                     | `_sd_alg` other than `sha-256`                                                    |
+| `DISCLOSURE_NOT_IN_SDJWT`                                | a disclosure no digest references (in the SD-JWT, or one selected)                |
+| `PRESENTATION_UNKNOWN_CLAIM`                             | a selected claim path the credential does not have (or not a claim path)          |
+| `PRESENTATION_NOT_DISCLOSABLE`                           | a path that exists but is not a disclosure of its own                             |
+| `INVALID_SELECTION`                                      | `select` is not exactly one of the two forms with a list of strings               |
+| `HOLDER_KEY_MISSING`, `HOLDER_KEY_MISMATCH`              | no usable `cnf.jwk`; `cnf.jwk` is not the signer's key                            |
+| `UNSUPPORTED_ALG`, `INVALID_SIGNER`                      | `alg` other than ES256; no `sign`, a private or invalid `publicJwk`, not 64 bytes |
+| `INVALID_NONCE`, `INVALID_AUDIENCE`, `INVALID_ISSUED_AT` | empty, too long, not a string; `issuedAt` not a positive integer                  |
+
+**From the Jira signature.** `createPresentation(sdJwt, selectedDisclosures, holderKey, nonce, audience)` maps to
+`createPresentation({ sdJwt, select: { disclosures: selectedDisclosures } | { claims }, signer: holderKey, nonce,
+audience })`. One object instead of five positions (no mix-up of `nonce` and `audience`, both strings), an optional
+`issuedAt` for tests, and claim paths as the second form of the selection (what the wallet's consent screen knows).
+
+**Why `holderKey` is a signer, not a private key.** The wallet's holder keys never leave its key manager
+(`wallet/src/security/keys.ts`, Decision 027), and a key-binding JWT is signed only with the AuthProof of a fresh
+authentication for that request's nonce (Decision 048). A raw key as a parameter would have to be read out of the
+secure store, bypassing both. So crypto-core gets `{ alg, publicJwk, sign }`: the wallet passes
+`keyBindingSigner(kid, proof)` (whose `sign` is `signKeyBinding()`); tests and scripts pass
+`signerFromPrivateJwkForTesting(privateJwk)` from the Node.js entry (`@univault/crypto-core/node`, which Metro refuses
+to bundle).
+
+```ts
+import { createPresentation, signerFromPrivateJwkForTesting } from '@univault/crypto-core/node'; // tests only
+const signer = signerFromPrivateJwkForTesting(privateKey.export({ format: 'jwk' }));
+const token = await createPresentation({
+  sdJwt,
+  select: { claims: ['address.city'] },
+  signer,
+  nonce,
+  audience,
+});
+```
+
+### Verifying key binding
+
 - **`verifyKeyBinding()`** never throws for a bad token and returns the first failure. The key comes from `cnf` only (a
   `jwk` in the header is ignored).
 
@@ -194,7 +257,9 @@ const accepted = credential.valid && credential.header?.typ === 'dc+sd-jwt' && b
 The verifier must remember each nonce and accept it once: the library keeps no state.
 
 **Cross-checked** against `@sd-jwt/core` in both directions (its KB-JWTs pass `verifyKeyBinding()`, ours pass its verifier)
-and against the SD-JWT+KB example of RFC 9901 section 5.2.
+and against the SD-JWT+KB example of RFC 9901 section 5.2; `createPresentation()` also against `@meeco/sd-jwt` in both
+directions (backend `test/presentation-interop.test.ts` section D) and, as a property test over random credentials and
+subsets, against the backend's `verifyPresentation()` (backend `test/create-presentation-property.test.ts`).
 
 ## Decoding and checking disclosures (`decodeDisclosures`)
 

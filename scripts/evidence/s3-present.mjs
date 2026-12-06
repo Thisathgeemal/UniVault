@@ -5,8 +5,9 @@
  *
  *   1. receives a NEW Employment credential of Serendib Trading through the real OpenID4VCI endpoints (test wallet,
  *      own generated holder key; synthetic data)
- *   2. fetches the request of the QR code (request_uri), builds a presentation with crypto-core (the template's claims)
- *      and a key-binding JWT (aud = client_id, the request's nonce), and posts it to the response_uri
+ *   2. fetches the request of the QR code (request_uri), builds the presentation with crypto-core createPresentation()
+ *      (Decision 065: the template's claims, KB-JWT with aud = client_id and the request's nonce), and posts it to the
+ *      response_uri
  *
  *   node scripts/evidence/s3-present.mjs "<request_uri>" [verified | extra | revoked]
  *     verified  the template's claims: the portal shows "Verification successful"
@@ -17,8 +18,10 @@
  * Prints the steps and HTTP statuses only: never the credential, a disclosure, the nonce, the state or a token.
  */
 import { fileURLToPath } from 'node:url';
-import { sign } from 'node:crypto';
-import { createKeyBindingJwt, createPresentation } from '../../crypto-core/dist/node/index.js';
+import {
+  createPresentation,
+  signerFromPrivateJwkForTesting,
+} from '../../crypto-core/dist/node/index.js';
 import { createTestClient } from './wallet-client.mjs';
 
 const ORIGIN = process.env.UNIVAULT_EVIDENCE_ORIGIN || 'http://localhost:4000';
@@ -75,22 +78,18 @@ if (!names) {
 }
 step(`request fetched: ${queryId}`);
 
-const shown = createPresentation(
-  held.credential,
-  mode === 'extra' ? [...names, 'department'] : names,
-);
-const kbJwt = await createKeyBindingJwt({
-  presentation: shown,
-  aud: request.client_id,
+const presentation = await createPresentation({
+  sdJwt: held.credential,
+  select: { claims: mode === 'extra' ? [...names, 'department'] : names },
+  signer: signerFromPrivateJwkForTesting(held.privateKey.export({ format: 'jwk' })),
   nonce: request.nonce,
-  sign: (data) =>
-    new Uint8Array(sign('sha256', data, { key: held.privateKey, dsaEncoding: 'ieee-p1363' })),
+  audience: request.client_id,
 });
 const answer = await fetch(request.response_uri, {
   method: 'POST',
   headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
   body: new URLSearchParams({
-    vp_token: JSON.stringify({ [queryId]: [shown + kbJwt] }),
+    vp_token: JSON.stringify({ [queryId]: [presentation] }),
     state: request.state,
   }),
 });

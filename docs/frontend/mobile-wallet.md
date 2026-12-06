@@ -357,7 +357,7 @@ own icon and word. Anything else (including `pending`, which never reaches a wal
   | `univault.appearance`            | `system` (shown as "Automatic") \| `light` \| `dark` (missing = system) | Settings → Appearance                               | the effective theme                                                      |
   | `univault.onboardingCompleted`   | `true` (missing = not done)                                             | Privacy step, "Set up security" (with the next key) | the gate                                                                 |
   | `univault.lockDelay`             | `immediately` \| `30s` \| `1m` \| `5m` (missing = immediately)          | Settings → Security → Lock after leaving the app    | the app lock                                                             |
-  | `univault.privacyAcknowledgedAt` | JSON `{ "at": ISO instant, "version": "privacy-v3" }`                   | Privacy step, "Set up security" (one `multiSet`)    | the gate (version must be current)                                       |
+  | `univault.privacyAcknowledgedAt` | JSON `{ "at": ISO instant, "version": "privacy-v4" }`                   | Privacy step, "Set up security" (one `multiSet`)    | the gate (version must be current)                                       |
   | `univault.installationId`        | 32 hex characters, random                                               | first start, wallet reset                           | fresh-install detection: missing → wipe (wallet-authentication.md §10.4) |
 
   A wallet reset (Recovery; Diagnostics → Reset onboarding) removes `SETUP_PROGRESS_KEYS` (the two
@@ -578,7 +578,7 @@ as the app start.
 | Yes                  | Yes              | The tabs (onboarding and setup URLs open `/credentials`)      |
 
 - **Onboarding complete** = `onboardingCompleted` AND a privacy acknowledgement whose version is
-  the current `PRIVACY_POLICY_VERSION` (`privacy-v3` since the status sync). Changing the privacy text means bumping the
+  the current `PRIVACY_POLICY_VERSION` (`privacy-v3` since the status sync; `privacy-v4` since 6 Dec 2026: what the verification service records about a check). Changing the privacy text means bumping the
   version, which sends every holder through onboarding again.
 - **Security set up** = `readSecurityStatus()` is `complete` (`src/onboarding/security-setup.ts`), the
   ONE function for it: a well-formed PIN verifier AND the installation key exist in the secure store
@@ -1405,6 +1405,10 @@ UniVault-Wallet: android/0.1.0
 - **Server side:** parsed strictly (`^(android|ios)/\d{1,3}\.\d{1,3}\.\d{1,3}$`, ≤ 32 characters), else `unknown`; the raw header is never stored.
 - **Tests:** `test/wallet-header.test.ts` (values per platform and version, sent on the three calls and only there, the only header names `accept`, `content-type`, `univault-wallet`);
   `backend/test/wallet-verifier.test.ts` runs the wallet's code against the real backend.
+- **The holder is told (6 Dec 2026, `privacy-v4`):** Privacy details has a section "What is recorded when you share" (`onboarding.privacyDetails.loggingTitle` / `logging`, after "What is shared, and when"): the verification service
+  keeps a short record of each check (when, the outcome as a code, platform and app version, a network code that changes every day and cannot be turned back into an internet address), never the holder's details, what was shared or who
+  they are, deleted after 180 days. `PRIVACY_POLICY_VERSION` is `privacy-v4`, so every holder who acknowledged `privacy-v3` sees onboarding's privacy step once more (the existing re-consent rule of the gate; PIN, keys and
+  credentials stay). `test/onboarding.test.tsx` checks the version, the re-consent and the new section. **Sinhala review:** the `si.ts` text of both keys is marked `// needs native-speaker review` (sprint-3.md, Sun 6 Dec).
 
 ## 31. Sharing a credential (consent, presentation, history)
 
@@ -1448,8 +1452,8 @@ sequenceDiagram
   - **Error boundary** around the request flow (review and consent): a render error shows "Something went wrong. Nothing was shared." with Scan again, never the error. Sending runs outside it.
 - **Share requires `authenticate({ reason })`** (Decision 026): cancelled or failed → nothing is built or sent, the consent stays.
 - **Presentation** (crypto-core, nothing hand-rolled): before anything is signed, every query's claims (required + the optional ones turned on) are checked to be exactly one of its claim sets (`claimsToShare()` → `isClaimSet()`); otherwise the outcome is
-  `mismatch` ("These details can't be shared together", nothing built, signed or sent; cannot happen with the claim sets §30 accepts). `createPresentation(sdJwt, names)` with ONLY the chosen disclosures (a name the credential cannot disclose is an error, never left out), `createKeyBindingJwt()`: `typ` `kb+jwt`, `alg` ES256 (the holder key's), `iat` now,
-  `aud` = the request's whole `client_id` (with `verifier_attestation:`), its `nonce`, `sd_hash` (RFC 9901), signed by `sign(holderKid, …)` of the key manager (the credential's own key, §20). `vp_token` = `{ "<query id>": ["<presentation>"] }` (§8.1: a list).
+  `mismatch` ("These details can't be shared together", nothing built, signed or sent; cannot happen with the claim sets §30 accepts). ONE call of crypto-core `createPresentation({ sdJwt, select: { claims: names }, signer, nonce, audience, issuedAt })` (Decision 065, since 6 Dec 2026) with ONLY the chosen disclosures (a name the credential cannot disclose is an error, never left out) and the KB-JWT: `typ` `kb+jwt`, `alg` ES256 (the holder key's), `iat` now,
+  `aud` = the request's whole `client_id` (with `verifier_attestation:`), its `nonce`, `sd_hash` (RFC 9901). The `signer` is `keys.ts` `keyBindingSigner(holderKid, proof)`: the credential's own key (§20) as a public JWK plus a `sign()` that is `signKeyBinding()` with this share's AuthProof; crypto-core checks the key against `cnf.jwk` and every rule before it asks for the one signature, and never sees the private key (`test/share-signer.test.ts`). `vp_token` = `{ "<query id>": ["<presentation>"] }` (§8.1: a list).
   Built in memory, sent, dropped.
 - **Sending:** `vp_token` and `state`, form-encoded, to the attested `response_uri` through `safeFetch()` (10 s). One more try **only when no answer came** (no response, or the time limit); never after any answer. The verifier refuses a second answer, so nothing is
   shared twice.
@@ -1563,15 +1567,15 @@ protection is the key manager's gate, not encryption.
 
 ### 31.3 The verifier's outcome and presentation conformance (3 Dec 2026, Decision 049)
 
-| Step                       | Code                                                                                                                                                               |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Choose the claims          | `share.ts` `claimsToShare()`                                                                                                                                       |
-| Build the presentation     | `share.ts` `buildPresentation()` → crypto-core `createPresentation()` + `createKeyBindingJwt()`, signed by `keys.ts` `signKeyBinding()` with the AuthProof (§31.2) |
-| `vp_token`                 | `share.ts` `vpTokenOf()`                                                                                                                                           |
-| Send                       | `share.ts` `sendPresentation()` (`safeFetch()`, one more try only without an answer)                                                                               |
-| Read the outcome           | `share.ts` `holderOutcomeOf()` (strict)                                                                                                                            |
-| Orchestration, history, UI | `pending-request.ts` `sharePendingRequest()`, vault `recordShare()`, `request.tsx` `OutcomeState`                                                                  |
-| Backend                    | `verifications.routes.ts` POST → `receiveResponse()` → `verifyPresentation()` → `recordResult()`; `responseBody()` builds `univault_outcome`                       |
+| Step                       | Code                                                                                                                                                                                |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Choose the claims          | `share.ts` `claimsToShare()`                                                                                                                                                        |
+| Build the presentation     | `share.ts` `buildPresentation()` → crypto-core `createPresentation()` (Decision 065) with the signer `keys.ts` `keyBindingSigner()` = `signKeyBinding()` with the AuthProof (§31.2) |
+| `vp_token`                 | `share.ts` `vpTokenOf()`                                                                                                                                                            |
+| Send                       | `share.ts` `sendPresentation()` (`safeFetch()`, one more try only without an answer)                                                                                                |
+| Read the outcome           | `share.ts` `holderOutcomeOf()` (strict)                                                                                                                                             |
+| Orchestration, history, UI | `pending-request.ts` `sharePendingRequest()`, vault `recordShare()`, `request.tsx` `OutcomeState`                                                                                   |
+| Backend                    | `verifications.routes.ts` POST → `receiveResponse()` → `verifyPresentation()` → `recordResult()`; `responseBody()` builds `univault_outcome`                                        |
 
 - **Screens:** accepted, "Accepted by <verifier>" (a success state, "Only the details you saw were shared, and <verifier> accepted them."); rejected, "Not accepted by <verifier>" with "Contact the verifier if you think this is wrong." (an error state, no reason);
   no readable outcome, "Shared with <verifier>" as before. History stores `accepted`, `rejected` or `shared` and shows the same words.

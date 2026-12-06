@@ -393,6 +393,31 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `docs/dev-log/evidence/s3-verification-events-guide.md` (9 screenshots, not taken yet).
 
+### Sun 6 Dec (one presentation builder in crypto-core, Decision 065; privacy text privacy-v4)
+
+- **Done:**
+  - **Part 0.1 (Decision 063 reviewed):** the network hint's key is already per day: `createNetworkHinter()` derives `HMAC-SHA256(master, "univault-network-hint|v1|<UTC date>")` from the key store data key `network-hint`; two existing tests prove same day → same
+    hint, next day → another (`verification-events-unit.test.ts`, `verification-events.test.ts`). No code change; a "Reviewed 6 Dec 2026" line in Decision 063.
+  - **Part 0.2 (privacy text):** the wallet's Privacy details has "What is recorded when you share" (when, outcome code, platform and app version, a daily network code, never the holder's details; 180 days), en + si; `PRIVACY_POLICY_VERSION` `privacy-v4` (re-consent once;
+    PIN, keys and credentials stay). Closes Fri 4 Dec's "privacy text line about verification logging" next step.
+  - **Step 0 (audit):** presentations and KB-JWTs were built in eleven places: crypto-core's two-step `createPresentation(names)` + `createKeyBindingJwt()` (top-level names only, no `cnf` check), the wallet's `share.ts`, four backend test helpers, three evidence
+    scripts, the crypto-core bench and binding demo; plus hand-made attack KB-JWTs (kept, now named as forgeries).
+  - **Step 1:** crypto-core `createPresentation({ sdJwt, select, signer, nonce, audience, issuedAt? })` (`src/common/presentation.ts`): selection by claim path (`a.b`, `a[2]`) or disclosure, unknown → error, duplicates removed, parents added, issuer order and encoding kept; `cnf.jwk`
+    = the signer's key (RFC 7638); nonce / audience 1–512 characters; ES256 only; KB-JWT header exactly `{typ,alg}`, payload exactly `{iat,aud,nonce,sd_hash}`; 13 typed `CreatePresentationError` codes; every check before `sign()`; no logging, no Node API.
+    `signerFromPrivateJwkForTesting()` in `/node` for tests and scripts. The old two-step API is removed.
+  - **Step 2:** wallet `share.ts` = one call with `keys.keyBindingSigner(kid, proof)` (public JWK + `signKeyBinding()` with the AuthProof; behaviour unchanged); backend `test/presentations.ts` (`presentClaims()`, `forgeKeyBindingJwt()` for attacks only) used by the
+    verification, results, world and interop tests; `s3-engine-fixtures.mjs`, `s3-present.mjs`, `s3-decode-presentation.mjs`, the bench and `demo:binding` moved over.
+  - **Step 3 (tests):** crypto-core `presentation.test.ts` (every rule and error code, exact KB-JWT, independent `sd_hash`, 2 fast-check properties); backend `create-presentation-property.test.ts` (200 random credentials and subsets per template, seed 20261206,
+    `verifyPresentation()` accepts / `missing_claim` / `extra_claim` exactly as predicted); Meeco interop both ways (section D: Meeco verifies ours; we present Meeco-issued flat, nested and array credentials): **no disagreement**; wallet `share-signer.test.ts` (the signer
+    is AuthProof-backed, no private value reaches crypto-core, one builder in the app).
+  - **Step 4:** `npm run evidence:create-presentation` (4 cases: 2 accepted by the backend and Meeco, nested skipped with a note, unknown claim refused) and `npm run evidence:benchmark-create` (N = 200: min 0.14, median 0.26, p95 1.01, max 3.21 ms on the PC).
+  - **Docs:** crypto-core README (API reference), Decision 065 (+ 062, 063 notes), holder-keys.md §11, token-binding.md, mobile-wallet.md §30.2 / §31, presentation-verification.md §8, verification-test-matrix.md §9, comparison notes §2.29, CLAUDE.md,
+    `docs/dev-log/evidence/s3-create-presentation-guide.md`.
+- **Next:** screenshots of `s3-create-presentation-guide.md` (one share on a phone); **Sinhala review** of `onboarding.privacyDetails.loggingTitle` and `onboarding.privacyDetails.logging`; review the wording of "The wallet sends nothing to UniVault when you share"
+  next to the new logging section (the verification service does record the check).
+- **Blockers:** None.
+- **Evidence:** `docs/dev-log/evidence/s3-create-presentation-guide.md` (9 screenshots, not taken yet).
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
@@ -408,6 +433,10 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 
 | Date  | What                                        | Result                                                                                                                                                  |
 | ----- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6 Dec | crypto-core `test:coverage` (Decision 065)  | 916 passed (17 files); 99.55 / 98.46 / 100 / 99.69; `presentation.ts` 99.11 %, `testing-signer.ts` 100 % branches                                       |
+| 6 Dec | Backend `test:coverage` (Decision 065)      | 1961 passed (53 files); 95.1 / 92.93 / 96.95 / 95.24; property tests 2 × 200 runs (seed 20261206); Meeco interop section D 7 passed                     |
+| 6 Dec | Wallet `test:coverage` (Decision 065)       | 2473 passed (57 suites); 99.58 / 97.79 / 99.39 / 99.95; `share.ts`, `keys.ts` 100 % branches; Android export: no fast-check or Meeco                    |
+| 6 Dec | `evidence:create-presentation`, benchmark   | 4 cases as expected; `createPresentation()` N = 200: min 0.14, median 0.26, p95 1.01, max 3.21 ms                                                       |
 | 3 Dec | Backend `test:coverage` (Decisions 050–053) | 1597 passed (43 files); 94.7 / 92.27 / 97.27 / 95.03; `npm test` 1597 passed                                                                            |
 | 3 Dec | Verifier portal (result page)               | 243 passed (10 files); 99.73 / 99.53 / 99.2 / 99.85; 14 end-to-end passed                                                                               |
 | 3 Dec | Backend `test:coverage` (Decision 049)      | 1517 passed; 94.69 / 92.53 / 97.18 / 94.9; `verifications.routes.ts` 100% branches                                                                      |

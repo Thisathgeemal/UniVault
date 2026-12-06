@@ -293,6 +293,9 @@ Never stored or logged: the `vp_token`, a presentation, a disclosure, the KB-JWT
 
 - **Cross-implementation (backend):** `backend/test/presentation-interop.test.ts` runs credentials ISSUED by `@meeco/sd-jwt` 1.3.2 (flat, decoys, nested, array elements, Meeco's own salts) through `verifyPresentation()`, UniVault's credentials through Meeco, and 10 tampered
   presentations through both: **no disagreement**. Meeco leaves `aud`, `nonce` and the issuer `alg` to its caller (the test checks them as a Meeco verifier would have to). Details: [verification-test-matrix.md](verification-test-matrix.md) §4.
+- **The holder's side (Decision 065):** every presentation the engine is tested with that is meant to pass, and every one the wallet sends, is built by crypto-core `createPresentation()`; a property test feeds it random credentials and
+  subsets and checks this engine's verdict (accepted exactly when the template is satisfied, else `missing_claim` / `extra_claim`), and Meeco verifies its output ([verification-test-matrix.md](verification-test-matrix.md) §9). The attacks of
+  the negative tests are forged by hand on purpose: `createPresentation()` refuses to make them.
 - **HAIP:** issuer signatures are RS256 (Decision 056); the OpenID4VC High Assurance Interoperability Profile asks for ES256. Future work.
 - **Checked against an independent implementation:** the wallet's presentations are verified by `@meeco/sd-jwt` 1.3.2 (a wallet dev dependency, not in the app) as well as by crypto-core, and both refuse the same 13 forgeries (`wallet/test/presentation-interop.test.ts`; script
   `scripts/evidence/s3-decode-presentation.mjs`). No disagreement found. Meeco does not check `aud` or `nonce` itself: a verifier using it compares them from `decodeSDJWT()`. `@sd-jwt/core` was not used for this: crypto-core depends on it, so it is not independent.

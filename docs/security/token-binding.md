@@ -102,7 +102,7 @@ sequenceDiagram
     W->>W: verifySdJwt(expectedHolderJwk = the key it made), then store
     Note over W,V: Presentation proves possession (Sprint 3)
     V->>W: nonce and audience
-    W->>W: createPresentation() with the chosen claims, createKeyBindingJwt() signed ES256
+    W->>W: createPresentation() (Decision 065): chosen claims + KB-JWT, signer = keyBindingSigner()
     W-->>V: issuer JWT ~ disclosures ~ KB-JWT (iat, aud, nonce, sd_hash)
     V->>V: verifySdJwt() with typ dc+sd-jwt: issuer signature, disclosures, cnf
     V->>V: verifyKeyBinding(): KB-JWT with the key in cnf
@@ -118,6 +118,12 @@ sequenceDiagram
 | Disclosures added or removed after signing, KB-JWT of another credential | `SD_HASH_MISMATCH`                                                                       |
 | A DPoP proof, key proof or status answer used as a KB-JWT or credential  | `typ`: `kb+jwt` and `dc+sd-jwt` are required                                             |
 | Not binding on purpose, by leaving `cnf` out                             | `createSdJwt()` needs the holder key; `verifySdJwt()` requires `cnf` for `dc+sd-jwt`     |
+
+**The holder's side is one function (Decision 065):** `createPresentation({ sdJwt, select, signer, nonce, audience })` makes
+the presentation and its KB-JWT; it refuses a signer whose `publicJwk` is not the credential's `cnf.jwk`, so a wallet never
+sends a presentation that would fail `INVALID_SIGNATURE`. The signer is a callback (in the wallet `keyBindingSigner()`, behind
+the AuthProof of Decision 048): no private key enters crypto-core. The attacks in the table above are forged by hand in the
+tests (`forgeKeyBindingJwt()`), because `createPresentation()` will not make them.
 
 **The verifier must do both, on the same text:** `verifySdJwt()` (issuer signature, `typ` `dc+sd-jwt`, disclosures, time, `cnf`)
 **and** `verifyKeyBinding()` (RFC 9901 section 7.3). Whether a KB-JWT is needed is the verifier's policy, never decided by

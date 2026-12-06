@@ -1,12 +1,12 @@
 /**
- * Presentations and key-binding JWTs (RFC 9901 §4.3, §7): made and checked by crypto-core, and cross-checked with
- * @sd-jwt/core (Decision 006) and with the example of the RFC.
+ * Key-binding JWTs (RFC 9901 §4.3, §7): checked by crypto-core's verifyKeyBinding(), and cross-checked with
+ * @sd-jwt/core (Decision 006) and with the example of the RFC. Presentations are made by createPresentation()
+ * (Decision 065; its own rules: presentation.test.ts); hand-made KB-JWTs (forgedKb) are the attacks.
  */
-import { createHash, createSign, createVerify, randomBytes, sign, verify } from 'node:crypto';
+import { createSign, createVerify, randomBytes, sign, verify } from 'node:crypto';
 import { SdJwtInstance } from '@sd-jwt/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  createKeyBindingJwt,
   createPresentation,
   createSdJwt,
   generateIssuerKeys,
@@ -17,8 +17,8 @@ import {
   verifyKeyBinding,
   verifySdJwt,
   type CredentialClaims,
+  type HolderSigner,
   type IssuerKeyPair,
-  type KeyBindingInput,
   type VerifyKeyBindingOptions,
 } from '../src/node/index.js';
 import { HOLDER, newHolder, type TestHolder } from './holder.js';
@@ -44,15 +44,28 @@ let issuer: IssuerKeyPair;
 let credential: string;
 let presentation: string;
 
-const kbFor = (input: Partial<KeyBindingInput> = {}) =>
-  createKeyBindingJwt({
-    presentation,
-    aud: AUD,
+const signerOf = (holder: TestHolder = HOLDER): HolderSigner => ({
+  alg: 'ES256',
+  publicJwk: holder.jwk,
+  sign: holder.sign,
+});
+/** createPresentation() of `names` (AUD, NONCE, NOW). */
+const present = (names: string[], sdJwt = credential) =>
+  createPresentation({
+    sdJwt,
+    select: { claims: names },
+    signer: signerOf(),
     nonce: NONCE,
-    iat: NOW,
-    sign: HOLDER.sign,
-    ...input,
+    audience: AUD,
+    issuedAt: NOW,
   });
+/** The presentation without its KB-JWT (up to the last "~"). */
+const withoutKb = (text: string) => text.slice(0, text.lastIndexOf('~') + 1);
+/** The KB-JWT createPresentation() makes for `presentation` (age_over_18). */
+const kbFor = async () => {
+  const text = await present(['age_over_18']);
+  return text.slice(text.lastIndexOf('~') + 1);
+};
 /** A KB-JWT with any header and payload, signed by any holder. */
 const forgedKb = (
   change: { header?: object; payload?: object; holder?: TestHolder; over?: string } = {},
@@ -90,127 +103,7 @@ beforeAll(async () => {
     { kid: issuer.kid, privateKey: issuer.privateKeyPem },
     { holderJwk: HOLDER.jwk },
   );
-  presentation = createPresentation(credential, ['age_over_18']);
-});
-
-describe('createPresentation()', () => {
-  it('the issuer JWT with the chosen disclosures only, in the credential’s order', async () => {
-    const [jwt, ...all] = credential.split('~');
-    expect(presentation).toBe(`${jwt}~${presentation.split('~')[1]}~`);
-    expect(dec(presentation.split('~')[1]!)).toMatchObject({ 1: 'age_over_18', 2: true });
-    const result = await verifySdJwt(presentation, issuer.publicJwk, { currentDate: NOW });
-    expect(result.valid).toBe(true);
-    expect(result.disclosedClaimNames).toEqual(['age_over_18']);
-    expect(result.undisclosedCount).toBe(2);
-    // all of them, named in another order
-    expect(createPresentation(credential, [...FIELDS].reverse())).toBe(credential);
-    expect(createPresentation(credential, [])).toBe(`${jwt}~`);
-    expect(all).toHaveLength(FIELDS.length + 1);
-  });
-
-  it.each<[string, () => [string, string[]]]>([
-    ['a claim that cannot be disclosed', () => [credential, ['iss']]],
-    ['a claim that is not there', () => [credential, ['full_name', 'nic_number']]],
-    ['a claim twice', () => [credential, ['full_name', 'full_name']]],
-    ['an SD-JWT with a KB-JWT', () => [`${presentation}${forgedKb()}`, []]],
-    ['only a JWT', () => [credential.split('~')[0]!, []]],
-    ['a tampered disclosure', () => [`${presentation}${b64(['s', 'role', 'admin'])}~`, []]],
-    ['a payload that is no object', () => [`${b64({})}.${b64([])}.AA~`, []]],
-    ['not text', () => [undefined as never, []]],
-    ['empty', () => ['~', []]],
-  ])('refuses %s', (_name, input) => {
-    expect(() => createPresentation(...input())).toThrow(PresentationError);
-  });
-});
-
-describe('createKeyBindingJwt()', () => {
-  it('typ kb+jwt, ES256, exactly iat, aud, nonce and sd_hash; signed by the holder', async () => {
-    const kb = await kbFor();
-    const [h, p, s] = kb.split('.') as [string, string, string];
-    expect(dec(h)).toEqual({ typ: 'kb+jwt', alg: 'ES256' });
-    expect(dec(p)).toEqual({
-      iat: NOW,
-      aud: AUD,
-      nonce: NONCE,
-      // RFC 9901 §4.3.1, with Node's SHA-256
-      sd_hash: createHash('sha256').update(presentation, 'ascii').digest('base64url'),
-    });
-    expect(
-      verify(
-        'sha256',
-        Buffer.from(`${h}.${p}`),
-        { key: { ...HOLDER.jwk }, format: 'jwk', dsaEncoding: 'ieee-p1363' } as never,
-        Buffer.from(s, 'base64url'),
-      ),
-    ).toBe(true);
-  });
-
-  it('gives the signer exactly the bytes to sign; it may be asynchronous', async () => {
-    const seen: Uint8Array[] = [];
-    const kb = await kbFor({
-      sign: async (data) => {
-        seen.push(data);
-        return HOLDER.sign(data);
-      },
-    });
-    expect(seen).toHaveLength(1);
-    expect(Buffer.from(seen[0]!).toString('ascii')).toBe(kb.slice(0, kb.lastIndexOf('.')));
-  });
-
-  it('iat is now by default', async () => {
-    const before = Math.floor(Date.now() / 1000);
-    const { iat: _iat, ...rest } = {
-      presentation,
-      aud: AUD,
-      nonce: NONCE,
-      sign: HOLDER.sign,
-      iat: 0,
-    };
-    const iat = Number(dec((await createKeyBindingJwt(rest)).split('.')[1]!).iat);
-    expect(iat).toBeGreaterThanOrEqual(before);
-    expect(iat).toBeLessThanOrEqual(before + 5);
-  });
-
-  const unbound = () => `${b64({ alg: 'RS256' })}.${b64({ iss: 'x' })}.AAAA~`;
-  it.each<[string, () => Partial<KeyBindingInput>]>([
-    [
-      'a presentation that does not end with ~',
-      () => ({ presentation: presentation.slice(0, -1) }),
-    ],
-    ['one that has a KB-JWT already', () => ({ presentation: presentation + forgedKb() })],
-    ['only a JWT', () => ({ presentation: credential.split('~')[0]! })],
-    ['a part that is not Base64URL', () => ({ presentation: `${presentation}a=b~` })],
-    ['an empty disclosure', () => ({ presentation: `${presentation}~` })],
-    ['not text', () => ({ presentation: null as never })],
-    ['a credential without cnf', () => ({ presentation: unbound() })],
-    [
-      'another hash algorithm',
-      () => ({
-        presentation: `${b64({})}.${b64({ _sd_alg: 'sha-512', cnf: { jwk: HOLDER.jwk } })}.AA~`,
-      }),
-    ],
-    ['no aud', () => ({ aud: '' })],
-    ['aud as a list', () => ({ aud: [AUD] as never })],
-    ['no nonce', () => ({ nonce: '' })],
-    ['a nonce that is a number', () => ({ nonce: 1 as never })],
-    ['iat in milliseconds with a fraction', () => ({ iat: 1.5 })],
-    ['iat 0', () => ({ iat: 0 })],
-    ['a DER signature', () => ({ sign: () => new Uint8Array(70) })],
-    ['no signature', () => ({ sign: () => undefined as never })],
-  ])('refuses %s', async (_name, change) => {
-    await expect(kbFor(change())).rejects.toThrow(PresentationError);
-  });
-
-  it('an error of the signer goes to the caller unchanged', async () => {
-    const error = new Error('the key does not exist');
-    await expect(
-      kbFor({
-        sign: () => {
-          throw error;
-        },
-      }),
-    ).rejects.toBe(error);
-  });
+  presentation = withoutKb(await present(['age_over_18']));
 });
 
 describe('verifyKeyBinding()', () => {
@@ -224,9 +117,7 @@ describe('verifyKeyBinding()', () => {
 
   it('works for every subset of the disclosures', async () => {
     for (const names of [[], ['full_name'], FIELDS]) {
-      const chosen = createPresentation(credential, names);
-      const text = chosen + (await kbFor({ presentation: chosen }));
-      expect(check(text)).toMatchObject({ valid: true });
+      expect(check(await present(names))).toMatchObject({ valid: true });
     }
   });
 
@@ -289,22 +180,21 @@ describe('verifyKeyBinding()', () => {
 
   it('made for other disclosures: more, fewer, another order, another credential', async () => {
     const kb = await kbFor();
-    const more = createPresentation(credential, ['age_over_18', 'full_name']);
+    const moreWithKb = await present(['age_over_18', 'full_name']);
+    const more = withoutKb(moreWithKb);
     const [jwt, d1, d2] = more.split('~');
-    for (const other of [more, createPresentation(credential, []), credential]) {
+    for (const other of [more, withoutKb(await present([])), credential]) {
       expect(check(other + kb)).toEqual(refused('SD_HASH_MISMATCH'));
     }
     const reordered = `${jwt}~${d2}~${d1}~`;
-    expect(check(reordered + (await kbFor({ presentation: more })))).toEqual(
-      refused('SD_HASH_MISMATCH'),
-    );
+    expect(check(reordered + moreWithKb.slice(more.length))).toEqual(refused('SD_HASH_MISMATCH'));
     const again = await createSdJwt(
       CLAIMS,
       FIELDS,
       { kid: issuer.kid, privateKey: issuer.privateKeyPem },
       { holderJwk: HOLDER.jwk }, // the same key, other salts
     );
-    expect(check(createPresentation(again, ['age_over_18']) + kb)).toEqual(
+    expect(check(withoutKb(await present(['age_over_18'], again)) + kb)).toEqual(
       refused('SD_HASH_MISMATCH'),
     );
   });
@@ -490,6 +380,6 @@ describe('cross-check with @sd-jwt/core (Decision 006)', () => {
     expect(result).toMatchObject({ valid: true, disclosedClaimNames: ['age_over_18'] });
     // the same selection by us is the same text
     const end = presented.lastIndexOf('~') + 1;
-    expect(createPresentation(issued, ['age_over_18'])).toBe(presented.slice(0, end));
+    expect(withoutKb(await present(['age_over_18'], issued))).toBe(presented.slice(0, end));
   });
 });

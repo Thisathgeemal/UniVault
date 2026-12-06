@@ -10,7 +10,6 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createKeyBindingJwt, createPresentation } from '@univault/crypto-core';
 import { eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import request from 'supertest';
@@ -27,6 +26,7 @@ import { createCredentialStatusService } from '../src/services/credential-status
 import { createCredentialsService } from '../src/services/credentials.service.js';
 import { createVerifierKeysService } from '../src/services/verifier-keys.service.js';
 import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
+import { presentClaims } from './presentations.js';
 
 export const BASE = 'https://univault.example';
 export const PASSPHRASE = 'verification-world-passphrase';
@@ -231,16 +231,12 @@ export async function createVerificationWorld(
       return { ...session, ...(await fetchRequest(session.path)) };
     },
     async presentation(names, to) {
-      const shown = createPresentation(signed.sdJwt, names);
-      return (
-        shown +
-        (await createKeyBindingJwt({
-          presentation: shown,
-          aud: to.clientId,
-          nonce: to.nonce,
-          iat: Math.floor(live.now.getTime() / 1000),
-          sign: holderSign,
-        }))
+      // createPresentation() (Decision 065), as the wallet makes it
+      return presentClaims(
+        signed.sdJwt,
+        names,
+        { jwk: holderJwk, sign: holderSign },
+        { audience: to.clientId, nonce: to.nonce, issuedAt: Math.floor(live.now.getTime() / 1000) },
       );
     },
     answer: (session, form) => request(t.app).post(session.answerPath).type('form').send(form),

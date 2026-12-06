@@ -8,7 +8,6 @@ import process from 'node:process';
 import { SdJwtInstance } from '@sd-jwt/core';
 import {
   computeEcJwkThumbprint,
-  createKeyBindingJwt,
   createPresentation,
   createSdJwt,
   generateIssuerKeys,
@@ -41,11 +40,16 @@ const show = (value) =>
 const issuer = await generateIssuerKeys();
 function wallet() {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  return {
-    jwk: publicKey.export({ format: 'jwk' }),
-    sign: (data) =>
-      new Uint8Array(sign('sha256', data, { key: privateKey, dsaEncoding: 'ieee-p1363' })),
+  const jwk = publicKey.export({ format: 'jwk' });
+  const signData = (data) =>
+    new Uint8Array(sign('sha256', data, { key: privateKey, dsaEncoding: 'ieee-p1363' }));
+  // what createPresentation() gets: a signer, never the private key (Decision 065)
+  const signer = {
+    alg: 'ES256',
+    publicJwk: { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y },
+    sign: signData,
   };
+  return { jwk, sign: signData, signer };
 }
 const holder = wallet();
 const stranger = wallet();
@@ -141,9 +145,18 @@ for (const [what, expected, ok] of [
 // --- Presentation ------------------------------------------------------------------------------------------
 const aud = 'https://verifier.example/univault';
 const nonce = 'synthetic-nonce-1';
-const presentation = createPresentation(credential, ['age_over_18']);
+const present = (claimPaths, signer = holder.signer) =>
+  createPresentation({
+    sdJwt: credential,
+    select: { claims: claimPaths },
+    signer,
+    nonce,
+    audience: aud,
+  });
+const withKb = await present(['age_over_18']);
+const presentation = withKb.slice(0, withKb.lastIndexOf('~') + 1);
+const kbJwt = withKb.slice(presentation.length);
 const policy = { expectedAud: aud, expectedNonce: nonce, now, maxAgeSeconds: 60 };
-const kbJwt = await createKeyBindingJwt({ presentation, aud, nonce, sign: holder.sign });
 const result = (text, options = {}) => verifyKeyBinding(text, { ...policy, ...options });
 
 section('KB-JWT OK');
@@ -179,7 +192,14 @@ async function rejected(title, text, error, options) {
   field('result', JSON.stringify(r));
   check(!r.valid && r.error === error, 'rejected');
 }
-const strangersKb = await createKeyBindingJwt({ presentation, aud, nonce, sign: stranger.sign });
+section('STRANGER CANNOT PRESENT (refused by createPresentation)');
+field(
+  'createPresentation, stranger signer',
+  await errorOf(() => present(['age_over_18'], stranger.signer)),
+);
+// an attacker who builds the KB-JWT by hand: the same signing input, signed with the stranger's key
+const kbInput = kbJwt.slice(0, kbJwt.lastIndexOf('.'));
+const strangersKb = `${kbInput}.${Buffer.from(stranger.sign(Buffer.from(kbInput))).toString('base64url')}`;
 await rejected('KB-JWT WRONG KEY (rejected)', presentation + strangersKb, 'INVALID_SIGNATURE');
 await rejected('KB-JWT WRONG NONCE (rejected)', presentation + kbJwt, 'WRONG_NONCE', {
   expectedNonce: 'synthetic-nonce-2',
@@ -187,7 +207,8 @@ await rejected('KB-JWT WRONG NONCE (rejected)', presentation + kbJwt, 'WRONG_NON
 await rejected('KB-JWT WRONG AUD (rejected)', presentation + kbJwt, 'WRONG_AUDIENCE', {
   expectedAud: 'https://another-verifier.example',
 });
-const more = createPresentation(credential, ['age_over_18', 'date_of_birth']);
+const moreWithKb = await present(['age_over_18', 'date_of_birth']);
+const more = moreWithKb.slice(0, moreWithKb.lastIndexOf('~') + 1);
 await rejected('KB-JWT CHANGED DISCLOSURES (rejected)', more + kbJwt, 'SD_HASH_MISMATCH');
 await rejected('KB-JWT STALE (rejected)', presentation + kbJwt, 'STALE', { now: now + 120 });
 await rejected('NO KB-JWT (rejected)', presentation, 'KEY_BINDING_MISSING');

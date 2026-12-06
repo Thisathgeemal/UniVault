@@ -9,10 +9,10 @@
  */
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import {
-  createKeyBindingJwt,
   createPresentation,
   createSdJwt,
   generateIssuerKeys,
+  signerFromPrivateJwkForTesting,
 } from '../../crypto-core/dist/node/index.js';
 import { findTemplate } from '../../claims-validation/dist/templates.js';
 import { hashBase64Url } from '../../backend/src/services/dpop-proof.ts';
@@ -47,6 +47,8 @@ export function holderKey() {
   return {
     jwk: { kty: 'EC', crv: 'P-256', x, y },
     privateKey,
+    /** What createPresentation() gets (Decision 065): a signer, never the key. Test keys only. */
+    signer: signerFromPrivateJwkForTesting(privateKey.export({ format: 'jwk' })),
     sign: (data) =>
       new Uint8Array(sign('sha256', data, { key: privateKey, dsaEncoding: 'ieee-p1363' })),
   };
@@ -65,16 +67,37 @@ export async function world() {
   return { issuer, impostor, holder, credential };
 }
 
+/**
+ * The presentation, as the wallet makes it: crypto-core createPresentation() (Decision 065). `over.aud`, `over.nonce`
+ * and `over.iat` are passed to it; `over.signer` (another key) and `over.kbOver` (sd_hash over other text) are ATTACKS
+ * that createPresentation() refuses to make, so their KB-JWT is forged by hand (forgeKeyBindingJwt).
+ */
 export async function present(credential, names, holder, over = {}) {
-  const shown = createPresentation(credential, names);
-  const kb = await createKeyBindingJwt({
-    presentation: over.kbOver ?? shown,
-    aud: over.aud ?? CLIENT_ID,
+  const to = {
+    audience: over.aud ?? CLIENT_ID,
     nonce: over.nonce ?? NONCE,
-    iat: over.iat ?? NOW_S - 5,
-    sign: (over.signer ?? holder).sign,
+    issuedAt: over.iat ?? NOW_S - 5,
+  };
+  const made = await createPresentation({
+    sdJwt: credential,
+    select: { claims: names },
+    signer: holder.signer,
+    ...to,
   });
-  return shown + kb;
+  if (!over.signer && over.kbOver === undefined) return made;
+  const shown = made.slice(0, made.lastIndexOf('~') + 1);
+  return shown + forgeKeyBindingJwt(over.kbOver ?? shown, (over.signer ?? holder).sign, to);
+}
+
+/** ATTACKS ONLY: a KB-JWT over any text, signed with any key, checked by nothing. Never what a wallet sends. */
+export function forgeKeyBindingJwt(presentation, signWith, { audience, nonce, issuedAt }) {
+  const input = `${b64({ typ: 'kb+jwt', alg: 'ES256' })}.${b64({
+    iat: issuedAt,
+    aud: audience,
+    nonce,
+    sd_hash: sha256(presentation),
+  })}`;
+  return `${input}.${Buffer.from(signWith(new TextEncoder().encode(input))).toString('base64url')}`;
 }
 
 /** The lookups verifyPresentation() is given (in the backend: the database). */

@@ -10,7 +10,7 @@ import { p256 } from '@noble/curves/nist.js';
 import {
   bytesToBase64Url,
   computeEcJwkThumbprint,
-  createKeyBindingJwt,
+  createPresentation,
   verifyEs256,
   verifyKeyBinding,
   type HolderPublicJwk,
@@ -634,6 +634,7 @@ describe('private material never leaves', () => {
       'getInstallationKey',
       'getPublicJwk',
       'inspectKeys',
+      'keyBindingSigner',
       'listKeys',
       'sign',
       'signJwt',
@@ -748,45 +749,73 @@ describe('key-binding JWT (RFC 9901, for presentations): only with an AuthProof 
   const NOW = 1_796_000_000_000;
   const proof = (nonce = 'n-1', signatures = 1) => mintAuthProof({ nonce, signatures, now: NOW });
 
-  it('crypto-core gets a signer, never a key: what signKeyBinding() makes verifies against the credential’s cnf', async () => {
+  it('crypto-core gets a signer, never a key: createPresentation() with keyBindingSigner() verifies against the credential’s cnf', async () => {
     const { kid } = await keys.createKey('credential');
     const { kty, crv, x, y } = await keys.getPublicJwk(kid);
-    const presentation = `${part({ alg: 'RS256' })}.${part({ cnf: { jwk: { kty, crv, x, y } } })}.AAAA~`;
+    const sdJwt = `${part({ alg: 'RS256' })}.${part({ cnf: { jwk: { kty, crv, x, y } } })}.AAAA~`;
     const authorised = proof('n-1', 2);
-    const kbJwt = await createKeyBindingJwt({
-      presentation,
-      aud: 'https://verifier.example',
-      nonce: 'n-1',
-      iat: 1_796_000_000,
-      sign: (data) => keys.signKeyBinding(kid, data, authorised, NOW),
-    });
+    const present = async (signer: Awaited<ReturnType<typeof keys.keyBindingSigner>>) =>
+      createPresentation({
+        sdJwt,
+        select: { claims: [] },
+        signer,
+        nonce: 'n-1',
+        audience: 'https://verifier.example',
+        issuedAt: 1_796_000_000,
+      });
+    const signer = await keys.keyBindingSigner(kid, authorised, NOW);
+    // the public key and a function: nothing private
+    expect(Object.keys(signer).sort()).toEqual(['alg', 'publicJwk', 'sign']);
+    expect(signer).toMatchObject({ alg: 'ES256', publicJwk: { kty, crv, x, y } });
+    for (const secret of privateValues()) expect(JSON.stringify(signer)).not.toContain(secret);
+    expect(signer.publicJwk).not.toHaveProperty('d');
+    const presentation = await present(signer);
     const policy = {
       expectedAud: 'https://verifier.example',
       expectedNonce: 'n-1',
       now: 1_796_000_010,
       maxAgeSeconds: 60,
     };
-    expect(verifyKeyBinding(presentation + kbJwt, policy)).toMatchObject({
+    expect(verifyKeyBinding(presentation, policy)).toMatchObject({
       valid: true,
       holderJwk: { x, y },
     });
+    // another credential's key: crypto-core refuses before signing, nothing of the proof is spent
     const other = await keys.createKey('credential');
-    const wrong = await createKeyBindingJwt({
-      presentation,
-      aud: 'https://verifier.example',
-      nonce: 'n-1',
-      iat: 1_796_000_000,
-      sign: (data) => keys.signKeyBinding(other.kid, data, authorised, NOW),
+    await expect(
+      present(await keys.keyBindingSigner(other.kid, authorised, NOW)),
+    ).rejects.toMatchObject({
+      code: 'HOLDER_KEY_MISMATCH',
     });
-    expect(verifyKeyBinding(presentation + wrong, policy)).toEqual({
+    expect(authorised.used).toBe(false);
+    // forced through signKeyBinding() with the other key, the signature does not verify
+    const shown = presentation.slice(0, presentation.lastIndexOf('~') + 1);
+    const signingInput = presentation.slice(shown.length, presentation.lastIndexOf('.'));
+    const wrong = await keys.signKeyBinding(other.kid, utf8(signingInput), authorised, NOW);
+    expect(verifyKeyBinding(`${shown}${signingInput}.${bytesToBase64Url(wrong)}`, policy)).toEqual({
       valid: false,
       error: 'INVALID_SIGNATURE',
     });
-    // both signatures spent: a third is refused
+    // both signatures spent: a third is refused, by the signer too
     expect(authorised.used).toBe(true);
     await expect(keys.signKeyBinding(kid, kbInput(), authorised, NOW)).rejects.toMatchObject({
       code: 'AUTH_REQUIRED',
     });
+    await expect(present(signer)).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+  });
+
+  it('keyBindingSigner(): an unknown kid is KEY_NOT_FOUND; its sign() needs the proof for the nonce it signs', async () => {
+    expect(await codeOf(keys.keyBindingSigner('nope', proof(), NOW))).toBe('KEY_NOT_FOUND');
+    const { kid } = await keys.createKey('credential');
+    const signer = await keys.keyBindingSigner(kid, proof('another-nonce'), NOW);
+    expect(await codeOf(Promise.resolve(signer.sign(kbInput())))).toBe('AUTH_REQUIRED');
+    // not a key-binding JWT: refused, as signKeyBinding() refuses it
+    expect(await codeOf(Promise.resolve(signer.sign(utf8('plain.text'))))).toBe('SIGN_FAILED');
+    // without `now` it checks the proof at the real clock: a proof minted now signs, one from NOW has expired
+    const fresh = mintAuthProof({ nonce: 'n-1', signatures: 1, now: Date.now() });
+    expect((await (await keys.keyBindingSigner(kid, fresh)).sign(kbInput())).length).toBe(64);
+    const old = await keys.keyBindingSigner(kid, proof());
+    expect(await codeOf(Promise.resolve(old.sign(kbInput())))).toBe('AUTH_REQUIRED');
   });
 
   it('the unlocked app alone cannot sign one: sign() and signJwt() refuse kb+jwt in any letter case, before the key is read', async () => {

@@ -7,24 +7,17 @@
  *
  * Everything is made here: a throw-away RSA issuer key, a throw-away EC P-256 holder key and invented claims. It never
  * reads .env, a key file, the database or a phone; nothing leaves the process. The presentation is built with the same
- * crypto-core functions the wallet's share.ts buildPresentation() calls (createPresentation(), createKeyBindingJwt()).
+ * crypto-core function the wallet's share.ts buildPresentation() calls (createPresentation(), Decision 065).
  * Prints headers, claim NAMES and the key-binding JWT's payload (nonce shortened); never a disclosure, a claim value
  * or a signature.
  */
-import {
-  createHash,
-  createPublicKey,
-  generateKeyPairSync,
-  randomBytes,
-  sign,
-  verify,
-} from 'node:crypto';
+import { createHash, createPublicKey, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
 import { createRequire } from 'node:module';
 import {
   computeRsaJwkThumbprint,
-  createKeyBindingJwt,
   createPresentation,
   createSdJwt,
+  signerFromPrivateJwkForTesting,
   verifyKeyBinding,
   verifySdJwt,
 } from '../../crypto-core/dist/node/index.js';
@@ -66,15 +59,16 @@ const sdJwt = await createSdJwt(
 );
 
 // 2. The presentation, as the wallet builds it
-const shown = createPresentation(sdJwt, SHARED);
-const kbJwt = await createKeyBindingJwt({
-  presentation: shown,
-  aud: CLIENT_ID,
+const presentation = await createPresentation({
+  sdJwt,
+  select: { claims: SHARED },
+  // the wallet passes keys.ts keyBindingSigner(); test keys here
+  signer: signerFromPrivateJwkForTesting(holder.privateKey.export({ format: 'jwk' })),
   nonce: NONCE,
-  sign: (data) =>
-    new Uint8Array(sign('sha256', data, { key: holder.privateKey, dsaEncoding: 'ieee-p1363' })),
+  audience: CLIENT_ID,
 });
-const presentation = shown + kbJwt;
+const shown = presentation.slice(0, presentation.lastIndexOf('~') + 1);
+const kbJwt = presentation.slice(shown.length);
 
 // 3. What is inside it
 const [issuerJwt, ...rest] = presentation.split('~');

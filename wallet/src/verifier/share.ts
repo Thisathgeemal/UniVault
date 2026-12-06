@@ -4,10 +4,11 @@
  *   claimsToShare()      which claims of a credential answer a query: every required claim and ONLY the optional ones
  *                        the holder turned on (Decision 047: off by default), checked to be one of the query's claim
  *                        sets (DCQL §6.4.1); disclosed claims only, never one more
- *   buildPresentation()  crypto-core's createPresentation() (ONLY those disclosures) + createKeyBindingJwt() (typ kb+jwt,
- *                        ES256, iat now, aud = the request's whole client_id, its nonce, sd_hash) signed by the credential's
- *                        own holder key through keys.ts signKeyBinding(), which REQUIRES the AuthProof of this share
- *                        (Decision 048: made by authenticateForShare() for this request's nonce, 30 s, single use)
+ *   buildPresentation()  crypto-core's createPresentation() (Decision 065: ONLY those disclosures and a KB-JWT, typ kb+jwt,
+ *                        ES256, iat now, aud = the request's whole client_id, its nonce, sd_hash) with the signer of
+ *                        keys.ts keyBindingSigner(): the credential's own holder key through signKeyBinding(), which
+ *                        REQUIRES the AuthProof of this share (Decision 048: made by authenticateForShare() for this
+ *                        request's nonce, 30 s, single use). No key leaves keys.ts
  *   sendPresentation()   vp_token and state, form-encoded, to the attested response_uri; one more try after a failure of
  *                        the network only, never after an answer
  *
@@ -15,11 +16,11 @@
  * stores or returns them (except the presentation to its caller, who sends and drops it). Without a fresh AuthProof
  * for the request's nonce nothing can be signed (Decision 048).
  */
-import { createKeyBindingJwt, createPresentation } from '@univault/crypto-core';
+import { createPresentation } from '@univault/crypto-core';
 import { privateHttpOffersAllowed, walletHeader } from '../config/app-info';
 import { safeFetch } from '../offers/safe-fetch';
 import type { AuthProof } from '../security/auth-proof';
-import { signKeyBinding } from '../security/keys';
+import { keyBindingSigner } from '../security/keys';
 import { isClaimSet, optionalClaims, requiredClaims, type CredentialQuery } from './dcql';
 import type { VerificationRequest } from './verification-request';
 
@@ -98,20 +99,20 @@ export interface PresentationInput {
 }
 
 /**
- * The SD-JWT+KB to send. Throws (crypto-core's PresentationError, HolderKeyError: AUTH_REQUIRED without a valid proof
- * for this nonce) without quoting anything.
+ * The SD-JWT+KB to send. Throws (crypto-core's CreatePresentationError, HolderKeyError: AUTH_REQUIRED without a valid
+ * proof for this nonce, KEY_NOT_FOUND) without quoting anything. Every check of crypto-core runs before the signer is
+ * called, so a refused presentation spends nothing of the proof.
  */
 export async function buildPresentation(input: PresentationInput): Promise<string> {
   const now = input.now ?? Date.now();
-  const presentation = createPresentation(input.sdJwt, input.claimNames);
-  const kbJwt = await createKeyBindingJwt({
-    presentation,
-    aud: input.clientId,
+  return createPresentation({
+    sdJwt: input.sdJwt,
+    select: { claims: input.claimNames },
+    signer: await keyBindingSigner(input.holderKid, input.proof, now),
     nonce: input.nonce,
-    iat: Math.floor(now / 1000),
-    sign: (data) => signKeyBinding(input.holderKid, data, input.proof, now),
+    audience: input.clientId,
+    issuedAt: Math.floor(now / 1000),
   });
-  return presentation + kbJwt;
 }
 
 /** OpenID4VP 1.0 §8.1: the DCQL answer, a LIST of presentations per credential query (here always one). */

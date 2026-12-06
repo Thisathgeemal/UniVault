@@ -6,6 +6,8 @@
  *   A  Meeco ISSUES (flat, decoys, nested, array elements) → UniVault verifies.
  *   B  UniVault issues (crypto-core createSdJwt) → Meeco verifies, and both read the same claims.
  *   C  Tampered presentations: both verifiers judge each one; the verdicts are compared.
+ *   D  crypto-core createPresentation() (Decision 065, what the wallet sends) → Meeco verifies it; and
+ *      createPresentation() presents an SD-JWT that MEECO issued (flat, nested, array elements).
  *
  * Meeco leaves aud and nonce to its caller (its options have no such fields) and does not know UniVault's policy, issuer
  * list, key windows or status; those are UniVault's alone and not compared. Disagreements are listed in
@@ -31,6 +33,7 @@ import {
 } from '@univault/crypto-core/node';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { hashBase64Url } from '../src/services/dpop-proof.js';
+import { withoutKb } from './presentations.js';
 import {
   verifyPresentation,
   type PresentationDeps,
@@ -54,6 +57,25 @@ const holderJwk = (() => {
   return { kty: 'EC' as const, crv: 'P-256' as const, x, y };
 })();
 const strangerKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
+/** The holder's signer for createPresentation(): the key stays in this file's KeyObject. */
+const holderSigner = {
+  alg: 'ES256' as const,
+  publicJwk: holderJwk,
+  sign: (data: Uint8Array) =>
+    new Uint8Array(
+      nodeSign('sha256', data, { key: holderPair.privateKey, dsaEncoding: 'ieee-p1363' }),
+    ),
+};
+/** createPresentation() of claim paths, for this file's verifier and nonce. */
+const present = (sdJwt: string, claims: string[]) =>
+  createPresentation({
+    sdJwt,
+    select: { claims },
+    signer: holderSigner,
+    nonce: NONCE,
+    audience: CLIENT_ID,
+    issuedAt: NOW_S - 5,
+  });
 
 let issuer: IssuerKeyPair;
 let issuerPublic: KeyObject;
@@ -309,8 +331,7 @@ describe('B. UniVault issues, Meeco verifies', () => {
       { kid: issuer.kid, privateKey: issuer.privateKeyPem },
       { holderJwk },
     );
-    const shown = createPresentation(sdJwt, Object.keys(ASKED));
-    const presentation = shown + kbJwt(shown);
+    const presentation = await present(sdJwt, Object.keys(ASKED));
     const ours = await byUniVault(presentation);
     const theirs = await byMeeco(presentation);
     expect(ours.outcome).toBe('accepted');
@@ -331,7 +352,7 @@ describe('C. tampered presentations: the verdict of each', () => {
       { kid: issuer.kid, privateKey: issuer.privateKeyPem },
       { holderJwk },
     );
-    valid = createPresentation(sdJwt, Object.keys(ASKED));
+    valid = withoutKb(await present(sdJwt, Object.keys(ASKED)));
     [jwt, ...disclosures] = valid.split('~').slice(0, -1) as [string, ...string[]];
   });
   const withKb = (presentation: string, over?: Record<string, unknown>, key?: KeyObject) =>
@@ -431,5 +452,80 @@ describe('C. tampered presentations: the verdict of each', () => {
     const theirs = await byMeeco(presentation);
     expect(ours.outcome === 'accepted' ? 'accepted' : ours.firstFailureCode).toBe(ourFailure);
     expect(theirs.ok).toBe(meecoAccepts);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('D. createPresentation() (Decision 065) and Meeco', () => {
+  const issueFlat = (claims: Record<string, unknown>) =>
+    createSdJwt(
+      { iss: ISS, vct: VCT, iat: NOW_S - 86_400, exp: NOW_S + 86_400, jti: JTI, ...claims },
+      Object.keys(claims),
+      { kid: issuer.kid, privateKey: issuer.privateKeyPem },
+      { holderJwk },
+    );
+
+  it.each([
+    ['the template’s claims', Object.keys(ASKED), 'accepted'],
+    ['one claim fewer', ['full_name', 'employee_id'], 'rejected'],
+    ['one claim more', [...Object.keys(ASKED), 'department'], 'rejected'],
+    ['nothing', [], 'rejected'],
+  ])('Meeco verifies what createPresentation() makes: %s', async (_label, chosen, outcome) => {
+    const sdJwt = await issueFlat({ ...ASKED, department: 'Hidden' });
+    const presentation = await present(sdJwt, chosen);
+    const theirs = await byMeeco(presentation);
+    expect(theirs.ok).toBe(true); // a well-formed SD-JWT+KB whatever the policy says
+    for (const name of [...Object.keys(ASKED), 'department'])
+      expect(Object.hasOwn(theirs.claims!, name)).toBe(chosen.includes(name));
+    expect((await byUniVault(presentation)).outcome).toBe(outcome);
+  });
+
+  it('createPresentation() presents a Meeco-issued SD-JWT (flat + decoys): accepted by both', async () => {
+    const sdJwt = await meecoIssue(
+      { ...ASKED, department: 'Hidden' },
+      { _sd: ['full_name', 'employee_id', 'designation', 'department'], _sd_decoy: 3 },
+    );
+    const presentation = await present(sdJwt, Object.keys(ASKED));
+    const ours = await byUniVault(presentation);
+    const theirs = await byMeeco(presentation);
+    expect(ours.outcome).toBe('accepted');
+    expect(ours.disclosedClaims).toEqual(ASKED);
+    expect(theirs.ok).toBe(true);
+    expect(theirs.claims).toMatchObject(ASKED);
+    expect(theirs.claims!.department).toBeUndefined();
+  });
+
+  it('a nested claim of a Meeco-issued SD-JWT: the parent comes along, both read the same object', async () => {
+    const designation = { title: 'Clerk', grade: 'B2' };
+    const sdJwt = await meecoIssue(
+      { ...ASKED, designation },
+      { _sd: ['full_name', 'employee_id', 'designation'], designation: { _sd: ['grade'] } },
+    );
+    // designation.grade selected: designation (its parent) is included automatically
+    const presentation = await present(sdJwt, ['full_name', 'employee_id', 'designation.grade']);
+    const ours = await byUniVault(presentation);
+    const theirs = await byMeeco(presentation);
+    expect(theirs.ok).toBe(true);
+    expect(ours.outcome).toBe('accepted');
+    expect(ours.disclosedClaims!.designation).toEqual(designation);
+    expect(theirs.claims!.designation).toEqual(designation);
+    // the parent alone: the nested member stays hidden from both
+    const parentOnly = await present(sdJwt, ['full_name', 'employee_id', 'designation']);
+    expect((await byMeeco(parentOnly)).claims!.designation).toEqual({ title: 'Clerk' });
+    expect((await byUniVault(parentOnly)).disclosedClaims!.designation).toEqual({ title: 'Clerk' });
+  });
+
+  it('an array element of a Meeco-issued SD-JWT: only that element; both agree, the policy refuses extra_claim', async () => {
+    const sdJwt = await meecoIssue(
+      { ...ASKED, languages: ['si', 'en', 'ta'] },
+      { _sd: ['full_name', 'employee_id', 'designation'], languages: { _sd: [0, 2] } },
+    );
+    const presentation = await present(sdJwt, [...Object.keys(ASKED), 'languages[2]']);
+    const theirs = await byMeeco(presentation);
+    expect(theirs.ok).toBe(true);
+    expect(theirs.claims!.languages).toEqual(['en', 'ta']);
+    const ours = await byUniVault(presentation);
+    expect(ours.checks.slice(0, 4).every((c) => c.status === 'passed')).toBe(true);
+    expect(ours.firstFailureCode).toBe('extra_claim');
   });
 });

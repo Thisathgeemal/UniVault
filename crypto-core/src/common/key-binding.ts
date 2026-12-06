@@ -5,15 +5,14 @@
  * that they have the private key of its `cnf`. No private key ever enters this library: the signer is a
  * callback (the wallet passes its key manager's sign()).
  *
- *   createPresentation()     issuer JWT + chosen disclosures, ending with "~"
- *   createKeyBindingJwt()    the KB-JWT over exactly that
+ *   createPresentation()     presentation.ts (Decision 065): THE builder of presentations and KB-JWTs
+ *   sdHash()                 sd_hash over `<JWT>~<disclosure>~…~`
  *   verifyKeyBinding()       the verifier's side. It does NOT check the issuer's signature:
  *                            call verifySdJwt() on the same text as well, always.
  */
 import { base64urlDecode } from '@sd-jwt/core';
 import { base64UrlToBytes, bytesToBase64Url } from './base64url.js';
 import { HOLDER_KEY_ALG, KB_JWT_TYP, SD_HASH_ALG } from './constants.js';
-import { decodeDisclosures } from './disclosures.js';
 import { sha256Hasher } from './hash.js';
 import { holderKeyOf, verifyEs256, type HolderPublicJwk } from './holder-key.js';
 
@@ -47,7 +46,6 @@ export class PresentationError extends Error {
 }
 
 const B64URL = /^[A-Za-z0-9_-]+$/;
-const ES256_SIGNATURE_BYTES = 64;
 
 function parseObject(segment: string): Record<string, unknown> | null {
   try {
@@ -76,68 +74,6 @@ const usesSha256 = (payload: Record<string, unknown>): boolean =>
 /** sd_hash (RFC 9901 §4.3.1): over the US-ASCII bytes of `<JWT>~<disclosure>~…~`. */
 export const sdHash = (presentation: string): string =>
   bytesToBase64Url(sha256Hasher(presentation, SD_HASH_ALG));
-
-/**
- * The SD-JWT with only the named claims disclosed, in the credential's order, ending with "~". A name that the
- * credential cannot disclose is an error: nothing is silently left out.
- */
-export function createPresentation(sdJwt: string, claimNames: readonly string[]): string {
-  if (typeof sdJwt !== 'string' || !sdJwt.endsWith('~')) {
-    throw new PresentationError('The credential must be an SD-JWT without a key-binding JWT');
-  }
-  const jwt = sdJwt.slice(0, sdJwt.indexOf('~'));
-  if (!payloadOf(jwt)) throw new PresentationError('The credential is not a compact SD-JWT');
-  const { valid, disclosures } = decodeDisclosures(sdJwt);
-  if (!valid) throw new PresentationError('The disclosures of the credential are not valid');
-  const wanted = new Set(claimNames);
-  if (wanted.size !== claimNames.length) throw new PresentationError('A claim is named twice');
-  const chosen = disclosures.filter(({ name }) => wanted.has(name));
-  if (chosen.length !== wanted.size) {
-    throw new PresentationError('A claim is named that the credential cannot disclose');
-  }
-  return [jwt, ...chosen.map(({ encoded }) => encoded), ''].join('~');
-}
-
-export interface KeyBindingInput {
-  /** The issuer JWT and the chosen disclosures, ending with "~" (createPresentation()). */
-  presentation: string;
-  /** The verifier (RFC 9901 §4.3: one string). */
-  aud: string;
-  /** The verifier's, for this one presentation. */
-  nonce: string;
-  /** Seconds. Default: now. */
-  iat?: number;
-  /** ES256 with the key of the credential's cnf: the raw 64 bytes r || s over these bytes. */
-  sign: (data: Uint8Array) => Uint8Array | Promise<Uint8Array>;
-}
-
-/** The compact KB-JWT. `presentation + kbJwt` is what goes to the verifier (SD-JWT+KB). */
-export async function createKeyBindingJwt(input: KeyBindingInput): Promise<string> {
-  const { presentation, aud, nonce, sign } = input;
-  const parts = typeof presentation === 'string' ? presentation.split('~') : [];
-  const payload = parts.length >= 2 && parts.at(-1) === '' ? payloadOf(parts[0]!) : null;
-  if (!payload || !parts.slice(1, -1).every((d) => B64URL.test(d))) {
-    throw new PresentationError('The presentation must be an SD-JWT that ends with "~"');
-  }
-  if (!usesSha256(payload)) throw new PresentationError('Only SHA-256 is supported');
-  if (holderKeyOf(payload).state !== 'valid') {
-    throw new PresentationError('The credential is not bound to a holder key');
-  }
-  if (typeof aud !== 'string' || aud === '') throw new PresentationError('aud is required');
-  if (typeof nonce !== 'string' || nonce === '') throw new PresentationError('nonce is required');
-  const iat = input.iat ?? Math.floor(Date.now() / 1000);
-  if (!Number.isInteger(iat) || iat <= 0) throw new PresentationError('iat must be in seconds');
-
-  const utf8 = new TextEncoder();
-  const encode = (value: object) => bytesToBase64Url(utf8.encode(JSON.stringify(value)));
-  const header = { typ: KB_JWT_TYP, alg: HOLDER_KEY_ALG };
-  const signed = `${encode(header)}.${encode({ iat, aud, nonce, sd_hash: sdHash(presentation) })}`;
-  const signature = await sign(utf8.encode(signed));
-  if (!(signature instanceof Uint8Array) || signature.length !== ES256_SIGNATURE_BYTES) {
-    throw new PresentationError('The signer must return the 64 bytes of an ES256 signature');
-  }
-  return `${signed}.${bytesToBase64Url(signature)}`;
-}
 
 export interface VerifyKeyBindingOptions {
   expectedAud: string;

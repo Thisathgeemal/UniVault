@@ -312,6 +312,21 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **Others (verify):** EUDI relying parties and wallet providers are expected to keep logs of presentations, and the ARF describes a holder-side transaction log (verify the current ARF requirements and what they may contain). Whether other verifier products hash-chain
   their audit logs or pseudonymise network data for analytics: (verify). Certificate Transparency uses Merkle trees with signed tree heads published outside the log, which is the kind of external anchor UniVault lacks (verify the details before citing).
 
+### 2.29 One presentation builder; the holder key passed as a signer
+
+- **What we do:** one function, crypto-core `createPresentation({ sdJwt, select, signer, nonce, audience, issuedAt? })` (Decision 065), builds every SD-JWT+KB in UniVault: the wallet's share flow, the backend's tests and the evidence scripts. It checks every
+  disclosure against the issuer JWT (RFC 9901 §7.1), selects by claim path (`address.city`, `nationalities[1]`) or exact disclosure and adds the parents a nested or array claim needs, keeps encoding and order, checks that `cnf.jwk` is the signer's key, and makes a
+  KB-JWT with exactly `{ typ, alg }` and `{ iat, aud, nonce, sd_hash }`, all before the signer is called. The holder key is a signer `{ alg, publicJwk, sign }`; in the wallet, `sign` is the key manager's AuthProof-gated `signKeyBinding()` (Decision 048).
+- **Why:** several hand-glued builders could each drift (sd_hash, aud, order); a signer keeps the private key in the key manager (and keeps hardware-backed keys possible) instead of reading it out for every share; checking before signing means a refused share never spends the
+  holder's authorisation.
+- **Strengths:** a property test (fast-check, 200 random credentials and subsets per template, fixed seed) shows the builder and the backend's `verifyPresentation()` agree exactly (accepted iff the template is satisfied, else `missing_claim` / `extra_claim`);
+  cross-checked with two independent libraries (`@meeco/sd-jwt` both ways, including Meeco-issued nested and array credentials; `@sd-jwt/core`); 13 typed error codes with fixed messages; the wallet test proves no private value reaches crypto-core.
+- **Limitations:** the schemas are flat today, so nested and array paths are exercised with synthetic and Meeco-issued credentials only; claim names containing `.` or `[` cannot be addressed by path (use the `disclosures` form); the KB-JWT signature is not re-verified
+  after signing (a wrong signer is caught by the thumbprint check and, at the latest, by the verifier).
+- **Others (verify):** `@sd-jwt/core` 0.25 (`SDJwtInstance.present()` with a presentation frame and a `kbSigner` callback given to the instance) keeps the key behind a callback too; `@meeco/sd-jwt` 1.3.2 has no presentation builder (only `combineSDJWT(jwt,
+disclosures, kbJwt?)`: the caller picks the disclosures and makes the KB-JWT); the EUDI reference wallets sign key binding with a platform-keystore key (verify the exact APIs and versions before citing). Whether they check `cnf` against the signer before signing, and
+  how they address nested and array elements (frames vs. paths): (verify).
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")

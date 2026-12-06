@@ -42,9 +42,10 @@ supervisor review every Sunday.
 ```
 crypto-core/      shared crypto library (TypeScript) – @univault/crypto-core
   src/common/       universal (Node + React Native): decodeDisclosures, validateDisclosures, processDisclosures (RFC 9901 §7.1 for a verifier: nested, array elements; MIN_SALT_LENGTH 16), decodeSdJwt, verifySdJwt, verifyRs256, verifyJwt, sha256Hasher, computeEcJwkThumbprint,
-                    bytesToBase64Url, base64UrlToBytes; holder binding: validateHolderPublicJwk, verifyEs256, createPresentation,
-                    createKeyBindingJwt, verifyKeyBinding
-  src/node/         Node only: generateIssuerKeys, save/loadIssuer*, toJwks, computeRsaJwkThumbprint, createSdJwt, createJwt, verifySdJwt
+                    bytesToBase64Url, base64UrlToBytes; holder binding: validateHolderPublicJwk, verifyEs256, verifyKeyBinding, sdHash;
+                    presentation.ts = createPresentation() / createPresentationWithDetails(): THE builder of presentations AND key-binding JWTs (Decision 065)
+  src/node/         Node only: generateIssuerKeys, save/loadIssuer*, toJwks, computeRsaJwkThumbprint, createSdJwt, createJwt, verifySdJwt,
+                    signerFromPrivateJwkForTesting (testing-signer.ts: tests and scripts only; Metro refuses ./node)
   src/bench/        `@univault/crypto-core/bench`: the crypto benchmark (operations, vectors, runner, targets); bench/ = its Node.js runner (npm run bench) and fixture generator
   examples/         demo scripts (npm run demo:issue | demo:verify | demo:disclosures | demo:binding)
 claims-validation/ @univault/claims-validation (Decision 018): the ONE Ajv configuration, error
@@ -205,7 +206,8 @@ docs/
   dev-log/          sprint logs, decisions.md, evidence/ screenshots
   spikes/sd-jwt/    SD-JWT library compatibility spike
 scripts/          check-secrets.js, generate-synthetic-data.mjs
-  evidence/         wallet-client.mjs = the test wallet (also the delivery e2e spec's);
+  evidence/         wallet-client.mjs = the test wallet (also the delivery e2e spec's); s3-engine-fixtures.mjs (present() = createPresentation(),
+                    forgeKeyBindingJwt() = attacks only); s3-create-presentation-demo.mjs, s3-create-presentation-benchmark.mjs;
                     s1-revocation.ps1, s1-status.ps1 (against npm run dev), s1-keys.ps1
                     (self-contained: own throwaway database, keys and passphrase)
 ```
@@ -228,6 +230,7 @@ cleanly.)
 - `micro-rsa-dsa-dh` 0.4.0 (crypto-core: RS256 VERIFICATION only, Decision 030); `@noble/hashes` 2.4.0 (crypto-core); `@noble/curves` 2.4.0 (root dev dependency,
   used by the SD-JWT spike; wallet and crypto-core dependency for ES256, Decisions 007 and 027)
 - `ws` 8.23.1 (backend: the WebSocket channel; `@types/ws` 8.18.2)
+- `fast-check` 4.11.0 (crypto-core AND backend **devDependency only**, Decision 065: the property tests of `createPresentation()`; fixed seed 20261206, `FC_SEED` overrides)
 - `@meeco/sd-jwt` 1.3.2 (wallet AND backend **devDependency only**, Decision 049: the independent implementation of `wallet/test/presentation-interop.test.ts`, `backend/test/presentation-interop.test.ts` and `scripts/evidence/s3-decode-presentation.mjs`; never import it from `src/` or `app/`. Not `@sd-jwt/core` for this: crypto-core ships it)
 - Express 5.3, zod 4, pino 10, Drizzle ORM 0.45, PGlite 0.5, jose 6, ajv 8.20,
   Vitest 5.1.1 (backend: express 5.3.0, zod 4.6.7, pino 10.4.0, drizzle-orm 0.45.4,
@@ -297,11 +300,11 @@ migrations by hand.
 ## Commands
 
 ```
-cd crypto-core && npm test                  # crypto-core tests (823) + coverage: npm run test:coverage
+cd crypto-core && npm test                  # crypto-core tests (916) + coverage: npm run test:coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation, templates and the name rule (115 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (102 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
-cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 2468 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
+cd wallet && npm run typecheck | lint | test | test:coverage | doctor   # 2473 tests (mains power: battery throttling causes timeouts, Issue 17); doctor = expo-doctor (20/20)
 cd wallet && npm run android | ios | fixture:diagnostics | art:placeholder
 cd wallet && npm run check:benchmark-bundle   # two real exports: nothing of the benchmark in a normal bundle (PowerShell)
 cd crypto-core && npm run bench | bench:interpreter [-- --runs 100]   # PC baseline of the crypto benchmark
@@ -313,7 +316,7 @@ cd portal-core && npm run build | typecheck | test | test:coverage   # shared po
 cd verifier-portal && npm run dev           # http://localhost:5174
 cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 268 tests (99 / 99 / 99 / 99); 14 e2e on :4101 and :5181
 cd issuer-portal && npm run test:e2e:delivery   # only: portal click → test wallet told and pulls (Decision 036)
-cd backend && npm test                      # backend tests (1952; rebuilds crypto-core and claims-validation first)
+cd backend && npm test                      # backend tests (1961; rebuilds crypto-core and claims-validation first)
 cd backend && npm run test:fast             # only the fast (parallel) project; test:heavy = only the heavy one
 cd backend && npm run test:coverage         # fails below thresholds: 90 / 86 / 93 / 90 (stmts/branches/funcs/lines)
 cd backend && npm run typecheck             # tsc --noEmit (also rebuilds crypto-core first)
@@ -332,6 +335,8 @@ npm run evidence:benchmark [-- --n 200]     # from repo root: verifyPresentation
 npm run evidence:attacks                    # from repo root: one valid presentation + 8 attacks, as a table (test keys only)
 npm run evidence:status-demo                # from repo root: one presentation vs every status kind (Decisions 060, 061)
 npm run evidence:decode-presentation        # from repo root: a synthetic presentation decoded, UniVault + @meeco/sd-jwt
+npm run evidence:create-presentation        # from repo root: createPresentation() on a synthetic KYC credential: 4 cases, backend + Meeco verdicts (Decision 065)
+npm run evidence:benchmark-create [-- --n 200]   # from repo root: createPresentation() timings (self-contained)
 npm run evidence:decode-request -- <file>   # from repo root: a request object checked as a wallet does (needs a backend)
 npm run evidence:db-encrypted [-- <url>]    # from repo root: stored disclosures are ciphertext (read-only; stop npm run dev)
 cd backend && npm run analytics:export -- --from <date> --to <date> --out analytics-out/events.csv [--format jsonl] [--keep-org-ids]   # pseudonymised events + .dictionary.json (backend STOPPED with PGlite)
@@ -457,15 +462,15 @@ of `D:/...`. See Sprint 1, Issue 6.
     Review screen order (mobile-wallet.md §30.1): identity card → purpose → type and claim names → credentials → Continue / Decline. Before consent only two GETs (request_uri, platform keys), one once the keys are cached: `verification-request-ui.test.tsx` asserts it.
     Platform keys: in-memory cache in `verifier-identity.ts` (`PLATFORM_KEYS_TTL_MS` 1 h, one refresh on an unknown kid, failures not cached); `test/setup.ts` clears it before each test (`clearPlatformKeysCache()`).
   - **Sharing (mobile-wallet.md §31):** consent on the request's own route (a route change forgets the request), values only through `useVaultRecord()`; Share ONLY after `authenticateForShare()` (§31.2); then ONLY `sharePendingRequest(proof, …)` (takes the request out of memory at
-    once) → `claimsToShare()` (every required claim + ONLY the optional ones the holder turned on, checked with `isClaimSet()` before signing, else `mismatch` and nothing sent; disclosures only, never one more) → `buildPresentation()` (crypto-core `createPresentation()` + `createKeyBindingJwt()`, `aud` = whole `client_id`, the request's nonce, signed by `keys.signKeyBinding()` of
-    the credential's own key with the AuthProof) → `sendPresentation()` (form-encoded `vp_token` = `{ <query id>: [presentation] }` and `state`; one more try ONLY when no answer came, never after an answer). Outcomes `accepted` | `rejected` | `shared` | `refused` | `not-sent` | `unknown`: say "nothing was
+    once) → `claimsToShare()` (every required claim + ONLY the optional ones the holder turned on, checked with `isClaimSet()` before signing, else `mismatch` and nothing sent; disclosures only, never one more) → `buildPresentation()` (ONE call of crypto-core `createPresentation()`, Decision 065: `aud` = whole `client_id`, the request's nonce, signer = `keys.keyBindingSigner(kid, proof)` = the credential's own key's
+    public JWK + `signKeyBinding()` with the AuthProof) → `sendPresentation()` (form-encoded `vp_token` = `{ <query id>: [presentation] }` and `state`; one more try ONLY when no answer came, never after an answer). Outcomes `accepted` | `rejected` | `shared` | `refused` | `not-sent` | `unknown`: say "nothing was
     shared" only when it certainly was not sent. **The verifier's outcome (Decision 049):** the backend's 200 answer to a `vp_token` is built ONLY by `responseBody()` (`verifications.routes.ts`) from the session state: `{ univault_outcome: 'accepted' | 'rejected' }`, `{}` for a decline; NEVER add a reason code, check name or detail to it (forgery oracle; a test greps the body for every code). The wallet reads it ONLY through `holderOutcomeOf()` (exact strings, else `shared` = delivered, outcome unknown). History: `vault.recordShare()` with claim NAMES only (it refuses anything else); never log or store the presentation, KB-JWT, nonce or values.
   - **Live data on open screens (sprint-3.md Issue 6):** NEVER use a non-null assertion (`!`) or `find(...)!` on data that can change while a screen is open (vault matches and statuses from the live channel, expiry, deletions). Derive the selection from the current data (consent: `matchFor()`, `null` = choose again with "no longer valid") and render a dependent component only with a value. `sharePendingRequest()` re-checks the chosen credentials' status (`USABLE_STATUSES`) right before signing and returns `{ gone }` (nothing sent, request put back); the request flow has its own `ErrorBoundary` fallback ("nothing was shared").
   - **Optional claims in the wallet (Decision 047, mobile-wallet.md §31.1):** `readDcql()` accepts only claim sets that are every combination of the optional claims (else `dcql-claim-sets-unsupported`); matching = every REQUIRED claim. On the consent optional claims are
     OFF by default (`Toggle`, value shown only when on; "Not in your credential" disabled) and reset when another credential is chosen; required ones show a lock. Never pre-select an optional claim; toggling sends nothing.
   - **Authorising every share (Decision 048, wallet-authentication.md §12, holder-keys.md §12):** EVERY Share calls `authenticateForShare(request, { details })` (`src/security/share-auth.ts`: `authenticate()` with "Share N details with <verifier>", biometric first, PIN
     otherwise; no cache, the app unlock never counts; no proof once the request ended). It mints an `AuthProof` (`src/security/auth-proof.ts`: request nonce, 30 s, one signature per query; private constructor + registry of minted proofs); ONLY `share-auth.ts`
-    imports `mintAuthProof` (a test reads every file). `sharePendingRequest()` checks it before anything and ends it in `finally`. `keys.signKeyBinding(kid, data, proof)` is THE signer of key-binding JWTs (proof checked before the key is read); `sign()` / `signJwt()`
+    imports `mintAuthProof` (a test reads every file). `sharePendingRequest()` checks it before anything and ends it in `finally`. `keys.signKeyBinding(kid, data, proof)` is THE signer of key-binding JWTs (proof checked before the key is read), reached by crypto-core only through `keys.keyBindingSigner(kid, proof)`; `sign()` / `signJwt()`
     refuse `typ` kb+jwt (`AUTH_REQUIRED`): never sign a KB-JWT another way. Failures stay on the consent with a reason (cancelled, locked-out, expired, no-pin), nothing built or sent. Holder keys are NOT encrypted per share (Level 2 blocked: the live channel signs
     with them unattended, Decision 034); never call it "cryptographically enforced".
   - **Verification events (Decisions 062–064, `docs/analytics/verification-events.md`, `docs/security/verification-events.md`):** write ONLY through `recordEvent()` (`verification-events.ts`), which builds the row from the `EventInput` allow-list field by
@@ -596,7 +601,7 @@ of `D:/...`. See Sprint 1, Issue 6.
     `PREFERENCE_KEYS` (`src/lib/preferences.ts`; test-enforced: only these keys, each only with its
     allowed values): `univault.language` (`en`|`si`), `univault.appearance`
     (`system`|`light`|`dark`), `univault.onboardingCompleted` (`true`),
-    `univault.privacyAcknowledgedAt` (JSON `{ at: ISO instant, version: "privacy-v3" }`),
+    `univault.privacyAcknowledgedAt` (JSON `{ at: ISO instant, version: "privacy-v4" }`; v4 = what the verification service records about a check, 6 Dec 2026),
     `univault.lockDelay` (`immediately`|`30s`|`1m`|`5m`), `univault.installationId` (random hex). Keys,
     credentials, SD-JWTs, claims, tokens, PIN material and anything personal go in secure storage
     (`expo-secure-store`), never AsyncStorage: today `univault.pinVerifier` and
@@ -665,7 +670,7 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
     enrolled biometric matched).
   - **Holder keys (Decision 027, `docs/security/holder-keys.md`): private keys never leave
     `src/security/keys.ts`.** Everything else uses `createKey`, `getPublicJwk`, `sign`, `signJwt`
-    by kid (`signKeyBinding` with an AuthProof for key-binding JWTs, Decision 048); never add a function that returns or exports a private key, never log keys, signatures
+    by kid (`signKeyBinding` with an AuthProof for key-binding JWTs, Decision 048; `keyBindingSigner(kid, proof)` = the `HolderSigner` crypto-core's `createPresentation()` gets, Decision 065); never add a function that returns or exports a private key, never log keys, signatures
     or the index, and throw only `HolderKeyError` (fixed messages, no cause). ES256 via
     `@noble/curves`, kid via crypto-core's `computeEcJwkThumbprint`, randomness only through
     `secureRandomBytes()` (`src/lib/crypto-setup.ts`; no fallback). Each received credential gets its
@@ -781,8 +786,10 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
   hashing or disclosures in the backend.
 - **Holder keys and key binding (Decisions 010, 027; `docs/security/token-binding.md` §7):** a holder's public key from outside goes
   only through `validateHolderPublicJwk()`. `createSdJwt(claims, disclosable, key, { holderJwk })` makes `cnf` (never pass
-  `cnf` as a claim; `null` = unbound on purpose, tests only). Present with `createPresentation()` + `createKeyBindingJwt()`
-  (signer = a callback). **A verifier calls `verifySdJwt()` AND `verifyKeyBinding()` on the same text and requires `typ`
+  `cnf` as a claim; `null` = unbound on purpose, tests only). Present ONLY with crypto-core
+  `createPresentation({ sdJwt, select, signer, nonce, audience, issuedAt? })` (Decision 065; README "createPresentation(input)"): THE builder of presentations and KB-JWTs; the holder key is a SIGNER
+  `{ alg, publicJwk, sign }`, never a private key (wallet: `keyBindingSigner()`; tests/scripts: `signerFromPrivateJwkForTesting()` of `/node`). Never build a KB-JWT another way; negative tests that need
+  what it refuses (another key, `sd_hash` over other text, a foreign or doubled disclosure) FORGE it with a function named `forge…` (backend `test/presentations.ts`, `s3-engine-fixtures.mjs`). **A verifier calls `verifySdJwt()` AND `verifyKeyBinding()` on the same text and requires `typ`
   `dc+sd-jwt`:** `verifyKeyBinding()` does not check the issuer's signature. Nonces are single use: the caller's duty.
 - **Transactions (PGlite):** inside `db.transaction(async (tx) => …)`, every
   query must use `tx`, never `db`. PGlite has one connection, so a `db` query
@@ -1294,20 +1301,21 @@ secrets or personal data may appear in responses or logs.
   | 062 | Verification events: a minimised event model for analytics and audit          | Accepted |
   | 063 | Pseudonymous network hint (HMAC of the prefix, daily key) instead of IPs      | Accepted |
   | 064 | Verification events append-only and hash-chained per organisation             | Accepted |
+  | 065 | Single createPresentation in crypto-core; holder key passed as a signer       | Accepted |
 
 - **Evidence screenshots:** `docs/dev-log/evidence/s<sprint>-<YYYY-MM-DD>-<feature>-<what>.png`.
 - **Commits:** include the Jira key, e.g. `SCRUM-XX: <summary>`.
 
 ## Done so far (Sprint 1, Sprint 2 from 27 Nov, Sprint 3 from 1 Dec)
 
-Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-validation 1 Dec; the portals and their packages 1 Dec): **crypto-core 867 tests** (16 files, 3 Dec; 99.6% statements, 98.44% branches, 100% functions, 99.77% lines), **backend
-1952 tests** (52 files in two Vitest projects, 4 Dec; 95.1% statements, 92.93% branches, 96.95% functions, 95.24% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
+Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-validation 1 Dec; the portals and their packages 1 Dec): **crypto-core 916 tests** (17 files, 6 Dec; 99.55% statements, 98.46% branches, 100% functions, 99.69% lines), **backend
+1961 tests** (53 files in two Vitest projects, 6 Dec; 95.1% statements, 92.93% branches, 96.95% functions, 95.24% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
 files; 98.2% statements, 92.86% branches, 98.46% functions, 98.82% lines;
 thresholds 96 / 91 / 97 / 98) plus **19 Playwright e2e tests**, **portal-core 66 tests** (6 files; 98.64% statements,
 94.71% branches, 98.31% functions, 99.46% lines; thresholds 98 / 94 / 98 / 99), **verifier-portal 268 tests** (10 files, 4 Dec; 99.73% statements,
 99.7% branches, 99.2% functions, 99.85% lines; thresholds 99 / 99 / 99 / 99) plus **14 Playwright e2e tests**, **portal-ui 102
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
-thresholds 99 / 94 / 99 / 99), **wallet 2468 tests** (56 files, Jest + RNTL, 4 Dec; 99.58% statements, 97.79% branches, 99.39% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
+thresholds 99 / 94 / 99 / 99), **wallet 2473 tests** (57 files, Jest + RNTL, 6 Dec; 99.58% statements, 97.79% branches, 99.39% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 115 tests** (3 files, 4 Dec; 99.41%
 statements, 94.91% branches, 100% functions, 99.31% lines; thresholds 98 / 89 / 100 / 98),
 all passing.
@@ -1603,3 +1611,7 @@ replaces }`.
   `verification_events` with 11 event types and an allow-list of columns; `verification_event_chains`), events in the same transaction as every session change, refusals (six codes) and over-limit fetches recorded without changing an answer, all failed reason codes,
   timings, the wallet's `UniVault-Wallet` header (wallet sends it on the verification calls only), daily-keyed network hints, `GET /verifier/events` (admins), `npm run analytics:export | verify-chain | generate-synthetic`, retention 180 days with checkpoints;
   carried over: database-design.md documents 0018–0024, `backend/tmp-check.mjs` (scratch) deleted, the decode-request note in the session API guide. Evidence guide `docs/dev-log/evidence/s3-verification-events-guide.md`; screenshots not taken.
+- **One presentation builder** (6 Dec, Sprint 3, Decision 065, crypto-core README "createPresentation(input)", `docs/verification/verification-test-matrix.md` §9): crypto-core `createPresentation()` (selection by claim path or disclosure, parents
+  added, `cnf` = the signer's key by thumbprint, typed `CreatePresentationError` codes, KB-JWT exactly `{typ,alg}` / `{iat,aud,nonce,sd_hash}`) replaces `createPresentation(names)` + `createKeyBindingJwt()`; wallet `share.ts` → `keys.keyBindingSigner()`
+  (AuthProof-backed), backend tests (`test/presentations.ts`) and the evidence scripts use it; fast-check property tests (200 runs, seed 20261206), Meeco interop both ways (no disagreement), `evidence:create-presentation`, `evidence:benchmark-create`.
+  Also: Decision 063 reviewed (per-day key already derived), wallet privacy text `privacy-v4` (what a check records; Sinhala needs review). Not run on a phone yet.

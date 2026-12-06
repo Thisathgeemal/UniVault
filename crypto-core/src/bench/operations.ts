@@ -11,11 +11,8 @@ import { decodeDisclosures, disclosureDigest } from '../common/disclosures.js';
 import { sha256Hasher } from '../common/hash.js';
 import { verifyEs256, type HolderPublicJwk } from '../common/holder-key.js';
 import { computeEcJwkThumbprint } from '../common/jwk-thumbprint.js';
-import {
-  createKeyBindingJwt,
-  createPresentation,
-  verifyKeyBinding,
-} from '../common/key-binding.js';
+import { verifyKeyBinding } from '../common/key-binding.js';
+import { createPresentation, type HolderSigner } from '../common/presentation.js';
 import { verifyRs256, type RsaPublicKeyInput } from '../common/rs256.js';
 import { EMPLOYMENT, ISSUER_JWK, KYC, RS256, type CredentialFixture } from './fixtures.js';
 import { PORTRAIT_BYTES, portraitDisclosure, syntheticBytes } from './portrait.js';
@@ -303,37 +300,46 @@ export function createOperations(
 
   // --- Presentation
   const chosen = ['designation', 'department'];
-  const presentation = createPresentation(employment, chosen);
   const policy = {
     expectedAud: 'https://verifier.example',
     expectedNonce: 'benchmark-nonce',
     now: FIXTURE_NOW,
     maxAgeSeconds: 300,
   };
-  const createKb = () =>
-    createKeyBindingJwt({
-      presentation,
-      aud: policy.expectedAud,
+  const present = (signer: HolderSigner) =>
+    createPresentation({
+      sdJwt: employment,
+      select: { claims: chosen },
+      signer,
       nonce: policy.expectedNonce,
-      iat: FIXTURE_NOW,
-      sign: signWithPublishedKey,
+      audience: policy.expectedAud,
+      issuedAt: FIXTURE_NOW,
     });
+  const holderSigner: HolderSigner = {
+    alg: 'ES256',
+    publicJwk: RFC6979_HOLDER_JWK,
+    sign: signWithPublishedKey,
+  };
+  // the selection alone (parse, digests, choice, sd_hash): a signer that does no ECDSA
+  const noSignature = new Uint8Array(64);
+  const selectionOnly: HolderSigner = { ...holderSigner, sign: () => noSignature };
   add('presentation', 'Choose 2 claims (40 KB portrait kept back)', {
-    check: () => {
-      const { valid, disclosures } = decodeDisclosures(createPresentation(employment, chosen));
+    check: async () => {
+      const shown = await present(selectionOnly);
+      const { valid, disclosures } = decodeDisclosures(shown.slice(0, shown.lastIndexOf('~') + 1));
       const names = disclosures.map(({ name }) => name).sort();
       assertCheck(valid && names.join() === 'department,designation', 'the two chosen claims');
     },
-    run: () => createPresentation(employment, chosen),
+    run: () => present(selectionOnly),
   });
-  add('kb-jwt-create', 'KB-JWT create', {
+  add('kb-jwt-create', 'createPresentation: 2 claims + KB-JWT', {
     target: TARGETS.kbJwtCreate,
     check: async () =>
       assertCheck(
-        verifyKeyBinding(presentation + (await createKb()), policy).valid,
+        verifyKeyBinding(await present(holderSigner), policy).valid,
         'own KB-JWT verifies',
       ),
-    run: createKb,
+    run: () => present(holderSigner),
   });
   let withKb = '';
   add('kb-jwt-verify', 'KB-JWT verify (verifyKeyBinding)', {
@@ -344,7 +350,7 @@ export function createOperations(
       );
       const other = { ...RFC9901_POLICY, expectedNonce: 'other' };
       assertCheck(!verifyKeyBinding(RFC9901_PRESENTATION, other).valid, 'wrong nonce');
-      withKb = presentation + (await createKb());
+      withKb = await present(holderSigner);
     },
     run: () => verifyKeyBinding(withKb, policy),
   });

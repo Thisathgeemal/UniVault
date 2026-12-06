@@ -10,6 +10,7 @@ export * from './common/rs256.js';
 export * from './common/jwt.js';
 export * from './common/holder-key.js';
 export * from './common/key-binding.js';
+export * from './common/presentation.js';
 export {
   verifySdJwt,
   type CheckName,

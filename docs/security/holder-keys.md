@@ -39,7 +39,7 @@ sequenceDiagram
     W->>W: verifySdJwt(expectedHolderJwk = the key it made), then store
     Note over W,V: Presentation proves possession (Sprint 3)
     V->>W: nonce and audience
-    W->>W: createPresentation() with the chosen claims, createKeyBindingJwt() signed ES256
+    W->>W: createPresentation() (Decision 065): chosen claims + KB-JWT, signer = keyBindingSigner()
     W-->>V: issuer JWT ~ disclosures ~ KB-JWT (iat, aud, nonce, sd_hash)
     V->>V: verifySdJwt() with typ dc+sd-jwt: issuer signature, disclosures, cnf
     V->>V: verifyKeyBinding(): KB-JWT with the key in cnf
@@ -212,8 +212,15 @@ payload  { "aud": "<credential issuer>", "iat": <now>, "nonce": "<c_nonce>" }
 
 ## 11. The key-binding JWT when presenting (RFC 9901 section 4.3)
 
-crypto-core builds it (`createKeyBindingJwt()`); the wallet's `signKeyBinding(kid, data, proof)` is the signer, so the private key stays in
-`keys.ts`. `wallet/test/keys.test.ts` does this with a real wallet key; the consent screen uses it through `share.ts` `buildPresentation()` (mobile-wallet.md §31).
+crypto-core builds it, together with the presentation, in ONE function: `createPresentation({ sdJwt, select, signer, nonce,
+audience })` (Decision 065). It gets a **signer, never a key**: `keys.ts` `keyBindingSigner(kid, proof)` returns
+`{ alg: 'ES256', publicJwk, sign }`, where `publicJwk` is the credential key's public JWK from the index and `sign` is
+`signKeyBinding(kid, data, proof)`. So the private key stays in `keys.ts`, every signature still needs the AuthProof, and
+crypto-core checks that `publicJwk` is the credential's `cnf.jwk` (RFC 7638 thumbprint) before it asks for a signature:
+a refused presentation never spends the proof. `wallet/test/keys.test.ts` does this with a real wallet key;
+`wallet/test/share-signer.test.ts` checks that `share.ts` `buildPresentation()` (mobile-wallet.md §31) passes exactly this
+signer and nothing private. Tests and scripts outside the wallet use `signerFromPrivateJwkForTesting()` of crypto-core's
+Node.js entry, which Metro refuses to bundle.
 
 ```
 header   { "typ": "kb+jwt", "alg": "ES256" }

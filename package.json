@@ -17,6 +17,8 @@
     "evidence:deps": "npm --prefix backend run build:deps",
     "evidence:attacks": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-attack-demo.mjs",
     "evidence:benchmark": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-verify-benchmark.mjs",
+    "evidence:benchmark-create": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-create-presentation-benchmark.mjs",
+    "evidence:create-presentation": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-create-presentation-demo.mjs",
     "evidence:status-demo": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-status-demo.mjs",
     "evidence:decode-presentation": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-decode-presentation.mjs",
     "evidence:decode-request": "node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-decode-request.mjs",

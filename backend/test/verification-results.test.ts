@@ -11,7 +11,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findTemplate } from '@univault/claims-validation/templates';
-import { createKeyBindingJwt, createPresentation } from '@univault/crypto-core';
 import { count, eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import request from 'supertest';
@@ -35,6 +34,7 @@ import { CHECK_IDS, REASON_CODES } from '../src/services/presentation-verificati
 import { purgeExpiredDisclosures } from '../src/services/verification-results.service.js';
 import { createVerifierKeysService } from '../src/services/verifier-keys.service.js';
 import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
+import { presentClaims } from './presentations.js';
 import { dbError } from './db/helpers.js';
 
 const BASE = 'https://univault.example';
@@ -219,17 +219,12 @@ async function presentation(
   names: string[],
   to: Pick<Fetched, 'nonce' | 'clientId'>,
 ): Promise<string> {
-  const shown = createPresentation(sdJwt, names);
-  return (
-    shown +
-    (await createKeyBindingJwt({
-      presentation: shown,
-      aud: to.clientId,
-      nonce: to.nonce,
-      iat: Math.floor(now.getTime() / 1000),
-      sign: holder.sign,
-    }))
-  );
+  // createPresentation() (Decision 065), as the wallet makes it
+  return presentClaims(sdJwt, names, holder, {
+    audience: to.clientId,
+    nonce: to.nonce,
+    issuedAt: Math.floor(now.getTime() / 1000),
+  });
 }
 const vpToken = (templateId: string, token: string) => JSON.stringify({ [templateId]: [token] });
 const answer = (session: Fetched, vp: string) =>

@@ -735,6 +735,9 @@ export const en = {
       checkingTitle: 'Checking whether credentials are valid',
       checking:
         'While the wallet is open and online, it asks each organisation whether the credentials it gave you are still valid, and that organisation can tell the wallet when one changes. So the organisation sees when your wallet is open, its internet address and which of its credentials you keep. It sees nothing about your other credentials, and nobody else is asked.',
+      loggingTitle: 'What is recorded when you share',
+      logging:
+        'When a verifier checks what you share, the verification service keeps a short record of the check: when it happened, its outcome as a code (for example “accepted” or “expired”), the phone platform and app version (for example “android/1.0.0”) and a network code that changes every day and cannot be turned back into your internet address. It never records your details, what you shared or who you are. These records are deleted after 180 days.',
       univaultTitle: 'What UniVault receives',
       univault: 'Nothing. The wallet sends nothing to UniVault when you share.',
       removingTitle: 'If you remove the app',
