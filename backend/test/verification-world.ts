@@ -26,7 +26,7 @@ import { createCredentialStatusService } from '../src/services/credential-status
 import { createCredentialsService } from '../src/services/credentials.service.js';
 import { createVerifierKeysService } from '../src/services/verifier-keys.service.js';
 import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
-import { presentClaims } from './presentations.js';
+import { presentClaims, type TestHolderKey } from './presentations.js';
 
 export const BASE = 'https://univault.example';
 export const PASSPHRASE = 'verification-world-passphrase';
@@ -57,6 +57,8 @@ export interface VerificationWorld {
   logged: string[];
   /** Employment credential of the holder (an SD-JWT with every claim disclosable). */
   employment: { id: string; sdJwt: string };
+  /** The holder's key (cnf.jwk of `employment`): for the attacker's forged KB-JWTs of the security tests only. */
+  holder: TestHolderKey;
   now: Date;
   /** Milliseconds every issuer lookup of verifyPresentationForSession() waits (0 = none). */
   delayMs: number;
@@ -205,6 +207,7 @@ export async function createVerificationWorld(
     store,
     logged,
     employment: { id: pending.body.id as string, sdJwt: signed.sdJwt },
+    holder: { jwk: holderJwk, sign: holderSign },
     get now() {
       return live.now;
     },

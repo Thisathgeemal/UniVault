@@ -16,7 +16,7 @@ Sprint 3.
 
 ```
 npm install
-npm test          # vitest (1012 tests, 259 of them Wycheproof RSA vectors; fast-check: 2 properties of createPresentation and 1 of verifyPresentation, 200 runs each, plus a 1000-mutant tamper fuzz)
+npm test          # vitest (1030 tests, 259 of them Wycheproof RSA vectors; fast-check: 2 properties of createPresentation and 1 of verifyPresentation, 200 runs each, plus a 1000-mutant tamper fuzz; 18 security-suite tests for 16 SEC- scenarios, docs/testing/security-test-plan.md)
 npm run test:coverage # tests + coverage table (fails below the thresholds)
 npm run test:report # tests + coverage, listing every test name
 npm run test:watch # vitest in watch mode

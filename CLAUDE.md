@@ -205,10 +205,13 @@ docs/
                     e2e-issuance-test-cases.md (portal → backend → wallet, with checklist and
                     jira-bug-template.md), device-test-report.md (tests on REAL PHONES, end of Sprint 4)
   dev-log/          sprint logs, decisions.md, evidence/ screenshots
+  testing/          also security-test-plan.md (SEC-… scenarios, threats, layers) and security-test-report.md (GENERATED: never edit by hand)
+.github/workflows/ security-tests.yml (CI: crypto-core + backend lint, typecheck, test:security on push / PR; Node LTS; no secrets)
   spikes/sd-jwt/    SD-JWT library compatibility spike
-scripts/          check-secrets.js, generate-synthetic-data.mjs
+scripts/          check-secrets.js, generate-synthetic-data.mjs, security-tests.mjs (npm run test:security: the 3 security suites, JUnit → test-results/security/)
   evidence/         wallet-client.mjs = the test wallet (also the delivery e2e spec's); s3-engine-fixtures.mjs (present() = createPresentation(),
                     forgeKeyBindingJwt() = attacks only); s3-create-presentation-demo.mjs, s3-create-presentation-benchmark.mjs; s3-verify-presentation-demo.mjs;
+                    s3-security-report.mjs (npm run test:security-report → docs/testing/security-test-report.md; THE scenario catalogue);
                     s1-revocation.ps1, s1-status.ps1 (against npm run dev), s1-keys.ps1
                     (self-contained: own throwaway database, keys and passphrase)
 ```
@@ -301,7 +304,7 @@ migrations by hand.
 ## Commands
 
 ```
-cd crypto-core && npm test                  # crypto-core tests (1012) + coverage: npm run test:coverage
+cd crypto-core && npm test                  # crypto-core tests (1030) + coverage: npm run test:coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation, templates and the name rule (115 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (102 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
@@ -317,7 +320,7 @@ cd portal-core && npm run build | typecheck | test | test:coverage   # shared po
 cd verifier-portal && npm run dev           # http://localhost:5174
 cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 268 tests (99 / 99 / 99 / 99); 14 e2e on :4101 and :5181
 cd issuer-portal && npm run test:e2e:delivery   # only: portal click → test wallet told and pulls (Decision 036)
-cd backend && npm test                      # backend tests (1984; rebuilds crypto-core and claims-validation first)
+cd backend && npm test                      # backend tests (2023; rebuilds crypto-core and claims-validation first)
 cd backend && npm run test:fast             # only the fast (parallel) project; test:heavy = only the heavy one
 cd backend && npm run test:coverage         # fails below thresholds: 90 / 86 / 93 / 90 (stmts/branches/funcs/lines)
 cd backend && npm run typecheck             # tsc --noEmit (also rebuilds crypto-core first)
@@ -339,6 +342,8 @@ npm run evidence:decode-presentation        # from repo root: a synthetic presen
 npm run evidence:create-presentation        # from repo root: createPresentation() on a synthetic KYC credential: 4 cases, backend + Meeco verdicts (Decision 065)
 npm run evidence:benchmark-create [-- --n 200]   # from repo root: createPresentation() timings (self-contained)
 npm run evidence:verify-presentation        # from repo root: crypto-core verifyPresentation() structured results, 6 cases (Decision 066; self-contained)
+npm run test:security                       # from repo root (PowerShell): ONLY the presentation security suites (19 SEC-… scenarios, 3 layers, 57 tests), verbose + JUnit XML in test-results/security/ (git-ignored)
+npm run test:security-report               # from repo root: runs test:security, writes docs/testing/security-test-report.md (commit it) + test-results/security/report.html; -- --no-run = re-read the last JUnit files
 npm run evidence:decode-request -- <file>   # from repo root: a request object checked as a wallet does (needs a backend)
 npm run evidence:db-encrypted [-- <url>]    # from repo root: stored disclosures are ciphertext (read-only; stop npm run dev)
 cd backend && npm run analytics:export -- --from <date> --to <date> --out analytics-out/events.csv [--format jsonl] [--keep-org-ids]   # pseudonymised events + .dictionary.json (backend STOPPED with PGlite)
@@ -434,7 +439,7 @@ of `D:/...`. See Sprint 1, Issue 6.
     `passed`). **Checks 1–3 ONLY through crypto-core `verifyPresentation()` (Decision 066)**, one call per presentation: never check a signature, disclosure or KB-JWT in the backend; a new cryptographic rule goes into crypto-core (same codes, `PRESENTATION_REASON_CODES` ⊂ `REASON_CODES`), the backend keeps trust (the resolver), the nonce hash, status, policy, the time limit, outcome and storage (`presentation-layering.test.ts`); issuers only through the `issuers` view, keys by `kid` (active or retired).
     **Issuer `alg` RS256 only** (Decision 056: no `crit`; the key must be `kty` RSA, and RS256 if it names an alg; HAIP ES256 = future work); **key windows** (Decision 058: a retired key only for `iat` ≤ `retired_at` + 60 s → else `issuer_key_not_active`;
     a compromised key → `issuer_key_revoked`, whatever the `iat`; no lower bound on purpose); **disclosures** only through crypto-core `processDisclosures()` (Decision 059: nested and array elements, each referenced once, salt ≥ `MIN_SALT_LENGTH` 16, `_sd_alg` absent or sha-256,
-    `NEVER_DISCLOSED_CLAIMS` iss / nbf / exp / cnf / vct / vct#integrity / status); the policy reads the processed claims (a disclosure counts for its top-level claim). **Status freshness and evidence** (Decisions 057, 060, 061, presentation-verification.md §3.4, `docs/security/verification-status.md`): `lookupStatus()` returns `{ status, source, checkedAt, statusUpdatedAt? }`, raced against `STATUS_LOOKUP_TIMEOUT_MS` (2 s); only `valid` AND at most the limit old passes, from EVERY source (`live` too): limit = `effectiveStatusMaxAge(STATUS_MAX_AGE_SECONDS 300, template)` (a template's `maxStatusAgeSeconds` may only be lower; `checkTemplate()` refuses more; KYC 60 s); older → `status_stale` (sub-check `status_fresh`); `checkedAt` > 60 s in the future, an error, a timeout or an answer with no known status / source / time → `status_unavailable`; no record → `credential_status_unknown`. **No soft-fail mode** (never add a flag or fallback). `verifyPresentationForSession()` returns `status` (StatusEvidence: result, source, checkedAt, ageSeconds, maxAgeSeconds), stored by `recordResult()` (migration 0023) and returned ONLY by the result endpoint; never store the credential id or `statusUpdatedAt` (linking values). `CLOCK_SKEW_SECONDS` 60 everywhere. **38 reason codes**; every attack or edge case belongs in `presentation-negative-matrix.test.ts` (check, sub-check, reason AND
+    `NEVER_DISCLOSED_CLAIMS` iss / nbf / exp / cnf / vct / vct#integrity / status); the policy reads the processed claims (a disclosure counts for its top-level claim). **Status freshness and evidence** (Decisions 057, 060, 061, presentation-verification.md §3.4, `docs/security/verification-status.md`): `lookupStatus()` returns `{ status, source, checkedAt, statusUpdatedAt? }`, raced against `STATUS_LOOKUP_TIMEOUT_MS` (2 s); only `valid` AND at most the limit old passes, from EVERY source (`live` too): limit = `effectiveStatusMaxAge(STATUS_MAX_AGE_SECONDS 300, template)` (a template's `maxStatusAgeSeconds` may only be lower; `checkTemplate()` refuses more; KYC 60 s); older → `status_stale` (sub-check `status_fresh`); `checkedAt` > 60 s in the future, an error, a timeout or an answer with no known status / source / time → `status_unavailable`; no record → `credential_status_unknown`. **No soft-fail mode** (never add a flag or fallback). `verifyPresentationForSession()` returns `status` (StatusEvidence: result, source, checkedAt, ageSeconds, maxAgeSeconds), stored by `recordResult()` (migration 0023) and returned ONLY by the result endpoint; never store the credential id or `statusUpdatedAt` (linking values). `CLOCK_SKEW_SECONDS` 60 everywhere. **38 reason codes**; every attack or edge case belongs in `presentation-negative-matrix.test.ts`; a NAMED threat scenario (`SEC-…`, security-test-plan.md) gets a test on each layer it names, whose name STARTS with the id (L1 `crypto-core/test/security-presentation.test.ts`, L2 `backend/test/security-presentation-engine.test.ts`, L3 `…-http.test.ts`; attacks only from `crypto-core/test/security-mutations.ts`), a row in `SCENARIOS` of `s3-security-report.mjs` and in verification-test-matrix.md §11, then a regenerated report (check, sub-check, reason AND
     the other four statuses), cross-checks with `@meeco/sd-jwt` in `presentation-interop.test.ts` (report a disagreement, never bend the test). 1 or 2 failed → `policy` not_checked; any exception fails its check (`internal_error`, never its
     message); a failed status lookup is `status_unavailable`. The nonce is a hash: pass the KB-JWT's own nonce as expected only when its hash matches. The status lookup is internal (`credentialStatus.lookupForVerification()`): never a request, record or log an issuer
     could see. Over-disclosure fails (`extra_claim`). Lookups are injected (`PresentationDeps`; tests may pass `presentationDeps`).
@@ -1311,8 +1316,8 @@ secrets or personal data may appear in responses or logs.
 
 ## Done so far (Sprint 1, Sprint 2 from 27 Nov, Sprint 3 from 1 Dec)
 
-Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-validation 1 Dec; the portals and their packages 1 Dec): **crypto-core 1012 tests** (18 files, 6 Dec; 99.55% statements, 98.41% branches, 100% functions, 99.74% lines), **backend
-1984 tests** (54 files in two Vitest projects, 7 Dec; 95.03% statements, 92.82% branches, 96.92% functions, 95.15% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
+Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-validation 1 Dec; the portals and their packages 1 Dec): **crypto-core 1030 tests** (19 files, 7 Dec; 99.55% statements, 98.41% branches, 100% functions, 99.74% lines), **backend
+2023 tests** (56 files in two Vitest projects, 7 Dec; 95.03% statements, 92.82% branches, 96.92% functions, 95.15% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
 files; 98.2% statements, 92.86% branches, 98.46% functions, 98.82% lines;
 thresholds 96 / 91 / 97 / 98) plus **19 Playwright e2e tests**, **portal-core 66 tests** (6 files; 98.64% statements,
 94.71% branches, 98.31% functions, 99.46% lines; thresholds 98 / 94 / 98 / 99), **verifier-portal 268 tests** (10 files, 4 Dec; 99.73% statements,

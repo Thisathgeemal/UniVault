@@ -2,6 +2,8 @@
 
 ### A Privacy-Preserving Self-Sovereign Identity Wallet for Sri Lanka
 
+[![Security tests](https://github.com/Thisathgeemal/UniVault/actions/workflows/security-tests.yml/badge.svg)](https://github.com/Thisathgeemal/UniVault/actions/workflows/security-tests.yml)
+
 UniVault is a privacy-preserving digital identity wallet designed to enable secure, portable and selective sharing of verified digital credentials in Sri Lanka.
 
 The system follows a Self-Sovereign Identity (SSI) approach, allowing individuals to securely store their digital credentials and share only the information required by a verifier. It aims to reduce unnecessary disclosure of personal information during identity verification processes.
@@ -123,6 +125,11 @@ UniVault is designed with privacy and security as core principles.
 - PIN and biometric authentication.
 - Credential status and revocation checking.
 - Data minimisation aligned with Sri Lanka's Personal Data Protection Act, No. 9 of 2022.
+
+Presentation replay and tampering protection is tested as 19 named scenarios on three layers (crypto-core, the
+backend engine, HTTP end to end): `npm run test:security` runs them and `npm run test:security-report` writes
+[docs/testing/security-test-report.md](docs/testing/security-test-report.md) (plan:
+[docs/testing/security-test-plan.md](docs/testing/security-test-plan.md)). CI runs them on every push and pull request.
 
 ## Project Status
 

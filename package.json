@@ -13,6 +13,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:secrets": "node scripts/check-secrets.js",
+    "test:security": "npm run evidence:deps && node scripts/security-tests.mjs",
+    "test:security-report": "node scripts/evidence/s3-security-report.mjs",
     "seed:generate": "node scripts/generate-synthetic-data.mjs && prettier --write backend/seed-data",
     "evidence:deps": "npm --prefix backend run build:deps",
     "evidence:attacks": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-attack-demo.mjs",

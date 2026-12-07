@@ -132,3 +132,13 @@ whether one was sent (section 7.3 step 1).
 **Limits:** a live relay (a fake verifier that passes a real verifier's nonce on at once) is not stopped by `aud` alone if the
 wallet cannot tell who asks; how the wallet learns the audience is Sprint 3 work. Two showings of one credential can be linked
 (holder-keys.md section 2).
+
+## 8. Security tests of presentations (7 Dec 2026)
+
+Replay (a used nonce, another session's nonce, a rotated nonce, two answers at once, a late answer), tampering (a disclosure changed,
+inserted or removed, the issuer payload altered), audience confusion (another verifier's or no `aud`), key substitution (a KB-JWT by
+another key, altered, re-algorithmed or missing) and staleness (an old or future KB-JWT, an expired credential or session) are 19
+named scenarios (`SEC-…`) tested on three layers: crypto-core, the backend's engine and lifecycle, and HTTP end to end. Plan, threats
+and pass criteria: [security-test-plan.md](../testing/security-test-plan.md); dated results:
+[security-test-report.md](../testing/security-test-report.md) (`npm run test:security-report`); scenario → test:
+[verification-test-matrix.md](../verification/verification-test-matrix.md) §11.

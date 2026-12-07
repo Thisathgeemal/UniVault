@@ -1,0 +1,62 @@
+# Presentation security suite (docs/testing/security-test-plan.md): lint and typecheck of crypto-core and the backend,
+# then `npm run test:security` (three layers) and the report. No secrets: the tests use in-memory PGlite and keys made at
+# run time. The JUnit files and the HTML report are uploaded as an artifact (never committed).
+name: Security tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            crypto-core/package-lock.json
+            claims-validation/package-lock.json
+            backend/package-lock.json
+
+      - name: Install (root lint tooling, crypto-core, claims-validation, backend)
+        run: |
+          npm ci
+          npm ci --prefix crypto-core
+          npm ci --prefix claims-validation
+          npm ci --prefix backend
+
+      - name: Lint
+        run: npx eslint --max-warnings 0 crypto-core backend scripts/security-tests.mjs scripts/evidence/s3-security-report.mjs
+
+      - name: Typecheck
+        run: |
+          npm --prefix crypto-core run typecheck
+          npm --prefix backend run typecheck
+
+      - name: Security tests (L1 crypto-core, L2 backend engine, L3 HTTP)
+        run: npm run test:security
+
+      - name: Report (from the JUnit files of the step above)
+        if: always()
+        run: npm run test:security-report -- --no-run
+
+      - name: Upload JUnit files and the HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-test-results
+          path: test-results/security/
+          if-no-files-found: warn
