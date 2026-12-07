@@ -2,7 +2,7 @@
  * Issuer key validity through the real backend (Decision 058): after a rotation, a credential the old key signed while it
  * was active still verifies; once the old key is marked compromised (`npm run keys:compromise`), the same credential is
  * rejected with issuer_key_revoked. The real presentation lookups (verification-sessions.service.ts) carry retired_at
- * and compromised_at to verifyPresentation().
+ * and compromised_at to verifyPresentationForSession().
  */
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

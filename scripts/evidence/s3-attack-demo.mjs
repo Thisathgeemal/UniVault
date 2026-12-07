@@ -1,5 +1,5 @@
 /**
- * EVIDENCE ONLY: one valid presentation and eight attacked variants through verifyPresentation(), as a table: the
+ * EVIDENCE ONLY: one valid presentation and eight attacked variants through verifyPresentationForSession(), as a table: the
  * outcome, the first failure (check / sub-check / reason code) and the status of all five checks.
  *
  *   npm run evidence:attacks          (from the repository root; builds crypto-core and claims-validation, then runs this
@@ -17,7 +17,7 @@ import {
   holderKey,
   NONCE,
   present,
-  verifyPresentation,
+  verifyPresentationForSession,
   vpToken,
   world,
 } from './s3-engine-fixtures.mjs';
@@ -107,7 +107,11 @@ const cases = [
 const mark = { passed: 'PASS', failed: 'FAIL', not_checked: ' -- ' };
 const rows = [];
 for (const [id, label, make, over] of cases) {
-  const result = await verifyPresentation(vpToken(await make()), context(), deps(issuer, over));
+  const result = await verifyPresentationForSession(
+    vpToken(await make()),
+    context(),
+    deps(issuer, over),
+  );
   const failed = result.checks.find((c) => c.status === 'failed');
   const sub = failed?.subChecks.find((s) => s.status === 'failed');
   rows.push({
@@ -132,7 +136,7 @@ const columns = [
 const widths = columns.map(([key, title]) => width(key, title));
 const line = (cells) => cells.map((cell, i) => cell.padEnd(widths[i])).join(' | ');
 console.log(
-  'verifyPresentation(): one valid presentation and eight attacks (test keys, synthetic data)',
+  'verifyPresentationForSession(): one valid presentation and eight attacks (test keys, synthetic data)',
 );
 console.log('');
 console.log(line(columns.map(([, title]) => title)));

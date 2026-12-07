@@ -67,7 +67,7 @@ any other source file loads, decrypts, generates or saves a private key.
 7. **Compromise:** if a key may have been stolen, rotate it first, then
    `npm run keys:compromise -- <issuerId> <kid>` (migration 0022, `issuer_keys.compromised_at`,
    only on a retired key; a trigger makes the mark final). The key leaves the published JWKS and
-   `verifyPresentation()` refuses every credential it signed (`issuer_key_revoked`), whatever
+   `verifyPresentationForSession()` refuses every credential it signed (`issuer_key_revoked`), whatever
    its `iat`: a thief can choose `iat`. Reissue the legitimate credentials of that key. The
    command prints the result only (`compromised`, `already`, refused for the `active` key or an
    `unknown` kid).

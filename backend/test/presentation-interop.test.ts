@@ -1,5 +1,5 @@
 /**
- * Cross-implementation vectors (Task 10 Part 3.2): UniVault's verifier (verifyPresentation(), crypto-core) against an
+ * Cross-implementation vectors (Task 10 Part 3.2): UniVault's verifier (verifyPresentationForSession(), crypto-core) against an
  * independent SD-JWT implementation, @meeco/sd-jwt 1.3.2 (Apache-2.0; a backend DEV dependency only, never imported
  * from src/; the wallet uses it the same way, Decision 049).
  *
@@ -8,6 +8,8 @@
  *   C  Tampered presentations: both verifiers judge each one; the verdicts are compared.
  *   D  crypto-core createPresentation() (Decision 065, what the wallet sends) → Meeco verifies it; and
  *      createPresentation() presents an SD-JWT that MEECO issued (flat, nested, array elements).
+ *   E  crypto-core verifyPresentation() (Decision 066) on its own: Meeco-issued credentials presented with
+ *      createPresentation() are valid; on valid and tampered samples its verdict and Meeco's are compared.
  *
  * Meeco leaves aud and nonce to its caller (its options have no such fields) and does not know UniVault's policy, issuer
  * list, key windows or status; those are UniVault's alone and not compared. Disagreements are listed in
@@ -29,13 +31,16 @@ import {
   createPresentation,
   createSdJwt,
   generateIssuerKeys,
+  UNKNOWN_ISSUER,
+  verifyPresentation,
   type IssuerKeyPair,
+  type PresentationVerificationResult,
 } from '@univault/crypto-core/node';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { hashBase64Url } from '../src/services/dpop-proof.js';
 import { withoutKb } from './presentations.js';
 import {
-  verifyPresentation,
+  verifyPresentationForSession,
   type PresentationDeps,
   type PresentationVerification,
 } from '../src/services/presentation-verification.js';
@@ -206,7 +211,7 @@ const deps: PresentationDeps = {
   lookupStatus: async (_i, _c, at) => ({ status: 'valid', source: 'live', checkedAt: at }),
 };
 const byUniVault = (presentation: string): Promise<PresentationVerification> =>
-  verifyPresentation(
+  verifyPresentationForSession(
     JSON.stringify({ [QUERY]: [presentation] }),
     {
       template: findTemplate(QUERY)!,
@@ -527,5 +532,235 @@ describe('D. createPresentation() (Decision 065) and Meeco', () => {
     const ours = await byUniVault(presentation);
     expect(ours.checks.slice(0, 4).every((c) => c.status === 'passed')).toBe(true);
     expect(ours.firstFailureCode).toBe('extra_claim');
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('E. crypto-core verifyPresentation() (Decision 066) and Meeco', () => {
+  /** crypto-core alone: the cryptographic checks, this file's issuer key, aud and nonce. */
+  const byCryptoCore = (presentation: string): Promise<PresentationVerificationResult> =>
+    verifyPresentation({
+      presentation,
+      resolveIssuerKey: (iss, kid) =>
+        iss !== ISS
+          ? UNKNOWN_ISSUER
+          : kid === issuer.kid
+            ? { publicJwk: { ...issuer.publicJwk } }
+            : null,
+      expectedNonce: NONCE,
+      expectedAudience: CLIENT_ID,
+      now: NOW_S,
+    });
+
+  it.each([
+    [
+      'flat + decoys',
+      { ...ASKED, department: 'Hidden' },
+      { _sd: [...Object.keys(ASKED), 'department'], _sd_decoy: 3 },
+      Object.keys(ASKED),
+    ],
+    [
+      'a nested member (its parent comes along)',
+      { ...ASKED, designation: { title: 'Clerk', grade: 'B2' } },
+      { _sd: Object.keys(ASKED), designation: { _sd: ['grade'] } },
+      ['full_name', 'designation.grade'],
+    ],
+    [
+      'an array element',
+      { ...ASKED, languages: ['si', 'en', 'ta'] },
+      { _sd: Object.keys(ASKED), languages: { _sd: [0, 2] } },
+      ['full_name', 'languages[0]'],
+    ],
+  ])(
+    'a Meeco-issued SD-JWT presented with createPresentation(), %s: valid, the claims Meeco reads',
+    async (_label, claims, frame, chosen) => {
+      const sdJwt = await meecoIssue(claims, frame);
+      const presentation = await present(sdJwt, chosen);
+      const ours = await byCryptoCore(presentation);
+      const theirs = await byMeeco(presentation);
+      expect(ours.valid).toBe(true);
+      expect(theirs.ok).toBe(true);
+      // every claim crypto-core reports as disclosed, Meeco reads with the same value
+      expect(Object.keys(ours.disclosedClaims!).length).toBeGreaterThan(0);
+      for (const [name, value] of Object.entries(ours.disclosedClaims!))
+        expect(theirs.claims![name]).toEqual(value);
+    },
+  );
+
+  describe('valid and tampered samples: crypto-core and Meeco give the same verdict', () => {
+    let valid: string;
+    beforeAll(async () => {
+      const sdJwt = await meecoIssue(
+        { ...ASKED, department: 'Hidden' },
+        { _sd: [...Object.keys(ASKED), 'department'] },
+      );
+      valid = await present(sdJwt, Object.keys(ASKED));
+    });
+    const parts = () => {
+      const all = valid.split('~');
+      return { jwt: all[0]!, ds: all.slice(1, -1), kb: all.at(-1)! };
+    };
+    const rebuild = (jwt: string, ds: string[]) => {
+      const shown = [jwt, ...ds, ''].join('~');
+      return shown + kbJwt(shown);
+    };
+    const flip = (part: string) => {
+      const bytes = Buffer.from(part, 'base64url');
+      bytes[bytes.length >> 1]! ^= 1;
+      return bytes.toString('base64url');
+    };
+    /**
+     * [label, presentation, crypto-core's verdict (valid, or the first failed check's reason), Meeco accepts?]. Where the
+     * last column differs from crypto-core's validity it is a DISAGREEMENT, listed in verification-test-matrix.md §4.
+     */
+    const samples: [string, () => string, string, boolean][] = [
+      ['valid', () => valid, 'valid', true],
+      [
+        'a disclosure changed',
+        () => {
+          const { jwt, ds } = parts();
+          return rebuild(jwt, [flip(ds[0]!), ...ds.slice(1)]);
+        },
+        'invalid_disclosure',
+        false,
+      ],
+      [
+        'a disclosure removed (KB-JWT over the old ones)',
+        () => {
+          const { jwt, ds, kb } = parts();
+          return [jwt, ...ds.slice(1), kb].join('~');
+        },
+        'sd_hash_mismatch',
+        false,
+      ],
+      [
+        'a disclosure doubled',
+        () => {
+          const { jwt, ds } = parts();
+          return rebuild(jwt, [...ds, ds[0]!]);
+        },
+        'duplicate_disclosure',
+        false,
+      ],
+      [
+        'the issuer signature changed',
+        () => {
+          const { jwt, ds } = parts();
+          const [h, p, s] = jwt.split('.');
+          return rebuild(`${h}.${p}.${flip(s!)}`, ds);
+        },
+        'invalid_signature',
+        false,
+      ],
+      [
+        'the issuer payload changed',
+        () => {
+          const { jwt, ds } = parts();
+          const [h, p, s] = jwt.split('.');
+          return rebuild(`${h}.${flip(p!)}.${s}`, ds);
+        },
+        'invalid_signature',
+        false,
+      ],
+      [
+        'the KB-JWT signature changed',
+        () => {
+          const { jwt, ds, kb } = parts();
+          const [h, p, s] = kb.split('.');
+          return [jwt, ...ds, `${h}.${p}.${flip(s!)}`].join('~');
+        },
+        'invalid_key_binding_signature',
+        false,
+      ],
+      [
+        'the KB-JWT signed by another key',
+        () => {
+          const { jwt, ds } = parts();
+          const shown = [jwt, ...ds, ''].join('~');
+          return shown + kbJwt(shown, {}, strangerKey);
+        },
+        'invalid_key_binding_signature',
+        false,
+      ],
+      [
+        'sd_hash over other disclosures',
+        () => {
+          const { jwt, ds } = parts();
+          const shown = [jwt, ...ds, ''].join('~');
+          return shown + kbJwt(shown, { sd_hash: sha256('other') });
+        },
+        'sd_hash_mismatch',
+        false,
+      ],
+      [
+        'another audience',
+        () => {
+          const { jwt, ds } = parts();
+          const shown = [jwt, ...ds, ''].join('~');
+          return shown + kbJwt(shown, { aud: 'someone-else' });
+        },
+        'wrong_audience',
+        false,
+      ],
+      [
+        'another nonce',
+        () => {
+          const { jwt, ds } = parts();
+          const shown = [jwt, ...ds, ''].join('~');
+          return shown + kbJwt(shown, { nonce: 'other-nonce-0123456789abcdefghijklm' });
+        },
+        'wrong_nonce',
+        false,
+      ],
+      [
+        "a KB-JWT 10 min old (inside Meeco's default ±600 s, beyond UniVault's 300 s)",
+        () => {
+          const { jwt, ds } = parts();
+          const shown = [jwt, ...ds, ''].join('~');
+          return shown + kbJwt(shown, { iat: NOW_S - 600 });
+        },
+        'key_binding_stale',
+        true,
+      ], // DISAGREEMENT: Meeco's default KB-JWT iat window is ±600 s (DEFAULT_KB_IAT_SKEW_SECONDS), UniVault's age limit 300 s
+      [
+        'a KB-JWT 11 min old (beyond both windows)',
+        () => {
+          const { jwt, ds } = parts();
+          const shown = [jwt, ...ds, ''].join('~');
+          return shown + kbJwt(shown, { iat: NOW_S - 660 });
+        },
+        'key_binding_stale',
+        false,
+      ],
+      [
+        'no KB-JWT',
+        () => {
+          const { jwt, ds } = parts();
+          return [jwt, ...ds, ''].join('~');
+        },
+        'key_binding_missing',
+        false,
+      ],
+    ];
+    it.each(samples)('%s', async (_label, make, verdict, meecoAccepts) => {
+      const presentation = make();
+      const ours = await byCryptoCore(presentation);
+      const theirs = await byMeeco(presentation);
+      const first = Object.values(ours.checks).find((c) => c.status === 'failed');
+      expect(ours.valid ? 'valid' : first!.reasonCode).toBe(verdict);
+      expect(theirs.ok).toBe(meecoAccepts);
+    });
+
+    it("they agree on every sample but one: a KB-JWT inside Meeco's default ±600 s window, older than UniVault's 300 s", async () => {
+      const disagreements: string[] = [];
+      for (const [label, make] of samples) {
+        const presentation = make();
+        if ((await byCryptoCore(presentation)).valid !== (await byMeeco(presentation)).ok)
+          disagreements.push(label);
+      }
+      expect(disagreements).toEqual([
+        "a KB-JWT 10 min old (inside Meeco's default ±600 s, beyond UniVault's 300 s)",
+      ]);
+    });
   });
 });

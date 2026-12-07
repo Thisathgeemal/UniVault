@@ -1,5 +1,5 @@
 /**
- * THE reason words (src/verify/reason-texts.ts): every reason code of the backend's verifyPresentation() has its own
+ * THE reason words (src/verify/reason-texts.ts): every reason code of the backend's verifyPresentationForSession() has its own
  * words in English and Sinhala, under its check, and nothing else is there. The backend's list is read from its source
  * file, so a new code there fails this test until it has words here. Unknown codes get the generic words.
  */

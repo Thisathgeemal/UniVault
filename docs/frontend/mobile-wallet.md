@@ -1412,7 +1412,7 @@ UniVault-Wallet: android/0.1.0
 
 ## 31. Sharing a credential (consent, presentation, history)
 
-After Continue (§30), on the same route (a route change would forget the request): **consent → Share = `authenticateForShare()` (a fresh check, an AuthProof: §31.2) → sending → outcome**. Backend side: `verifyPresentation()`
+After Continue (§30), on the same route (a route change would forget the request): **consent → Share = `authenticateForShare()` (a fresh check, an AuthProof: §31.2) → sending → outcome**. Backend side: `verifyPresentationForSession()`
 ([presentation-verification.md](../verification/presentation-verification.md)).
 
 ```mermaid
@@ -1473,7 +1473,7 @@ sequenceDiagram
 - **History** (History tab): "Accepted by …" / "Not accepted by …" / "Shared with …" (delivered, outcome unknown) / "Not shared with …" / "Maybe shared with …", the credential type and time; the page lists the **names of the claims actually shared** (an optional claim left off is not in it; none after a failure before sending) and says that values are never kept. A lock during sending loses the entry (the outcome is still shown).
 - **Never logged, stored or shown:** the `vp_token`, presentation, disclosures, KB-JWT, nonce, state, claim values (the dev-only Details show reason codes of request checks only). `recordShare()` refuses anything that is not a claim name. Tests search logs,
   storage, vault files and the screen.
-- **Tested end to end** against the real backend: `backend/test/wallet-verifier.test.ts` builds the presentation with this code and the backend's `verifyPresentation()` accepts it (and refuses a second answer).
+- **Tested end to end** against the real backend: `backend/test/wallet-verifier.test.ts` builds the presentation with this code and the backend's `verifyPresentationForSession()` accepts it (and refuses a second answer).
 - **Sinhala strings for review** (marked in `si.ts`, new on 2 Dec 2026): the whole `share` section, `history.shares.*`, `request.noMatch` (changed).
 - **Sinhala strings for review** (new on 3 Dec 2026, Decision 047): `share.onlyThese` (changed), `share.required`, `share.optional`, `share.requiredSpoken`, `share.optionalSpoken`, `share.optionalHint`, `share.optionalOff`, `share.notInCredential`, `share.summary`,
   `share.mismatchTitle`, `share.mismatchMessage`.
@@ -1503,7 +1503,7 @@ A query with `claim_sets` has **required** claims (in every set) and **optional*
 - "Other details in this credential won't be shared." replaces "Only these details will be shared." (with switches, some listed details are not shared).
 - Toggling changes nothing outside the screen: **no request before Share** (tested). Share = `authenticateForShare()` (§31.2); the choices go into `ShareChoice.optional` and `claimsToShare()` (§31).
 - Tests: `test/verification-request.test.ts` (`readDcql`, required / optional, the claim-sets code, matching), `test/share.test.ts` (`claimsToShare()` with choices, the disclosures sent, history names), `test/verification-request-ui.test.tsx` ("choosing optional claims"),
-  `backend/test/wallet-verifier.test.ts` (KYC v2 with and without the nationality, accepted by `verifyPresentation()`).
+  `backend/test/wallet-verifier.test.ts` (KYC v2 with and without the nationality, accepted by `verifyPresentationForSession()`).
 - Evidence guide: [s3-selective-disclosure-guide.md](../dev-log/evidence/s3-selective-disclosure-guide.md). Not run on a phone yet; Sinhala not reviewed.
 
 ### 31.2 Authorising every share (3 Dec 2026, Decision 048)
@@ -1575,7 +1575,7 @@ protection is the key manager's gate, not encryption.
 | Send                       | `share.ts` `sendPresentation()` (`safeFetch()`, one more try only without an answer)                                                                                                |
 | Read the outcome           | `share.ts` `holderOutcomeOf()` (strict)                                                                                                                                             |
 | Orchestration, history, UI | `pending-request.ts` `sharePendingRequest()`, vault `recordShare()`, `request.tsx` `OutcomeState`                                                                                   |
-| Backend                    | `verifications.routes.ts` POST → `receiveResponse()` → `verifyPresentation()` → `recordResult()`; `responseBody()` builds `univault_outcome`                                        |
+| Backend                    | `verifications.routes.ts` POST → `receiveResponse()` → `verifyPresentationForSession()` → `recordResult()`; `responseBody()` builds `univault_outcome`                              |
 
 - **Screens:** accepted, "Accepted by <verifier>" (a success state, "Only the details you saw were shared, and <verifier> accepted them."); rejected, "Not accepted by <verifier>" with "Contact the verifier if you think this is wrong." (an error state, no reason);
   no readable outcome, "Shared with <verifier>" as before. History stores `accepted`, `rejected` or `shared` and shows the same words.

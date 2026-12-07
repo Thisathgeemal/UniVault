@@ -2,7 +2,7 @@
  * The WALLET's verifier code (wallet/src/verifier, unchanged) against the REAL backend over HTTP: platform key, signed
  * metadata, a signed request object, re-verification and rotation (Decision 039); a verification session started by
  * staff, scanned, fetched, verified and read (Decision 041); the wallet's sharing (src/verifier/share.ts: its claim choice, its
- * presentation and KB-JWT signed by its own key manager, its sending) checked by the backend's verifyPresentation() (Decision 043).
+ * presentation and KB-JWT signed by its own key manager, its sending) checked by the backend's verifyPresentationForSession() (Decision 043).
  *
  * OPTIONAL like wallet-receive.test.ts: skipped with a message without the wallet's dependencies.
  */
@@ -331,7 +331,7 @@ describe.skipIf(!walletInstalled)(title, () => {
     expect(await walletRequest.sendDecline(result.request)).toBe(false);
   });
 
-  it("Share: the wallet's presentation passes the backend's verifyPresentation(): verified, the template's claims only; a second send is refused", async () => {
+  it("Share: the wallet's presentation passes the backend's verifyPresentationForSession(): verified, the template's claims only; a second send is refused", async () => {
     // A credential of the employer, bound to a key of the wallet's own key manager (as a redemption makes it)
     const admin = await t.tokenFor(STAFF.employerAdmin);
     const officer = await t.tokenFor(STAFF.employerOfficer);

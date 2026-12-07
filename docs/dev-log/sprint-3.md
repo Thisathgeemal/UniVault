@@ -418,6 +418,26 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `docs/dev-log/evidence/s3-create-presentation-guide.md` (9 screenshots, not taken yet).
 
+### Sun 6 Dec (verifyPresentation in crypto-core: the cryptographic check of a presentation, Decision 066)
+
+- **Done:**
+  - **Step 0 (audit):** the backend engine split into A, pure cryptographic and structural checks (limits per presentation, parse, alg / `crit`, key type, issuer signature, `typ`, disclosures, `vct`, times, every KB-JWT check), and B, the platform (the `vp_token` envelope, issuer
+    trust through the `issuers` view, keys by `kid`, key windows and compromise, the stored nonce hash, status and its freshness, policy, the 5 s time limit, `computeOutcome()`, storage). Unknown issuer / key, compromise and window: B decides, A enforces.
+  - **Step 1:** crypto-core `verifyPresentation({ presentation, resolveIssuerKey, expectedNonce, expectedAudience, now?, options? })` (`src/common/presentation-verifier.ts`; `/node` the same with OpenSSL RS256): `issuer_signature`, `credential_integrity`, `holder_binding`
+    with the backend's sub-checks, codes, order and fail-closed rules; a bad presentation is a result, only a caller's mistake throws `PresentationError`; `disclosedClaims`, `vct`, `statusReference` only when signature AND integrity passed; no logging, no Node API.
+    The resolver answers `UNKNOWN_ISSUER`, `null` or `{ publicJwk, alg?, validFrom?, validUntil?, revoked? }`.
+  - **Step 2:** the backend's `verifyPresentationWithin()` is now `verifyPresentationForSession()` (all callers, tests, scripts and living docs renamed): its three cryptographic checks are ONE call of crypto-core's per presentation, with a resolver over the database;
+    status, policy, the time limit, the outcome and storage stay. **Behaviour unchanged:** the 10 verification suites (422 tests) pass with only the rename; `evidence:attacks` gives the same table before and after.
+  - **Step 3 (tests):** crypto-core `presentation-verifier.test.ts` (96: every A-check and code, resolver answers, caller mistakes, universal = Node; a round-trip property, 200 runs; a tamper fuzz, 1000 mutants of 15 kinds, every one invalid; seed 20261206, `FC_SEED`
+    overrides); backend `presentation-layering.test.ts` (5: the engine calls crypto-core once per presentation with the session's values, the resolver is the platform's trust, a crypto failure surfaces unchanged, a throw fails closed); Meeco interop section E
+    (18: three Meeco-issued forms verified by crypto-core, 14 samples compared). **One disagreement, reported, not bent:** a KB-JWT 10 minutes old is `key_binding_stale` for UniVault (300 s) and accepted by Meeco (its default window ±600 s); at 11 minutes both refuse.
+  - **Step 4:** `npm run evidence:verify-presentation` (6 cases: valid, changed disclosure, foreign issuer key, stolen credential, replayed nonce, other audience; every case as expected; claim values never printed).
+  - **Docs:** Decision 066, crypto-core README (verifyPresentation API reference), presentation-verification.md (§0 Layer column, §0.1 two layers with a diagram), verification-test-matrix.md (§4, §10), comparison notes, CLAUDE.md,
+    `docs/dev-log/evidence/s3-verify-presentation-guide.md`.
+- **Next:** screenshots of `s3-verify-presentation-guide.md`; a mutation run (Stryker) of `presentation-verifier.ts` outside the repository's scripts; the wallet could check a presentation of its own before sending it (it can: the function runs on the phone).
+- **Blockers:** None.
+- **Evidence:** `docs/dev-log/evidence/s3-verify-presentation-guide.md` (9 screenshots, not taken yet).
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
@@ -431,22 +451,26 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 
 ## Testing evidence
 
-| Date  | What                                        | Result                                                                                                                                                  |
-| ----- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 6 Dec | crypto-core `test:coverage` (Decision 065)  | 916 passed (17 files); 99.55 / 98.46 / 100 / 99.69; `presentation.ts` 99.11 %, `testing-signer.ts` 100 % branches                                       |
-| 6 Dec | Backend `test:coverage` (Decision 065)      | 1961 passed (53 files); 95.1 / 92.93 / 96.95 / 95.24; property tests 2 × 200 runs (seed 20261206); Meeco interop section D 7 passed                     |
-| 6 Dec | Wallet `test:coverage` (Decision 065)       | 2473 passed (57 suites); 99.58 / 97.79 / 99.39 / 99.95; `share.ts`, `keys.ts` 100 % branches; Android export: no fast-check or Meeco                    |
-| 6 Dec | `evidence:create-presentation`, benchmark   | 4 cases as expected; `createPresentation()` N = 200: min 0.14, median 0.26, p95 1.01, max 3.21 ms                                                       |
-| 3 Dec | Backend `test:coverage` (Decisions 050–053) | 1597 passed (43 files); 94.7 / 92.27 / 97.27 / 95.03; `npm test` 1597 passed                                                                            |
-| 3 Dec | Verifier portal (result page)               | 243 passed (10 files); 99.73 / 99.53 / 99.2 / 99.85; 14 end-to-end passed                                                                               |
-| 3 Dec | Backend `test:coverage` (Decision 049)      | 1517 passed; 94.69 / 92.53 / 97.18 / 94.9; `verifications.routes.ts` 100% branches                                                                      |
-| 3 Dec | Wallet `test:coverage` (Decision 049)       | 2443 passed (55 suites); 99.58 / 97.84 / 99.39 / 99.95; `share.ts` 100%, `pending-request.ts` 97.14%, `record.ts` 99.19%, `request.tsx` 98.31% branches |
-| 3 Dec | Independent SD-JWT verification             | `@meeco/sd-jwt` 1.3.2 agrees with UniVault on the valid presentation and all 13 forgeries; not in the exported Android bundle                           |
-| 1 Dec | Backend `test:coverage`                     | 1040 passed; 93.83 / 90.68 / 95.87 / 94.1 (thresholds 90 / 86 / 93 / 90)                                                                                |
-| 1 Dec | portal-core, verifier portal, portal-ui     | 63, 30 plus 5 end-to-end, 102 passed                                                                                                                    |
-| 1 Dec | Issuer portal (part 2)                      | 529 passed (12 moved to portal-core); 19 end-to-end passed                                                                                              |
-| 1 Dec | Issuer portal (part 1)                      | 541 passed; 19 end-to-end passed                                                                                                                        |
-| 1 Dec | `s2-openid4vci.ps1`                         | All sections as expected; one issuer identifier in offer, metadata, authorization server and jwt-vc-issuer metadata                                     |
+| Date  | What                                        | Result                                                                                                                                                                   |
+| ----- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 6 Dec | crypto-core `test:coverage` (Decision 066)  | 1012 passed (18 files); 99.55 / 98.41 / 100 / 99.74; `presentation-verifier.ts` 98.25 %, node `presentation-verifier.ts` 100 % branches; fuzz 1000 mutants, all invalid  |
+| 6 Dec | Backend `test:coverage` (Decision 066)      | 1984 passed (54 files, re-run 7 Dec); 95.03 / 92.82 / 96.92 / 95.15; `presentation-verification.ts` 97.72 % branches; Meeco section E 18 passed, 1 disagreement reported |
+| 6 Dec | Wallet `test:coverage` (Decision 066)       | 2473 passed (57 suites); 99.58 / 97.79 / 99.39 / 99.95; Android export: verifier codes in, no fast-check or Meeco                                                        |
+| 6 Dec | `evidence:verify-presentation`, attacks     | 6 cases as expected; `evidence:attacks` table identical before and after the change                                                                                      |
+| 6 Dec | crypto-core `test:coverage` (Decision 065)  | 916 passed (17 files); 99.55 / 98.46 / 100 / 99.69; `presentation.ts` 99.11 %, `testing-signer.ts` 100 % branches                                                        |
+| 6 Dec | Backend `test:coverage` (Decision 065)      | 1961 passed (53 files); 95.1 / 92.93 / 96.95 / 95.24; property tests 2 × 200 runs (seed 20261206); Meeco interop section D 7 passed                                      |
+| 6 Dec | Wallet `test:coverage` (Decision 065)       | 2473 passed (57 suites); 99.58 / 97.79 / 99.39 / 99.95; `share.ts`, `keys.ts` 100 % branches; Android export: no fast-check or Meeco                                     |
+| 6 Dec | `evidence:create-presentation`, benchmark   | 4 cases as expected; `createPresentation()` N = 200: min 0.14, median 0.26, p95 1.01, max 3.21 ms                                                                        |
+| 3 Dec | Backend `test:coverage` (Decisions 050–053) | 1597 passed (43 files); 94.7 / 92.27 / 97.27 / 95.03; `npm test` 1597 passed                                                                                             |
+| 3 Dec | Verifier portal (result page)               | 243 passed (10 files); 99.73 / 99.53 / 99.2 / 99.85; 14 end-to-end passed                                                                                                |
+| 3 Dec | Backend `test:coverage` (Decision 049)      | 1517 passed; 94.69 / 92.53 / 97.18 / 94.9; `verifications.routes.ts` 100% branches                                                                                       |
+| 3 Dec | Wallet `test:coverage` (Decision 049)       | 2443 passed (55 suites); 99.58 / 97.84 / 99.39 / 99.95; `share.ts` 100%, `pending-request.ts` 97.14%, `record.ts` 99.19%, `request.tsx` 98.31% branches                  |
+| 3 Dec | Independent SD-JWT verification             | `@meeco/sd-jwt` 1.3.2 agrees with UniVault on the valid presentation and all 13 forgeries; not in the exported Android bundle                                            |
+| 1 Dec | Backend `test:coverage`                     | 1040 passed; 93.83 / 90.68 / 95.87 / 94.1 (thresholds 90 / 86 / 93 / 90)                                                                                                 |
+| 1 Dec | portal-core, verifier portal, portal-ui     | 63, 30 plus 5 end-to-end, 102 passed                                                                                                                                     |
+| 1 Dec | Issuer portal (part 2)                      | 529 passed (12 moved to portal-core); 19 end-to-end passed                                                                                                               |
+| 1 Dec | Issuer portal (part 1)                      | 541 passed; 19 end-to-end passed                                                                                                                                         |
+| 1 Dec | `s2-openid4vci.ps1`                         | All sections as expected; one issuer identifier in offer, metadata, authorization server and jwt-vc-issuer metadata                                                      |
 
 ## Sprint review (Sun 6 Dec)
 

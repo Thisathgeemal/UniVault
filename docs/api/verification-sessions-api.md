@@ -11,7 +11,7 @@
 **Evidence:** `scripts/evidence/s3-verification-request.ps1`, `scripts/evidence/s3-decode-request.mjs` ([s3-session-api-guide.md](../dev-log/evidence/s3-session-api-guide.md))
 
 OpenID4VP 1.0 (Final, 9 July 2025), cross-device flow: the request is passed as a QR code (§5.7), by reference (`request_uri`, RFC 9101) and signed; the answer comes by `direct_post` (§8.2). A presentation is **checked in the request that brings it**
-(`verifyPresentation()`, [presentation-verification.md](../verification/presentation-verification.md)): `response_received`, then `verified` or `rejected`; the result is at `GET /verifier/sessions/:id/result` (§3.1). The development-only simulate-outcome route is
+(`verifyPresentationForSession()`, [presentation-verification.md](../verification/presentation-verification.md)): `response_received`, then `verified` or `rejected`; the result is at `GET /verifier/sessions/:id/result` (§3.1). The development-only simulate-outcome route is
 gone (removed 2 Dec 2026).
 
 ## 0. Endpoint mapping
@@ -66,7 +66,7 @@ sequenceDiagram
     W->>W: check attestation, signature, client_id, query
     alt the holder shares
         W->>B: POST response_uri vp_token, state
-        B->>B: → response_received; verifyPresentation()<br/>→ verified | rejected, result stored
+        B->>B: → response_received; verifyPresentationForSession()<br/>→ verified | rejected, result stored
         B-->>W: 200 { univault_outcome: accepted | rejected }
     else the holder declines
         W->>B: POST response_uri error=access_denied, state
@@ -82,8 +82,8 @@ stateDiagram-v2
     pending --> request_retrieved: wallet GETs request_uri (first time)
     request_retrieved --> response_received: wallet POSTs vp_token
     request_retrieved --> declined: wallet POSTs error (access_denied, …)
-    response_received --> verified: verifyPresentation(): all five checks passed
-    response_received --> rejected: verifyPresentation(): first failure's reason
+    response_received --> verified: verifyPresentationForSession(): all five checks passed
+    response_received --> rejected: verifyPresentationForSession(): first failure's reason
     pending --> expired: first read or write at or after expires_at
     request_retrieved --> expired
     response_received --> expired
@@ -97,16 +97,16 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-| State               | Meaning                                                 | Final | Set by                                             |
-| ------------------- | ------------------------------------------------------- | ----- | -------------------------------------------------- |
-| `pending`           | The QR code is shown                                    |       | creation                                           |
-| `request_retrieved` | A wallet has the request (first fetch)                  |       | `GET request_uri`                                  |
-| `response_received` | A presentation came and is being checked                |       | `POST response_uri` with `vp_token`                |
-| `verified`          | The presentation was checked and accepted               | Yes   | `verifyPresentation()`, in the same request        |
-| `rejected`          | The presentation was checked and refused (`reasonCode`) | Yes   | as above (`reasonCode` = the first failed check's) |
-| `declined`          | The wallet answered with an error (`reasonCode`)        | Yes   | `POST response_uri` with `error`                   |
-| `expired`           | Not final at `expires_at` (inclusive); ended at its end | Yes   | lazily: the first read or write after the end      |
-| `cancelled`         | By staff                                                | Yes   | `POST /verifier/sessions/:id/cancel`               |
+| State               | Meaning                                                 | Final | Set by                                                |
+| ------------------- | ------------------------------------------------------- | ----- | ----------------------------------------------------- |
+| `pending`           | The QR code is shown                                    |       | creation                                              |
+| `request_retrieved` | A wallet has the request (first fetch)                  |       | `GET request_uri`                                     |
+| `response_received` | A presentation came and is being checked                |       | `POST response_uri` with `vp_token`                   |
+| `verified`          | The presentation was checked and accepted               | Yes   | `verifyPresentationForSession()`, in the same request |
+| `rejected`          | The presentation was checked and refused (`reasonCode`) | Yes   | as above (`reasonCode` = the first failed check's)    |
+| `declined`          | The wallet answered with an error (`reasonCode`)        | Yes   | `POST response_uri` with `error`                      |
+| `expired`           | Not final at `expires_at` (inclusive); ended at its end | Yes   | lazily: the first read or write after the end         |
+| `cancelled`         | By staff                                                | Yes   | `POST /verifier/sessions/:id/cancel`                  |
 
 - **One module, one table:** `verification-session-lifecycle.ts` (`TRANSITIONS`). Every transition is a conditional `UPDATE … WHERE id = $1 AND status IN (<allowed from>)` in a transaction that locks the row: of two concurrent answers exactly one wins, the other is
   refused (typed result, never an exception). A database trigger refuses any update of a final session.
@@ -326,7 +326,7 @@ Any other parameter or value: `400 VALIDATION_ERROR`.
 ### 3.3 `GET /verifier/sessions/:id/events`
 
 `{ items: [{ fromState, toState, reasonCode, at }] }`: the session's `verification_session_events`, oldest first (changes of the same instant, such as an answer checked at once, in the order of the lifecycle). `fromState` is `null` for the creation; `reasonCode` is
-a fixed code (a wallet's OpenID4VP error code from the whitelist, or a reason of `verifyPresentation()`), never text. Scope as above: otherwise 404; a malformed id 400.
+a fixed code (a wallet's OpenID4VP error code from the whitelist, or a reason of `verifyPresentationForSession()`), never text. Scope as above: otherwise 404; a malformed id 400.
 
 **Never returned to staff** (tested with a deny-list of keys at any depth; `disclosedClaims` of §3.1 is the one exception, by design): the nonce or its hash, OpenID4VP's `state` value, the handle or its hash, `request_uri` / `response_uri` (after creation), the request object, the `vp_token`, disclosures, KB-JWT, claim values, a wallet's
 `error_description`, staff ids (except `createdBy.id` of the history, §3.2) or e-mail addresses, the number of fetches.
@@ -370,7 +370,7 @@ The signer sets `client_id`, `aud`, `iat`, `exp` itself; a caller that tries to 
 **`univault_purpose` (extension claim, Decision 046):** which template's purpose the request is for, as the id and version stored with the session (`purposeClaim()` of `@univault/claims-validation/templates`). It is inside the
 verifier-signed payload, so it cannot be changed without breaking the signature (`backend/test/verification-sessions.test.ts`). The **wallet maps it to words it ships itself** (`holderPurpose` of the template, English and Sinhala;
 `wallet/src/verifier/purpose.ts`), so a verifier cannot show the holder a text of its own. An id or version the wallet has no words for, or a malformed value, is shown as "Purpose not provided"; the request can still be declined or continued. There is no
-free-text purpose in a request. Other wallets ignore the claim (OpenID4VP 1.0 §5). It is display only: not part of the DCQL query and not checked by `verifyPresentation()`.
+free-text purpose in a request. Other wallets ignore the claim (OpenID4VP 1.0 §5). It is display only: not part of the DCQL query and not checked by `verifyPresentationForSession()`.
 
 **Verifier attestation** (`typ` `verifier-attestation+jwt`, signed by the **platform** key): `iss` the platform, `sub` the verifier identifier (= `client_id` without its prefix), `iat`, `exp` (= the request's), `cnf.jwk` the key that signed the request,
 `redirect_uris` with exactly this `response_uri` (§5.9.3, §8.2), and what UniVault says about the verifier: `display_name`, `display_name_si`, `legal_name`, `website`, `privacy_policy_url`, `purpose`, `verification_status`. No staff, contact or registration number.
@@ -392,7 +392,7 @@ only, while the session is `request_retrieved`. Once an answer came, or the sess
 | `vp_token`, `state`                               | `request_retrieved` → `response_received` → `verified` \| `rejected`; `200 { "univault_outcome": "accepted" \| "rejected" }` |
 | `error`, `state` (`error_description` is ignored) | `request_retrieved` → `declined`, reason = the whitelisted code; `200 {}`                                                    |
 
-- `vp_token` is checked at once by `verifyPresentation()` ([presentation-verification.md](../verification/presentation-verification.md)): the DCQL answer form (§8.1: a JSON object of query ids, each with 1 to 10 presentations), then the five checks.
+- `vp_token` is checked at once by `verifyPresentationForSession()` ([presentation-verification.md](../verification/presentation-verification.md)): the DCQL answer form (§8.1: a JSON object of query ids, each with 1 to 10 presentations), then the five checks.
   One that is not a DCQL answer is **rejected** with `malformed_presentation` (the session ends; `200 { "univault_outcome": "rejected" }`), not refused. Never stored, never logged.
 - **`univault_outcome` (a UniVault extension parameter, Decision 049; amends Decision 043):** the 200 answer to a `vp_token` carries the outcome for the holder, who is the data subject:
 
@@ -474,7 +474,7 @@ The five 404 cases are **byte-for-byte the same except `requestId`**, the per-re
 
 ## 6. Removed: the development-only simulated outcome
 
-`POST /api/v1/dev/verification-sessions/:sessionId/simulate-outcome` and `DEV_SIMULATE_VERIFICATION` stood in for `verifyPresentation()` earlier on 2 Dec 2026 and were removed the same day with it: router, mount, start-up warning, setting and test. An unknown
+`POST /api/v1/dev/verification-sessions/:sessionId/simulate-outcome` and `DEV_SIMULATE_VERIFICATION` stood in for `verifyPresentationForSession()` earlier on 2 Dec 2026 and were removed the same day with it: router, mount, start-up warning, setting and test. An unknown
 `DEV_SIMULATE_VERIFICATION` in a `.env` is ignored.
 
 ## 7. Limitations

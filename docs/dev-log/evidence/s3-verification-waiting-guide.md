@@ -6,7 +6,7 @@ in this folder under the file name given (`s3-vwait-*.png`).
 ## Before you start
 
 1. Backend as in [s3-verification-request-guide.md](s3-verification-request-guide.md) steps 1 and 6 (`db:seed`, `keys:init`, `PUBLIC_BASE_URL` and the wallet's `EXPO_PUBLIC_API_BASE_URL` on the same LAN address, Metro restarted with `-c`), then
-   `cd backend; npm run dev`. **No development flag is needed any more:** the backend checks every presentation itself (`verifyPresentation()`, [presentation-verification.md](../../verification/presentation-verification.md)); the former
+   `cd backend; npm run dev`. **No development flag is needed any more:** the backend checks every presentation itself (`verifyPresentationForSession()`, [presentation-verification.md](../../verification/presentation-verification.md)); the former
    `DEV_SIMULATE_VERIFICATION` route was removed on 2 Dec 2026 (an old value in a shell or `.env` is ignored).
 2. `cd verifier-portal; npm run dev` (http://localhost:5174). Logins (synthetic, development only, [backend/seed-data/README.md](../../../backend/seed-data/README.md)): `officer@lanka-talent-bridge.example` (Employment verification) and
    `admin@lanka-talent-bridge.example`; the password is the seed password (never show it).

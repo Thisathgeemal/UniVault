@@ -1,5 +1,5 @@
 /**
- * EVIDENCE ONLY: one valid presentation checked by verifyPresentation() against every kind of credential status
+ * EVIDENCE ONLY: one valid presentation checked by verifyPresentationForSession() against every kind of credential status
  * (Decisions 057, 060, 061; docs/verification/presentation-verification.md §3.4), as a table: the case, the outcome,
  * the reason code and the status evidence that is stored with the result (result, source, checkedAt, age, limit).
  *
@@ -19,7 +19,7 @@ import {
   NOW,
   present,
   QUERY,
-  verifyPresentation,
+  verifyPresentationForSession,
   vpToken,
   world,
 } from './s3-engine-fixtures.mjs';
@@ -107,7 +107,7 @@ const cases = [
 
 const rows = [];
 for (const [id, label, lookups, expectedOutcome, expectedReason, template] of cases) {
-  const result = await verifyPresentation(
+  const result = await verifyPresentationForSession(
     token,
     template ? { ...context(), template } : context(),
     lookups,
@@ -146,7 +146,7 @@ const widths = columns.map(([key, title]) =>
 );
 const line = (cells) => cells.map((cell, i) => cell.padEnd(widths[i])).join(' | ');
 console.log(
-  'verifyPresentation(): one valid presentation, every kind of status (test keys, synthetic data)',
+  'verifyPresentationForSession(): one valid presentation, every kind of status (test keys, synthetic data)',
 );
 console.log(`clock fixed at ${NOW.toISOString()}; platform limit STATUS_MAX_AGE_SECONDS = 300 s`);
 console.log('');

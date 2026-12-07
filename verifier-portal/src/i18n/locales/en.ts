@@ -138,7 +138,7 @@ export const en = {
     },
   },
   /**
-   * Why a check failed, one line per reason code of verifyPresentation(), grouped by check (src/verify/reason-texts.ts).
+   * Why a check failed, one line per reason code of verifyPresentationForSession(), grouped by check (src/verify/reason-texts.ts).
    * The result page, the live screen and the history timeline all use these.
    */
   reasons: {

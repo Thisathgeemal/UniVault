@@ -327,6 +327,21 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 disclosures, kbJwt?)`: the caller picks the disclosures and makes the KB-JWT); the EUDI reference wallets sign key binding with a platform-keystore key (verify the exact APIs and versions before citing). Whether they check `cnf` against the signer before signing, and
   how they address nested and array elements (frames vs. paths): (verify).
 
+### 2.30 Cryptographic presentation verification in a shared library; platform checks in the backend
+
+- **What we do:** crypto-core `verifyPresentation({ presentation, resolveIssuerKey, expectedNonce, expectedAudience, now?, options? })` (Decision 066) is the one cryptographic check of an SD-JWT+KB: issuer signature (RS256 only, alg bound to key type, key windows and
+  compromise as the resolver reports them), credential integrity (`typ`, full RFC 9901 disclosure processing, `vct`, times) and holder binding (every KB-JWT check). It returns three checks with fixed sub-checks and reason codes, never throws for a bad presentation, logs nothing,
+  and gives disclosed claims only when signature and integrity passed. The backend's `verifyPresentationForSession()` calls it once per presentation and keeps what needs the platform: which issuers and keys are trusted (a resolver over its database), the stored nonce
+  hash, status and its freshness, policy, the 5 s time limit, the outcome and storage.
+- **Why:** the cryptography had no reason to live in the server: in a library it runs unchanged on the phone (pure-JS RS256) and in Node (OpenSSL), can be tested without a database, and cannot drift from what the backend does because the backend uses it. Trust and
+  policy are decisions of a deployment, so they stay outside the library and enter only through the resolver and the options.
+- **Strengths:** behaviour of the backend unchanged (the 10 verification suites and the attack demo give the same results before and after); a round-trip property (200 random credentials and subsets) and a tamper fuzz (1000 mutants of 15 kinds, fixed seed, every one
+  invalid); cross-checked with `@meeco/sd-jwt` on Meeco-issued credentials (14 samples, one disagreement reported, below); a test proves the backend checks cryptography only through the library.
+- **Limitations:** RS256 issuers and ES256 holders only; the library does not know about status lists, nonces already used or policy (callers must add them, or a "valid" result means only "cryptographically sound"); a resolver that answers wrongly (e.g. ignores
+  compromise) is trusted as is. One disagreement with Meeco: a KB-JWT 10 minutes old is refused by UniVault (300 s limit) and accepted by `@meeco/sd-jwt` 1.3.2 with its defaults (±600 s, observed in our test); a deliberate, stricter freshness rule, not a defect.
+- **Others (verify):** whether `@sd-jwt/core`, the EUDI reference verifiers and other libraries split cryptographic verification from trust and policy the same way (a key resolver callback, a typed result per check rather than an exception), and their default KB-JWT age
+  limits: (verify).
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")

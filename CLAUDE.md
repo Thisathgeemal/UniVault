@@ -43,8 +43,9 @@ supervisor review every Sunday.
 crypto-core/      shared crypto library (TypeScript) – @univault/crypto-core
   src/common/       universal (Node + React Native): decodeDisclosures, validateDisclosures, processDisclosures (RFC 9901 §7.1 for a verifier: nested, array elements; MIN_SALT_LENGTH 16), decodeSdJwt, verifySdJwt, verifyRs256, verifyJwt, sha256Hasher, computeEcJwkThumbprint,
                     bytesToBase64Url, base64UrlToBytes; holder binding: validateHolderPublicJwk, verifyEs256, verifyKeyBinding, sdHash;
-                    presentation.ts = createPresentation() / createPresentationWithDetails(): THE builder of presentations AND key-binding JWTs (Decision 065)
-  src/node/         Node only: generateIssuerKeys, save/loadIssuer*, toJwks, computeRsaJwkThumbprint, createSdJwt, createJwt, verifySdJwt,
+                    presentation.ts = createPresentation() / createPresentationWithDetails(): THE builder of presentations AND key-binding JWTs (Decision 065);
+                    presentation-verifier.ts = verifyPresentation(): THE cryptographic check of a presentation (3 checks, resolver, never throws for a bad one; Decision 066)
+  src/node/         Node only: generateIssuerKeys, save/loadIssuer*, toJwks, computeRsaJwkThumbprint, createSdJwt, createJwt, verifySdJwt, verifyPresentation (presentation-verifier.ts: the same, OpenSSL RS256),
                     signerFromPrivateJwkForTesting (testing-signer.ts: tests and scripts only; Metro refuses ./node)
   src/bench/        `@univault/crypto-core/bench`: the crypto benchmark (operations, vectors, runner, targets); bench/ = its Node.js runner (npm run bench) and fixture generator
   examples/         demo scripts (npm run demo:issue | demo:verify | demo:disclosures | demo:binding)
@@ -65,7 +66,7 @@ backend/          Node.js + Express 5 API (TypeScript)
                             dashboard (summary counts + recent activity), credential-schemas,
                             verifier-profile (re-verification rule, setVerification), verifier-keys, verifier-metadata (signed by the platform),
                             request-object (signRequestObject with the platform's attestation), verification-sessions (request_uri, nonce, answer, status views), verification-session-lifecycle (THE status transitions: table, conditional updates, lazy expiry, history),
-                            presentation-verification (THE check of a presentation: verifyPresentation(), five checks, REASON_CODES, computeOutcome()), verification-results (recordResult(), retention purge, the result view + audit),
+                            presentation-verification (THE check of a presentation: verifyPresentationForSession(), five checks, REASON_CODES, computeOutcome()), verification-results (recordResult(), retention purge, the result view + audit),
                             verification-events (THE insert of verification events: allow-list, hash chain, network hints, verifyEventChains, purge; Decisions 062–064), verification-events-api (GET /verifier/events),
                             templates (assertTemplateEnabled, describe), organisation-staff (staff list of one portal)
   src/events/               the wallets' live status channel (WebSocket, Decision 034): status-events (publisher
@@ -207,7 +208,7 @@ docs/
   spikes/sd-jwt/    SD-JWT library compatibility spike
 scripts/          check-secrets.js, generate-synthetic-data.mjs
   evidence/         wallet-client.mjs = the test wallet (also the delivery e2e spec's); s3-engine-fixtures.mjs (present() = createPresentation(),
-                    forgeKeyBindingJwt() = attacks only); s3-create-presentation-demo.mjs, s3-create-presentation-benchmark.mjs;
+                    forgeKeyBindingJwt() = attacks only); s3-create-presentation-demo.mjs, s3-create-presentation-benchmark.mjs; s3-verify-presentation-demo.mjs;
                     s1-revocation.ps1, s1-status.ps1 (against npm run dev), s1-keys.ps1
                     (self-contained: own throwaway database, keys and passphrase)
 ```
@@ -230,7 +231,7 @@ cleanly.)
 - `micro-rsa-dsa-dh` 0.4.0 (crypto-core: RS256 VERIFICATION only, Decision 030); `@noble/hashes` 2.4.0 (crypto-core); `@noble/curves` 2.4.0 (root dev dependency,
   used by the SD-JWT spike; wallet and crypto-core dependency for ES256, Decisions 007 and 027)
 - `ws` 8.23.1 (backend: the WebSocket channel; `@types/ws` 8.18.2)
-- `fast-check` 4.11.0 (crypto-core AND backend **devDependency only**, Decision 065: the property tests of `createPresentation()`; fixed seed 20261206, `FC_SEED` overrides)
+- `fast-check` 4.11.0 (crypto-core AND backend **devDependency only**, Decision 065: the property tests of `createPresentation()` and `verifyPresentation()` (round trip, tamper fuzz); fixed seed 20261206, `FC_SEED` overrides)
 - `@meeco/sd-jwt` 1.3.2 (wallet AND backend **devDependency only**, Decision 049: the independent implementation of `wallet/test/presentation-interop.test.ts`, `backend/test/presentation-interop.test.ts` and `scripts/evidence/s3-decode-presentation.mjs`; never import it from `src/` or `app/`. Not `@sd-jwt/core` for this: crypto-core ships it)
 - Express 5.3, zod 4, pino 10, Drizzle ORM 0.45, PGlite 0.5, jose 6, ajv 8.20,
   Vitest 5.1.1 (backend: express 5.3.0, zod 4.6.7, pino 10.4.0, drizzle-orm 0.45.4,
@@ -300,7 +301,7 @@ migrations by hand.
 ## Commands
 
 ```
-cd crypto-core && npm test                  # crypto-core tests (916) + coverage: npm run test:coverage
+cd crypto-core && npm test                  # crypto-core tests (1012) + coverage: npm run test:coverage
 cd claims-validation && npm test | test:coverage | build | typecheck   # shared claim validation, templates and the name rule (115 tests)
 cd portal-ui && npm run build | typecheck | test | test:coverage   # shared layout (102 tests); build regenerates theme.css
 cd wallet && npm start                      # Metro :8081 (LAN), scan with Expo Go; start:tunnel = ngrok
@@ -316,7 +317,7 @@ cd portal-core && npm run build | typecheck | test | test:coverage   # shared po
 cd verifier-portal && npm run dev           # http://localhost:5174
 cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 268 tests (99 / 99 / 99 / 99); 14 e2e on :4101 and :5181
 cd issuer-portal && npm run test:e2e:delivery   # only: portal click → test wallet told and pulls (Decision 036)
-cd backend && npm test                      # backend tests (1961; rebuilds crypto-core and claims-validation first)
+cd backend && npm test                      # backend tests (1984; rebuilds crypto-core and claims-validation first)
 cd backend && npm run test:fast             # only the fast (parallel) project; test:heavy = only the heavy one
 cd backend && npm run test:coverage         # fails below thresholds: 90 / 86 / 93 / 90 (stmts/branches/funcs/lines)
 cd backend && npm run typecheck             # tsc --noEmit (also rebuilds crypto-core first)
@@ -331,12 +332,13 @@ cd backend && npm run org:verify | org:unverify -- <organisationId> [--by <name>
 cd backend && npm run keys:rotate-platform  # new platform key
 cd backend && npm run keys:rotate-data-key  # new verification data key, re-encrypts stored claims (backend STOPPED; file mode; resumable; Decision 055)
 cd backend && npm run keys:compromise -- <issuerId> <kid>   # a RETIRED issuer key never trusted again, left out of the JWKS (Decision 058)
-npm run evidence:benchmark [-- --n 200]     # from repo root: verifyPresentation() timings (self-contained, no .env)
+npm run evidence:benchmark [-- --n 200]     # from repo root: verifyPresentationForSession() timings (self-contained, no .env)
 npm run evidence:attacks                    # from repo root: one valid presentation + 8 attacks, as a table (test keys only)
 npm run evidence:status-demo                # from repo root: one presentation vs every status kind (Decisions 060, 061)
 npm run evidence:decode-presentation        # from repo root: a synthetic presentation decoded, UniVault + @meeco/sd-jwt
 npm run evidence:create-presentation        # from repo root: createPresentation() on a synthetic KYC credential: 4 cases, backend + Meeco verdicts (Decision 065)
 npm run evidence:benchmark-create [-- --n 200]   # from repo root: createPresentation() timings (self-contained)
+npm run evidence:verify-presentation        # from repo root: crypto-core verifyPresentation() structured results, 6 cases (Decision 066; self-contained)
 npm run evidence:decode-request -- <file>   # from repo root: a request object checked as a wallet does (needs a backend)
 npm run evidence:db-encrypted [-- <url>]    # from repo root: stored disclosures are ciphertext (read-only; stop npm run dev)
 cd backend && npm run analytics:export -- --from <date> --to <date> --out analytics-out/events.csv [--format jsonl] [--keep-org-ids]   # pseudonymised events + .dictionary.json (backend STOPPED with PGlite)
@@ -419,7 +421,7 @@ of `D:/...`. See Sprint 1, Issue 6.
   - The addresses hold a 256-bit handle (hash stored), never the session id. The nonce is made at the fetch, only in the signed request, hash stored; at most 3 fetches, the newest nonce counts. Never log, store or show handle, nonce, state or request object; public paths are logged as
     `verificationRouteTemplate()`, and the router has its own 404 (the general one quotes the path).
   - `verifications.routes.ts` is mounted BEFORE the JSON parser. Only `POST response_uri` reads a body (form-encoded, 256 KB); never store or log the `vp_token`, disclosures, KB-JWT, claim values or `error_description`. Every refusal of a request_uri is the same 404;
-    every refusal of an answer is `400 invalid_request` in OAuth format with one of two fixed texts, and changes nothing (except lazy expiry). An answer with `vp_token` → `response_received`, checked at once by `verifyPresentation()` OUTSIDE the
+    every refusal of an answer is `400 invalid_request` in OAuth format with one of two fixed texts, and changes nothing (except lazy expiry). An answer with `vp_token` → `response_received`, checked at once by `verifyPresentationForSession()` OUTSIDE the
     transaction, then `verified` / `rejected` (`reasonCode` = first failure) with its result in a second transaction; the wallet gets `200 {}` either way.
   - **Scope (Decision 045):** `verifier_admin` = every session of the organisation, `verifier_officer` = the sessions they started; EVERY staff query of a session goes through `visibleTo()` (`verification-sessions.service.ts`): lists, history, a session, status,
     result, events, cancel. Outside it = the same 404. A new staff endpoint of sessions must use it.
@@ -427,12 +429,12 @@ of `D:/...`. See Sprint 1, Issue 6.
     state or request object; `createdBy.id` is the one staff id in a staff answer. Indexes: migration 0020.
   - Staff endpoints (`/verifier/sessions`, `?status=active|recent`, `/:id/status?sinceVersion` → 204, cancel): in scope, otherwise the same 404, never 403; `no-store`; never a nonce, OpenID4VP `state`, handle, address, request object, token, claim or staff id
     (tests check a deny-list of keys). The status endpoint is rate limited per staff member (`VERIFIER_STATUS_RATE_LIMIT_MAX`). Updates reach the portal by short polling (Decision 042), not push.
-  - **Checking presentations (Decisions 043, 044, 056–059, `docs/verification/presentation-verification.md`, test matrix `docs/verification/verification-test-matrix.md`):** ONLY `verifyPresentation()` (`presentation-verification.ts`): five checks in fixed order (`issuer_signature`, `credential_integrity`,
+  - **Checking presentations (Decisions 043, 044, 056–059, `docs/verification/presentation-verification.md`, test matrix `docs/verification/verification-test-matrix.md`):** ONLY `verifyPresentationForSession()` (`presentation-verification.ts`): five checks in fixed order (`issuer_signature`, `credential_integrity`,
     `holder_binding`, `revocation_status`, `policy`) with fixed sub-checks and reason codes from `REASON_CODES` only (a new one: add it there, to the doc's table and, if the portal should word it, to the portal); accepted ONLY through `computeOutcome()` (all five
-    `passed`). Reuse crypto-core (`verifySdJwt`, `processDisclosures`, `verifyKeyBinding`); issuers only through the `issuers` view, keys by `kid` (active or retired).
+    `passed`). **Checks 1–3 ONLY through crypto-core `verifyPresentation()` (Decision 066)**, one call per presentation: never check a signature, disclosure or KB-JWT in the backend; a new cryptographic rule goes into crypto-core (same codes, `PRESENTATION_REASON_CODES` ⊂ `REASON_CODES`), the backend keeps trust (the resolver), the nonce hash, status, policy, the time limit, outcome and storage (`presentation-layering.test.ts`); issuers only through the `issuers` view, keys by `kid` (active or retired).
     **Issuer `alg` RS256 only** (Decision 056: no `crit`; the key must be `kty` RSA, and RS256 if it names an alg; HAIP ES256 = future work); **key windows** (Decision 058: a retired key only for `iat` ≤ `retired_at` + 60 s → else `issuer_key_not_active`;
     a compromised key → `issuer_key_revoked`, whatever the `iat`; no lower bound on purpose); **disclosures** only through crypto-core `processDisclosures()` (Decision 059: nested and array elements, each referenced once, salt ≥ `MIN_SALT_LENGTH` 16, `_sd_alg` absent or sha-256,
-    `NEVER_DISCLOSED_CLAIMS` iss / nbf / exp / cnf / vct / vct#integrity / status); the policy reads the processed claims (a disclosure counts for its top-level claim). **Status freshness and evidence** (Decisions 057, 060, 061, presentation-verification.md §3.4, `docs/security/verification-status.md`): `lookupStatus()` returns `{ status, source, checkedAt, statusUpdatedAt? }`, raced against `STATUS_LOOKUP_TIMEOUT_MS` (2 s); only `valid` AND at most the limit old passes, from EVERY source (`live` too): limit = `effectiveStatusMaxAge(STATUS_MAX_AGE_SECONDS 300, template)` (a template's `maxStatusAgeSeconds` may only be lower; `checkTemplate()` refuses more; KYC 60 s); older → `status_stale` (sub-check `status_fresh`); `checkedAt` > 60 s in the future, an error, a timeout or an answer with no known status / source / time → `status_unavailable`; no record → `credential_status_unknown`. **No soft-fail mode** (never add a flag or fallback). `verifyPresentation()` returns `status` (StatusEvidence: result, source, checkedAt, ageSeconds, maxAgeSeconds), stored by `recordResult()` (migration 0023) and returned ONLY by the result endpoint; never store the credential id or `statusUpdatedAt` (linking values). `CLOCK_SKEW_SECONDS` 60 everywhere. **38 reason codes**; every attack or edge case belongs in `presentation-negative-matrix.test.ts` (check, sub-check, reason AND
+    `NEVER_DISCLOSED_CLAIMS` iss / nbf / exp / cnf / vct / vct#integrity / status); the policy reads the processed claims (a disclosure counts for its top-level claim). **Status freshness and evidence** (Decisions 057, 060, 061, presentation-verification.md §3.4, `docs/security/verification-status.md`): `lookupStatus()` returns `{ status, source, checkedAt, statusUpdatedAt? }`, raced against `STATUS_LOOKUP_TIMEOUT_MS` (2 s); only `valid` AND at most the limit old passes, from EVERY source (`live` too): limit = `effectiveStatusMaxAge(STATUS_MAX_AGE_SECONDS 300, template)` (a template's `maxStatusAgeSeconds` may only be lower; `checkTemplate()` refuses more; KYC 60 s); older → `status_stale` (sub-check `status_fresh`); `checkedAt` > 60 s in the future, an error, a timeout or an answer with no known status / source / time → `status_unavailable`; no record → `credential_status_unknown`. **No soft-fail mode** (never add a flag or fallback). `verifyPresentationForSession()` returns `status` (StatusEvidence: result, source, checkedAt, ageSeconds, maxAgeSeconds), stored by `recordResult()` (migration 0023) and returned ONLY by the result endpoint; never store the credential id or `statusUpdatedAt` (linking values). `CLOCK_SKEW_SECONDS` 60 everywhere. **38 reason codes**; every attack or edge case belongs in `presentation-negative-matrix.test.ts` (check, sub-check, reason AND
     the other four statuses), cross-checks with `@meeco/sd-jwt` in `presentation-interop.test.ts` (report a disagreement, never bend the test). 1 or 2 failed → `policy` not_checked; any exception fails its check (`internal_error`, never its
     message); a failed status lookup is `status_unavailable`. The nonce is a hash: pass the KB-JWT's own nonce as expected only when its hash matches. The status lookup is internal (`credentialStatus.lookupForVerification()`): never a request, record or log an issuer
     could see. Over-disclosure fails (`extra_claim`). Lookups are injected (`PresentationDeps`; tests may pass `presentationDeps`).
@@ -444,7 +446,7 @@ of `D:/...`. See Sprint 1, Issue 6.
     `disclosuresUnavailable: true`, view audit `disclosures = 'unavailable'`, a warning with ids. The key: key store data key `verification` (`getDataKey()`; file `data-verification.key.json` under the passphrase, or the bundle); made by `keys:init` or on first use outside
     production; production refuses to start without it. Never in `.env`, a log, an answer or git (`check:secrets` refuses `data-*.key.json`, also `.next` / `.<kid>.retired` files). **Rotation (Decision 055):** `npm run keys:rotate-data-key` only (`data-key-rotation.ts`:
     key store `beginDataKeyRotation()` / `finishDataKeyRotation()`, batches with conditional updates, retired key file kept); a stored value is opened with the key of ITS kid (`findDataKey(name, kid)`, the result service's `dataKeyByKid`).
-  - **Answer limits (Decision 053, presentation-verification.md §2.1–§2.2):** `vp_token` 200 000 characters, 5 queries, 10 presentations, 64 disclosures, JSON depth 16 → `malformed_presentation` before any signature; `verifyPresentationWithin()` 5 s → `internal_error`
+  - **Answer limits (Decision 053, presentation-verification.md §2.1–§2.2):** `vp_token` 200 000 characters, 5 queries, 10 presentations, 64 disclosures, JSON depth 16 → `malformed_presentation` before any signature; `verifyPresentationForSession()` 5 s → `internal_error`
     (fail closed). No new reason code. The session id is a label, not a secret (Decision 051); 3 fetches with the newest nonce = accepted denial of service (Decision 052).
   - Portal: `qrContent` only in the page's state (`createSession()` is not cached), so only `/verify` shows the QR code; `/sessions/:id` says it can't be shown again. Clock helpers only from portal-core (`timed()`, `useNow()`); countdowns on the
     server's clock (`serverTime` of the status and the list).
@@ -789,8 +791,8 @@ hash }` (scrypt N 2^12 r 8 p 1, 16-byte `expo-crypto` salt) via `savePin()` in
   `cnf` as a claim; `null` = unbound on purpose, tests only). Present ONLY with crypto-core
   `createPresentation({ sdJwt, select, signer, nonce, audience, issuedAt? })` (Decision 065; README "createPresentation(input)"): THE builder of presentations and KB-JWTs; the holder key is a SIGNER
   `{ alg, publicJwk, sign }`, never a private key (wallet: `keyBindingSigner()`; tests/scripts: `signerFromPrivateJwkForTesting()` of `/node`). Never build a KB-JWT another way; negative tests that need
-  what it refuses (another key, `sd_hash` over other text, a foreign or doubled disclosure) FORGE it with a function named `forge…` (backend `test/presentations.ts`, `s3-engine-fixtures.mjs`). **A verifier calls `verifySdJwt()` AND `verifyKeyBinding()` on the same text and requires `typ`
-  `dc+sd-jwt`:** `verifyKeyBinding()` does not check the issuer's signature. Nonces are single use: the caller's duty.
+  what it refuses (another key, `sd_hash` over other text, a foreign or doubled disclosure) FORGE it with a function named `forge…` (backend `test/presentations.ts`, `s3-engine-fixtures.mjs`). **A verifier checks a presentation with `verifyPresentation({ presentation, resolveIssuerKey, expectedNonce, expectedAudience, now?, options? })`** (Decision 066; README "Verifying presentations"): it never throws for a bad presentation, `valid` only when all three checks
+  passed, claims only when signature AND integrity passed; trust enters ONLY through the resolver (`UNKNOWN_ISSUER` | `null` | `{ publicJwk, alg?, validFrom?, validUntil?, revoked? }`). Using `verifySdJwt()` and `verifyKeyBinding()` alone needs both on the same text and `typ` `dc+sd-jwt` (`verifyKeyBinding()` does not check the issuer's signature). Nonces are single use: the caller's duty.
 - **Transactions (PGlite):** inside `db.transaction(async (tx) => …)`, every
   query must use `tx`, never `db`. PGlite has one connection, so a `db` query
   inside a transaction waits forever (Sprint 1, Issue 5).
@@ -1235,81 +1237,82 @@ secrets or personal data may appear in responses or logs.
   strengths and limitations, decision reference). Never add claims about other systems unless I provide
   a source; mark anything unconfirmed as (verify).
 
-  | #   | Decision                                                                      | Status   |
-  | --- | ----------------------------------------------------------------------------- | -------- |
-  | 001 | TypeScript for all JavaScript components                                      | Accepted |
-  | 002 | Root-level ESLint 9 and Prettier; Ruff for ai-service                         | Accepted |
-  | 003 | SD-JWT VC flat claim layout instead of JSON-LD                                | Accepted |
-  | 004 | Data minimisation in credential schemas                                       | Accepted |
-  | 005 | Derived age_over_18 claim and under-18 handling                               | Accepted |
-  | 006 | SD-JWT library selection (@sd-jwt/core 0.25.0)                                | Accepted |
-  | 007 | ES256 for holder key binding (issuer stays RS256)                             | Accepted |
-  | 008 | PostgreSQL, with embedded PGlite and hand-written migrations                  | Accepted |
-  | 009 | Issuer staff authentication (JWT, database re-check and lockout)              | Accepted |
-  | 010 | Credential signing deferred to wallet redemption                              | Accepted |
-  | 011 | OpenID4VCI pre-authorised code offer format                                   | Accepted |
-  | 012 | Reissue supersedes immediately; status changes as append-only events          | Accepted |
-  | 013 | Per-credential status endpoint; IETF Token Status List as future work         | Accepted |
-  | 014 | Encrypted key file or env bundle, one key store; KMS/HSM future work          | Accepted |
-  | 015 | Frontend stack: React + Vite + TS, TanStack Query, shared portal-ui           | Accepted |
-  | 016 | Staff token in memory + sessionStorage, never localStorage                    | Accepted |
-  | 017 | Dashboard demo data via real services; dev-only append-only reset             | Accepted |
-  | 018 | Shared claims-validation package; portal precompiles the schemas              | Accepted |
-  | 019 | Issuance form read-only, previewed server-side; schema by issuer type         | Accepted |
-  | 020 | Portrait embedded, size-limited (40 KB), selectively disclosable              | Accepted |
-  | 021 | Offer code only in portal memory; QR never re-shown; tx_code deferred         | Accepted |
-  | 022 | Expo Router + Expo Go for S2; development build for push / OS offer links     | Accepted |
-  | 023 | Wallet storage tiers: secure store, encrypted vault, AsyncStorage prefs       | Accepted |
-  | 024 | One shared "Navy and azure" palette, portals told apart by a role tag         | Accepted |
-  | 025 | Wallet PIN: salted scrypt verifier in the secure store, attempt limits        | Accepted |
-  | 026 | Biometric unlock = OS-released secure-store secret; strong only; PIN fallback | Accepted |
-  | 027 | Holder keys: ES256 in the secure store, one per credential + installation key | Accepted |
-  | 028 | Credential vault: AES-256-GCM files, secure-store key, only while unlocked    | Accepted |
-  | 029 | One issuer identifier per organisation, with its own OpenID4VCI endpoints     | Accepted |
-  | 030 | RS256 on the phone in pure JavaScript; one shared verifier                    | Accepted |
-  | 031 | DPoP-bound access tokens and a single holder key per redemption               | Accepted |
-  | 032 | Signed-at-delivery with bounded re-delivery to the same key                   | Accepted |
-  | 033 | Per-issuer signed batch status pull via POST                                  | Accepted |
-  | 034 | Live WebSocket status channel (holder-key subscription) + signed pull         | Accepted |
-  | 035 | Holder edits: version in the request, audit of field names only               | Accepted |
-  | 036 | Issuers are not told whether a holder's wallet is online                      | Accepted |
-  | 037 | One organisations table with capabilities and a role per portal               | Accepted |
-  | 038 | portal-core: the shared foundation of the portals                             | Accepted |
-  | 039 | Verifier identity: platform-verified profiles, signed metadata and requests   | Accepted |
-  | 040 | Built-in verification templates compiled to DCQL, enabled per organisation    | Accepted |
-  | 041 | Verification requests by reference, signed, with a verifier attestation       | Accepted |
-  | 042 | Verifier session updates use short polling; one enforced session lifecycle    | Accepted |
-  | 043 | Disclosed attributes stored only for accepted results, for a limited time     | Accepted |
-  | 044 | Over-disclosure fails policy                                                  | Accepted |
-  | 045 | Officers see only their own verification sessions                             | Accepted |
-  | 046 | Purpose is template-defined and signed; no free text                          | Accepted |
-  | 047 | Optional claims via DCQL claim_sets, max 3, default off in wallet             | Accepted |
-  | 048 | Disclosure authorisation is enforced per share by the key manager             | Accepted |
-  | 049 | The holder is told whether the verifier accepted a presentation, never why    | Accepted |
-  | 050 | Disclosed claims are encrypted at rest with a data key of the key store       | Accepted |
-  | 051 | The verification session id is a label, not a secret                          | Accepted |
-  | 052 | Three request fetches, newest nonce counts; QR photo DoS accepted             | Accepted |
-  | 053 | Limits on presentations and a 5 s verification time limit                     | Accepted |
-  | 054 | The retention purge also runs on a schedule                                   | Accepted |
-  | 055 | Verification data key rotated offline in batches; old keys retired            | Accepted |
-  | 056 | Issuer signatures RS256 only, alg bound to key type; HAIP ES256 future work   | Accepted |
-  | 057 | A credential status must be fresh (live, or ≤ STATUS_MAX_AGE_SECONDS)         | Accepted |
-  | 058 | Issuer key validity windows and compromised keys                              | Accepted |
-  | 059 | Full RFC 9901 disclosure processing in the verifier; 16-character salts       | Accepted |
-  | 060 | A per-template status age limit, stricter than the platform, never looser     | Accepted |
-  | 061 | Status evidence stored with every verification result; no soft-fail mode      | Accepted |
-  | 062 | Verification events: a minimised event model for analytics and audit          | Accepted |
-  | 063 | Pseudonymous network hint (HMAC of the prefix, daily key) instead of IPs      | Accepted |
-  | 064 | Verification events append-only and hash-chained per organisation             | Accepted |
-  | 065 | Single createPresentation in crypto-core; holder key passed as a signer       | Accepted |
+  | #   | Decision                                                                                          | Status   |
+  | --- | ------------------------------------------------------------------------------------------------- | -------- |
+  | 001 | TypeScript for all JavaScript components                                                          | Accepted |
+  | 002 | Root-level ESLint 9 and Prettier; Ruff for ai-service                                             | Accepted |
+  | 003 | SD-JWT VC flat claim layout instead of JSON-LD                                                    | Accepted |
+  | 004 | Data minimisation in credential schemas                                                           | Accepted |
+  | 005 | Derived age_over_18 claim and under-18 handling                                                   | Accepted |
+  | 006 | SD-JWT library selection (@sd-jwt/core 0.25.0)                                                    | Accepted |
+  | 007 | ES256 for holder key binding (issuer stays RS256)                                                 | Accepted |
+  | 008 | PostgreSQL, with embedded PGlite and hand-written migrations                                      | Accepted |
+  | 009 | Issuer staff authentication (JWT, database re-check and lockout)                                  | Accepted |
+  | 010 | Credential signing deferred to wallet redemption                                                  | Accepted |
+  | 011 | OpenID4VCI pre-authorised code offer format                                                       | Accepted |
+  | 012 | Reissue supersedes immediately; status changes as append-only events                              | Accepted |
+  | 013 | Per-credential status endpoint; IETF Token Status List as future work                             | Accepted |
+  | 014 | Encrypted key file or env bundle, one key store; KMS/HSM future work                              | Accepted |
+  | 015 | Frontend stack: React + Vite + TS, TanStack Query, shared portal-ui                               | Accepted |
+  | 016 | Staff token in memory + sessionStorage, never localStorage                                        | Accepted |
+  | 017 | Dashboard demo data via real services; dev-only append-only reset                                 | Accepted |
+  | 018 | Shared claims-validation package; portal precompiles the schemas                                  | Accepted |
+  | 019 | Issuance form read-only, previewed server-side; schema by issuer type                             | Accepted |
+  | 020 | Portrait embedded, size-limited (40 KB), selectively disclosable                                  | Accepted |
+  | 021 | Offer code only in portal memory; QR never re-shown; tx_code deferred                             | Accepted |
+  | 022 | Expo Router + Expo Go for S2; development build for push / OS offer links                         | Accepted |
+  | 023 | Wallet storage tiers: secure store, encrypted vault, AsyncStorage prefs                           | Accepted |
+  | 024 | One shared "Navy and azure" palette, portals told apart by a role tag                             | Accepted |
+  | 025 | Wallet PIN: salted scrypt verifier in the secure store, attempt limits                            | Accepted |
+  | 026 | Biometric unlock = OS-released secure-store secret; strong only; PIN fallback                     | Accepted |
+  | 027 | Holder keys: ES256 in the secure store, one per credential + installation key                     | Accepted |
+  | 028 | Credential vault: AES-256-GCM files, secure-store key, only while unlocked                        | Accepted |
+  | 029 | One issuer identifier per organisation, with its own OpenID4VCI endpoints                         | Accepted |
+  | 030 | RS256 on the phone in pure JavaScript; one shared verifier                                        | Accepted |
+  | 031 | DPoP-bound access tokens and a single holder key per redemption                                   | Accepted |
+  | 032 | Signed-at-delivery with bounded re-delivery to the same key                                       | Accepted |
+  | 033 | Per-issuer signed batch status pull via POST                                                      | Accepted |
+  | 034 | Live WebSocket status channel (holder-key subscription) + signed pull                             | Accepted |
+  | 035 | Holder edits: version in the request, audit of field names only                                   | Accepted |
+  | 036 | Issuers are not told whether a holder's wallet is online                                          | Accepted |
+  | 037 | One organisations table with capabilities and a role per portal                                   | Accepted |
+  | 038 | portal-core: the shared foundation of the portals                                                 | Accepted |
+  | 039 | Verifier identity: platform-verified profiles, signed metadata and requests                       | Accepted |
+  | 040 | Built-in verification templates compiled to DCQL, enabled per organisation                        | Accepted |
+  | 041 | Verification requests by reference, signed, with a verifier attestation                           | Accepted |
+  | 042 | Verifier session updates use short polling; one enforced session lifecycle                        | Accepted |
+  | 043 | Disclosed attributes stored only for accepted results, for a limited time                         | Accepted |
+  | 044 | Over-disclosure fails policy                                                                      | Accepted |
+  | 045 | Officers see only their own verification sessions                                                 | Accepted |
+  | 046 | Purpose is template-defined and signed; no free text                                              | Accepted |
+  | 047 | Optional claims via DCQL claim_sets, max 3, default off in wallet                                 | Accepted |
+  | 048 | Disclosure authorisation is enforced per share by the key manager                                 | Accepted |
+  | 049 | The holder is told whether the verifier accepted a presentation, never why                        | Accepted |
+  | 050 | Disclosed claims are encrypted at rest with a data key of the key store                           | Accepted |
+  | 051 | The verification session id is a label, not a secret                                              | Accepted |
+  | 052 | Three request fetches, newest nonce counts; QR photo DoS accepted                                 | Accepted |
+  | 053 | Limits on presentations and a 5 s verification time limit                                         | Accepted |
+  | 054 | The retention purge also runs on a schedule                                                       | Accepted |
+  | 055 | Verification data key rotated offline in batches; old keys retired                                | Accepted |
+  | 056 | Issuer signatures RS256 only, alg bound to key type; HAIP ES256 future work                       | Accepted |
+  | 057 | A credential status must be fresh (live, or ≤ STATUS_MAX_AGE_SECONDS)                             | Accepted |
+  | 058 | Issuer key validity windows and compromised keys                                                  | Accepted |
+  | 059 | Full RFC 9901 disclosure processing in the verifier; 16-character salts                           | Accepted |
+  | 060 | A per-template status age limit, stricter than the platform, never looser                         | Accepted |
+  | 061 | Status evidence stored with every verification result; no soft-fail mode                          | Accepted |
+  | 062 | Verification events: a minimised event model for analytics and audit                              | Accepted |
+  | 063 | Pseudonymous network hint (HMAC of the prefix, daily key) instead of IPs                          | Accepted |
+  | 064 | Verification events append-only and hash-chained per organisation                                 | Accepted |
+  | 065 | Single createPresentation in crypto-core; holder key passed as a signer                           | Accepted |
+  | 066 | Cryptographic presentation verification lives in crypto-core; platform checks stay in the backend | Accepted |
 
 - **Evidence screenshots:** `docs/dev-log/evidence/s<sprint>-<YYYY-MM-DD>-<feature>-<what>.png`.
 - **Commits:** include the Jira key, e.g. `SCRUM-XX: <summary>`.
 
 ## Done so far (Sprint 1, Sprint 2 from 27 Nov, Sprint 3 from 1 Dec)
 
-Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-validation 1 Dec; the portals and their packages 1 Dec): **crypto-core 916 tests** (17 files, 6 Dec; 99.55% statements, 98.46% branches, 100% functions, 99.69% lines), **backend
-1961 tests** (53 files in two Vitest projects, 6 Dec; 95.1% statements, 92.93% branches, 96.95% functions, 95.24% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
+Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-validation 1 Dec; the portals and their packages 1 Dec): **crypto-core 1012 tests** (18 files, 6 Dec; 99.55% statements, 98.41% branches, 100% functions, 99.74% lines), **backend
+1984 tests** (54 files in two Vitest projects, 7 Dec; 95.03% statements, 92.82% branches, 96.92% functions, 95.15% lines; thresholds 90 / 86 / 93 / 90), **issuer-portal 529 tests** (19
 files; 98.2% statements, 92.86% branches, 98.46% functions, 98.82% lines;
 thresholds 96 / 91 / 97 / 98) plus **19 Playwright e2e tests**, **portal-core 66 tests** (6 files; 98.64% statements,
 94.71% branches, 98.31% functions, 99.46% lines; thresholds 98 / 94 / 98 / 99), **verifier-portal 268 tests** (10 files, 4 Dec; 99.73% statements,
@@ -1564,16 +1567,16 @@ replaces }`.
 - **Wallet: scanning and verifying verification requests, part 2** (1 Dec, Sprint 3, Decision 041, `docs/frontend/mobile-wallet.md` §30): `/scan/request` (who asks, claims, matching credentials, time left; Continue is a placeholder), attestation check, DCQL, `wallet-verifier.test.ts` starts
   real sessions. The wallet cannot answer yet. Not run on a phone; Sinhala not reviewed.
 - **Live verification session, part 1: backend and wallet decline** (2 Dec, Sprint 3, Decision 042, `docs/api/verification-sessions-api.md` §2–§4): migration 0018 (eight states, version, history), `verification-session-lifecycle.ts`, `POST response_uri` (presentation →
-  `response_received`, error → `declined`), `GET /verifier/sessions?status=` and `/:id/status?sinceVersion`, cancel from any non-final state, dev-only simulate-outcome; the wallet's Decline sends `access_denied`. Presentations are not checked yet (`verifyPresentation()`);
+  `response_received`, error → `declined`), `GET /verifier/sessions?status=` and `/:id/status?sinceVersion`, cancel from any non-final state, dev-only simulate-outcome; the wallet's Decline sends `access_denied`. Presentations are not checked yet (`verifyPresentationForSession()`);
   the portal's waiting screen is part 2. Not run on a phone.
 - **Live verification session, part 2: the verifier portal** (2 Dec, Sprint 3, Decision 042, `docs/frontend/verifier-portal.md` §6): the live screen (`LiveSession`: header with a short reference, progress steps, the QR code until an answer,
   "Checking response…", panels for verified / rejected / declined / expired / cancelled, live region, focus), `useVerificationSessionStatus()` (2 s, sinceVersion, hidden tab, backoff, 401 / 404), Active verifications (`/sessions`) and `/sessions/:id`;
   the list endpoint gained `serverTime`; `scripts`: `npm run lint` in verifier-portal. Evidence guide `docs/dev-log/evidence/s3-verification-waiting-guide.md`; screenshots not taken; Sinhala not reviewed.
-- **Checking presentations and the result API** (2 Dec, Sprint 3, Decisions 043 and 044, `docs/verification/presentation-verification.md`): `verifyPresentation()` (five checks, 35 reason codes, fail closed, `computeOutcome()`), wired into `receiveResponse()`
+- **Checking presentations and the result API** (2 Dec, Sprint 3, Decisions 043 and 044, `docs/verification/presentation-verification.md`): `verifyPresentationForSession()` (five checks, 35 reason codes, fail closed, `computeOutcome()`), wired into `receiveResponse()`
   (→ verified / rejected in the same request), migration 0019 (results, disclosures for accepted results only with retention, view audit), `GET /verifier/sessions/:id/result`, `expected: true` for `age_over_18`; the dev-only simulate-outcome route is removed;
   `scripts/evidence/s3-present.mjs` (an evidence wallet). Screenshots not taken.
 - **Wallet: sharing a credential** (2 Dec, Sprint 3, `docs/frontend/mobile-wallet.md` §31): consent with exactly the shared claims and values, a choice of credential, Share after `authenticate()`, presentation and KB-JWT from crypto-core, form-encoded answer with
-  one retry on no answer only, four outcomes, sharings in History (claim names only); `backend/test/wallet-verifier.test.ts` checks the wallet's presentation with the backend's `verifyPresentation()`. Not run on a phone; Sinhala not reviewed.
+  one retry on no answer only, four outcomes, sharings in History (claim names only); `backend/test/wallet-verifier.test.ts` checks the wallet's presentation with the backend's `verifyPresentationForSession()`. Not run on a phone; Sinhala not reviewed.
 - **Verification session history, part 1: backend and seed** (2 Dec, Sprint 3, Decision 045, `docs/api/verification-sessions-api.md` §3.2–§3.3): the scope rule (officers see their own sessions) on every staff endpoint of a session, `GET /verifier/sessions/history`
   (filters, keyset cursor) and `/:id/events`, migration 0020 (indexes), 30 synthetic final sessions for Lanka Talent Bridge in `db:seed`. Next: the portal's History page.
 - **Verification session history, part 2: the verifier portal** (2 Dec, Sprint 3, Decision 045, `docs/frontend/verifier-portal.md` §6.5): `/history` (table / cards, filters in the URL, Load more, admin-only Started by) and `/history/:id` (timeline with reasons, View result
@@ -1615,3 +1618,7 @@ replaces }`.
   added, `cnf` = the signer's key by thumbprint, typed `CreatePresentationError` codes, KB-JWT exactly `{typ,alg}` / `{iat,aud,nonce,sd_hash}`) replaces `createPresentation(names)` + `createKeyBindingJwt()`; wallet `share.ts` → `keys.keyBindingSigner()`
   (AuthProof-backed), backend tests (`test/presentations.ts`) and the evidence scripts use it; fast-check property tests (200 runs, seed 20261206), Meeco interop both ways (no disagreement), `evidence:create-presentation`, `evidence:benchmark-create`.
   Also: Decision 063 reviewed (per-day key already derived), wallet privacy text `privacy-v4` (what a check records; Sinhala needs review). Not run on a phone yet.
+- **verifyPresentation in crypto-core** (6 Dec, Sprint 3, Decision 066, crypto-core README "Verifying presentations", presentation-verification.md §0.1, verification-test-matrix.md §10): crypto-core `verifyPresentation()` = the three cryptographic checks
+  (`issuer_signature`, `credential_integrity`, `holder_binding`) with the backend's sub-checks and codes, a resolver for issuer keys, never throws for a bad presentation, runs on the phone; the backend's `verifyPresentationWithin()` renamed `verifyPresentationForSession()`
+  and composes it (behaviour unchanged: 422 verification tests, `evidence:attacks` identical); round-trip property (200 runs) and tamper fuzz (1000 mutants, 15 kinds; seed 20261206); `presentation-layering.test.ts`; Meeco section E (one disagreement reported: a
+  KB-JWT 10 min old, Meeco ±600 s vs UniVault 300 s); `evidence:verify-presentation`. Stryker not run.

@@ -1,5 +1,5 @@
 /**
- * THE words for the reason codes of a checked presentation (verifyPresentation(), docs/verification/presentation-verification.md
+ * THE words for the reason codes of a checked presentation (verifyPresentationForSession(), docs/verification/presentation-verification.md
  * §4): every code of the backend's REASON_CODES, grouped by the check it belongs to (a code that more than one check
  * uses is under the first of them), in English and Sinhala (`reasons.*` in the locales). Used by the result page, the
  * live screen and the history timeline, so one code reads the same everywhere. An unknown code gets the generic words.

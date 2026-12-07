@@ -1,5 +1,5 @@
 /**
- * The negative matrix of verifyPresentation() (Task 10 Part 3.1, docs/verification/verification-test-matrix.md): every
+ * The negative matrix of verifyPresentationForSession() (Task 10 Part 3.1, docs/verification/verification-test-matrix.md): every
  * attack and RFC 9901 / SD-JWT VC edge case asserts the check and sub-check that fail, the reason code, and the status
  * of the other four checks. The tokens are built BY HAND here (node:crypto, throwaway keys made at run time), because
  * the library never makes most of them: alg none / HS256 / ES256 / PS256, `crit`, short salts, nested and
@@ -24,7 +24,7 @@ import {
 import { beforeAll, describe, expect, it } from 'vitest';
 import { hashBase64Url } from '../src/services/dpop-proof.js';
 import {
-  verifyPresentation,
+  verifyPresentationForSession,
   type CheckStatus,
   type IssuerKeyRecord,
   type PresentationDeps,
@@ -209,7 +209,7 @@ function deps(status: Partial<StatusLookup> = {}): PresentationDeps {
 }
 
 const run = (token: string, d: PresentationDeps = deps()) =>
-  verifyPresentation(
+  verifyPresentationForSession(
     JSON.stringify({ [QUERY]: [token] }),
     {
       template: TEMPLATE(),

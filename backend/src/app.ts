@@ -71,7 +71,7 @@ export interface AppDependencies {
   statusEvents?: StatusEventPublisher;
   /** What staff may know about notifications (Decision 036); a test may pass its own. */
   notificationStats?: NotificationStats;
-  /** Tests only: other lookups for verifyPresentation() and its time limit (verification-sessions.service.ts). */
+  /** Tests only: other lookups for verifyPresentationForSession() and its time limit (verification-sessions.service.ts). */
   verification?: {
     presentationDeps?: Partial<PresentationDeps>;
     timeoutMs?: number;

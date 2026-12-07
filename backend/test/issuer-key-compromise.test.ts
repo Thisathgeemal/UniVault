@@ -1,7 +1,7 @@
 /**
  * Compromised issuer keys (Decision 058, migration 0022): markCompromised() (the CLI's `npm run keys:compromise`), the
  * published key set without the key, the database rules (only a retired key; final), and the presentation lookup that
- * hands the mark to verifyPresentation() (issuer_key_revoked).
+ * hands the mark to verifyPresentationForSession() (issuer_key_revoked).
  */
 import { generateIssuerKeys, type IssuerKeyPair } from '@univault/crypto-core/node';
 import { eq, sql } from 'drizzle-orm';

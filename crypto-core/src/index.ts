@@ -11,6 +11,7 @@ export * from './common/jwt.js';
 export * from './common/holder-key.js';
 export * from './common/key-binding.js';
 export * from './common/presentation.js';
+export * from './common/presentation-verifier.js';
 export {
   verifySdJwt,
   type CheckName,

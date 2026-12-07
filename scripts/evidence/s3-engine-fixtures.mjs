@@ -17,11 +17,11 @@ import {
 import { findTemplate } from '../../claims-validation/dist/templates.js';
 import { hashBase64Url } from '../../backend/src/services/dpop-proof.ts';
 import {
-  verifyPresentation,
+  verifyPresentationForSession,
   CHECK_IDS,
 } from '../../backend/src/services/presentation-verification.ts';
 
-export { verifyPresentation, CHECK_IDS };
+export { verifyPresentationForSession, CHECK_IDS };
 
 export const BASE = 'https://univault.example';
 export const ISS = `${BASE}/api/v1/issuers/employer-a`;
@@ -100,7 +100,7 @@ export function forgeKeyBindingJwt(presentation, signWith, { audience, nonce, is
   return `${input}.${Buffer.from(signWith(new TextEncoder().encode(input))).toString('base64url')}`;
 }
 
-/** The lookups verifyPresentation() is given (in the backend: the database). */
+/** The lookups verifyPresentationForSession() is given (in the backend: the database). */
 export function deps(issuer, over = {}) {
   return {
     publicBaseUrl: BASE,

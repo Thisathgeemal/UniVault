@@ -9,7 +9,7 @@
  * - Every change of status goes through verification-session-lifecycle.ts (one transition table, conditional updates,
  *   lazy expiry, version, history). The answer (vp_token) is neither stored nor logged; of an error answer only a
  *   whitelisted OpenID4VP error code is kept.
- * - A presentation is checked in the same request (verifyPresentation(), Decision 043): response_received, then
+ * - A presentation is checked in the same request (verifyPresentationForSession(), Decision 043): response_received, then
  *   verified or rejected with the first failure's reason code, and the result (verification-results.service.ts).
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -46,7 +46,7 @@ import type { CredentialStatusService } from './credential-status.js';
 import { hashBase64Url } from './dpop-proof.js';
 import {
   STATUS_MAX_AGE_SECONDS,
-  verifyPresentationWithin,
+  verifyPresentationForSession,
   type PresentationDeps,
 } from './presentation-verification.js';
 import type { RequestObjectSigner } from './request-object.js';
@@ -228,7 +228,7 @@ export function createVerificationSessionsService(
     now: () => Date;
     /** STATUS_MAX_AGE_SECONDS (Decision 057): how old a status that is not live may be. */
     statusMaxAgeSeconds?: number;
-    /** Tests only: other lookups for verifyPresentation() (fail closed). */
+    /** Tests only: other lookups for verifyPresentationForSession() (fail closed). */
     presentationDeps?: Partial<PresentationDeps>;
     /** Tests only: the time limit of a check (default VERIFICATION_TIMEOUT_MS). */
     verificationTimeoutMs?: number;
@@ -242,7 +242,7 @@ export function createVerificationSessionsService(
   const { publicBaseUrl, now } = options;
   const lifecycle = createSessionLifecycle(db, { now });
   const history = createVerificationHistory(db, { lifecycle, visibleTo });
-  /** The lookups of verifyPresentation(): issuers only through the `issuers` view, keys active or retired. */
+  /** The lookups of verifyPresentationForSession(): issuers only through the `issuers` view, keys active or retired. */
   const presentationDeps: PresentationDeps = {
     publicBaseUrl,
     async findIssuer(issuerId) {
@@ -587,7 +587,7 @@ export function createVerificationSessionsService(
     /**
      * A direct_post answer (OpenID4VP 1.0 §8.2). `form` is the parsed body; nothing of it is stored or logged.
      *   error (§8.5)  → declined, with the error code if it is on the whitelist, else WALLET_ERROR_OTHER
-     *   vp_token      → response_received, checked at once (verifyPresentation()), then verified or rejected with the
+     *   vp_token      → response_received, checked at once (verifyPresentationForSession()), then verified or rejected with the
      *                   first failure's reason code (a vp_token that is not a DCQL answer: malformed_presentation)
      * A session that is unknown, not waiting for an answer, ended or over is refused and stays as it is (after its lazy
      * expiry). Never throws for anything a wallet sends. Whether the presentation was accepted is the verifier's
@@ -648,7 +648,7 @@ export function createVerificationSessionsService(
       /* v8 ignore next -- a session is only created for a known template (assertTemplateEnabled) */
       if (!template) throw new Error('verification session without a known template');
       const started = performance.now();
-      const verification = await verifyPresentationWithin(
+      const verification = await verifyPresentationForSession(
         answer.vp_token,
         {
           template,

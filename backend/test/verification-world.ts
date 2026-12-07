@@ -2,7 +2,7 @@
  * A real backend for the response and result tests (verification-response-limits.test.ts,
  * verification-data-encryption.test.ts): a seeded database, verifier, platform and issuer keys in a temporary folder,
  * one Employment credential signed to a test holder by the backend's own issuance path, and the wallet's side (fetch a
- * request, present, answer). The clock is injectable; every log line is captured; one lookup of verifyPresentation()
+ * request, present, answer). The clock is injectable; every log line is captured; one lookup of verifyPresentationForSession()
  * can be slowed down (`world.delayMs`) for the time limit.
  */
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
@@ -58,9 +58,9 @@ export interface VerificationWorld {
   /** Employment credential of the holder (an SD-JWT with every claim disclosable). */
   employment: { id: string; sdJwt: string };
   now: Date;
-  /** Milliseconds every issuer lookup of verifyPresentation() waits (0 = none). */
+  /** Milliseconds every issuer lookup of verifyPresentationForSession() waits (0 = none). */
   delayMs: number;
-  /** When set, the status lookup of verifyPresentation() throws (fail closed). */
+  /** When set, the status lookup of verifyPresentationForSession() throws (fail closed). */
   statusLookupFails: boolean;
   bearer(email: string, portal?: 'verifier' | 'issuer'): Promise<{ Authorization: string }>;
   opened(email?: string): Promise<Omit<Fetched, 'nonce' | 'state' | 'clientId'>>;

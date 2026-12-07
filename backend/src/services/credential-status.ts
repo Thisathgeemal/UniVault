@@ -83,7 +83,7 @@ export interface CredentialStatusService {
     at: Date,
   ): Promise<BatchCredentialStatus[]>;
   /**
-   * The verifier's INTERNAL lookup of one credential (verifyPresentation(), Decision 061): the same rule as lookupMany(),
+   * The verifier's INTERNAL lookup of one credential (verifyPresentationForSession(), Decision 061): the same rule as lookupMany(),
    * plus when the issuer last changed the status (issued, revoked or replaced; the expiry for an expired one), if known.
    * One SELECT: nothing is written, logged or published, so the issuer cannot see that a verification happened.
    */

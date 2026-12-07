@@ -1,16 +1,20 @@
 /**
- * verifyPresentation(): THE check of a wallet's answer to a verification request (OpenID4VP 1.0 with DCQL, SD-JWT VC,
- * RFC 9901). docs/verification/presentation-verification.md describes every check, sub-check and reason code.
+ * verifyPresentationForSession(): THE check of a wallet's answer to a verification request (OpenID4VP 1.0 with DCQL,
+ * SD-JWT VC, RFC 9901). docs/verification/presentation-verification.md describes every check, sub-check and reason code.
+ *
+ * Two layers (Decision 066): checks 1–3 are crypto-core's verifyPresentation() (pure: the presentation, a key resolver,
+ * the expected nonce and audience); this file adds the platform's part: the vp_token, the 5 s time limit, WHICH issuers
+ * and keys are trusted (the resolver: the `issuers` view, key windows and compromise), the status, the template.
  *
  * Five checks, in this order, each `passed`, `failed` or `not_checked` with one reason code from REASON_CODES:
- *   1 issuer_signature      RS256 on the allow-list and no `crit`, `iss` = a UniVault issuer (the `issuers` view), its
- *                           RSA key by kid (active, or retired after iat; never a compromised one), the signature
- *                           (crypto-core verifySdJwt)
- *   2 credential_integrity  well-formed, `typ` dc+sd-jwt, RFC 9901 disclosure processing (crypto-core
- *                           processDisclosures: nested and array elements, each referenced once, salts of 16+), no
- *                           envelope claim disclosed, `vct`, iat / nbf / exp with 60 s of clock skew
- *   3 holder_binding        the key-binding JWT (crypto-core verifyKeyBinding): typ kb+jwt, signed by cnf.jwk, aud =
- *                           the session's client_id, nonce = the session's, iat 5 min old at most, sd_hash
+ *   1 issuer_signature      crypto-core: RS256 on the allow-list and no `crit`, the key the resolver gives for `iss` and
+ *                           kid (here: a UniVault issuer, its RSA key active or retired after iat, never a compromised
+ *                           one), the signature
+ *   2 credential_integrity  crypto-core: well-formed, `typ` dc+sd-jwt, RFC 9901 disclosure processing (nested and array
+ *                           elements, each referenced once, salts of 16+), no envelope claim disclosed, `vct`, iat / nbf /
+ *                           exp with 60 s of clock skew
+ *   3 holder_binding        crypto-core: the key-binding JWT, typ kb+jwt, signed by cnf.jwk, aud = the session's
+ *                           client_id, nonce = the session's, iat 5 min old at most, sd_hash
  *   4 revocation_status     the credential's status, looked up inside the backend (no request, no record, no log),
  *                           checked at most the effective limit ago (STATUS_MAX_AGE_SECONDS, or the template's
  *                           stricter maxStatusAgeSeconds: Decisions 057, 060), not dated in the future; the evidence
@@ -33,13 +37,17 @@ import {
 import {
   base64UrlToBytes,
   ISSUER_KEY_ALG,
-  processDisclosures,
-  SD_JWT_VC_TYP,
-  verifyKeyBinding,
-  verifySdJwt,
+  jsonDepthWithin,
+  NEVER_DISCLOSED_CLAIMS,
+  presentationWithinLimits,
+  PRESENTATION_SUB_CHECKS,
+  readUnverifiedPresentation,
+  UNKNOWN_ISSUER,
+  verifyPresentation,
+  type IssuerKeyResolver,
   type IssuerPublicJwk,
-  type KeyBindingErrorCode,
-  type ProcessDisclosureErrorCode,
+  type PresentationLimits,
+  type PresentationVerificationResult,
 } from '@univault/crypto-core/node';
 import { issuerIdentifier } from '../lib/issuer-identifier.js';
 import { hashBase64Url } from './dpop-proof.js';
@@ -56,19 +64,8 @@ export type CheckStatus = 'passed' | 'failed' | 'not_checked';
 
 /** The sub-checks of each check, in the order they are evaluated. */
 export const SUB_CHECKS = {
-  issuer_signature: ['algorithm', 'issuer', 'issuer_key', 'signature'],
-  credential_integrity: ['format', 'type', 'disclosures', 'vct', 'validity_period'],
-  holder_binding: [
-    'key_binding',
-    'holder_key',
-    'key_binding_header',
-    'key_binding_signature',
-    'key_binding_claims',
-    'sd_hash',
-    'audience',
-    'nonce',
-    'freshness',
-  ],
+  // the first three are crypto-core's verifyPresentation() (Decision 066)
+  ...PRESENTATION_SUB_CHECKS,
   revocation_status: ['status', 'status_fresh'],
   policy: [
     'presentations',
@@ -126,6 +123,8 @@ export const REASON_CODES = [
   'internal_error',
 ] as const;
 export type ReasonCode = (typeof REASON_CODES)[number];
+// crypto-core's PRESENTATION_REASON_CODES are some of these, with the same meaning: its checks are assigned to Check
+// below, so a code of its own would not compile.
 
 export interface SubCheck {
   id: string;
@@ -254,15 +253,9 @@ export const STATUS_LOOKUP_TIMEOUT_MS = 2_000;
  * Claims SD-JWT VC (draft-ietf-oauth-sd-jwt-vc §3.2.2.2) forbids to disclose selectively: the verifier must read them from
  * the signed payload itself.
  */
-export const NEVER_DISCLOSED_CLAIMS: readonly string[] = [
-  'iss',
-  'nbf',
-  'exp',
-  'cnf',
-  'vct',
-  'vct#integrity',
-  'status',
-];
+export { NEVER_DISCLOSED_CLAIMS };
+/** The depth rule of the limits: crypto-core's (also for the vp_token itself). */
+export { jsonDepthWithin };
 /** How old a key-binding JWT may be. */
 export const KEY_BINDING_MAX_AGE_SECONDS = 300;
 /** Of one query; the DCQL answer form (OpenID4VP 1.0 §8.1) allows several. */
@@ -282,6 +275,12 @@ export const MAX_DISCLOSURES = 64;
 export const MAX_JSON_DEPTH = 16;
 /** How long checking one answer may take before it fails closed (internal_error). */
 export const VERIFICATION_TIMEOUT_MS = 5_000;
+/** The limits crypto-core applies to each presentation (a presentation is never longer than its vp_token). */
+const PRESENTATION_LIMITS: PresentationLimits = {
+  maxLength: MAX_VP_TOKEN_LENGTH,
+  maxDisclosures: MAX_DISCLOSURES,
+  maxDepth: MAX_JSON_DEPTH,
+};
 
 const QUERY_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const B64URL = /^[A-Za-z0-9_-]+$/;
@@ -369,13 +368,6 @@ function merge(all: readonly Check[]): Check {
 // ---------------------------------------------------------------------------
 // Reading (never trusted by itself)
 
-interface Parsed {
-  token: string;
-  header: Record<string, unknown>;
-  payload: Record<string, unknown>;
-  disclosures: string[];
-}
-
 function parseObject(segment: string): Record<string, unknown> | null {
   try {
     if (!B64URL.test(segment)) return null;
@@ -386,59 +378,6 @@ function parseObject(segment: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
-}
-
-/** `<issuer JWT>~<disclosure>~…~<KB-JWT>`: its parts, or null. */
-function parsePresentation(token: string): Parsed | null {
-  const parts = token.split('~');
-  if (parts.length < 2) return null;
-  const segments = (parts[0] ?? '').split('.');
-  if (segments.length !== 3 || !segments.every((s) => B64URL.test(s))) return null;
-  const header = parseObject(segments[0]!);
-  const payload = parseObject(segments[1]!);
-  if (!header || !payload) return null;
-  return { token, header, payload, disclosures: parts.slice(1, -1) };
-}
-
-/**
- * Whether JSON text nests arrays and objects at most `max` deep. One pass over the text (brackets inside strings do not
- * count), before JSON.parse: a deeply nested text is refused without building it.
- */
-export function jsonDepthWithin(text: string, max: number): boolean {
-  let depth = 0;
-  let inString = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text.charCodeAt(i);
-    if (inString) {
-      if (c === 0x5c)
-        i += 1; // backslash: skip the escaped character
-      else if (c === 0x22) inString = false;
-    } else if (c === 0x22) inString = true;
-    else if (c === 0x5b || c === 0x7b) {
-      depth += 1;
-      if (depth > max) return false;
-    } else if (c === 0x5d || c === 0x7d) depth -= 1;
-  }
-  return true;
-}
-
-/** A base64url part decoded as text, for the depth limit; a part that is not base64url is left to the checks. */
-const decodedWithinDepth = (part: string): boolean => {
-  if (!B64URL.test(part)) return true;
-  try {
-    return jsonDepthWithin(new TextDecoder().decode(base64UrlToBytes(part)), MAX_JSON_DEPTH);
-  } catch {
-    return true; // not decodable: credential_integrity / issuer_signature refuse it
-  }
-};
-
-/** One presentation within the limits: disclosures and the nesting of every decoded part. */
-function presentationWithinLimits(token: string): boolean {
-  const parts = token.split('~');
-  if (parts.length - 2 > MAX_DISCLOSURES) return false;
-  const jwtParts = (parts[0] ?? '').split('.').slice(0, 2);
-  const kbParts = (parts[parts.length - 1] ?? '').split('.').slice(0, 2);
-  return [...jwtParts, ...parts.slice(1, -1), ...kbParts].every(decodedWithinDepth);
 }
 
 /** The DCQL answer (OpenID4VP 1.0 §8.1): { <query id>: [<presentation>, …] }, or null (also beyond a limit). */
@@ -459,201 +398,81 @@ function parseVpToken(vpToken: string): Map<string, string[]> | null {
     if (!QUERY_ID.test(id) || !Array.isArray(list) || list.length === 0) return null;
     if (list.length > MAX_PRESENTATIONS) return null;
     if (!list.every((p): p is string => typeof p === 'string' && p.length > 0)) return null;
-    if (!list.every(presentationWithinLimits)) return null;
+    // one presentation beyond a limit makes the whole answer malformed, before any check (crypto-core's rule)
+    if (!list.every((p) => presentationWithinLimits(p, PRESENTATION_LIMITS))) return null;
     queries.set(id, list);
   }
   return queries;
 }
 
-const isTime = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value);
-
 // ---------------------------------------------------------------------------
 // The checks of one presentation
-
-/** What the disclosures made of the payload (credential_integrity passed). */
-interface Disclosed {
-  /** The payload with every disclosure in place (RFC 9901 §7.1). */
-  claims: Record<string, unknown>;
-  /** Top-level claims with at least one disclosure (also one nested inside them): what the holder chose to show. */
-  roots: Set<string>;
-}
 
 interface Evaluated {
   checks: Record<Exclude<CheckId, 'policy'>, Check>;
   statusEvidence: StatusEvidence | null;
-  parsed: Parsed | null;
+  /** crypto-core's result: vct and disclosedClaims only for a trusted credential. */
+  crypto: PresentationVerificationResult | null;
   issuerId: string | null;
-  disclosed: Disclosed | null;
 }
 
-async function issuerSignature(
-  parsed: Parsed | null,
+/**
+ * The UniVault issuer `iss` names (the `issuers` view), read from the UNVERIFIED payload: the status of its `jti` is
+ * asked for even when the signature fails (check 4 runs where its input can be read). Its key is trusted only through
+ * the resolver below, and only for that issuer.
+ */
+async function issuerNamed(
+  payload: Record<string, unknown> | undefined,
   deps: PresentationDeps,
-  now: Date,
-): Promise<{ check: Check; issuerId: string | null }> {
-  let issuerId: string | null = null;
-  const result = await guarded('issuer_signature', async () => {
-    if (!parsed) return sequence('issuer_signature', 'algorithm', 'malformed_credential');
-    const { header, payload, token } = parsed;
-    // iss must be exactly the identifier of a UniVault issuer. Resolved first, so that the status can be asked for
-    // even when the algorithm is refused (check 4 runs where its input can be read)
-    const iss = payload.iss;
-    const prefix = issuerIdentifier(deps.publicBaseUrl, '');
-    const candidate =
-      typeof iss === 'string' && iss.startsWith(prefix) ? iss.slice(prefix.length) : '';
-    const issuer =
-      ISSUER_ID.test(candidate) && issuerIdentifier(deps.publicBaseUrl, candidate) === iss
-        ? await deps.findIssuer(candidate)
-        : null;
-    issuerId = issuer?.id ?? null;
-    // RS256 only (Decision 056): `none`, HS*, ES*, PS* and anything else are refused before a key is looked at. A
-    // `crit` header names extensions UniVault does not implement: RFC 7515 §4.1.11 requires refusing the JWS
-    if (typeof header.alg !== 'string' || !ISSUER_ALG_ALLOW_LIST.includes(header.alg))
-      return sequence('issuer_signature', 'algorithm', 'unsupported_algorithm');
-    if (header.crit !== undefined)
-      return sequence('issuer_signature', 'algorithm', 'unsupported_algorithm');
-    if (!issuer) return sequence('issuer_signature', 'issuer', 'unknown_issuer');
-    const key =
-      typeof header.kid === 'string' && header.kid !== ''
-        ? await deps.findIssuerKey(issuer.id, header.kid)
-        : null;
-    if (!key) return sequence('issuer_signature', 'issuer_key', 'unknown_issuer_key');
-    if (key.compromised) return sequence('issuer_signature', 'issuer_key', 'issuer_key_revoked');
-    // The algorithm is bound to the key type: an RS256 header with an EC or oct key (alg confusion) is refused, and so is a
-    // key that names another algorithm
-    const { jwk } = key;
-    if (jwk.kty !== 'RSA' || (jwk.alg !== undefined && jwk.alg !== header.alg))
-      return sequence('issuer_signature', 'issuer_key', 'unsupported_algorithm');
-    // A retired key signed only until it was retired: a credential issued after that is refused (Decision 058). Its
-    // earlier credentials stay valid; a stolen key is handled by marking it compromised, not by this window (a thief
-    // chooses iat)
-    if (key.activeUntil !== null) {
-      const { iat } = payload;
-      const until = Math.floor(key.activeUntil.getTime() / 1000) + CLOCK_SKEW_SECONDS;
-      if (!isTime(iat) || iat > until)
-        return sequence('issuer_signature', 'issuer_key', 'issuer_key_not_active');
-    }
-    const verified = await verifySdJwt(token, jwk, {
-      currentDate: Math.floor(now.getTime() / 1000),
-      clockSkewSeconds: CLOCK_SKEW_SECONDS,
-    });
-    const passed = (name: string) =>
-      verified.checks.some((c) => c.name === name && c.status === 'pass');
-    return passed('signature') && passed('key_id')
-      ? sequence('issuer_signature', null)
-      : sequence('issuer_signature', 'signature', 'invalid_signature');
-  });
-  return { check: result, issuerId };
+): Promise<{ id: string } | null> {
+  if (!payload) return null;
+  const iss = payload.iss;
+  const prefix = issuerIdentifier(deps.publicBaseUrl, '');
+  const candidate =
+    typeof iss === 'string' && iss.startsWith(prefix) ? iss.slice(prefix.length) : '';
+  return ISSUER_ID.test(candidate) && issuerIdentifier(deps.publicBaseUrl, candidate) === iss
+    ? await deps.findIssuer(candidate)
+    : null;
 }
 
-/** processDisclosures() codes that mean "the same thing twice"; every other one is invalid_disclosure. */
-const DUPLICATE_CODES: ReadonlySet<ProcessDisclosureErrorCode> = new Set([
-  'DUPLICATE_DISCLOSURE',
-  'DUPLICATE_DIGEST',
-  'DUPLICATE_CLAIM_NAME',
-  'CLAIM_NAME_CONFLICT',
-]);
-
-function credentialIntegrity(
-  parsed: Parsed | null,
-  now: Date,
-): { check: Check; disclosed: Disclosed | null } {
-  let disclosed: Disclosed | null = null;
-  const run = (): Check => {
-    if (!parsed) return sequence('credential_integrity', 'format', 'malformed_credential');
-    const { header, payload, disclosures } = parsed;
-    if (header.typ !== SD_JWT_VC_TYP)
-      return sequence('credential_integrity', 'type', 'invalid_typ');
-    // RFC 9901 §7.1 in full (Decision 059): nested and array-element disclosures, decoys, each disclosure referenced
-    // exactly once, no digest twice, no reserved name, no plain claim disclosed again, salts of MIN_SALT_LENGTH or more
-    const processed = processDisclosures(disclosures, payload);
-    const error = processed.errors[0];
-    if (error)
-      return sequence(
-        'credential_integrity',
-        'disclosures',
-        DUPLICATE_CODES.has(error.code) ? 'duplicate_disclosure' : 'invalid_disclosure',
-      );
-    if (
-      processed.disclosures.some(
-        (d) => d.path.length === 1 && NEVER_DISCLOSED_CLAIMS.includes(d.name!),
-      )
-    )
-      return sequence('credential_integrity', 'disclosures', 'invalid_disclosure');
-    if (typeof payload.vct !== 'string' || payload.vct === '')
-      return sequence('credential_integrity', 'vct', 'missing_vct');
-    const at = Math.floor(now.getTime() / 1000);
-    const { iat, nbf, exp } = payload;
-    if (!isTime(iat) || iat > at + CLOCK_SKEW_SECONDS)
-      return sequence('credential_integrity', 'validity_period', 'invalid_issued_at');
-    if (nbf !== undefined && (!isTime(nbf) || nbf > at + CLOCK_SKEW_SECONDS))
-      return sequence('credential_integrity', 'validity_period', 'credential_not_yet_valid');
-    if (exp !== undefined && (!isTime(exp) || at - CLOCK_SKEW_SECONDS >= exp))
-      return sequence('credential_integrity', 'validity_period', 'credential_expired');
-    disclosed = {
-      claims: processed.claims,
-      roots: new Set(processed.disclosures.map((d) => String(d.path[0]))),
+/**
+ * The resolver crypto-core asks for the issuer's key (Decision 058): an `iss` that is no UniVault issuer is unknown; a
+ * key by kid, active or retired (validUntil = retired_at: a credential issued after it is refused), a compromised one
+ * revoked whatever the iat.
+ */
+const resolverFor =
+  (issuer: { id: string } | null, deps: PresentationDeps): IssuerKeyResolver =>
+  async (_iss, kid) => {
+    if (!issuer) return UNKNOWN_ISSUER;
+    if (kid === null) return null;
+    const key = await deps.findIssuerKey(issuer.id, kid);
+    if (!key) return null;
+    return {
+      publicJwk: key.jwk as unknown as Record<string, unknown>,
+      revoked: key.compromised,
+      ...(key.activeUntil !== null
+        ? { validUntil: Math.floor(key.activeUntil.getTime() / 1000) }
+        : {}),
     };
-    return sequence('credential_integrity', null);
   };
-  try {
-    return { check: run(), disclosed };
-  } catch {
-    /* v8 ignore next -- crypto-core reports, it does not throw, for anything a wallet can send */
-    return { check: internalError('credential_integrity'), disclosed: null };
-  }
-}
-
-/** Where verifyKeyBinding() stopped: the sub-check and its reason. */
-const KEY_BINDING_FAILURES: Record<
-  KeyBindingErrorCode,
-  [SubCheckId<'holder_binding'>, ReasonCode]
-> = {
-  MALFORMED_TOKEN: ['key_binding', 'invalid_key_binding'],
-  KEY_BINDING_MISSING: ['key_binding', 'key_binding_missing'],
-  INVALID_HOLDER_KEY: ['holder_key', 'holder_key_missing'],
-  UNSUPPORTED_ALGORITHM: ['key_binding_header', 'unsupported_algorithm'],
-  WRONG_TYPE: ['key_binding_header', 'wrong_key_binding_type'],
-  INVALID_SIGNATURE: ['key_binding_signature', 'invalid_key_binding_signature'],
-  MALFORMED_CLAIMS: ['key_binding_claims', 'invalid_key_binding'],
-  SD_HASH_MISMATCH: ['sd_hash', 'sd_hash_mismatch'],
-  WRONG_AUDIENCE: ['audience', 'wrong_audience'],
-  WRONG_NONCE: ['nonce', 'wrong_nonce'],
-  FROM_FUTURE: ['freshness', 'key_binding_from_future'],
-  STALE: ['freshness', 'key_binding_stale'],
-};
 
 /** Constant time; a hash of something else never matches. */
 const sameHash = (a: string, b: string) =>
   a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-function holderBinding(token: string, context: PresentationContext): Check {
-  try {
-    // Only the hash of the nonce is stored: the KB-JWT's own nonce is given as the expected one if (and only if) its
-    // hash is the session's. verifyKeyBinding() then checks it after the signature, as any other nonce.
-    const kbPayload = parseObject(token.slice(token.lastIndexOf('~') + 1).split('.')[1] ?? '');
-    const candidate = kbPayload?.nonce;
-    const expectedNonce =
-      typeof candidate === 'string' &&
-      candidate !== '' &&
-      context.nonceHash !== null &&
-      sameHash(hashBase64Url(candidate), context.nonceHash)
-        ? candidate
-        : randomBytes(32).toString('base64url'); // matches no nonce
-    const result = verifyKeyBinding(token, {
-      expectedAud: context.clientId,
-      expectedNonce,
-      now: Math.floor(context.now.getTime() / 1000),
-      maxAgeSeconds: KEY_BINDING_MAX_AGE_SECONDS,
-      clockSkewSeconds: CLOCK_SKEW_SECONDS,
-    });
-    if (result.valid) return sequence('holder_binding', null);
-    const [at, reason] = KEY_BINDING_FAILURES[result.error];
-    return sequence('holder_binding', at, reason);
-  } catch {
-    return internalError('holder_binding');
-  }
+/**
+ * Only the hash of the nonce is stored: the KB-JWT's own nonce is the expected one if (and only if) its hash is the
+ * session's. crypto-core then checks it after the signature, as any other nonce.
+ */
+function expectedNonceOf(token: string, context: PresentationContext): string {
+  const kbPayload = parseObject(token.slice(token.lastIndexOf('~') + 1).split('.')[1] ?? '');
+  const candidate = kbPayload?.nonce;
+  return typeof candidate === 'string' &&
+    candidate !== '' &&
+    context.nonceHash !== null &&
+    sameHash(hashBase64Url(candidate), context.nonceHash)
+    ? candidate
+    : randomBytes(32).toString('base64url'); // matches no nonce
 }
 
 const STATUS_REASONS: Record<Exclude<LookedUpStatus, 'valid'>, ReasonCode> = {
@@ -693,14 +512,14 @@ interface StatusOutcome {
  * same age (a `live` lookup is seconds old at most).
  */
 async function revocationStatus(
-  parsed: Parsed | null,
+  payload: Record<string, unknown> | undefined,
   issuerId: string | null,
   deps: PresentationDeps,
   now: Date,
   maxAgeSeconds: number,
 ): Promise<StatusOutcome> {
   // Without an issuer there is nobody whose status could be asked
-  if (!parsed || !issuerId) return { check: notChecked('revocation_status'), evidence: null };
+  if (!payload || !issuerId) return { check: notChecked('revocation_status'), evidence: null };
   const failed = (
     reason: ReasonCode,
     result: StatusResult,
@@ -714,7 +533,7 @@ async function revocationStatus(
     check: sequence('revocation_status', at, reason),
     evidence: { result, ...seen, maxAgeSeconds },
   });
-  const { jti } = parsed.payload;
+  const { jti } = payload;
   if (typeof jti !== 'string' || !UUID.test(jti))
     return failed('credential_status_unknown', 'unknown');
   let lookup: StatusLookup;
@@ -762,17 +581,54 @@ async function evaluate(
   context: PresentationContext,
   deps: PresentationDeps,
 ): Promise<Evaluated> {
-  const parsed = parsePresentation(token);
-  const { check: signature, issuerId } = await issuerSignature(parsed, deps, context.now);
-  const { check: integrity, disclosed } = credentialIntegrity(parsed, context.now);
-  const binding = holderBinding(token, context);
+  const payload = readUnverifiedPresentation(token)?.payload;
+  // B: which issuer `iss` names. A lookup that throws fails issuer_signature (fail closed), with no issuer for the status
+  let issuer: { id: string } | null = null;
+  let issuerLookupFailed = false;
+  try {
+    issuer = await issuerNamed(payload, deps);
+  } catch {
+    issuerLookupFailed = true;
+  }
+  const issuerId = issuer?.id ?? null;
+  // A: the cryptographic checks (crypto-core), with this platform's trust in issuer keys
+  let crypto: PresentationVerificationResult | null = null;
+  let signature: Check, integrity: Check, binding: Check;
+  try {
+    crypto = await verifyPresentation({
+      presentation: token,
+      resolveIssuerKey: resolverFor(issuer, deps),
+      expectedNonce: expectedNonceOf(token, context),
+      expectedAudience: context.clientId,
+      now: Math.floor(context.now.getTime() / 1000),
+      options: {
+        allowedIssuerAlgs: ISSUER_ALG_ALLOW_LIST,
+        clockSkewSeconds: CLOCK_SKEW_SECONDS,
+        maxKeyBindingAgeSeconds: KEY_BINDING_MAX_AGE_SECONDS,
+        limits: PRESENTATION_LIMITS,
+      },
+    });
+    ({
+      issuer_signature: signature,
+      credential_integrity: integrity,
+      holder_binding: binding,
+    } = crypto.checks);
+  } catch {
+    // crypto-core throws only for a caller's mistake, never for a presentation: fail closed all the same
+    crypto = null;
+    signature = internalError('issuer_signature');
+    integrity = internalError('credential_integrity');
+    binding = internalError('holder_binding');
+  }
+  if (issuerLookupFailed) signature = internalError('issuer_signature');
+  // B: the status
   const maxAgeSeconds = effectiveStatusMaxAge(
     deps.statusMaxAgeSeconds ?? STATUS_MAX_AGE_SECONDS,
     context.template,
   );
   let statusEvidence: StatusEvidence | null = null;
   const status = await guarded('revocation_status', async () => {
-    const outcome = await revocationStatus(parsed, issuerId, deps, context.now, maxAgeSeconds);
+    const outcome = await revocationStatus(payload, issuerId, deps, context.now, maxAgeSeconds);
     statusEvidence = outcome.evidence;
     return outcome.check;
   });
@@ -793,9 +649,8 @@ async function evaluate(
       revocation_status: status,
     },
     statusEvidence,
-    parsed,
+    crypto,
     issuerId,
-    disclosed,
   };
 }
 
@@ -819,10 +674,10 @@ function policyOf(
   if (results.presentations !== 'passed') return check('policy', results);
 
   const [only] = evaluated;
-  const payload = only!.parsed!.payload;
-  results.credential_type = template.credentialTypes.includes(payload.vct as string)
-    ? 'passed'
-    : 'wrong_vct';
+  // policy runs only for a trusted credential: crypto-core gave vct and the disclosed claims
+  const { vct, disclosedClaims: claims } = only!
+    .crypto! as Required<PresentationVerificationResult>;
+  results.credential_type = template.credentialTypes.includes(vct) ? 'passed' : 'wrong_vct';
   if (results.credential_type !== 'passed') return check('policy', results);
   results.accepted_issuer =
     template.acceptedIssuers === 'any' || template.acceptedIssuers.includes(only!.issuerId!)
@@ -830,7 +685,7 @@ function policyOf(
       : 'issuer_not_accepted';
   if (results.accepted_issuer !== 'passed') return check('policy', results);
 
-  const { claims, roots: names } = only!.disclosed!;
+  const names = new Set(Object.keys(claims));
   const asked = new Set(template.attributes.map(({ path }) => path[0]));
   results.required_claims = template.attributes
     .filter((a) => a.required)
@@ -855,10 +710,6 @@ function policyOf(
 
 // ---------------------------------------------------------------------------
 
-/**
- * Checks a vp_token (the DCQL answer form: a JSON object of query ids, each with presentations) against the session.
- * Never throws: anything unexpected is a failed check.
- */
 /** A rejection before any check could finish: the first check failed with `reason`, the others not checked. */
 function rejectedBefore(
   first: Check,
@@ -883,11 +734,12 @@ function rejectedBefore(
 }
 
 /**
- * verifyPresentation() with a time limit (presentation-verification.md §2.2): when it has not finished after
- * `timeoutMs`, the answer is rejected with internal_error (fail closed) and the late result is ignored. A check cannot
- * be stopped half-way in JavaScript: the lookups it is waiting for still finish, and their result is dropped.
+ * THE check of a session's answer, with a time limit (presentation-verification.md §2.2): when it has not finished
+ * after `timeoutMs`, the answer is rejected with internal_error (fail closed) and the late result is ignored. A check
+ * cannot be stopped half-way in JavaScript: the lookups it is waiting for still finish, and their result is dropped.
+ * Never throws: anything unexpected is a failed check.
  */
-export async function verifyPresentationWithin(
+export async function verifyPresentationForSession(
   vpToken: string,
   context: PresentationContext,
   deps: PresentationDeps,
@@ -901,13 +753,14 @@ export async function verifyPresentationWithin(
     );
   });
   try {
-    return await Promise.race([verifyPresentation(vpToken, context, deps), timeout]);
+    return await Promise.race([checkAnswer(vpToken, context, deps), timeout]);
   } finally {
     clearTimeout(timer);
   }
 }
 
-export async function verifyPresentation(
+/** The answer's checks, without the time limit. */
+async function checkAnswer(
   vpToken: string,
   context: PresentationContext,
   deps: PresentationDeps,
@@ -938,8 +791,8 @@ export async function verifyPresentation(
     outcome === 'accepted'
       ? Object.fromEntries(
           context.template.attributes.flatMap(({ path }) =>
-            first!.disclosed!.roots.has(path[0])
-              ? [[path[0], first!.disclosed!.claims[path[0]]]]
+            Object.hasOwn(first!.crypto!.disclosedClaims!, path[0])
+              ? [[path[0], first!.crypto!.disclosedClaims![path[0]]]]
               : [],
           ),
         )
@@ -948,7 +801,7 @@ export async function verifyPresentation(
     outcome,
     checks,
     disclosedClaims,
-    credentialType: trusted ? (first!.parsed!.payload.vct as string) : null,
+    credentialType: trusted ? first!.crypto!.vct! : null,
     issuerOrgId: first?.issuerId ?? null,
     firstFailureCode: outcome === 'accepted' ? null : (firstFailure(checks) ?? 'internal_error'),
     // the evidence of the presentation whose status check is the one that counts (the worst, merge())

@@ -7,3 +7,5 @@ export * from './jwt-signer.js';
 export * from './testing-signer.js';
 // replaces the universal verifySdJwt here: the same checks with OpenSSL
 export { verifySdJwt } from './sd-jwt-verifier.js';
+// and verifyPresentation(), likewise
+export { verifyPresentation } from './presentation-verifier.js';

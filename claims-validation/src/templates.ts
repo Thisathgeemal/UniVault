@@ -26,7 +26,7 @@ export interface TemplateAttribute {
   reason: TemplateText;
   /**
    * The only value the verifier accepts (checked by whoever checks a presentation: the policy check of
-   * verifyPresentation(), docs/verification/presentation-verification.md). Not in the DCQL query: it changes what is
+   * verifyPresentationForSession(), docs/verification/presentation-verification.md). Not in the DCQL query: it changes what is
    * accepted, never what is asked for, so it may be stated for a released version.
    */
   expected?: string | number | boolean;

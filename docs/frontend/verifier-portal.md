@@ -108,16 +108,16 @@ opened from Active verifications (`/sessions/:id`) therefore has **no QR code**:
 | Time     | Countdown on the **server's** clock (offset from `serverTime`, `timed()`/`useNow()`), amber in the last minute. At zero the status is asked for at once; only its `expired` ends it ("The time is up. Checking with the server…" meanwhile) |
 | Actions  | **Cancel verification** and **New QR code** (cancels the old one first), both after an in-page `ConfirmDialog` (never `window.confirm`). A 409 (the holder answered first) is no error: the next status says what happened                  |
 
-| State               | Badge (set, icon)           | Panel                                                                                                  |
-| ------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `pending`           | Waiting (pending, QR)       | QR code, countdown, "Waiting for the holder…"                                                          |
-| `request_retrieved` | Opened (pending, phone)     | QR code, countdown, "Opened on the holder's phone – the wallet opened the request"                     |
-| `response_received` | Checking (pending, refresh) | "Checking response…" with a spinner (until `verifyPresentation()`: see the evidence guide's dev route) |
-| `verified`          | Verified (valid, check)     | "Verification successful", **Start new verification**, **View result** (the result page, §6.6)         |
-| `rejected`          | Failed (revoked, X)         | "Verification failed", the reason in words (`reasonText()`, §6.6) and **View result**                  |
-| `declined`          | Declined (revoked, hand)    | "The holder declined to share"                                                                         |
-| `expired`           | Expired (expired, clock)    | "This request expired", **Start new verification**                                                     |
-| `cancelled`         | Cancelled (expired, ban)    | "Verification cancelled", **Start new verification**                                                   |
+| State               | Badge (set, icon)           | Panel                                                                                                            |
+| ------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `pending`           | Waiting (pending, QR)       | QR code, countdown, "Waiting for the holder…"                                                                    |
+| `request_retrieved` | Opened (pending, phone)     | QR code, countdown, "Opened on the holder's phone – the wallet opened the request"                               |
+| `response_received` | Checking (pending, refresh) | "Checking response…" with a spinner (until `verifyPresentationForSession()`: see the evidence guide's dev route) |
+| `verified`          | Verified (valid, check)     | "Verification successful", **Start new verification**, **View result** (the result page, §6.6)                   |
+| `rejected`          | Failed (revoked, X)         | "Verification failed", the reason in words (`reasonText()`, §6.6) and **View result**                            |
+| `declined`          | Declined (revoked, hand)    | "The holder declined to share"                                                                                   |
+| `expired`           | Expired (expired, clock)    | "This request expired", **Start new verification**                                                               |
+| `cancelled`         | Cancelled (expired, ban)    | "Verification cancelled", **Start new verification**                                                             |
 
 Final states have **no QR code**; their panel is in the state's status colours (`STATUS_SET_CLASSES`: a verification's status is what they mean) with its own icon and heading. Everything else uses neutral colours.
 

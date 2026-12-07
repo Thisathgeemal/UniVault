@@ -44,7 +44,7 @@ export interface SeedHistorySession {
   template: string;
   created_by: 'admin' | 'officer';
   result: 'accepted' | 'rejected' | 'declined' | 'expired' | 'cancelled';
-  /** rejected: a reason code of verifyPresentation(); declined: a wallet's OpenID4VP error code. */
+  /** rejected: a reason code of verifyPresentationForSession(); declined: a wallet's OpenID4VP error code. */
   reason?: string;
   /** expired / cancelled: how far it got. */
   reached?: 'pending' | 'request_retrieved';

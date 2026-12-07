@@ -1,10 +1,10 @@
 /**
- * Property test (Decision 065): crypto-core's createPresentation() against the backend's verifyPresentation().
+ * Property test (Decision 065): crypto-core's createPresentation() against the backend's verifyPresentationForSession().
  *
  * For random credentials (the template's claims plus random extra claims, all selectively disclosable) and random
  * subsets of their claims, the presentation createPresentation() makes:
  *   (a) contains exactly the chosen disclosures (in the credential's order, encoding kept), and
- *   (b) is ACCEPTED by verifyPresentation() when the subset satisfies the template (every required claim, nothing
+ *   (b) is ACCEPTED by verifyPresentationForSession() when the subset satisfies the template (every required claim, nothing
  *       beyond the template; any combination of optional claims), and otherwise REJECTED by the policy alone, with
  *       missing_claim (a required claim not chosen) or extra_claim (a claim the template does not ask for).
  *
@@ -19,7 +19,7 @@ import fc from 'fast-check';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { hashBase64Url } from '../src/services/dpop-proof.js';
 import {
-  verifyPresentation,
+  verifyPresentationForSession,
   type PresentationDeps,
 } from '../src/services/presentation-verification.js';
 import { presentClaims, type TestHolderKey } from './presentations.js';
@@ -126,7 +126,7 @@ describe.each(['employment-verification', 'kyc-verification'])('property: %s', (
         expect(shown).toEqual(issued.filter((d) => chosen.includes(nameOf(d))));
 
         // (b) the backend's verdict
-        const result = await verifyPresentation(
+        const result = await verifyPresentationForSession(
           JSON.stringify({ [template.id]: [presentation] }),
           { template, clientId: CLIENT_ID, nonceHash: hashBase64Url(NONCE), now: NOW },
           deps(),

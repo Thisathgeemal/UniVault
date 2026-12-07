@@ -1,5 +1,5 @@
 /**
- * EVIDENCE ONLY: how long verifyPresentation() takes for one valid Employment presentation (the whole engine: parsing,
+ * EVIDENCE ONLY: how long verifyPresentationForSession() takes for one valid Employment presentation (the whole engine: parsing,
  * the five checks, RS256 + ES256 signatures, disclosure processing, policy), N times after a warm-up.
  *
  *   npm run evidence:benchmark [-- --n 200]     (from the repository root; runs under the backend's tsx)
@@ -15,7 +15,7 @@ import {
   context,
   deps,
   present,
-  verifyPresentation,
+  verifyPresentationForSession,
   vpToken,
   world,
 } from './s3-engine-fixtures.mjs';
@@ -35,7 +35,7 @@ const ctx = context();
 
 const once = async () => {
   const started = performance.now();
-  const result = await verifyPresentation(token, ctx, lookups);
+  const result = await verifyPresentationForSession(token, ctx, lookups);
   const ms = performance.now() - started;
   if (result.outcome !== 'accepted')
     throw new Error(`expected accepted, got ${result.firstFailureCode}`);
@@ -51,7 +51,7 @@ const fmt = (ms) => ms.toFixed(2).padStart(8);
 
 const cpu = cpus();
 console.log(
-  'verifyPresentation() benchmark – one valid Employment presentation (3 of 4 claims disclosed)',
+  'verifyPresentationForSession() benchmark – one valid Employment presentation (3 of 4 claims disclosed)',
 );
 console.log('');
 console.log(

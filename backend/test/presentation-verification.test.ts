@@ -1,5 +1,5 @@
 /**
- * verifyPresentation() (Decision 043, docs/verification/presentation-verification.md): the five checks, their sub-checks
+ * verifyPresentationForSession() (Decision 043, docs/verification/presentation-verification.md): the five checks, their sub-checks
  * and reason codes, the dependency and fail-closed rules, and computeOutcome(). Real fixtures from crypto-core (RS256
  * issuer keys, ES256 holder keys, SD-JWTs, presentations, key-binding JWTs); the lookups are injected. Every rejected
  * case asserts which check failed and the statuses of the other four.
@@ -27,7 +27,7 @@ import {
   STATUS_LOOKUP_TIMEOUT_MS,
   STATUS_MAX_AGE_SECONDS,
   SUB_CHECKS,
-  verifyPresentation,
+  verifyPresentationForSession,
   type CheckStatus,
   type LookedUpStatus,
   type PresentationContext,
@@ -220,7 +220,7 @@ describe('accepted: every check passed, per template', () => {
   it('employment: the template’s claims, the type and the issuer', async () => {
     const token = await present(await credential('employment'), employmentNames);
     const { value, calls } = deps();
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', token),
       context(EMPLOYMENT()),
       value,
@@ -255,7 +255,7 @@ describe('accepted: every check passed, per template', () => {
 
   it('KYC: all six claims', async () => {
     const token = await present(await credential('kyc'), kycNames);
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('kyc-verification', token),
       context(KYC()),
       deps().value,
@@ -267,7 +267,7 @@ describe('accepted: every check passed, per template', () => {
 
   it('age: age_over_18 = true, and nothing else', async () => {
     const token = await present(await credential('kyc'), ['age_over_18']);
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('age-verification', token),
       context(AGE()),
       deps().value,
@@ -282,7 +282,7 @@ describe('accepted: every check passed, per template', () => {
 describe('issuer_signature', () => {
   it('signed by another key under the issuer’s kid: invalid_signature; the claims are not trusted', async () => {
     const forged = await credential('employment', { signingKey: other, kid: employer.kid });
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(forged, employmentNames)),
       context(EMPLOYMENT()),
       deps().value,
@@ -299,7 +299,7 @@ describe('issuer_signature', () => {
   });
 
   it('a kid the issuer never published: unknown_issuer_key', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp(
         'employment-verification',
         await present(await credential('employment', { signingKey: other }), employmentNames),
@@ -322,7 +322,7 @@ describe('issuer_signature', () => {
   ])('%s: unknown_issuer; status not checked (nobody to ask)', async (_label, iss) => {
     const sdJwt = await credential('employment', { envelope: { iss } });
     const { value, calls } = deps();
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(sdJwt, employmentNames)),
       context(EMPLOYMENT()),
       value,
@@ -342,7 +342,7 @@ describe('issuer_signature', () => {
         new TextEncoder().encode(JSON.stringify({ alg, typ: 'dc+sd-jwt', kid: employer.kid })),
       );
       const tampered = [`${header}.${payload}.${signature}`, ...rest].join('~');
-      const result = await verifyPresentation(
+      const result = await verifyPresentationForSession(
         vp('employment-verification', await present(tampered, employmentNames)),
         context(EMPLOYMENT()),
         deps().value,
@@ -374,7 +374,7 @@ describe('credential_integrity', () => {
 
   it('a modified disclosure: invalid_disclosure, and the KB-JWT no longer covers the presentation', async () => {
     const token = await present(await credential('employment'), employmentNames);
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', modify(token, 'designation', 'Chief Executive')),
       context(EMPLOYMENT()),
       deps().value,
@@ -390,7 +390,7 @@ describe('credential_integrity', () => {
     const foreign = (await shownOf(await credential('employment'), ['nic_number'])).split('~')[1]!;
     const presentation = `${mine}${foreign}~`;
     const kb = forgedKb(presentation);
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', presentation + kb),
       context(EMPLOYMENT()),
       deps().value,
@@ -404,7 +404,7 @@ describe('credential_integrity', () => {
     const parts = presentation.split('~');
     const doubled = [...parts.slice(0, -1), parts[1]!, ''].join('~');
     const kb = forgedKb(doubled);
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', doubled + kb),
       context(EMPLOYMENT()),
       deps().value,
@@ -427,7 +427,7 @@ describe('credential_integrity', () => {
     ['without vct', { vct: undefined }, 'missing_vct'],
   ])('%s: %s', async (_label, envelope, reason) => {
     const sdJwt = await credential('employment', { envelope });
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(sdJwt, employmentNames)),
       context(EMPLOYMENT()),
       deps().value,
@@ -440,7 +440,7 @@ describe('credential_integrity', () => {
     const sdJwt = await credential('employment', {
       envelope: { exp: NOW_S - 59, nbf: NOW_S + 59, iat: NOW_S + 59 },
     });
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(sdJwt, employmentNames)),
       context(EMPLOYMENT()),
       deps().value,
@@ -450,7 +450,7 @@ describe('credential_integrity', () => {
 
   it('another typ than dc+sd-jwt (e.g. a status JWT’s key): invalid_typ', async () => {
     const sdJwt = await credential('employment', { typ: 'univault-status+jwt' });
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(sdJwt, employmentNames)),
       context(EMPLOYMENT()),
       deps().value,
@@ -460,7 +460,7 @@ describe('credential_integrity', () => {
   });
 
   it('a presentation that is no SD-JWT: malformed_credential, nothing else can be read', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', 'eyJhbGciOiJSUzI1NiJ9.e30.c2ln'),
       context(EMPLOYMENT()),
       deps().value,
@@ -475,7 +475,7 @@ describe('credential_integrity', () => {
     const sdJwt = await credential('employment');
     const notJson = Buffer.from('not json').toString('base64url');
     const broken = `${notJson}.${sdJwt.slice(sdJwt.indexOf('.') + 1)}`;
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(broken, employmentNames)),
       context(EMPLOYMENT()),
       deps().value,
@@ -498,7 +498,7 @@ describe('credential_integrity', () => {
       ...rest,
     ].join('~');
     const kb = forgedKb(doubled, NOW_S - 5);
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', doubled + kb),
       context(EMPLOYMENT()),
       deps().value,
@@ -518,7 +518,7 @@ describe('credential_integrity', () => {
     ['more than ten presentations', JSON.stringify({ q: Array(11).fill('x~') })],
     ['null', 'null'],
   ])('vp_token: %s → malformed_presentation', async (_label, vpToken) => {
-    const result = await verifyPresentation(vpToken, context(EMPLOYMENT()), deps().value);
+    const result = await verifyPresentationForSession(vpToken, context(EMPLOYMENT()), deps().value);
     expect(statuses(result)).toEqual([F, F, N, N, N]);
     expect(result).toMatchObject({
       outcome: 'rejected',
@@ -533,7 +533,7 @@ describe('credential_integrity', () => {
 // ---------------------------------------------------------------------------
 describe('holder_binding', () => {
   const run = async (options: PresentOptions, ctx: Partial<PresentationContext> = {}) =>
-    verifyPresentation(
+    verifyPresentationForSession(
       vp(
         'employment-verification',
         await present(await credential('employment'), employmentNames, options),
@@ -618,7 +618,7 @@ describe('holder_binding', () => {
       ),
       '',
     ].join('~');
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', `${presentation}eyJhbGciOiJFUzI1NiJ9.e30.c2ln`),
       context(EMPLOYMENT()),
       deps().value,
@@ -636,7 +636,7 @@ describe('holder_binding', () => {
     const kb = made.slice(presentation.length);
     const [, body, signature] = kb.split('.');
     const head = bytesToBase64Url(new TextEncoder().encode(JSON.stringify(header)));
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', `${presentation}${head}.${body}.${signature}`),
       context(EMPLOYMENT()),
       deps().value,
@@ -654,7 +654,7 @@ describe('revocation_status (looked up internally)', () => {
     ['expired', 'credential_expired'],
     ['unknown', 'credential_status_unknown'],
   ])('%s: failed with %s', async (status, reason) => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(await credential('employment'), employmentNames)),
       context(EMPLOYMENT()),
       deps({ statuses: status }).value,
@@ -668,7 +668,7 @@ describe('revocation_status (looked up internally)', () => {
   });
 
   it('the lookup fails: status_unavailable (fail closed)', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(await credential('employment'), employmentNames)),
       context(EMPLOYMENT()),
       deps({
@@ -680,7 +680,7 @@ describe('revocation_status (looked up internally)', () => {
   });
 
   it('an answer that is no status at all: status_unavailable, so never accepted (Decision 061)', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(await credential('employment'), employmentNames)),
       context(EMPLOYMENT()),
       deps({
@@ -699,7 +699,7 @@ describe('revocation_status (looked up internally)', () => {
 
   it('a jti that is no credential id: credential_status_unknown, nothing looked up', async () => {
     const { value, calls } = deps();
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp(
         'employment-verification',
         await present(
@@ -719,7 +719,7 @@ describe('revocation_status (looked up internally)', () => {
 // ---------------------------------------------------------------------------
 describe('policy (the session’s template)', () => {
   it('another credential type: wrong_vct', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(await credential('kyc'), ['full_name'])),
       context(EMPLOYMENT()),
       deps().value,
@@ -729,7 +729,7 @@ describe('policy (the session’s template)', () => {
   });
 
   it('a required claim left out: missing_claim', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp(
         'employment-verification',
         await present(await credential('employment'), ['full_name', 'employee_id']),
@@ -742,7 +742,7 @@ describe('policy (the session’s template)', () => {
   });
 
   it('a claim beyond the template (over-disclosure): extra_claim; nothing of it is returned', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp(
         'employment-verification',
         await present(await credential('employment'), [...employmentNames, 'nic_number']),
@@ -758,7 +758,7 @@ describe('policy (the session’s template)', () => {
 
   it('age_over_18 = false: claim_value_not_accepted', async () => {
     const minor = { ...customer, age_over_18: false };
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp(
         'age-verification',
         await present(await credential('kyc', { claims: minor }), ['age_over_18']),
@@ -772,7 +772,7 @@ describe('policy (the session’s template)', () => {
 
   it('an issuer the template does not accept: issuer_not_accepted', async () => {
     const onlyBank = { ...EMPLOYMENT(), acceptedIssuers: ['bank-a'] };
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(await credential('employment'), employmentNames)),
       context(onlyBank),
       deps().value,
@@ -785,7 +785,7 @@ describe('policy (the session’s template)', () => {
     const sdJwt = await credential('employment');
     const token = await present(sdJwt, employmentNames);
     const { value, calls } = deps();
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', token, token),
       context(EMPLOYMENT()),
       value,
@@ -800,7 +800,7 @@ describe('policy (the session’s template)', () => {
     const bad = await present(await credential('employment'), employmentNames, {
       signer: stranger,
     });
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', good, bad),
       context(EMPLOYMENT()),
       deps().value,
@@ -811,13 +811,13 @@ describe('policy (the session’s template)', () => {
 
   it('an answer to another query as well, or to another query only: unexpected_query', async () => {
     const token = await present(await credential('employment'), employmentNames);
-    const unexpected = await verifyPresentation(
+    const unexpected = await verifyPresentationForSession(
       JSON.stringify({ 'employment-verification': [token], extra: [token] }),
       context(EMPLOYMENT()),
       deps().value,
     );
     expect(reasonOf(unexpected, 'policy')).toBe('unexpected_query');
-    const elsewhere = await verifyPresentation(
+    const elsewhere = await verifyPresentationForSession(
       vp('other', token),
       context(EMPLOYMENT()),
       deps().value,
@@ -826,7 +826,7 @@ describe('policy (the session’s template)', () => {
   });
 
   it('policy is not checked when the signature or the integrity failed (the claims are not trusted)', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp(
         'employment-verification',
         await present(await credential('kyc', { signingKey: other, kid: bank.kid }), ['full_name']),
@@ -844,7 +844,7 @@ describe('optional claims: any listed claim set, nothing else (Decision 047)', (
   const KYC_V2 = () => findTemplate('kyc-verification', 2)!;
   const required = kycNames.filter((name) => name !== 'nationality');
   const check = async (t: VerificationTemplate, names: string[]) =>
-    verifyPresentation(
+    verifyPresentationForSession(
       vp(t.id, await present(await credential('kyc'), names)),
       context(t),
       deps().value,
@@ -927,7 +927,7 @@ describe('optional claims: any listed claim set, nothing else (Decision 047)', (
 // ---------------------------------------------------------------------------
 describe('fail closed: an exception inside a check fails it with internal_error', () => {
   it('the issuer key lookup throws', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(await credential('employment'), employmentNames)),
       context(EMPLOYMENT()),
       deps({ findIssuerKey: () => Promise.reject(new Error('boom: secret-ish text')) }).value,
@@ -938,7 +938,7 @@ describe('fail closed: an exception inside a check fails it with internal_error'
   });
 
   it('the issuer lookup throws: no issuer, so the status is not checked either', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(await credential('employment'), employmentNames)),
       context(EMPLOYMENT()),
       deps({ findIssuer: () => Promise.reject(new Error('down')) }).value,
@@ -948,7 +948,7 @@ describe('fail closed: an exception inside a check fails it with internal_error'
   });
 
   it('the key-binding check throws (no client_id to compare with)', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(await credential('employment'), employmentNames)),
       context(EMPLOYMENT(), { clientId: '' }),
       deps().value,
@@ -959,7 +959,7 @@ describe('fail closed: an exception inside a check fails it with internal_error'
 
   it('the policy check throws (a broken template)', async () => {
     const broken = { ...EMPLOYMENT(), attributes: undefined } as unknown as VerificationTemplate;
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp('employment-verification', await present(await credential('employment'), employmentNames)),
       context(broken),
       deps().value,
@@ -1030,13 +1030,13 @@ describe('status rules and evidence (Decisions 060, 061)', () => {
       }),
     }).value;
   const employmentAnswer = async (lookups: PresentationDeps, t = EMPLOYMENT()) =>
-    verifyPresentation(
+    verifyPresentationForSession(
       vp(t.id, await present(await credential('employment'), employmentNames)),
       context(t),
       lookups,
     );
   const kycAnswer = async (lookups: PresentationDeps) =>
-    verifyPresentation(
+    verifyPresentationForSession(
       vp('kyc-verification', await present(await credential('kyc'), kycNames)),
       context(KYC()),
       lookups,
@@ -1079,7 +1079,7 @@ describe('status rules and evidence (Decisions 060, 061)', () => {
 
   it('a jti that is no id: unknown, without a lookup, so no source or time', async () => {
     const { value, calls } = deps();
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp(
         'employment-verification',
         await present(
@@ -1219,7 +1219,7 @@ describe('status rules and evidence (Decisions 060, 061)', () => {
   });
 
   it('not checked (unknown issuer): no evidence', async () => {
-    const result = await verifyPresentation(
+    const result = await verifyPresentationForSession(
       vp(
         'employment-verification',
         await present(await credential('employment', { issuer: 'nobody' }), employmentNames),

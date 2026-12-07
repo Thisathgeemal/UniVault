@@ -143,7 +143,7 @@ export const si: Messages = {
   },
   // needs native-speaker review (new with Decision 045, 2 Dec 2026: the whole history section)
   /**
-   * Why a check failed, one line per reason code of verifyPresentation(), grouped by check (src/verify/reason-texts.ts).
+   * Why a check failed, one line per reason code of verifyPresentationForSession(), grouped by check (src/verify/reason-texts.ts).
    * Sinhala: needs native-speaker review (verifier-portal.md, review list).
    */
   reasons: {

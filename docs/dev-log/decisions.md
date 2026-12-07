@@ -80,6 +80,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [063](#decision-063-a-pseudonymous-network-hint-with-a-daily-key-instead-of-ip-addresses)                                                                           | A pseudonymous network hint with a daily key instead of IP addresses                                                                              | Fri 4 Dec 2026  | S3                       | Accepted                 | NFR-08                                                        |
 | [064](#decision-064-verification-events-are-append-only-and-hash-chained-per-organisation)                                                                          | Verification events are append-only and hash-chained per organisation                                                                             | Fri 4 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-08                                             |
 | [065](#decision-065-single-createpresentation-in-crypto-core-holder-key-passed-as-a-signer)                                                                         | Single createPresentation in crypto-core; holder key passed as a signer                                                                           | Sun 6 Dec 2026  | S3                       | Accepted                 | FR-WAL-06, FR-VER-02, NFR-01, NFR-08                          |
+| [066](#decision-066-cryptographic-presentation-verification-lives-in-crypto-core-platform-checks-stay-in-the-backend)                                               | Cryptographic presentation verification lives in crypto-core; platform checks stay in the backend                                                 | Sun 6 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-VER-03, NFR-01, NFR-08                          |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -4296,3 +4297,63 @@ issuedAt? })` (`src/common/presentation.ts`), returns the whole SD-JWT+KB. `crea
 - Nested and array claim paths are supported although today's schemas are flat (future schemas can use them at once).
 - The phone benchmark's `kb-jwt-create` now times `createPresentation()` end to end; `presentation` times it with a
   signer that does no ECDSA (the selection alone).
+
+## Decision 066: Cryptographic presentation verification lives in crypto-core; platform checks stay in the backend
+
+- **Date:** Sun 6 Dec 2026
+- **Sprint:** S3
+- **Status:** Accepted (6 Dec 2026)
+- **Requirements:** FR-VER-02, FR-VER-03, NFR-01, NFR-08
+- **Related:** Decisions 030, 043, 044, 053, 056, 057, 058, 059, 061, 065; [presentation-verification.md](../verification/presentation-verification.md) §0.1; [crypto-core README](../../crypto-core/README.md) "Verifying presentations"
+- **Evidence:** `crypto-core/test/presentation-verifier.test.ts` (every check, the resolver, options, round-trip property 200 runs, tamper fuzz 1 000 mutants, seed 20261206), `backend/test/presentation-layering.test.ts`, `backend/test/presentation-interop.test.ts` section E, every existing backend verification suite unedited, `npm run evidence:attacks` (same table before and after), `npm run evidence:verify-presentation`
+
+### Context
+
+The backend's `verifyPresentation()` (`presentation-verification.ts`) did everything: the vp_token, the issuer's signature,
+the disclosures, the key-binding JWT, the issuer and key lookups, the status, the template's policy and the time limit. Its
+cryptographic part could not be used without the backend's database types: not by the wallet (which may want to check a
+presentation it is about to send, or a verifier app later), not by scripts, not by a second verifier. The checks themselves
+already lived in crypto-core (`verifySdJwt`, `processDisclosures`, `verifyKeyBinding`); their assembly, sub-checks and
+reason codes did not.
+
+### Decision
+
+- **crypto-core `verifyPresentation({ presentation, resolveIssuerKey, expectedNonce, expectedAudience, now?, options? })`**
+  (`src/common/presentation-verifier.ts`, universal; `/node` the same with OpenSSL, as `verifySdJwt()`): the checks that need
+  no platform (A): per-presentation limits and parsing, `issuer_signature` (alg allow-list, `crit`, the key the caller's
+  resolver gives, unknown issuer / key, revoked, alg and key type, validity window, the signature), `credential_integrity`
+  (typ, RFC 9901 disclosure processing, envelope claims, `vct`, `iat` / `nbf` / `exp`) and `holder_binding` (the KB-JWT,
+  `cnf.jwk`, `sd_hash`, `aud`, `nonce`, freshness). The same sub-checks and reason codes as before, the same sequence and
+  fail-closed rules; `valid` only when all three passed; `disclosedClaims`, `vct`, `issuer`, `statusReference` only for a
+  trusted credential (signature AND integrity). It never throws for a presentation; a caller's mistake throws
+  `PresentationError`.
+- **The resolver is the caller's trust:** `(iss, kid, alg) →` the key with optional `validFrom`, `validUntil`, `revoked`;
+  `UNKNOWN_ISSUER` (unknown_issuer) or null (unknown_issuer_key). crypto-core enforces windows and revocation when given.
+- **The backend's function is renamed `verifyPresentationForSession(vpToken, context, deps, timeoutMs?)`** (B): the vp_token
+  envelope and its limits, the 5 s time limit (the former `verifyPresentationWithin()` is folded into it), the issuer named
+  by `iss` (`issuers` view) and the resolver (`findIssuerKey`, `retired_at` → `validUntil`, `compromised_at` → `revoked`), the
+  expected nonce from the stored hash, the status and its freshness, the policy on crypto-core's `vct` and `disclosedClaims`,
+  `computeOutcome()`; storage is unchanged. No two functions share the name `verifyPresentation`. Earlier entries of this
+  log and of sprint-3.md that say `verifyPresentation()` for the backend mean today's `verifyPresentationForSession()`.
+
+### Reason
+
+- **One checker of presentations**, as one builder (Decision 065) and one SD-JWT verifier (Decision 030): the wallet bundles
+  the same code the backend runs, and a test of the cryptography needs no database.
+- **The trust stays with the platform:** which organisations issue, which keys are active, retired or compromised is data
+  only the backend has; a resolver keeps crypto-core free of it while the rule (window + skew, revoked first) is in one place.
+- **No behaviour change was allowed:** every expectation of the backend's suites (negative matrix, limits, status, interop,
+  wallet-verifier integration, conformance) stayed as it was, and the attack demo printed the same table.
+
+### Consequences
+
+- The backend reads `iss` and `jti` from the UNVERIFIED payload itself (crypto-core's `readUnverifiedPresentation()`), as
+  before: the status is asked for even when the signature fails. crypto-core's `statusReference` is the `status` claim, for
+  other callers.
+- A failure of the backend's issuer lookup still fails `issuer_signature` with `internal_error` (the backend sets it; crypto-core
+  is not told).
+- The universal verifier is now in the wallet's bundle (it is code the wallet already had, assembled); the dev-only libraries
+  are not.
+- `@meeco/sd-jwt` disagrees with crypto-core on one sample of section E: a KB-JWT 10 minutes old is accepted by Meeco, whose default
+  KB-JWT `iat` window is ±600 s (`DEFAULT_KB_IAT_SKEW_SECONDS`, configurable), against UniVault's 300 s; at 11 minutes both refuse.
+  A difference of policy, not of cryptography. Recorded as is (verification-test-matrix.md §4).

@@ -1,6 +1,6 @@
 /**
  * EVIDENCE ONLY: crypto-core's createPresentation() (Decision 065), THE builder of presentations, on a synthetic KYC
- * credential, checked by the backend's verifyPresentation() and by @meeco/sd-jwt (an independent implementation).
+ * credential, checked by the backend's verifyPresentationForSession() and by @meeco/sd-jwt (an independent implementation).
  *
  *   npm run evidence:create-presentation        (from the repository root; runs under the backend's tsx)
  *
@@ -30,7 +30,7 @@ import {
   deps,
   holderKey,
   ISS,
-  verifyPresentation,
+  verifyPresentationForSession,
   world,
 } from './s3-engine-fixtures.mjs';
 
@@ -149,7 +149,7 @@ async function demo(number, title, claims, expected) {
   show('payload members', Object.keys(payload).sort().join(', '));
   const recomputed = createHash('sha256').update(shown, 'ascii').digest('base64url');
   show('sd_hash (node:crypto)', recomputed === payload.sd_hash ? 'matches' : 'DIFFERENT');
-  const result = await verifyPresentation(
+  const result = await verifyPresentationForSession(
     JSON.stringify({ [TEMPLATE.id]: [presentation] }),
     context,
     lookups,

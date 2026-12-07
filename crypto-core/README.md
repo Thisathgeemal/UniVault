@@ -3,11 +3,11 @@
 Shared cryptography for UniVault. It wraps `@sd-jwt/core` (Decision 006) and
 holds the key-management helpers used by the backend.
 
-| Entry point                   | Runs on                         | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@univault/crypto-core`       | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, `bytesToBase64Url`, `base64UrlToBytes`, `verifySdJwt`, `verifyJwt`, `verifyRs256` (pure JavaScript RSA, Decision 030); holder binding: `validateHolderPublicJwk`, `verifyEs256`, `createPresentation` / `createPresentationWithDetails` (THE presentation builder, Decision 065), `verifyKeyBinding`, `sdHash`, `parseClaimPath`; constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `KB_JWT_TYP`, `HOLDER_KEY_ALG`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
-| `@univault/crypto-core/node`  | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `createJwt`, `verifySdJwt` (the same checks, OpenSSL), `signerFromPrivateJwkForTesting` (tests and scripts only)                                                                                                                                                                                                                                                                         |
-| `@univault/crypto-core/bench` | Node.js and React Native (Expo) | The crypto benchmark: operations, vectors, runner, statistics, targets, report. Never imported by the other entries; the wallet bundles it only with its flag                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Entry point                   | Runs on                         | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@univault/crypto-core`       | Node.js and React Native (Expo) | `decodeDisclosures`, `validateDisclosures`, `decodeDisclosure`, `disclosureDigest`, `decodeSdJwt`, `sha256Hasher`, `computeEcJwkThumbprint`, `bytesToBase64Url`, `base64UrlToBytes`, `verifySdJwt`, `verifyJwt`, `verifyRs256` (pure JavaScript RSA, Decision 030); holder binding: `validateHolderPublicJwk`, `verifyEs256`, `createPresentation` / `createPresentationWithDetails` (THE presentation builder, Decision 065), `verifyKeyBinding`, `verifyPresentation` (THE cryptographic check of a presentation, Decision 066; pure-JS RS256), `UNKNOWN_ISSUER`, `PRESENTATION_REASON_CODES`, `sdHash`, `parseClaimPath`; constants (`SD_HASH_ALG`, `SD_JWT_VC_TYP`, `KB_JWT_TYP`, `HOLDER_KEY_ALG`, `SALT_BYTES`, `NON_DISCLOSABLE_CLAIMS`) |
+| `@univault/crypto-core/node`  | Node.js only                    | Everything above, plus issuer RS256 key generation, JWKS export, key storage (`generateIssuerKeys`, `saveIssuerKeyPair`, `loadIssuerPrivateKey`, `toJwks`, `computeRsaJwkThumbprint`, …), `createSdJwt`, `createJwt`, `verifySdJwt` and `verifyPresentation` (the same checks, OpenSSL), `signerFromPrivateJwkForTesting` (tests and scripts only)                                                                                                                                                                                                                                                                                                                                                                                              |
+| `@univault/crypto-core/bench` | Node.js and React Native (Expo) | The crypto benchmark: operations, vectors, runner, statistics, targets, report. Never imported by the other entries; the wallet bundles it only with its flag                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 The verifier service and the wallet's presentation screens, which call the holder-binding functions, are
 Sprint 3.
@@ -16,7 +16,7 @@ Sprint 3.
 
 ```
 npm install
-npm test          # vitest (916 tests, 259 of them Wycheproof RSA vectors; 2 fast-check properties of createPresentation, 200 runs each)
+npm test          # vitest (1012 tests, 259 of them Wycheproof RSA vectors; fast-check: 2 properties of createPresentation and 1 of verifyPresentation, 200 runs each, plus a 1000-mutant tamper fuzz)
 npm run test:coverage # tests + coverage table (fails below the thresholds)
 npm run test:report # tests + coverage, listing every test name
 npm run test:watch # vitest in watch mode
@@ -259,7 +259,91 @@ The verifier must remember each nonce and accept it once: the library keeps no s
 **Cross-checked** against `@sd-jwt/core` in both directions (its KB-JWTs pass `verifyKeyBinding()`, ours pass its verifier)
 and against the SD-JWT+KB example of RFC 9901 section 5.2; `createPresentation()` also against `@meeco/sd-jwt` in both
 directions (backend `test/presentation-interop.test.ts` section D) and, as a property test over random credentials and
-subsets, against the backend's `verifyPresentation()` (backend `test/create-presentation-property.test.ts`).
+subsets, against the backend's `verifyPresentationForSession()` (backend `test/create-presentation-property.test.ts`).
+
+## Verifying presentations (`verifyPresentation`, Decision 066)
+
+Runs on Node.js **and** the phone. THE cryptographic check of one SD-JWT+KB presentation: the issuer signature, the
+credential's integrity and the holder binding, with the same checks, sub-checks, reason codes and fail-closed rules as the
+backend. It never throws for a bad presentation (every failure is a result) and throws `PresentationError` only for a
+caller's mistake. It logs nothing. Trust (which issuers and keys), status, policy, time limits and storage are the caller's:
+the backend adds them in `verifyPresentationForSession()`.
+
+```ts
+import { UNKNOWN_ISSUER, verifyPresentation } from '@univault/crypto-core'; // '/node': the same, OpenSSL for RS256
+
+const result = await verifyPresentation({
+  presentation, // <issuer JWT>~<disclosure>~…~<KB-JWT>
+  resolveIssuerKey: async (iss, kid, alg) =>
+    !trusted(iss) ? UNKNOWN_ISSUER : ((await keyOf(iss, kid)) ?? null),
+  expectedNonce, // the nonce of this request
+  expectedAudience, // the verifier's client_id
+  now, // optional, seconds; default the clock
+  options: { clockSkewSeconds: 60, maxKeyBindingAgeSeconds: 300 }, // optional
+});
+if (result.valid) use(result.disclosedClaims);
+```
+
+| Input              | Type                           | Rule                                                                 |
+| ------------------ | ------------------------------ | -------------------------------------------------------------------- |
+| `presentation`     | `string`                       | anything: a non-string, empty or over-limit value is a failed result |
+| `resolveIssuerKey` | `(iss, kid \| null, alg) => …` | the verifier's trust; required (see below)                           |
+| `expectedNonce`    | `string`                       | compared with the KB-JWT's `nonce`                                   |
+| `expectedAudience` | `string`                       | compared with the KB-JWT's `aud` (a string, never an array)          |
+| `now?`             | `number` (seconds)             | default the clock; a number ≥ 0                                      |
+| `options?`         | `VerifyPresentationOptions`    | every member optional                                                |
+
+| Option                    | Default                                                   | Rule                             |
+| ------------------------- | --------------------------------------------------------- | -------------------------------- |
+| `allowedIssuerAlgs`       | `['RS256']` (Decision 056)                                | non-empty, RS256 only            |
+| `allowedHolderAlgs`       | `['ES256']`                                               | non-empty, ES256                 |
+| `clockSkewSeconds`        | 60 (`DEFAULT_CLOCK_SKEW_SECONDS`)                         | ≥ 0                              |
+| `maxKeyBindingAgeSeconds` | 300 (`DEFAULT_KEY_BINDING_MAX_AGE_SECONDS`)               | ≥ 0                              |
+| `limits`                  | `{ maxLength: 200000, maxDisclosures: 64, maxDepth: 16 }` | positive integers (Decision 053) |
+| `acceptedTypHeaders`      | `['dc+sd-jwt']`                                           | non-empty strings                |
+
+A caller's mistake (no resolver, a nonce or audience that is not a string, a bad `now`, an alg outside the list, a negative
+skew or age, a limit that is not a positive integer, an empty list) throws `PresentationError`.
+
+**The resolver contract.** Called once, after the alg passed and with a non-empty `iss`, with the header's `kid` (`null`
+when absent) and `alg`. It answers:
+
+| Answer                                                          | Result                                                        |
+| --------------------------------------------------------------- | ------------------------------------------------------------- |
+| `UNKNOWN_ISSUER`                                                | `unknown_issuer`                                              |
+| `null` (no such key; also every `kid: null` the caller refuses) | `unknown_issuer_key`                                          |
+| `{ publicJwk, alg?, validFrom?, validUntil?, revoked? }`        | the key; `revoked` → `issuer_key_revoked`                     |
+| a key whose `kty` or `alg` is not the header's alg              | `unsupported_algorithm`                                       |
+| `iat` after `validUntil` + skew or before `validFrom` − skew    | `issuer_key_not_active`                                       |
+| a throw                                                         | `internal_error` (fail closed; the message is never returned) |
+
+The backend's resolver is its database: the `issuers` view, keys by `kid`, `revoked` = compromised, `validUntil` = retired
+at (Decision 058).
+
+**The result.** `valid` is true ONLY when all three checks passed. Each check is `{ id, status, reasonCode, subChecks }`
+with the backend's sub-checks (`PRESENTATION_SUB_CHECKS`) and codes (`PRESENTATION_REASON_CODES`); the first failed
+sub-check names the reason, later ones are `not_checked`. A failed `issuer_signature` or `credential_integrity` leaves
+`holder_binding` `not_checked`.
+
+| Member                                      | Present when                                                                                      |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `checks`                                    | always: `issuer_signature`, `credential_integrity`, `holder_binding`                              |
+| `issuer`                                    | the signature passed: `{ iss, kid }`                                                              |
+| `vct`, `disclosedClaims`, `statusReference` | signature AND integrity passed (`disclosedClaims` = top-level claims with their processed values) |
+| `holderKeyThumbprint`                       | all three passed (RFC 7638 of `cnf.jwk`)                                                          |
+
+| Check                  | Sub-checks → reason codes                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `issuer_signature`     | `algorithm` → `malformed_presentation`, `malformed_credential`, `unsupported_algorithm`; `issuer` → `unknown_issuer`; `issuer_key` → `unknown_issuer_key`, `issuer_key_revoked`, `unsupported_algorithm`, `issuer_key_not_active`; `signature` → `invalid_signature`                                                                                                                                                                       |
+| `credential_integrity` | `format` → `malformed_presentation`, `malformed_credential`; `type` → `invalid_typ`; `disclosures` → `invalid_disclosure`, `duplicate_disclosure`; `vct` → `missing_vct`; `validity_period` → `invalid_issued_at`, `credential_not_yet_valid`, `credential_expired`                                                                                                                                                                        |
+| `holder_binding`       | `key_binding` → `key_binding_missing`, `invalid_key_binding`; `holder_key` → `holder_key_missing`; `key_binding_header` → `unsupported_algorithm`, `wrong_key_binding_type`; `key_binding_signature` → `invalid_key_binding_signature`; `key_binding_claims` → `invalid_key_binding`; `sd_hash` → `sd_hash_mismatch`; `audience` → `wrong_audience`; `nonce` → `wrong_nonce`; `freshness` → `key_binding_stale`, `key_binding_from_future` |
+| any                    | `internal_error` (an exception inside a check: fail closed, never its message)                                                                                                                                                                                                                                                                                                                                                             |
+
+**Tested** by `test/presentation-verifier.test.ts`: every check and reason, the resolver answers, caller mistakes, the
+universal and Node entries agreeing, a round-trip property over random credentials and subsets (fast-check, 200 runs, seed
+20261206, `FC_SEED` overrides) and a tamper fuzz (1000 mutants of 15 kinds, each must be invalid); against
+`@meeco/sd-jwt` in backend `test/presentation-interop.test.ts` section E. Demo: `npm run evidence:verify-presentation`
+(root).
 
 ## Decoding and checking disclosures (`decodeDisclosures`)
 
