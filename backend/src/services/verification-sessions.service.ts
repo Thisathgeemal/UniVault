@@ -506,6 +506,8 @@ export function createVerificationSessionsService(
       /** The wallet's device and network hints (the routes' walletContext()). */
       wallet: WalletContext,
     ): Promise<{ jws: string; session: VerificationSession }> {
+      // NFR-07 (Decision 067): this call's own work up to its event, stored as request_object_ms
+      const started = performance.now();
       const handleHash = hashBase64Url(handle);
       await lifecycle.expireOverdue({ handleHash });
       const [session] = await db
@@ -556,7 +558,7 @@ export function createVerificationSessionsService(
           if (row?.status === 'pending') {
             const first = await transition('request_retrieved', {
               set: { nonceHash, fetches: 1, requestRetrievedAt: at },
-              event: { wallet },
+              event: { wallet, details: { requestObjectMs: performance.now() - started } },
             });
             /* v8 ignore next -- the row is locked and pending: the transition is allowed */
             return first.ok ? first.session : null;
@@ -576,7 +578,10 @@ export function createVerificationSessionsService(
             .returning();
           /* v8 ignore next -- the row is locked and allowed a hand-out: the conditional UPDATE matches */
           if (!again) return null;
-          await recordSessionEvent(tx, again, 'request_retrieved', at, { wallet });
+          await recordSessionEvent(tx, again, 'request_retrieved', at, {
+            wallet,
+            details: { requestObjectMs: performance.now() - started },
+          });
           return again;
         },
       );
@@ -599,6 +604,8 @@ export function createVerificationSessionsService(
       /** The wallet's device and network hints (the routes' walletContext()). */
       wallet: WalletContext,
     ): Promise<ResponseResult> {
+      // NFR-07 (Decision 067): this call's own work up to the final state, stored as handling_ms
+      const handlingStarted = performance.now();
       const event = { wallet };
       const parsed = responseForm.safeParse(form);
       if (!parsed.success) {
@@ -626,7 +633,10 @@ export function createVerificationSessionsService(
           if (!sameState(answer.state, row.state)) return refused('unknown_state', row.id);
           const result =
             answer.error !== undefined
-              ? await transition('declined', { reasonCode: walletErrorCode(answer.error), event })
+              ? await transition('declined', {
+                  reasonCode: walletErrorCode(answer.error),
+                  event: { ...event, details: { handlingMs: performance.now() - handlingStarted } },
+                })
               : await transition('response_received', {
                   set: { responseReceivedAt: at },
                   event,
@@ -683,6 +693,7 @@ export function createVerificationSessionsService(
                   statusResult: verification.status?.result ?? null,
                   statusAgeSeconds: verification.status?.ageSeconds ?? null,
                   verificationDurationMs,
+                  handlingMs: performance.now() - handlingStarted,
                 },
               },
             },

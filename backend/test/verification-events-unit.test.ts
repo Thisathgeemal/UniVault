@@ -1,9 +1,9 @@
 /**
- * Verification events without an app (migration 0024, Decisions 062-064): hints, hashing, the append-only trigger,
+ * Verification events without an app (migrations 0024 and 0025, Decisions 062-064 and 067): hints, hashing, the append-only trigger,
  * chain verification (also of a tampered row), concurrent inserts, the retention purge with its checkpoint, the
  * dataset writers, the synthetic generator and the analytics CLI.
  */
-import { createSecretKey, randomBytes } from 'node:crypto';
+import { createHash, createSecretKey, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -27,6 +27,7 @@ import { startDisclosurePurge } from '../src/services/disclosure-purge.js';
 import {
   canonicalJson,
   chainKeyOf,
+  EVENT_SCHEMA_VERSION,
   createNetworkHinter,
   eventHashOf,
   failedReasonCodes,
@@ -187,6 +188,102 @@ describe('the table (migration 0024): append-only, chained, purged with a checkp
     const { eventHash, ...rest } = second;
     expect(eventHashOf(rest)).toBe(eventHash);
     expect(chainKeyOf(null)).toBe('platform');
+  });
+
+  it('schema version 2 (Decision 067): the server timings are hashed; a version 1 row hashes as it did before migration 0025', async () => {
+    // its own database: the shared one's chains are counted by the purge test
+    const own = await freshDatabase();
+    const event = await own.db
+      .transaction((tx) =>
+        recordEvent(tx, {
+          ...refusal(T0, null, 'oversized'),
+          handlingMs: 12.6,
+          requestObjectMs: -3,
+        }),
+      )
+      .finally(() => own.close());
+    expect(EVENT_SCHEMA_VERSION).toBe(2);
+    // whole milliseconds, never negative (as the other timings)
+    expect(event).toMatchObject({ schemaVersion: 2, handlingMs: 13, requestObjectMs: 0 });
+    const { eventHash, ...rest } = event;
+    expect(eventHashOf(rest)).toBe(eventHash);
+    expect(eventHashOf({ ...rest, handlingMs: 14 })).not.toBe(eventHash);
+    expect(eventHashOf({ ...rest, requestObjectMs: 1 })).not.toBe(eventHash);
+    // version 1: exactly the hash of the fields 0024 had (the two new ones are not part of it at all)
+    const v1 = { ...rest, schemaVersion: 1, handlingMs: null, requestObjectMs: null };
+    const { handlingMs: _h, requestObjectMs: _r, ...before0025 } = v1;
+    const legacy = createHash('sha256').update(canonicalJson(before0025)).digest('hex');
+    expect(eventHashOf(v1)).toBe(legacy);
+  });
+
+  it('a chain with rows written before migration 0025 (version 1) and after (version 2) still verifies', async () => {
+    const own = await freshDatabase();
+    try {
+      await insertIssuersAndKey(own);
+      // a version 1 row as 0024's code wrote it: no server timings, the hash over the old fields
+      const old = {
+        id: '00000000-0000-4000-8000-000000000001',
+        chainKey: 'org:bank-a',
+        chainSeq: 1,
+        occurredAt: T0,
+        eventType: 'submission_refused' as const,
+        orgId: 'bank-a',
+        sessionId: null,
+        templateId: null,
+        templateVersion: null,
+        credentialType: null,
+        issuerOrgId: null,
+        outcome: 'refused' as const,
+        reasonCodes: ['malformed'],
+        statusResult: null,
+        statusAgeSeconds: null,
+        fetchAfterCreateMs: null,
+        responseAfterFetchMs: null,
+        verificationDurationMs: null,
+        handlingMs: null,
+        requestObjectMs: null,
+        requestFetchCount: null,
+        devicePlatform: null,
+        walletVersion: null,
+        networkHint: null,
+        schemaVersion: 1,
+        prevHash: null,
+      };
+      const hash = eventHashOf(old);
+      await own.db.insert(verificationEventChains).values({ chainKey: 'org:bank-a' });
+      await own.db.insert(verificationEvents).values({ ...old, eventHash: hash });
+      await run(
+        own,
+        `UPDATE verification_event_chains SET last_seq = 1, last_hash = '${hash}' WHERE chain_key = 'org:bank-a'`,
+      );
+      const next = await own.db.transaction((tx) =>
+        recordEvent(tx, { ...refusal(new Date(T0.getTime() + 1000), 'bank-a'), handlingMs: 5 }),
+      );
+      expect(next).toMatchObject({ chainSeq: 2, prevHash: hash, schemaVersion: 2, handlingMs: 5 });
+      expect(await verifyEventChains(own.db)).toEqual([
+        expect.objectContaining({ chainKey: 'org:bank-a', ok: true }),
+      ]);
+      // a version 1 row can never hold them, and they are never negative
+      await own.db.insert(verificationEventChains).values({ chainKey: 'platform' });
+      const raw = (version: number, column: string, value: number) =>
+        dbError(
+          own.db.execute(
+            sql.raw(
+              `INSERT INTO verification_events (id, chain_key, chain_seq, occurred_at, event_type, outcome, reason_codes,
+                 schema_version, prev_hash, event_hash, ${column})
+               VALUES (gen_random_uuid(), 'platform', 99, now(), 'submission_refused', 'refused', '{malformed}',
+                 ${version}, '${'0'.repeat(64)}', '${'1'.repeat(64)}', ${value})`,
+            ),
+          ),
+        );
+      expect(await raw(1, 'handling_ms', 5)).toMatch(/verification_events_timings_need_v2/);
+      expect(await raw(1, 'request_object_ms', 5)).toMatch(/verification_events_timings_need_v2/);
+      expect(await raw(2, 'handling_ms', -1)).toMatch(/verification_events_server_timings/);
+      expect(await raw(2, 'request_object_ms', -1)).toMatch(/verification_events_server_timings/);
+      expect(await raw(3, 'handling_ms', 1)).toMatch(/verification_events_schema_version/);
+    } finally {
+      await own.close();
+    }
   });
 
   it('refuses UPDATE, DELETE and TRUNCATE', async () => {
@@ -443,7 +540,7 @@ describe('dataset writers and pseudonyms', () => {
       rows: 3,
       generatedAt: T0,
     });
-    expect(dictionary.schema_version).toBe(1);
+    expect(dictionary.schema_version).toBe(2);
     expect(dictionary.columns.map((c) => c.name)).toEqual(EXPORT_COLUMN_NAMES);
     expect(EXPORT_COLUMN_NAMES).not.toContain('is_anomaly');
     expect(SYNTHETIC_COLUMN_NAMES.slice(-3)).toEqual([
@@ -563,7 +660,7 @@ describe('analytics CLI', () => {
     expect(csv).not.toContain('employer-a');
     expect(csv).toMatch(/org-[0-9a-f]{10}/);
     const dictionary = JSON.parse(await readFile(`${out}.dictionary.json`, 'utf8'));
-    expect(dictionary).toMatchObject({ schema_version: 1, rows: 5, pseudonymised: true });
+    expect(dictionary).toMatchObject({ schema_version: 2, rows: 5, pseudonymised: true });
 
     const kept = join(dir, 'kept.jsonl');
     await runCli(

@@ -92,6 +92,8 @@ export interface TransitionEvent {
     | 'statusResult'
     | 'statusAgeSeconds'
     | 'verificationDurationMs'
+    | 'handlingMs'
+    | 'requestObjectMs'
   >;
 }
 

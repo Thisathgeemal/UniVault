@@ -132,6 +132,7 @@ the end. Every state has its own icon and words (never colour alone).
 - **Reconnecting:** no connection, 5xx, 429 or an unreadable answer keep the last known state and show "Reconnecting… The status shown may be out of date."; the next try waits **2, 4, 8, then 15 s** (until one succeeds, which resets it).
 - **401:** the portal's API client signs the user out (portal-core, session-ending codes); polling stops. **404 / 400:** "Session not found" with a way back (unknown, another organisation's, or not an id).
 - Why polling and not a push: Decision 042.
+- **NFR-07 display timing (development only, Decision 067):** when the live screen sees a session change from running to final, `recordDisplayTiming()` (`src/verify/perf-log.ts`) records P6 = (`Date.now()` + the status poll's clock offset) − the server's `completedAt`, with the 8-character reference, the state, both instants and the offset (memory only, at most 200, gone with the page; one console line `[NFR-07] P6 <ref> <state>: <ms> ms`). A quiet **Copy timings (development)** button under the final panel (inline `import.meta.env.DEV`: not in a production build) copies `{ kind: "univault-nfr07-portal", version: 1, timings }` for `npm run perf:report`. Never a claim, reason, staff member or QR content. A session opened after it ended records nothing.
 
 ### 6.4 Active verifications (`/sessions`)
 

@@ -8,6 +8,7 @@
  */
 import { decodeSdJwt } from '@univault/crypto-core';
 import { displayStatus, USABLE_STATUSES } from '../credentials/status';
+import { perfAbandon, perfFinish, perfMark, perfStart } from '../perf/perf-log';
 import type { CredentialTypeKey } from '../credentials/types';
 import { checkAuthProof, endAuthProof, type AuthProof } from '../security/auth-proof';
 import * as vault from '../vault/vault';
@@ -55,6 +56,7 @@ function set(next: PendingRequest | null): void {
 
 /** Fetches and checks the request of a scanned code; a running one is dropped. */
 export function startRequest(next: RequestLink): void {
+  perfStart(); // NFR-07 P1 starts (dev builds, memory only; Decision 067)
   epoch += 1;
   running?.abort();
   const controller = new AbortController();
@@ -105,6 +107,7 @@ export function clearPendingRequest(): void {
  */
 export function declineRequest(): Promise<boolean> {
   const declined = pending?.phase === 'ready' ? pending.request : null;
+  perfAbandon();
   clearPendingRequest();
   if (!declined) return Promise.resolve(false);
   const { responseUri, state } = declined;
@@ -218,6 +221,7 @@ export async function sharePendingRequest(
     if (missing.length > 0) throw new Gone(missing);
     // 2. built, then sent
     const presentations = new Map<string, string>();
+    perfMark('buildStart'); // NFR-07 P3
     for (const { query, record, claimNames } of planned) {
       types.push(record.credentialType);
       names.push(...claimNames);
@@ -234,7 +238,13 @@ export async function sharePendingRequest(
         }),
       );
     }
-    outcome = offline ? 'not-sent' : await sendPresentation(request, vpTokenOf(presentations));
+    perfMark('buildEnd');
+    if (offline) outcome = 'not-sent';
+    else {
+      perfMark('postStart'); // NFR-07 P4: the POST until the verifier's answer is read
+      outcome = await sendPresentation(request, vpTokenOf(presentations));
+      perfMark('postEnd');
+    }
   } catch (error) {
     if (error instanceof Gone) {
       // nothing built or sent (the proof is ended below); back on the consent unless a lock or leaving forgot it
@@ -249,6 +259,13 @@ export async function sharePendingRequest(
     for (const choice of choices) vault.forget(choice.credentialId);
   }
   if (gone) return { gone };
+  // NFR-07 (dev builds, only if the log is on): durations, the template and the type, never anything of the request
+  void perfFinish({
+    outcome,
+    templateId: request.purpose?.templateId ?? null,
+    templateVersion: request.purpose?.version ?? null,
+    credentialType: types[0] ?? null,
+  });
   try {
     await vault.recordShare({
       verifierName: identity.displayName,

@@ -65,6 +65,22 @@ describe('environment configuration', () => {
     expect(config.NODE_ENV).toBe('production');
     expect(config.ISSUER_KEY_SOURCE).toBe('file');
     expect(config.ISSUER_KEYS_STRICT_STARTUP).toBe(true); // always strict in production
+    // no timing side channel unless asked for (Decision 067)
+    expect(config.VERIFICATION_SERVER_TIMING).toBe(false);
+    expect(
+      loadConfig({ ...PRODUCTION, VERIFICATION_SERVER_TIMING: 'true' }).VERIFICATION_SERVER_TIMING,
+    ).toBe(true);
+  });
+
+  it('VERIFICATION_SERVER_TIMING: on by default outside production, true / false only (Decision 067)', () => {
+    expect(loadConfig({}).VERIFICATION_SERVER_TIMING).toBe(true);
+    expect(loadConfig({ VERIFICATION_SERVER_TIMING: '' }).VERIFICATION_SERVER_TIMING).toBe(true);
+    expect(loadConfig({ VERIFICATION_SERVER_TIMING: 'false' }).VERIFICATION_SERVER_TIMING).toBe(
+      false,
+    );
+    expect(() => loadConfig({ VERIFICATION_SERVER_TIMING: 'yes' })).toThrow(
+      /VERIFICATION_SERVER_TIMING/,
+    );
   });
 
   it('uses the embedded development database by default and auto-migrates', () => {

@@ -356,6 +356,18 @@ disclosures, kbJwt?)`: the caller picks the disclosures and makes the KB-JWT); t
 - **Others (verify):** whether `@sd-jwt/core`, the EUDI reference verifiers and other libraries split cryptographic verification from trust and policy the same way (a key resolver callback, a typed result per check rather than an exception), and their default KB-JWT age
   limits: (verify).
 
+### 2.31 Measuring end-to-end verification time (NFR-07)
+
+- **What we do:** NFR-07 is measured per phase (Decision 067, `docs/testing/performance/nfr-07-measurement-plan.md`): request fetch and review drawn (P1), the holder's reading time, authorisation (P2), building the presentation (P3), sending it (P4), the
+  server's handling (P5, stored as `handling_ms` with the verification event, migration 0025, and sent as a `Server-Timing` duration outside production) and the portal's display (P6). The target applies to the system time P1 + P3 + P4 (median ≤ 3 s, p95 ≤ 5 s); holder-visible
+  and verifier-visible times are reported next to it. Timings come from a dev-only phone log (durations, template, outcome; no claims, nonces, addresses or ids), a dev-only portal log and an automated benchmark (`npm run perf:e2e`) with a test-issued credential; `npm run perf:report`
+  computes median, p95 (nearest rank), SD and 95% CIs and writes the report.
+- **Why:** a single stopwatch figure mixes human reading and PIN entry with system work, so it cannot show whether the system meets a target; separating them makes the requirement testable and the bottleneck visible.
+- **Strengths:** reproducible (scripted runs, fixed environment sidecar, CSVs kept out of git); the server figure is part of the tamper-evident event chain; nothing personal recorded at any point; rate limits respected by pacing, never disabled.
+- **Limitations:** phone runs are few (≥ 20) and on one network; the automated benchmark runs on the PC (no phone hardware, loopback network), so it is a lower bound for P3–P5; verifier-visible time adds P6 to the median P5, an approximation; `Server-Timing` is off in production
+  because a timing could hint at which check failed (Decision 049).
+- **Others (verify):** published end-to-end presentation timings of the EUDI reference wallet or other SD-JWT wallets, and whether they separate human from system time: (verify).
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")

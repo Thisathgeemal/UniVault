@@ -512,6 +512,23 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `docs/dev-log/evidence/s3-e2e-kyc-age-guide.md` (screenshots not taken yet); `docs/testing/e2e/kyc-age-e2e-test-report.md`.
 
+### Tue 8 Dec (NFR-07 performance measurement)
+
+- **Done:**
+  - **Plan and Decision 067** (`docs/testing/performance/nfr-07-measurement-plan.md`): six phases (P1 request and review drawn, reading, P2 authorisation, P3 build, P4 send, P5 server handling, P6 portal display); the
+    target applies to the **system time** P1 + P3 + P4 (median ≤ 3 s, p95 ≤ 5 s); holder-visible and verifier-visible time reported next to it; ≥ 20 phone runs plus 30 automated runs per template.
+  - **Backend:** migration 0025 (`verification_events.handling_ms`, `request_object_ms`, schema version 2, in the hash only from v2); `Server-Timing` (durations only) on the request object and the answer, behind
+    `VERIFICATION_SERVER_TIMING` (off in production); analytics export columns, `evidence:session-summary` rows.
+  - **Wallet:** dev-only performance log (`src/perf/perf-log.ts`, Diagnostics → Performance log: switch, count, latest, export by the share sheet, clear); marks in `pending-request.ts` and the request screen;
+    durations, template, outcome only; two AsyncStorage keys wiped by a reset.
+  - **Verifier portal:** dev-only P6 display timing (memory, console line, Copy timings).
+  - **Scripts:** `npm run perf:e2e` (automated benchmark with a test-issued credential, paced under the rate limits), `npm run perf:report` (median, p95, SD, 95% CI, target verdicts; Markdown report + HTML with
+    box plots and histograms), `npm run test:perf`; `perf-results/` git-ignored.
+  - Docs: verification-events.md §3.1, database-design.md, mobile-wallet.md §9 and §32, verifier-portal.md §6.3, comparison-notes.md §2.31, CLAUDE.md; tester guide `docs/dev-log/evidence/s3-nfr07-performance-guide.md`.
+- **Next:** the ≥ 20 phone runs (10 Employment, 5 KYC v2, 5 age) and portal timings; regenerate the report with them.
+- **Blockers:** None.
+- **Evidence:** `docs/testing/performance/nfr-07-performance-report.md` (automated runs only so far); screenshots per the guide (not taken yet).
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.

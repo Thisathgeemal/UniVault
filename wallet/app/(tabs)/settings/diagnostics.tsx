@@ -2,7 +2,8 @@
  * Diagnostics (DEVELOPMENT BUILDS ONLY): build facts, the configured API URL, a crypto-core
  * check on a bundled synthetic SD-JWT, RS256 test signatures (pass / fail, average time), an API reachability check (GET /health), the PIN hashing
  * time (scrypt with the default parameters), the holder keys (public facts and a self-test), the
- * vault (count, sample, self-test, raw ciphertext, corrupt one record) and
+ * vault (count, sample, self-test, raw ciphertext, corrupt one record), the NFR-07 performance log (on / off, export,
+ * clear; Decision 067) and
  * "Reset onboarding" (clears the onboarding and privacy flags and deletes the PIN verifier, the
  * attempt record and every holder key; keeps language and appearance;
  * the gate then opens onboarding).
@@ -13,7 +14,7 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, View } from 'react-native';
+import { Share, StyleSheet, View } from 'react-native';
 import {
   AppText,
   Badge,
@@ -34,6 +35,14 @@ import {
 import { getApiConfig } from '../../../src/config/env';
 import { runCryptoCoreCheck, type CryptoCheckResult } from '../../../src/lib/crypto-check';
 import { formatDate } from '../../../src/lib/format';
+import {
+  clearPerfLog,
+  loadPerfLog,
+  loadPerfLogEnabled,
+  perfLogExport,
+  savePerfLogEnabled,
+  type PerfRun,
+} from '../../../src/perf/perf-log';
 import { runRs256Check, type Rs256CheckResult } from '../../../src/lib/rs256-check';
 import { runKeySelfTest, type KeySelfTestResult } from '../../../src/security/key-self-test';
 import { ROUTES } from '../../../src/navigation/routes';
@@ -398,6 +407,116 @@ function ScreenCaptureCard() {
   );
 }
 
+/**
+ * The NFR-07 performance log (Decision 067; docs/dev-log/evidence/s3-nfr07-performance-guide.md): off by default; when on,
+ * every share adds its durations (P1 scan → review, P2 authorisation, P3 createPresentation, P4 POST → answer). Export
+ * opens the share sheet with the JSON (durations, template, type, outcome only); Clear deletes every entry.
+ */
+function PerformanceLogCard() {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const [on, setOn] = useState<boolean | null>(null);
+  const [runs, setRuns] = useState<PerfRun[]>([]);
+  const [confirming, setConfirming] = useState(false);
+
+  const reload = useCallback(async () => {
+    setOn(await loadPerfLogEnabled());
+    setRuns(await loadPerfLog());
+  }, []);
+  useEffect(() => {
+    let active = true;
+    // Both loaders never reject (they answer off / [] on a storage failure).
+    void Promise.all([loadPerfLogEnabled(), loadPerfLog()]).then(([enabled, log]) => {
+      if (!active) return;
+      setOn(enabled);
+      setRuns(log);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const toggle = async (next: boolean) => {
+    if (await savePerfLogEnabled(next)) setOn(next);
+    else toast.show({ message: t('diagnostics.perfNotSaved'), tone: 'danger' });
+  };
+  const exportLog = async () => {
+    try {
+      await Share.share({ message: perfLogExport(runs), title: t('diagnostics.perfExportTitle') });
+    } catch {
+      toast.show({ message: t('diagnostics.perfExportFailed'), tone: 'danger' });
+    }
+  };
+  const clear = async () => {
+    const done = await clearPerfLog();
+    setConfirming(false);
+    await reload();
+    toast.show({
+      message: done ? t('diagnostics.perfCleared') : t('diagnostics.perfNotSaved'),
+      tone: done ? 'success' : 'danger',
+    });
+  };
+  const latest = runs.at(-1);
+  const ms = (value: number | null | undefined) =>
+    value === null || value === undefined ? '–' : String(value);
+
+  return (
+    <Card title={t('diagnostics.perfTitle')} testID="perf-log">
+      <AppText tone="muted">{t('diagnostics.perfDescription')}</AppText>
+      <View style={styles.switchRow}>
+        <AppText style={styles.switchLabel}>{t('diagnostics.perfSwitch')}</AppText>
+        <Toggle
+          testID="perf-log-switch"
+          label={t('diagnostics.perfSwitch')}
+          value={on === true}
+          disabled={on === null}
+          onValueChange={(next) => void toggle(next)}
+        />
+      </View>
+      <AppText testID="perf-log-count">
+        {t('diagnostics.perfCount', {
+          count: runs.length,
+          cold: runs.filter((run) => run.cold).length,
+        })}
+      </AppText>
+      {latest ? (
+        <AppText variant="mono" testID="perf-log-latest">
+          {t('diagnostics.perfLatest', {
+            p1: ms(latest.p1Ms),
+            p2: ms(latest.p2Ms),
+            p3: ms(latest.p3Ms),
+            p4: ms(latest.p4Ms),
+          })}
+        </AppText>
+      ) : null}
+      <Button
+        variant="secondary"
+        label={t('diagnostics.perfExport')}
+        disabled={runs.length === 0}
+        onPress={() => void exportLog()}
+        testID="perf-log-export"
+      />
+      <Button
+        variant="text"
+        label={t('diagnostics.perfClear')}
+        disabled={runs.length === 0}
+        onPress={() => setConfirming(true)}
+        testID="perf-log-clear"
+      />
+      <ConfirmDialog
+        visible={confirming}
+        title={t('diagnostics.perfClearTitle')}
+        message={t('diagnostics.perfClearMessage', { count: runs.length })}
+        confirmLabel={t('diagnostics.perfClear')}
+        destructive
+        onConfirm={() => void clear()}
+        onCancel={() => setConfirming(false)}
+        testID="perf-log-clear-dialog"
+      />
+    </Card>
+  );
+}
+
 /** Reset onboarding (development builds only), behind a confirmation. */
 function ResetOnboardingCard() {
   const { t } = useTranslation();
@@ -599,6 +718,8 @@ export default function DiagnosticsScreen() {
       <HolderKeysCard />
 
       <VaultCard />
+
+      <PerformanceLogCard />
 
       <ScreenCaptureCard />
 

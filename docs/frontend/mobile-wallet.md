@@ -359,9 +359,11 @@ own icon and word. Anything else (including `pending`, which never reaches a wal
   | `univault.lockDelay`             | `immediately` \| `30s` \| `1m` \| `5m` (missing = immediately)          | Settings → Security → Lock after leaving the app    | the app lock                                                             |
   | `univault.privacyAcknowledgedAt` | JSON `{ "at": ISO instant, "version": "privacy-v4" }`                   | Privacy step, "Set up security" (one `multiSet`)    | the gate (version must be current)                                       |
   | `univault.installationId`        | 32 hex characters, random                                               | first start, wallet reset                           | fresh-install detection: missing → wipe (wallet-authentication.md §10.4) |
+  | `univault.perfLogEnabled`        | `true` (missing = off); DEVELOPMENT BUILDS ONLY                         | Diagnostics → Performance log                       | whether a share writes its NFR-07 timings (§32, Decision 067)            |
+  | `univault.perfLog`               | JSON array of ≤ 200 timing entries (`parsePerfLog()`); DEV ONLY         | `perfFinish()` after a share, while the log is on   | Diagnostics → Export / Clear (§32)                                       |
 
   A wallet reset (Recovery; Diagnostics → Reset onboarding) removes `SETUP_PROGRESS_KEYS` (the two
-  onboarding keys and the installationId) and every secure-store item, and keeps the language and appearance. The onboarding flags only choose the first
+  onboarding keys, the installationId and the two performance log keys) and every secure-store item, and keeps the language and appearance. The onboarding flags only choose the first
   screen; they protect nothing. Whether security is set up is NOT a preference: it is "a PIN
   verifier and the installation key exist in the secure store". (The placeholder `univault.securitySetupCompleted` of
   the onboarding task was removed with the PIN.)
@@ -1585,3 +1587,30 @@ protection is the key manager's gate, not encryption.
   disclosures, KB signature and `sd_hash`; `aud` and `nonce` read from its `decodeSDJWT()`, as the library does not check them) and refuses the same 13 forgeries as UniVault's own verifier. **No disagreement found.** `@sd-jwt/core` was not used: crypto-core
   ships it, so it is not independent. Decoded view: `npm run evidence:decode-presentation` from the repository root (synthetic keys and claims).
 - Evidence guide: [s3-presentation-guide.md](../dev-log/evidence/s3-presentation-guide.md). Not run on a phone yet; Sinhala not reviewed.
+
+## 32. Performance log for NFR-07 (development builds only, 8 Dec 2026, Decision 067)
+
+`src/perf/perf-log.ts` measures the wallet's part of a verification with `performance.now()`
+([nfr-07-measurement-plan.md](../testing/performance/nfr-07-measurement-plan.md)):
+
+| Mark             | Where                                                                 | Phase                    |
+| ---------------- | --------------------------------------------------------------------- | ------------------------ |
+| `perfStart()`    | `startRequest()` (the classifier routed a scanned request)            | P1 starts                |
+| `ready`          | the review (`Ready`) drawn with the vault's matches (first time only) | P1 ends, reading starts  |
+| `shareTapped`    | Consent → Share, before `authenticateForShare()` (newest tap counts)  | reading ends, P2 starts  |
+| `authorised`     | `authenticateForShare()` returned a proof                             | P2 ends                  |
+| `buildStart/End` | around the `buildPresentation()` loop in `sharePendingRequest()`      | P3                       |
+| `postStart/End`  | around `sendPresentation()` (until the answer is read)                | P4                       |
+| `perfFinish()`   | after the share, before the history entry; `perfAbandon()` on Decline | written if the log is on |
+
+- **Diagnostics → Performance log (NFR-07):** a switch (off by default), the number of runs (and how many cold), the latest
+  P1–P4, **Export timings** (the share sheet with `{ kind: "univault-nfr07-phone", version: 1, runs }`) and **Clear timings**
+  (confirmed). **Cold** = the first verification since JavaScript started (a fresh app start).
+- **Recorded:** a random run id, the time, template id and version (from `univault_purpose`), the credential type, the outcome,
+  P1, reading, P2, P3, P4 (whole ms or null), cold, app version, platform. **Never** claims or claim names, verifier names or
+  addresses, the request_uri, tokens, the nonce, the state or any id. `toPerfRun()` builds an entry field by field;
+  `parsePerfLog()` refuses any other field or value when reading (`test/perf-log.test.tsx`).
+- **Storage:** `univault.perfLogEnabled` (`true`) and `univault.perfLog` (at most 200 entries) in AsyncStorage: a documented
+  dev-only exception of the storage rule (§9, Decision 023 / 067); both are removed by a wallet reset
+  (`SETUP_PROGRESS_KEYS`). Measuring itself is memory only. Every function starts with an inline `!__DEV__` gate, and none
+  throws: a failure loses an entry, never a share.

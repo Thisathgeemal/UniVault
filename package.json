@@ -26,7 +26,10 @@
     "evidence:decode-presentation": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-decode-presentation.mjs",
     "evidence:decode-request": "node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-decode-request.mjs",
     "evidence:db-encrypted": "node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-db-encrypted.mjs",
-    "evidence:session-summary": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-session-summary.mjs"
+    "evidence:session-summary": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-session-summary.mjs",
+    "perf:e2e": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/perf/nfr07-benchmark.mjs",
+    "perf:report": "node backend/node_modules/tsx/dist/cli.mjs scripts/perf/nfr07-report.mjs",
+    "test:perf": "node --test scripts/perf/nfr07.test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
@@ -44,7 +47,7 @@
     "eslint-plugin-react-native": "5.0.0",
     "eslint-plugin-react-refresh": "0.5.8",
     "globals": "^17.14.0",
-    "node-forge": "1.4.3",
+    "node-forge": "^1.4.4",
     "prettier": "^3.10.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.73.0"

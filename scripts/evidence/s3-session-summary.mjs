@@ -116,6 +116,8 @@ export async function summarise(db, reference, now = new Date()) {
         fetchAfterCreateMs: true,
         responseAfterFetchMs: true,
         verificationDurationMs: true,
+        handlingMs: true,
+        requestObjectMs: true,
         requestFetchCount: true,
         devicePlatform: true,
         walletVersion: true,
@@ -276,6 +278,14 @@ export async function summarise(db, reference, now = new Date()) {
   );
   out(row('Response after fetch', ms(first('response_received')?.responseAfterFetchMs)));
   out(row('Verification duration', ms(finished?.verificationDurationMs)));
+  // NFR-07 server timings (event schema version 2, Decision 067): '–' for sessions recorded before migration 0025
+  out(row('Request object built (server)', ms(first('request_retrieved')?.requestObjectMs)));
+  out(
+    row(
+      'Answer handled (server)',
+      ms((finished ?? events.find((e) => e.eventType === 'declined'))?.handlingMs),
+    ),
+  );
   const device = events.find((e) => e.devicePlatform);
   out(
     row(

@@ -56,6 +56,7 @@ import { ROUTES } from '../../../src/navigation/routes';
 import { endAuthProof, type AuthProof } from '../../../src/security/auth-proof';
 import { useAuthenticateForShare, type ShareAuthFailure } from '../../../src/security/share-auth';
 import { useTheme } from '../../../src/theme/use-theme';
+import { perfMark } from '../../../src/perf/perf-log';
 import { useVaultMatches, useVaultRecord, type VaultMatch } from '../../../src/vault/use-vault';
 import { requiredClaims, type CredentialQuery } from '../../../src/verifier/dcql';
 import {
@@ -260,6 +261,11 @@ function Ready({
   const expired = left <= 0;
 
   const matches = data.state === 'ready' ? data.value : null;
+  const drawn = matches !== null;
+  useEffect(() => {
+    // NFR-07 P1 ends: the review is on screen with the vault's matches (dev builds, memory only; Decision 067)
+    if (drawn) perfMark('ready');
+  }, [drawn]);
   const usableFor = (query: CredentialQuery) =>
     // only called once the matches are there (answerable, Consent and Matches all wait for them)
     (matches ?? /* istanbul ignore next -- unreachable, see above */ []).filter(
@@ -534,7 +540,9 @@ function Consent({
   const share = async () => {
     setBusy(true);
     setRefused(null);
+    perfMark('shareTapped'); // NFR-07 P2: the holder's authorisation (human time)
     const result = await authenticateForShare(request, { details: sharing });
+    if (result.ok) perfMark('authorised');
     setBusy(false);
     if (!result.ok) {
       setRefused(result.reason); // nothing is built or sent

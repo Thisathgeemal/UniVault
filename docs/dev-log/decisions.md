@@ -81,6 +81,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [064](#decision-064-verification-events-are-append-only-and-hash-chained-per-organisation)                                                                          | Verification events are append-only and hash-chained per organisation                                                                             | Fri 4 Dec 2026  | S3                       | Accepted                 | FR-VER-02, NFR-08                                             |
 | [065](#decision-065-single-createpresentation-in-crypto-core-holder-key-passed-as-a-signer)                                                                         | Single createPresentation in crypto-core; holder key passed as a signer                                                                           | Sun 6 Dec 2026  | S3                       | Accepted                 | FR-WAL-06, FR-VER-02, NFR-01, NFR-08                          |
 | [066](#decision-066-cryptographic-presentation-verification-lives-in-crypto-core-platform-checks-stay-in-the-backend)                                               | Cryptographic presentation verification lives in crypto-core; platform checks stay in the backend                                                 | Sun 6 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-VER-03, NFR-01, NFR-08                          |
+| [067](#decision-067-nfr-07-is-measured-per-phase-system-time-separated-from-human-time)                                                                             | NFR-07 is measured per phase; system time separated from human time                                                                               | Tue 8 Dec 2026  | S4                       | Accepted                 | NFR-07, NFR-01                                                |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -4357,3 +4358,70 @@ reason codes did not.
 - `@meeco/sd-jwt` disagrees with crypto-core on one sample of section E: a KB-JWT 10 minutes old is accepted by Meeco, whose default
   KB-JWT `iat` window is ±600 s (`DEFAULT_KB_IAT_SKEW_SECONDS`, configurable), against UniVault's 300 s; at 11 minutes both refuse.
   A difference of policy, not of cryptography. Recorded as is (verification-test-matrix.md §4).
+
+## Decision 067: NFR-07 is measured per phase; system time separated from human time
+
+- **Date:** Tue 8 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (8 Dec 2026)
+- **Requirements:** NFR-07, NFR-01
+- **Related:** Decisions 023, 042, 048, 049, 062–064; [nfr-07-measurement-plan.md](../testing/performance/nfr-07-measurement-plan.md); [verification-events.md](../analytics/verification-events.md); [mobile-crypto-performance.md](../testing/mobile-crypto-performance.md)
+- **Evidence:** `backend/test/verification-events.test.ts` (Server-Timing, the two timings per event), `backend/test/verification-events-unit.test.ts` (schema version 2, the hash of version 1 rows unchanged, CHECKs), `wallet/test/perf-log.test.tsx`, `verifier-portal/test/perf-log.test.ts`, `verifier-portal/test/verify.test.tsx` (display timing), `scripts/perf/nfr07.test.mjs`, `npm run perf:e2e`, `npm run perf:report`, [nfr-07-performance-report.md](../testing/performance/nfr-07-performance-report.md)
+
+### Context
+
+NFR-07 asks for a verification that completes "in a few seconds" (wording in the mid-point report (verify)). Until now only parts
+were timed: the crypto operations (phone benchmark), the engine alone (`evidence:benchmark`, no database, no HTTP) and three
+server timings in the verification events (fetch after create, response after fetch, verification duration). Nothing measured the
+wallet's own steps, the endpoints' whole work or how long the verifier waits for the result, and a single "end to end" figure
+would mix in how long the holder reads and confirms, which UniVault does not control.
+
+### Options considered
+
+1. **One stopwatch, scan to result** (by hand or video): simple, but mixes human time with system time and cannot say where time goes.
+2. **Per-phase instrumentation, system time judged, human time reported** (chosen).
+3. **Full tracing (OpenTelemetry) across wallet, backend and portal:** precise linking of the phases per session, but a new
+   dependency, a collector and identifiers that travel between parties, against the minimisation of Decision 062.
+
+### Decision
+
+- **Six phases:** P1 scan → review ready, P2 authorisation (human), P3 createPresentation, P4 POST → `univault_outcome` (all on the
+  phone's clock), P5 the response endpoint's work (server), P6 server `completed_at` → result drawn in the portal (server clock via
+  the measured offset; contains up to one 2 s poll). **System time = P1 + P3 + P4** per run; holder-visible time (with reading and P2)
+  is reported only; **verifier-visible = P5 + P6**.
+- **Operational target** on LAN Wi-Fi with the Expo Go development build and the backend on the development PC: system time
+  **median ≤ 3 s and p95 ≤ 5 s**; verifier-visible **median ≤ 3 s**. "A few seconds" read as 3–5 s, between the usual ~1 s and ~10 s
+  usability limits (verify the source).
+- **Wallet:** a dev-only performance log (Diagnostics; off by default; inline `__DEV__` gates; memory while measuring). An entry has
+  ONLY a random run id, the time, template id and version, credential type, outcome, P1–P4 and the reading time, cold / warm (the
+  first verification since JavaScript started), app version and platform; never claims, claim names, verifier names or addresses,
+  tokens, nonce, state or ids. At most 200 entries in AsyncStorage (`univault.perfLogEnabled`, `univault.perfLog`): a **documented
+  exception of the storage rule (Decision 023)**, acceptable because they are non-secret figures, dev builds only, validated on read
+  (`parsePerfLog()`) and removed by a wallet reset. Export = the share sheet; Clear deletes.
+- **Backend:** `handling_ms` and `request_object_ms` in `verification_events` (migration 0025, nullable, ≥ 0, only in rows of
+  **event schema version 2**). The hash covers them only from version 2 on, so chains written before the migration still verify
+  without rewriting a row. A `Server-Timing` header (`request;dur=` / `handling;dur=`, durations only, successful answers only) on
+  the two wallet endpoints, behind `VERIFICATION_SERVER_TIMING`: on by default outside production, **off in production** unless set.
+- **Portal:** a dev-only display log (memory, console, a quiet "Copy timings" button): reference, final state, completed_at,
+  displayed_at, P6 and the offset; never claims or reasons. Recorded only when the live screen saw the change to a final state.
+- **Automated:** `npm run perf:e2e` (the programmatic wallet over real HTTP against a running backend; synthetic credentials; warm-up
+  excluded; rate limits respected by pacing outside the measured spans) and `npm run perf:report` (statistics, PASS / FAIL,
+  committed Markdown report, git-ignored HTML charts). Raw results only in `perf-results/` (git-ignored).
+
+### Reason
+
+- Separating system time from human time makes the requirement testable and fair: the target judges what UniVault controls.
+- Phases show where time goes (e.g. polling dominates the verifier's wait), which a single figure hides.
+- Durations without identifiers keep the measurement inside the minimisation rules of Decisions 062 and 023: nothing in a timing
+  links a holder, a credential or a session to anything new.
+- **Server-Timing off in production:** the answer to a wallet must not tell how far a presentation got (Decision 049: outcome only,
+  never why); a failed check returns earlier, so the duration would be a side channel for whoever answers.
+
+### Consequences
+
+- Event schema version 2: the analytics export gains the two columns (`handling_ms`, `request_object_ms`; null in version 1 rows and
+  in synthetic data). A further field again needs a migration, the allow-list and a schema version.
+- P5 and P6 are not linked per session in the report (the median P5 is added to each P6); P5 is small against P6.
+- The phone figures are pessimistic (development bundle, Expo Go) and LAN-only; a release build against the cloud host is Sprint 4/5
+  work. The automated benchmark measures the server and the protocol, not a phone.
+- AsyncStorage now holds two dev-only keys besides preferences; `test/preferences.test.tsx` lists them with their allowed values.

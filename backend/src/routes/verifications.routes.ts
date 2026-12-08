@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import express, {
   Router,
   type ErrorRequestHandler,
@@ -78,6 +79,8 @@ export function verificationRouteTemplate(path: string): string | null {
 export function verificationsRouter(deps: {
   sessions?: VerificationSessionsService;
   rateLimit: { max: number; windowMinutes: number };
+  /** Server-Timing on the two answers (VERIFICATION_SERVER_TIMING, Decision 067): durations only. Default off. */
+  serverTiming?: boolean;
   /** The network hint of a request's address (createNetworkHinter()); without it hints are null. */
   networkHint?: NetworkHinter;
   now?: () => Date;
@@ -105,6 +108,14 @@ export function verificationsRouter(deps: {
   const handleOfRequest = (req: Request): string | null => {
     const parsed = verificationHandleParams.safeParse(req.params);
     return parsed.success ? parsed.data.handle : null;
+  };
+  /**
+   * `Server-Timing: <metric>;dur=<ms>` for NFR-07 (Decision 067): the service call's duration, one decimal, nothing else
+   * (no description, no identifier). Only on a successful answer, and only when configured.
+   */
+  const serverTiming = (res: Response, metric: 'request' | 'handling', started: number) => {
+    if (deps.serverTiming)
+      res.setHeader('Server-Timing', `${metric};dur=${(performance.now() - started).toFixed(1)}`);
   };
   const noStore: RequestHandler = (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -144,10 +155,10 @@ export function verificationsRouter(deps: {
     limiter,
     validate({ params: verificationHandleParams }),
     async (req, res) => {
-      const { jws, session } = await service().requestObject(
-        handleOf(res),
-        await walletContext(req),
-      );
+      const context = await walletContext(req);
+      const started = performance.now();
+      const { jws, session } = await service().requestObject(handleOf(res), context);
+      serverTiming(res, 'request', started);
       req.log?.info(
         { sessionId: session.id, templateId: session.templateId, fetches: session.fetches },
         'Verification request fetched',
@@ -168,7 +179,9 @@ export function verificationsRouter(deps: {
         throw new OAuthError(400, 'invalid_request', RESPONSE_MALFORMED);
       }
       const form: unknown = req.body ?? {};
-      const result = await service().receiveResponse(handleOf(res), form, await walletContext(req));
+      const context = await walletContext(req);
+      const started = performance.now();
+      const result = await service().receiveResponse(handleOf(res), form, context);
       if (!result.ok) {
         req.log?.info(
           { ...(result.sessionId ? { sessionId: result.sessionId } : {}), error: result.error },
@@ -192,6 +205,7 @@ export function verificationsRouter(deps: {
           { sessionId: session.id },
           'Verification disclosures not stored: the data key is not available',
         );
+      serverTiming(res, 'handling', started);
       res.status(200).json(responseBody(session));
     },
     responseErrors((req, reason) => {

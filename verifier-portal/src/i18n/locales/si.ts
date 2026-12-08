@@ -30,6 +30,12 @@ export const si: Messages = {
   },
   // needs native-speaker review (new with Decision 041, 1 Dec 2026; the live screen with Decision 042, 2 Dec 2026)
   verify: {
+    // development builds only: the NFR-07 display timings (Decision 067)
+    perf: {
+      copy: 'කාල පිටපත් කරන්න (සංවර්ධන)',
+      copied_one: 'කාල {{count}} ක් පිටපත් කළා',
+      copied_other: 'කාල {{count}} ක් පිටපත් කළා',
+    },
     description:
       'ඔබගේ ආයතනයට දැනගත යුතු දේ තෝරා QR කේතය පෙන්වන්න. බෙදා ගන්නේ කුමක්දැයි හිමිකරු පසුම්බියේදී තීරණය කරයි.',
     choose: 'ඔබට පරීක්ෂා කිරීමට අවශ්‍ය කුමක්ද?',

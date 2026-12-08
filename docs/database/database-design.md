@@ -1,6 +1,6 @@
 # UniVault Database Design (v1)
 
-**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0024` (section 8)
+**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0025` (section 8)
 **Requirements supported:** FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08
 
 ## 1. Technology decision
@@ -205,11 +205,13 @@ erDiagram
         integer fetch_after_create_ms
         integer response_after_fetch_ms
         integer verification_duration_ms
+        integer handling_ms "0025, schema v2"
+        integer request_object_ms "0025, schema v2"
         smallint request_fetch_count
         text device_platform "android | ios | unknown"
         text wallet_version "x.y.z"
         text network_hint "HMAC, daily key, 32 hex"
-        smallint schema_version "1"
+        smallint schema_version "1 or 2"
         text prev_hash
         text event_hash "SHA-256 of canonical JSON + prev_hash"
     }
@@ -375,8 +377,8 @@ privacy rules in [docs/security/verification-events.md](../security/verification
   codes; at most 10 reason codes of the code pattern, no NULL element; `credential_type` `^urn:[A-Za-z0-9:._-]{1,190}$`;
   `device_platform` android \| ios \| unknown, and `wallet_version` (x.y.z) only with android or ios
   (`COALESCE(..., false)`: a CHECK that is NULL passes); `network_hint` 32 hex characters; timings ≥ 0; fetch count
-  0–10; `schema_version = 1`; a session event always has an organisation; the chain key is the organisation's.
-- **Hash chain:** `event_hash` = SHA-256 of the canonical JSON of the row (fixed field order) and `prev_hash`; one
+  0–10; `schema_version` 1 or 2 (0025); `handling_ms` / `request_object_ms` ≥ 0 and only in version 2 rows (0025); a session event always has an organisation; the chain key is the organisation's.
+- **Hash chain:** `event_hash` = SHA-256 of the canonical JSON of the row (fixed field order) and `prev_hash` (the version 2 fields `handling_ms` and `request_object_ms` only for rows of version 2 or later, so rows written before 0025 verify unchanged); one
   chain per organisation, `platform` for events without one. `chain_seq` and `prev_hash` come from
   `verification_event_chains`, read with `SELECT … FOR UPDATE`, so concurrent inserts are serialised per chain.
 - **Append-only:** trigger `verification_events_append_only()` refuses UPDATE, DELETE and TRUNCATE. The ONE exception is
@@ -558,6 +560,7 @@ never be edited; changes go in a new file.
 | `0022_issuer_key_compromise.sql`              | `issuer_keys.compromised_at` with CHECK `issuer_keys_compromised_retired` (only a retired key, at or after `created_at`) and trigger `issuer_keys_compromise_final` (cannot be changed or cleared) (Decision 058)                                                                                                                                                                                                                                                                                                                                         |
 | `0023_verification_status_evidence.sql`       | `verification_results.status_result`, `status_source`, `status_checked_at`, `status_age_seconds`, `status_max_age_seconds` (1–86 400); CHECK `verification_results_status_evidence` (complete or absent, stale ⇒ age > limit, active ⇒ age ≤ limit) and `verification_results_accepted_status` (accepted ⇒ active, `NOT VALID` for older rows) (Decision 061)                                                                                                                                                                                             |
 | `0024_verification_events.sql`                | Tables `verification_event_chains` (chain heads and checkpoints) and `verification_events` (allow-listed columns with CHECKs, `UNIQUE (chain_key, chain_seq)`, indexes `verification_events_org_time` `(org_id, occurred_at)` and `verification_events_type_time` `(event_type, occurred_at)`); trigger function `verification_events_append_only()` (UPDATE, DELETE, TRUNCATE refused except DELETE inside the purge); function `purge_verification_events(cutoff)` (Decisions 062–064)                                                                  |
+| `0025_verification_event_timings.sql`         | `verification_events.handling_ms` (the response endpoint's own work) and `request_object_ms` (the request_uri's own work), nullable integers ≥ 0 (CHECK `verification_events_server_timings`), only in rows of schema version 2 (CHECK `verification_events_timings_need_v2`); `verification_events_schema_version` replaced to allow 1 or 2 (NFR-07, Decision 067)                                                                                                                                                                                       |
 
 `backend/src/db/schema.ts` (Drizzle) must match; `backend/test/db/schema.test.ts`
 checks the two agree.

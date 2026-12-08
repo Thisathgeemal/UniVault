@@ -91,6 +91,12 @@ const envSchema = z
     // Verification requests for wallets (request_uri and response_uri): requests per IP and window
     VERIFICATION_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(60),
     VERIFICATION_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().min(1).default(1),
+    // NFR-07 measurement (Decision 067): a Server-Timing header (durations only) on the request_uri and response_uri
+    // answers. Default: on outside production, off in production (a timing side channel for whoever answers, Decision 049)
+    VERIFICATION_SERVER_TIMING: z
+      .enum(['true', 'false'])
+      .optional()
+      .transform((v) => (v === undefined ? undefined : v === 'true')),
     // The verifier portal's waiting screen: GET /verifier/sessions/:id/status per staff member and minute
     VERIFIER_STATUS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(120),
     // How long the disclosed claims of an accepted verification are kept (hours; then deleted lazily, Decision 043)
@@ -174,11 +180,16 @@ const envSchema = z
     }
   });
 
-export type AppConfig = Omit<z.infer<typeof envSchema>, 'ISSUER_KEYS_STRICT_STARTUP'> & {
+export type AppConfig = Omit<
+  z.infer<typeof envSchema>,
+  'ISSUER_KEYS_STRICT_STARTUP' | 'VERIFICATION_SERVER_TIMING'
+> & {
   /** Always set after loadConfig(). */
   JWT_SECRET: string;
   /** Always set after loadConfig(): true in production, else the value given (default false). */
   ISSUER_KEYS_STRICT_STARTUP: boolean;
+  /** Always set after loadConfig(): the value given, else true outside production and false in production. */
+  VERIFICATION_SERVER_TIMING: boolean;
   /** True when no JWT_SECRET was configured and a temporary one was generated (dev/test only). */
   JWT_SECRET_IS_EPHEMERAL: boolean;
 };
@@ -213,6 +224,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ...result.data,
     ISSUER_KEYS_STRICT_STARTUP:
       result.data.NODE_ENV === 'production' || result.data.ISSUER_KEYS_STRICT_STARTUP === true,
+    VERIFICATION_SERVER_TIMING:
+      result.data.VERIFICATION_SERVER_TIMING ?? result.data.NODE_ENV !== 'production',
     JWT_SECRET: result.data.JWT_SECRET ?? randomBytes(48).toString('base64url'),
     JWT_SECRET_IS_EPHEMERAL: ephemeral,
   };

@@ -196,6 +196,9 @@ export function generateSynthetic(options: SyntheticOptions): {
       fetch_after_create_ms: null,
       response_after_fetch_ms: null,
       verification_duration_ms: null,
+      // NFR-07 server timings (schema version 2): not modelled by the generator
+      handling_ms: null,
+      request_object_ms: null,
       request_fetch_count: null,
       device_platform: null,
       wallet_version: null,

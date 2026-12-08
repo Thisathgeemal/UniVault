@@ -54,6 +54,7 @@ describe('migrations', () => {
       '0022_issuer_key_compromise.sql',
       '0023_verification_status_evidence.sql',
       '0024_verification_events.sql',
+      '0025_verification_event_timings.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -120,6 +121,7 @@ describe('migrations', () => {
         '0022_issuer_key_compromise.sql',
         '0023_verification_status_evidence.sql',
         '0024_verification_events.sql',
+        '0025_verification_event_timings.sql',
       ],
     });
   });

@@ -138,3 +138,6 @@ stryker-setup-*.js
 
 # Analytics exports and synthetic datasets (npm run analytics:*): never commit event data (Decision 062)
 **/analytics-out/
+# NFR-07 measurements (npm run perf:e2e / perf:report, the wallet's and the portal's exports, the HTML charts; Decision 067):
+# raw timings stay local, only docs/testing/performance/nfr-07-performance-report.md is committed
+perf-results/

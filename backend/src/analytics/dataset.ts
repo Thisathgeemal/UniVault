@@ -29,6 +29,8 @@ export interface DatasetRow {
   fetch_after_create_ms: number | null;
   response_after_fetch_ms: number | null;
   verification_duration_ms: number | null;
+  handling_ms: number | null;
+  request_object_ms: number | null;
   request_fetch_count: number | null;
   device_platform: string | null;
   wallet_version: string | null;
@@ -124,6 +126,18 @@ export const DATASET_COLUMNS: readonly {
     description: 'Milliseconds the presentation check took.',
   },
   {
+    name: 'handling_ms',
+    type: 'integer | null',
+    description:
+      "Milliseconds of the response endpoint's own work, from reading the answer to the final state (schema version 2; NFR-07).",
+  },
+  {
+    name: 'request_object_ms',
+    type: 'integer | null',
+    description:
+      "Milliseconds of the request_uri's own work: lookup, nonce, signature, fetch transaction (schema version 2; NFR-07).",
+  },
+  {
     name: 'request_fetch_count',
     type: 'integer | null',
     description: 'How often the request had been handed out (at most 3).',
@@ -140,7 +154,11 @@ export const DATASET_COLUMNS: readonly {
     description:
       'HMAC-SHA256 of the client address /24 (IPv4) or /48 (IPv6) with a key of the UTC day (32 hex): equal within a day for one network, unrelated across days. Never an address.',
   },
-  { name: 'schema_version', type: 'integer', description: 'The event schema version (1).' },
+  {
+    name: 'schema_version',
+    type: 'integer',
+    description: 'The event schema version (1, or 2 from migration 0025).',
+  },
   {
     name: 'is_anomaly',
     type: 'boolean',
@@ -155,7 +173,10 @@ export const DATASET_COLUMNS: readonly {
   { name: 'is_synthetic', type: 'boolean', description: 'Synthetic only: always true.' },
 ];
 
-export const EXPORT_COLUMN_NAMES = DATASET_COLUMNS.slice(0, 20).map((c) => c.name);
+export const EXPORT_COLUMN_NAMES = DATASET_COLUMNS.slice(
+  0,
+  DATASET_COLUMNS.findIndex((c) => c.name === 'is_anomaly'),
+).map((c) => c.name);
 export const SYNTHETIC_COLUMN_NAMES = DATASET_COLUMNS.map((c) => c.name);
 
 /** Stable pseudonyms within one export, unrelated across exports (the key is random and never kept). */
@@ -190,6 +211,8 @@ export function datasetRow(
     fetch_after_create_ms: event.fetchAfterCreateMs,
     response_after_fetch_ms: event.responseAfterFetchMs,
     verification_duration_ms: event.verificationDurationMs,
+    handling_ms: event.handlingMs,
+    request_object_ms: event.requestObjectMs,
     request_fetch_count: event.requestFetchCount,
     device_platform: event.devicePlatform,
     wallet_version: event.walletVersion,

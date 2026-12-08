@@ -361,6 +361,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
         max: config.VERIFICATION_RATE_LIMIT_MAX,
         windowMinutes: config.VERIFICATION_RATE_LIMIT_WINDOW_MINUTES,
       },
+      serverTiming: config.VERIFICATION_SERVER_TIMING,
       ...(verificationSessions ? { sessions: verificationSessions } : {}),
       ...(networkHint ? { networkHint } : {}),
       now,

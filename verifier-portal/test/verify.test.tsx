@@ -10,7 +10,9 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { progressStep, resultPath } from '../src/verify/session-states.js';
 import { en, i18n, si } from '../src/i18n/index.js';
+import { clearDisplayTimings, displayTimings } from '../src/verify/perf-log.js';
 import {
+  addSession,
   ADMIN,
   API,
   errorBody,
@@ -471,6 +473,57 @@ describe('countdown, what is read out, and the focus', () => {
         screen.getByRole('heading', { level: 3, name: text.states.verified.title }),
       ),
     );
+  });
+});
+
+describe('NFR-07 display timing (development only, Decision 067)', () => {
+  beforeEach(() => clearDisplayTimings());
+
+  it('from completed_at to the drawn result, once, on the server clock; Copy timings copies it', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { user } = await started();
+    await serverMoves('verified');
+    const [timing] = displayTimings();
+    expect(displayTimings()).toHaveLength(1);
+    // the result came with the next poll: up to one interval after the server completed it
+    expect(timing!.p6Ms).toBeGreaterThanOrEqual(1900);
+    expect(timing!.p6Ms).toBeLessThanOrEqual(2600);
+    expect(timing!.reference).toBe(sessions.at(-1)!.sessionId.slice(0, 8));
+    expect(timing!.completedAt).toBe(sessions.at(-1)!.completedAt);
+    expect(Object.keys(timing!).sort()).toEqual([
+      'completedAt',
+      'displayedAt',
+      'offsetMs',
+      'p6Ms',
+      'reference',
+      'state',
+    ]);
+    expect(info).toHaveBeenCalledWith(
+      expect.stringMatching(/^\[NFR-07\] P6 \S{8} verified: \d+ ms$/),
+    );
+
+    await user.click(screen.getByTestId('copy-timings'));
+    const copied = JSON.parse(await navigator.clipboard.readText()) as {
+      kind: string;
+      timings: unknown[];
+    };
+    expect(copied).toEqual({ kind: 'univault-nfr07-portal', version: 1, timings: [timing] });
+    expect(await screen.findByText('Copied 1 timing')).toBeInTheDocument();
+    // a later poll or render records nothing more
+    await advance(4000);
+    expect(displayTimings()).toHaveLength(1);
+  });
+
+  it('nothing for a session that had ended before the screen opened', async () => {
+    const ended = addSession({
+      state: 'verified',
+      version: 4,
+      completedAt: new Date(NOW.getTime() - 60_000).toISOString(),
+    });
+    renderApp(`/sessions/${ended.sessionId}`, { signedInAs: OFFICER });
+    expect(await screen.findByTestId('copy-timings')).toBeInTheDocument();
+    await advance(4000);
+    expect(displayTimings()).toHaveLength(0);
   });
 });
 

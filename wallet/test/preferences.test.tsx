@@ -28,6 +28,13 @@ import {
   saveLockDelayPreference,
 } from '../src/lib/preferences';
 import { ROUTES } from '../src/navigation/routes';
+import {
+  parsePerfLog,
+  perfFinish,
+  perfMark,
+  perfStart,
+  savePerfLogEnabled,
+} from '../src/perf/perf-log';
 import { ensureInstallation } from '../src/security/wallet-reset';
 import { freshInstall } from './setup-state';
 
@@ -184,6 +191,9 @@ const ALLOWED_VALUES: Record<string, (value: string) => boolean> = {
   'univault.privacyAcknowledgedAt': (v) => parsePrivacyAcknowledgement(v) !== null,
   'univault.installationId': (v) => /^[0-9a-f]{32}$/.test(v),
   'univault.lockDelay': (v) => ['immediately', '30s', '1m', '5m'].includes(v),
+  // development builds only (Decision 067): the switch, and durations that parsePerfLog() accepts
+  'univault.perfLogEnabled': (v) => v === 'true',
+  'univault.perfLog': (v) => parsePerfLog(v) !== null,
 };
 
 describe('storage rule: preferences only', () => {
@@ -196,13 +206,22 @@ describe('storage rule: preferences only', () => {
       await saveLockDelayPreference(value);
     await AsyncStorage.removeItem(PREFERENCE_KEYS.installationId);
     expect(await ensureInstallation()).toBe(true);
+    expect(await savePerfLogEnabled(true)).toBe(true);
+    perfStart();
+    perfMark('ready');
+    await perfFinish({
+      outcome: 'accepted',
+      templateId: 'age-verification',
+      templateVersion: 1,
+      credentialType: 'KYCCredential',
+    });
 
     const writes: [string, string][] = [
       ...(setItem.mock.calls as [string, string][]),
       ...(multiSet.mock.calls as [[string, string][]][]).flatMap(([pairs]) => pairs),
     ];
     // (the official mock's setItem goes through multiSet, so a write can appear in both lists)
-    expect(new Set(writes.map(([key]) => key)).size).toBe(6);
+    expect(new Set(writes.map(([key]) => key)).size).toBe(8);
     for (const [key, value] of writes) {
       expect([key, ALLOWED_VALUES[key]?.(value) ?? 'not a preference key']).toEqual([key, true]);
     }

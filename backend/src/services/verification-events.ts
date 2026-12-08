@@ -34,8 +34,11 @@ import {
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Executor = Db | Tx;
 
-/** Bump with any change of the stored fields or their meaning (and document it in verification-events.md). */
-export const EVENT_SCHEMA_VERSION = 1;
+/**
+ * Bump with any change of the stored fields or their meaning (and document it in verification-events.md).
+ * 2 (migration 0025, Decision 067): `handling_ms` and `request_object_ms`; the hash covers them only from version 2 on.
+ */
+export const EVENT_SCHEMA_VERSION = 2;
 export const PLATFORM_CHAIN = 'platform';
 /** VERIFICATION_EVENT_RETENTION_DAYS default. */
 export const DEFAULT_EVENT_RETENTION_DAYS = 180;
@@ -82,6 +85,10 @@ export interface EventInput {
   fetchAfterCreateMs?: number | null;
   responseAfterFetchMs?: number | null;
   verificationDurationMs?: number | null;
+  /** The response endpoint's own work (final events of an answer; Decision 067). */
+  handlingMs?: number | null;
+  /** The request_uri's own work (request_retrieved; Decision 067). */
+  requestObjectMs?: number | null;
   requestFetchCount?: number | null;
   device?: DeviceHint | null;
   networkHint?: string | null;
@@ -103,7 +110,11 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** SHA-256 (hex) of the row's canonical JSON; prev_hash is part of it. */
+/**
+ * SHA-256 (hex) of the row's canonical JSON; prev_hash is part of it. The fields of version 2 (Decision 067) are part of it
+ * only in rows of version 2 or later: a version 1 row hashes exactly as it did when it was written (canonicalJson drops
+ * undefined), so the chains written before migration 0025 still verify.
+ */
 export const eventHashOf = (row: HashedRow): string =>
   createHash('sha256')
     .update(
@@ -126,6 +137,8 @@ export const eventHashOf = (row: HashedRow): string =>
         fetchAfterCreateMs: row.fetchAfterCreateMs,
         responseAfterFetchMs: row.responseAfterFetchMs,
         verificationDurationMs: row.verificationDurationMs,
+        handlingMs: row.schemaVersion >= 2 ? row.handlingMs : undefined,
+        requestObjectMs: row.schemaVersion >= 2 ? row.requestObjectMs : undefined,
         requestFetchCount: row.requestFetchCount,
         devicePlatform: row.devicePlatform,
         walletVersion: row.walletVersion,
@@ -184,6 +197,8 @@ export async function recordEvent(tx: Tx, input: EventInput): Promise<Verificati
     fetchAfterCreateMs: wholeMs(input.fetchAfterCreateMs),
     responseAfterFetchMs: wholeMs(input.responseAfterFetchMs),
     verificationDurationMs: wholeMs(input.verificationDurationMs),
+    handlingMs: wholeMs(input.handlingMs),
+    requestObjectMs: wholeMs(input.requestObjectMs),
     requestFetchCount: input.requestFetchCount ?? null,
     devicePlatform: device?.platform ?? null,
     walletVersion: device && device.platform !== 'unknown' ? device.walletVersion : null,

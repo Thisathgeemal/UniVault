@@ -1,5 +1,5 @@
 /**
- * Verification events through the real backend (migration 0024, Decisions 062-064): every event type with its
+ * Verification events through the real backend (migrations 0024 and 0025, Decisions 062-064 and 067): every event type with its
  * fields (accepted, rejected with several failed checks, declined, expired, cancelled, every refusal, the fetch limit,
  * a result viewed), the same-transaction rule, the deny-list scan of every stored row, the hints, and
  * GET /api/v1/verifier/events (administrators only, own organisation, pages, no network hint).
@@ -35,6 +35,7 @@ const COLUMNS = [
   'eventHash',
   'eventType',
   'fetchAfterCreateMs',
+  'handlingMs',
   'id',
   'issuerOrgId',
   'networkHint',
@@ -44,6 +45,7 @@ const COLUMNS = [
   'prevHash',
   'reasonCodes',
   'requestFetchCount',
+  'requestObjectMs',
   'responseAfterFetchMs',
   'schemaVersion',
   'sessionId',
@@ -138,7 +140,9 @@ describe('one event per step, with its fields', () => {
       requestFetchCount: 0,
       devicePlatform: null,
       networkHint: null,
-      schemaVersion: 1,
+      schemaVersion: 2,
+      handlingMs: null,
+      requestObjectMs: null,
     });
     expect(retrieved).toMatchObject({
       requestFetchCount: 1,
@@ -148,6 +152,11 @@ describe('one event per step, with its fields', () => {
     });
     expect(retrieved!.networkHint).toMatch(HINT);
     expect(retrieved!.fetchAfterCreateMs).toBeGreaterThanOrEqual(0);
+    // NFR-07 (Decision 067): the request_uri's own work on the fetch, nothing on the others
+    expect(Number.isInteger(retrieved!.requestObjectMs)).toBe(true);
+    expect(retrieved!.requestObjectMs).toBeGreaterThanOrEqual(0);
+    expect(retrieved!.handlingMs).toBeNull();
+    expect(received).toMatchObject({ handlingMs: null, requestObjectMs: null });
     expect(received).toMatchObject({
       devicePlatform: 'android',
       networkHint: retrieved!.networkHint,
@@ -166,6 +175,10 @@ describe('one event per step, with its fields', () => {
     });
     expect(Number.isInteger(verified!.verificationDurationMs)).toBe(true);
     expect(verified!.verificationDurationMs).toBeGreaterThanOrEqual(0);
+    // the response endpoint's own work contains the check
+    expect(Number.isInteger(verified!.handlingMs)).toBe(true);
+    expect(verified!.handlingMs!).toBeGreaterThanOrEqual(verified!.verificationDurationMs!);
+    expect(verified!.requestObjectMs).toBeNull();
 
     expect((await world.resultOf(session.sessionId)).status).toBe(200);
     const viewed = (await eventsOf(session.sessionId)).at(-1)!;
@@ -223,7 +236,9 @@ describe('one event per step, with its fields', () => {
       reasonCodes: ['access_denied'],
       devicePlatform: 'android',
       requestFetchCount: 1,
+      verificationDurationMs: null,
     });
+    expect((await eventsOf(session.sessionId)).at(-1)!.handlingMs).toBeGreaterThanOrEqual(0);
     const other = await world.opened();
     const again = await walletFetch(other.path);
     await walletAnswer(other.answerPath, { error: 'my own words', state: again.state });
@@ -279,6 +294,86 @@ describe('one event per step, with its fields', () => {
     expect(events[4]).toMatchObject({ devicePlatform: 'android', outcome: null });
     expect(events[4]!.networkHint).toMatch(HINT);
     expect(events[5]).toMatchObject({ devicePlatform: 'unknown', walletVersion: null });
+    // every hand-out (first and again) has its own request_object_ms; a refused one has none
+    for (const fetched of events.slice(1, 4))
+      expect(fetched.requestObjectMs).toBeGreaterThanOrEqual(0);
+    for (const refused of events.slice(4)) expect(refused.requestObjectMs).toBeNull();
+  });
+});
+
+describe('Server-Timing on the two wallet answers (NFR-07, Decision 067)', () => {
+  const DURATION = (metric: string) => new RegExp(`^${metric};dur=[0-9]+[.][0-9]$`);
+
+  it('on by default outside production: request;dur= on the request object, handling;dur= on a checked answer and a decline', async () => {
+    const session = await world.opened();
+    const fetched = await request(app()).get(session.path).set(WALLET).buffer(true).parse(asText);
+    expect(fetched.status).toBe(200);
+    // a duration, nothing else: no description, no identifier
+    expect(fetched.headers['server-timing']).toMatch(DURATION('request'));
+    const payload = JSON.parse(
+      Buffer.from((fetched.body as string).split('.')[1]!, 'base64url').toString('utf8'),
+    ) as { nonce: string; state: string; client_id: string };
+    secrets.push(payload.nonce, payload.state);
+    const token = await world.presentation(EMPLOYMENT_NAMES, {
+      nonce: payload.nonce,
+      clientId: payload.client_id,
+    });
+    const answered = await walletAnswer(session.answerPath, {
+      vp_token: vpToken(token),
+      state: payload.state,
+    });
+    expect(answered.body).toEqual({ univault_outcome: 'accepted' });
+    expect(answered.headers['server-timing']).toMatch(DURATION('handling'));
+
+    const other = await world.opened();
+    const again = await walletFetch(other.path);
+    const declined = await walletAnswer(other.answerPath, {
+      error: 'access_denied',
+      state: again.state,
+    });
+    expect(declined.headers['server-timing']).toMatch(DURATION('handling'));
+  });
+
+  it('never on a refusal, nor on a staff route', async () => {
+    const session = await world.opened();
+    const refused = await walletAnswer(session.answerPath, { state: 'x'.repeat(43) });
+    expect(refused.status).toBe(400);
+    expect(refused.headers['server-timing']).toBeUndefined();
+    const missing = await request(app()).get(
+      '/api/v1/verifications/' + 'A'.repeat(43) + '/request',
+    );
+    expect(missing.status).toBe(404);
+    expect(missing.headers['server-timing']).toBeUndefined();
+    const status = await request(app())
+      .get(`/api/v1/verifier/sessions/${session.sessionId}/status`)
+      .set(await world.bearer(STAFF.agencyOfficer));
+    expect(status.headers['server-timing']).toBeUndefined();
+  });
+
+  it('off when VERIFICATION_SERVER_TIMING=false (the production default)', async () => {
+    const quiet = await createVerificationWorld({ VERIFICATION_SERVER_TIMING: 'false' });
+    try {
+      const session = await quiet.opened();
+      const fetched = await request(quiet.t.app)
+        .get(session.path)
+        .set(WALLET)
+        .buffer(true)
+        .parse(asText);
+      expect(fetched.status).toBe(200);
+      expect(fetched.headers['server-timing']).toBeUndefined();
+      const payload = JSON.parse(
+        Buffer.from((fetched.body as string).split('.')[1]!, 'base64url').toString('utf8'),
+      ) as { state: string };
+      const declined = await request(quiet.t.app)
+        .post(session.answerPath)
+        .set(WALLET)
+        .type('form')
+        .send({ error: 'access_denied', state: payload.state });
+      expect(declined.status).toBe(200);
+      expect(declined.headers['server-timing']).toBeUndefined();
+    } finally {
+      await quiet.close();
+    }
   });
 });
 

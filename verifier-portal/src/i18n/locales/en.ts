@@ -25,6 +25,12 @@ export const en = {
     },
   },
   verify: {
+    // development builds only: the NFR-07 display timings (Decision 067)
+    perf: {
+      copy: 'Copy timings (development)',
+      copied_one: 'Copied {{count}} timing',
+      copied_other: 'Copied {{count}} timings',
+    },
     description:
       'Choose what your organisation needs to know and show the QR code. The holder decides in the wallet what to share.',
     choose: 'What do you need to check?',

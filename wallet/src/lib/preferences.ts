@@ -3,7 +3,7 @@
  *
  * STORAGE RULE: AsyncStorage is unencrypted, readable by anyone with a device backup or a
  * rooted phone. It holds NON-SECRET preferences only: the language, the appearance (theme) and
- * the onboarding progress flags. Never a key, credential, SD-JWT, claim, token, PIN or anything
+ * the onboarding progress flags (and, in development builds only, the NFR-07 performance log: durations, Decision 067). Never a key, credential, SD-JWT, claim, token, PIN or anything
  * personal: those go in secure storage. The lock DELAY is a preference; the locked / unlocked state
  * itself is never stored anywhere (src/security/app-lock.tsx). Those go in secure storage (expo-secure-store: Keychain / Android Keystore): the PIN
  * verifier already does (src/security/pin.ts). Every key is listed in PREFERENCE_KEYS; test/preferences.test.tsx
@@ -26,6 +26,12 @@ export const PREFERENCE_KEYS = {
   lockDelay: 'univault.lockDelay',
   /** Random marker of this installation (src/security/wallet-reset.ts); not a secret. */
   installationId: 'univault.installationId',
+  /**
+   * DEVELOPMENT BUILDS ONLY (Decision 067): the NFR-07 performance log's switch (`true`, absent = off) and its entries (a
+   * JSON array of durations, src/perf/perf-log.ts parsePerfLog()). Figures only: never a claim, address, token, nonce or id.
+   */
+  perfLogEnabled: 'univault.perfLogEnabled',
+  perfLog: 'univault.perfLog',
 } as const;
 
 /**
@@ -37,6 +43,9 @@ export const SETUP_PROGRESS_KEYS = [
   PREFERENCE_KEYS.onboardingCompleted,
   PREFERENCE_KEYS.privacyAcknowledgedAt,
   PREFERENCE_KEYS.installationId,
+  // not setup progress, but nothing of a wallet's use survives a reset (Decision 067)
+  PREFERENCE_KEYS.perfLogEnabled,
+  PREFERENCE_KEYS.perfLog,
 ] as const;
 
 /** Stored value of a true flag (a missing key is false). */

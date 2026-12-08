@@ -564,6 +564,10 @@ export const verificationEvents = pgTable('verification_events', {
   fetchAfterCreateMs: integer('fetch_after_create_ms'),
   responseAfterFetchMs: integer('response_after_fetch_ms'),
   verificationDurationMs: integer('verification_duration_ms'),
+  /** Migration 0025 (schema version 2, Decision 067): the response endpoint's own work. */
+  handlingMs: integer('handling_ms'),
+  /** Migration 0025: the request_uri's own work. */
+  requestObjectMs: integer('request_object_ms'),
   requestFetchCount: smallint('request_fetch_count'),
   devicePlatform: text('device_platform').$type<DevicePlatform>(),
   walletVersion: text('wallet_version'),

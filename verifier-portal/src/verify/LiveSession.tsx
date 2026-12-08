@@ -38,6 +38,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { reasonText } from './reason-texts.js';
 import { ViewResultButton } from './ViewResultButton.js';
+import { CopyTimingsButton } from './CopyTimingsButton.js';
+import { recordDisplayTiming } from './perf-log.js';
 import {
   cancelSession,
   isTerminal,
@@ -108,10 +110,25 @@ export function LiveSession({
   useEffect(() => {
     if (timeUp) refresh();
   }, [timeUp, refresh]);
+  // the status drawn in this commit, for the effect below (it runs only when the state changes)
+  const latestStatus = useRef(status);
+  useEffect(() => {
+    latestStatus.current = status;
+  }, [status]);
   // From a running session to a final state: to the result
   useEffect(() => {
-    if (state && isTerminal(state) && previous.current && !isTerminal(previous.current))
+    if (state && isTerminal(state) && previous.current && !isTerminal(previous.current)) {
       resultHeading.current?.focus();
+      // NFR-07 P6 (dev only, memory + console; Decision 067): drawn now, on the server's clock
+      const shown = latestStatus.current;
+      if (import.meta.env.DEV && shown)
+        recordDisplayTiming({
+          sessionId: shown.value.id,
+          state,
+          completedAt: shown.value.completedAt,
+          offsetMs: shown.offsetMs,
+        });
+    }
     previous.current = state;
   }, [state]);
 
@@ -432,6 +449,7 @@ function Result({
         ) : null}
         {backLink}
       </div>
+      {import.meta.env.DEV ? <CopyTimingsButton /> : null}
     </div>
   );
 }
