@@ -135,6 +135,8 @@ The Employment credential's verification is tested end to end on a real phone wi
 ([docs/testing/e2e/employment-e2e-test-plan.md](docs/testing/e2e/employment-e2e-test-plan.md)) and without a phone by
 `cd verifier-portal && npm run test:e2e -- e2e/employment-verification.spec.ts` (the portal and a programmatic wallet).
 `npm run evidence:session-summary -- <reference>` prints one verification session (names and codes only) for the test report.
+KYC and age verification follow the same pattern ([docs/testing/e2e/kyc-age-e2e-test-plan.md](docs/testing/e2e/kyc-age-e2e-test-plan.md);
+`cd verifier-portal && npm run test:e2e -- e2e/kyc-age-verification.spec.ts`), including a data minimisation proof: an age check receives `age_over_18` and nothing else.
 
 ## Project Status
 

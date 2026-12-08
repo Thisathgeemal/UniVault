@@ -226,18 +226,34 @@ export async function summarise(db, reference, now = new Date()) {
   const required = template?.attributes.filter((a) => a.required).map((a) => a.path[0]) ?? [];
   const optional = template?.attributes.filter((a) => !a.required).map((a) => a.path[0]) ?? [];
   const shown = views.filter((v) => v.disclosures === 'shown' || v.disclosures === null).at(-1);
+  const asked = `- Asked for by the template: required ${required.map((n) => `\`${n}\``).join(', ') || '–'}; optional ${optional.map((n) => `\`${n}\``).join(', ') || 'none'}`;
   if (!result) out('None: no presentation was accepted or rejected for this session.');
-  else if (result.outcome !== 'accepted')
-    out('None stored: claims are kept for accepted results only (Decision 043).');
-  else {
-    out(
-      `- Asked for by the template: required ${required.map((n) => `\`${n}\``).join(', ') || '–'}; optional ${optional.map((n) => `\`${n}\``).join(', ') || 'none'}`,
-    );
+  else if (result.outcome !== 'accepted') {
+    out(asked);
+    out('- None stored: claims are kept for accepted results only (Decision 043).');
+    // A value rule (an attribute's `expected`, e.g. age_over_18 === true) names the claim and the rule, never the value
+    const valueRule = result.checks
+      .find((c) => c.id === 'policy')
+      ?.subChecks?.find((s) => s.id === 'claim_values' && s.status === 'failed');
+    if (valueRule) {
+      const rules = template?.attributes.filter((a) => a.expected !== undefined) ?? [];
+      out(
+        `- Value rule failed: ${rules.map((a) => `\`${a.path[0]}\` must be \`${JSON.stringify(a.expected)}\``).join(', ') || '(the template has none now)'} → ${code(valueRule.reasonCode)} (sub-check \`claim_values\`); the presented value is not stored`,
+      );
+    }
+  } else {
+    out(asked);
     out(
       shown
         ? `- Shown to staff (result-view audit, ${colombo(shown.viewedAt)}): ${shown.claimNames.map((n) => `\`${n}\``).join(', ')}`
         : `- Not viewed yet: accepted ⇒ every required claim was disclosed and nothing else (policy, \`extra_claim\`)${optional.length ? '; which optional ones: open the result once' : ''}`,
     );
+    if (shown && optional.length) {
+      const left = optional.filter((n) => !shown.claimNames.includes(n));
+      out(
+        `- Optional: ${optional.map((n) => `\`${n}\` ${left.includes(n) ? 'not shared (optional)' : 'shared'}`).join(', ')}`,
+      );
+    }
     out(
       `- Stored (encrypted): ${disclosure ? `yes, deleted after ${colombo(disclosure.expiresAt)}` : 'no longer (retention over) or never'}`,
     );

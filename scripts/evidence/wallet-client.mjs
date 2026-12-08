@@ -2,6 +2,11 @@
  * A test client for the evidence scripts and the portal's delivery e2e spec: staff calls, and a wallet that receives a
  * credential through the real OpenID4VCI endpoints, subscribes to the live status channel with its holder key and pulls
  * the signed status. Synthetic data and generated keys only; `keep` is told every secret, for the leak checks.
+ *
+ * Employment credentials by default (Serendib Trading). `credentialType: 'KYCCredential'` with a bank (`issuerId`, `domain`)
+ * makes customer holders instead: the seed customer's claims (or `seedRecordId`'s) with `overrides` (e.g. a date of birth
+ * relative to today, for an adult or a minor), and a generated customer number as the reference. The server derives
+ * age_over_18 from the date of birth (Decision 005): an override of it would be ignored.
  */
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -19,11 +24,17 @@ export function createTestClient({
   domain = 'serendib-trading.example',
   keep = (value) => value,
   prefix = 'EVS',
+  credentialType = 'EmploymentCredential',
+  seedRecordId,
 }) {
   const issuer = `${origin}/api/v1/issuers/${issuerId}`;
   const seed = JSON.parse(readFileSync(seedFile, 'utf8')).records.find(
-    (record) => record.issuer_key === issuerId,
+    (record) =>
+      record.issuer_key === issuerId &&
+      record.credential_type === credentialType &&
+      (seedRecordId === undefined || record.record_id === seedRecordId),
   );
+  if (!seed) throw new Error(`no seed record for ${issuerId} / ${credentialType}`);
 
   async function http(method, url, { token, scheme = 'Bearer', dpop, json, form } = {}) {
     const headers = {};
@@ -52,13 +63,18 @@ export function createTestClient({
     return keep(res.body.accessToken);
   };
   let number = 10_000 + (Date.now() % 80_000);
-  /** A new holder with a pending credential; returns the credential's id. */
-  async function pending(token) {
+  /** A new holder (the seed's claims with `overrides`) with a pending credential; returns the credential's id. */
+  async function pending(token, overrides = {}) {
     number += 1;
+    const reference = `${prefix}-${number}`;
     const holder = await http('POST', '/holders', {
       token,
-      json: { claims: { ...seed.claims, employee_id: `${prefix}-${number}` } },
+      json:
+        credentialType === 'EmploymentCredential'
+          ? { claims: { ...seed.claims, employee_id: reference, ...overrides } }
+          : { externalRef: reference, claims: { ...seed.claims, ...overrides } },
     });
+    if (holder.status !== 201) throw new Error(`no holder (HTTP ${holder.status})`);
     const made = await http('POST', '/credentials', { token, json: { holderId: holder.body.id } });
     if (made.status !== 201) throw new Error(`no pending credential (HTTP ${made.status})`);
     return made.body.id;
@@ -112,7 +128,7 @@ export function createTestClient({
       token: accessToken,
       scheme: 'DPoP',
       dpop: dpop(target, second, accessToken),
-      json: { credential_configuration_id: 'EmploymentCredential', proofs: { jwt: [proof] } },
+      json: { credential_configuration_id: credentialType, proofs: { jwt: [proof] } },
     });
     if (res.status !== 200) throw new Error(`the credential was not issued (HTTP ${res.status})`);
     const credential = keep(res.body.credentials[0].credential);

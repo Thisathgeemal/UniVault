@@ -78,6 +78,20 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **Others:** ISO mdoc defines `age_over_NN` attributes, and the EUDI PID includes age-over attributes (verify both).
 - **UniVault is stronger:** proves age without revealing the date of birth (70.7% of survey respondents were willing to prove age this way); handles the 18th-birthday transition automatically.
 - **UniVault is weaker:** only one threshold (18).
+- **Value fixed at issuance (8 Dec 2026, E2E test):** the signed boolean is true or false _on the day of signing_. A credential issued before the 18th birthday stays `false` until reissued; UniVault caps its
+  expiry at the 18th birthday (so a stale `false` cannot be presented after it: `credential_expired`) and the bank reissues with `true`. Between the birthday and the reissue the holder cannot prove their age.
+  The end-to-end test proves the data minimisation at four points (consent, wallet history, result table, result API): the age verifier receives `{ age_over_18: true }` and no `date_of_birth`
+  ([kyc-age-e2e-test-plan.md](../testing/e2e/kyc-age-e2e-test-plan.md) §1.1, §8). A minor answers truthfully (`false`) and is refused by the template's value rule (`claim_value_not_accepted`); the holder is told
+  only "Not accepted" (Decision 049).
+- **Approaches to age verification (comparison; all "Others" points unconfirmed):**
+
+  | Approach                                                         | What the verifier learns                                                                   | Freshness of the answer                                                                 | Unlinkability                                          |
+  | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+  | **UniVault: SD-JWT VC with a derived boolean `age_over_18`**     | one boolean, plus what every SD-JWT reveals (issuer, credential type, validity, signature) | fixed at issuance; expiry capped at the 18th birthday, then reissue                     | none: the same credential is linkable across verifiers |
+  | ISO/IEC 18013-5 mDL `age_over_NN` data elements (verify)         | one boolean per threshold asked for, chosen by the issuer from a set of NN values (verify) | fixed at issuance; mdoc validity periods are typically short (verify)                   | depends on batch issuance of mdocs (verify)            |
+  | Zero-knowledge predicate proofs (e.g. AnonCreds / BBS+) (verify) | only "date of birth ≤ threshold", proven from a signed date of birth (verify)              | computed at presentation time against the current date, so no birthday problem (verify) | unlinkable presentations by design (verify)            |
+
+  Future work for UniVault: predicate proofs (ZKP), more thresholds, or short-lived batch-issued age credentials (plan §8).
 
 ### 2.8 Revocation and status checking
 

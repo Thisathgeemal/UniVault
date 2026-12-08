@@ -491,6 +491,27 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `docs/dev-log/evidence/s3-e2e-employment-guide.md` (screenshots not taken yet); `docs/testing/e2e/employment-e2e-test-report.md`.
 
+### Tue 8 Dec (end-to-end KYC and age verification testing)
+
+- **Done:**
+  - **Step 0:** all 16 KYC subject claims are selectively disclosable; `age_over_18` is derived by the server from `date_of_birth` (holder save, pending creation and **again at signing**), under 18 → `false`
+    with `exp` capped at the 18th birthday (Decision 005). **The issuer portal can issue a minor's credential** (no minimum age; the preview warns). New requests always use the newest template version,
+    so **KYC v1 cannot be started any more → E2E-KYC-04 N/A**. Bank A: KYC (v2), Employment, Age; Ceylon Mobile House: Age. No e2e test had taken a KYC credential through a verification.
+  - **Plan and cases** `docs/testing/e2e/kyc-age-e2e-test-plan.md` (same structure as the Employment plan): E2E-KYC-01…06, E2E-AGE-01…03; synthetic holders `KYC-REC-0004` (born 1974-12-04) and
+    `KYC-REC-0011` (born 2010-08-21, 16 on 8 Dec 2026); the **data minimisation proof** at four points (consent, History, result table, result API) for E2E-KYC-02 and E2E-AGE-01; the known limitation
+    "`age_over_18` is fixed at issuance" with UniVault's handling (expiry at the 18th birthday, reissue) and future work (predicate proofs, more thresholds, short-lived age credentials).
+  - **Automated companion** `verifier-portal/e2e/kyc-age-verification.spec.ts` (6 tests: KYC-02 with KYC-06, KYC-03, KYC-05, AGE-01, AGE-02, AGE-03 as its server twin `wrong_vct`), reusing the
+    Employment spec's programmatic wallet. `scripts/evidence/wallet-client.mjs` now also issues **KYC credentials** (`credentialType`, `seedRecordId`, claim `overrides`; Employment unchanged). Dates of
+    birth are **relative to the run day** (30 / 16 years + 100 days; matching NIC numbers), so the tests never age; the minor's `false` and its expiry cap are read from the signed credential.
+  - **`evidence:session-summary`:** names a left-out optional claim ("`nationality` not shared (optional)") and a failed value rule ("`age_over_18` must be `true` → `claim_value_not_accepted`"), names and
+    codes only. Checked on three sessions (KYC accepted, age accepted, age rejected) of a throwaway backend.
+  - **Report** `docs/testing/e2e/kyc-age-e2e-test-report.md` (automated results and the three sample summaries filled in); tester guide `docs/dev-log/evidence/s3-e2e-kyc-age-guide.md` (24 screenshot
+    names); verification-test-matrix.md §13; templates.md §6 and comparison-notes.md §2.7 (the limitation; SD-JWT boolean vs ISO mDL `age_over_NN` vs ZKP, the others marked "(verify)"); CLAUDE.md.
+  - No backend, wallet or portal source code changed.
+- **Next:** run the manual cases on the phone (Employment and KYC / age) and fill both reports; take the screenshots.
+- **Blockers:** None.
+- **Evidence:** `docs/dev-log/evidence/s3-e2e-kyc-age-guide.md` (screenshots not taken yet); `docs/testing/e2e/kyc-age-e2e-test-report.md`.
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
@@ -504,31 +525,33 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 
 ## Testing evidence
 
-| Date  | What                                         | Result                                                                                                                                                                   |
-| ----- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 7 Dec | Verifier portal e2e (Employment E2E)         | 17 passed (2.0 min): `employment-verification.spec.ts` E2E-EMP-01 7.8 s, -03 6.6 s, -06 33.5 s; lint, typecheck clean                                                    |
-| 7 Dec | `evidence:session-summary`                   | Accepted and declined sessions of a throwaway backend: no claim value, token or nonce in the output; refuses while a server answers on the port; chain OK                |
-| 7 Dec | `test:security` + report                     | 19 / 19 scenarios on every planned layer; 57 / 57 tests (L1 18, L2 20, L3 19), 15 s test time, about 40 s per run                                                        |
-| 7 Dec | crypto-core `test:coverage` (security suite) | 1030 passed (19 files); 99.55 / 98.41 / 100 / 99.74 (no source changed); two earlier runs had one 5 s timeout each in RSA-heavy older tests                              |
-| 7 Dec | Backend `test:coverage` (security suite)     | 2023 passed (56 files); 95.03 / 92.82 / 96.92 / 95.15 (no source changed); `npm test` 2023 passed                                                                        |
-| 6 Dec | crypto-core `test:coverage` (Decision 066)   | 1012 passed (18 files); 99.55 / 98.41 / 100 / 99.74; `presentation-verifier.ts` 98.25 %, node `presentation-verifier.ts` 100 % branches; fuzz 1000 mutants, all invalid  |
-| 6 Dec | Backend `test:coverage` (Decision 066)       | 1984 passed (54 files, re-run 7 Dec); 95.03 / 92.82 / 96.92 / 95.15; `presentation-verification.ts` 97.72 % branches; Meeco section E 18 passed, 1 disagreement reported |
-| 6 Dec | Wallet `test:coverage` (Decision 066)        | 2473 passed (57 suites); 99.58 / 97.79 / 99.39 / 99.95; Android export: verifier codes in, no fast-check or Meeco                                                        |
-| 6 Dec | `evidence:verify-presentation`, attacks      | 6 cases as expected; `evidence:attacks` table identical before and after the change                                                                                      |
-| 6 Dec | crypto-core `test:coverage` (Decision 065)   | 916 passed (17 files); 99.55 / 98.46 / 100 / 99.69; `presentation.ts` 99.11 %, `testing-signer.ts` 100 % branches                                                        |
-| 6 Dec | Backend `test:coverage` (Decision 065)       | 1961 passed (53 files); 95.1 / 92.93 / 96.95 / 95.24; property tests 2 × 200 runs (seed 20261206); Meeco interop section D 7 passed                                      |
-| 6 Dec | Wallet `test:coverage` (Decision 065)        | 2473 passed (57 suites); 99.58 / 97.79 / 99.39 / 99.95; `share.ts`, `keys.ts` 100 % branches; Android export: no fast-check or Meeco                                     |
-| 6 Dec | `evidence:create-presentation`, benchmark    | 4 cases as expected; `createPresentation()` N = 200: min 0.14, median 0.26, p95 1.01, max 3.21 ms                                                                        |
-| 3 Dec | Backend `test:coverage` (Decisions 050–053)  | 1597 passed (43 files); 94.7 / 92.27 / 97.27 / 95.03; `npm test` 1597 passed                                                                                             |
-| 3 Dec | Verifier portal (result page)                | 243 passed (10 files); 99.73 / 99.53 / 99.2 / 99.85; 14 end-to-end passed                                                                                                |
-| 3 Dec | Backend `test:coverage` (Decision 049)       | 1517 passed; 94.69 / 92.53 / 97.18 / 94.9; `verifications.routes.ts` 100% branches                                                                                       |
-| 3 Dec | Wallet `test:coverage` (Decision 049)        | 2443 passed (55 suites); 99.58 / 97.84 / 99.39 / 99.95; `share.ts` 100%, `pending-request.ts` 97.14%, `record.ts` 99.19%, `request.tsx` 98.31% branches                  |
-| 3 Dec | Independent SD-JWT verification              | `@meeco/sd-jwt` 1.3.2 agrees with UniVault on the valid presentation and all 13 forgeries; not in the exported Android bundle                                            |
-| 1 Dec | Backend `test:coverage`                      | 1040 passed; 93.83 / 90.68 / 95.87 / 94.1 (thresholds 90 / 86 / 93 / 90)                                                                                                 |
-| 1 Dec | portal-core, verifier portal, portal-ui      | 63, 30 plus 5 end-to-end, 102 passed                                                                                                                                     |
-| 1 Dec | Issuer portal (part 2)                       | 529 passed (12 moved to portal-core); 19 end-to-end passed                                                                                                               |
-| 1 Dec | Issuer portal (part 1)                       | 541 passed; 19 end-to-end passed                                                                                                                                         |
-| 1 Dec | `s2-openid4vci.ps1`                          | All sections as expected; one issuer identifier in offer, metadata, authorization server and jwt-vc-issuer metadata                                                      |
+| Date  | What                                         | Result                                                                                                                                                                       |
+| ----- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 8 Dec | Verifier portal e2e (KYC / age E2E)          | 23 passed (2.9 min); `kyc-age-verification.spec.ts` alone 6 passed (1.7 min): KYC-02 19.4 s, -03 6.5 s, -05 6.2 s, AGE-01 6.3 s, -02 6.4 s, -03 6.7 s; lint, typecheck clean |
+| 8 Dec | `evidence:session-summary` (KYC / age)       | KYC v2 accepted ("`nationality` not shared (optional)", limit 60 s), age accepted (`age_over_18` only), age rejected (value rule named): no value, token or nonce; chain OK  |
+| 7 Dec | Verifier portal e2e (Employment E2E)         | 17 passed (2.0 min): `employment-verification.spec.ts` E2E-EMP-01 7.8 s, -03 6.6 s, -06 33.5 s; lint, typecheck clean                                                        |
+| 7 Dec | `evidence:session-summary`                   | Accepted and declined sessions of a throwaway backend: no claim value, token or nonce in the output; refuses while a server answers on the port; chain OK                    |
+| 7 Dec | `test:security` + report                     | 19 / 19 scenarios on every planned layer; 57 / 57 tests (L1 18, L2 20, L3 19), 15 s test time, about 40 s per run                                                            |
+| 7 Dec | crypto-core `test:coverage` (security suite) | 1030 passed (19 files); 99.55 / 98.41 / 100 / 99.74 (no source changed); two earlier runs had one 5 s timeout each in RSA-heavy older tests                                  |
+| 7 Dec | Backend `test:coverage` (security suite)     | 2023 passed (56 files); 95.03 / 92.82 / 96.92 / 95.15 (no source changed); `npm test` 2023 passed                                                                            |
+| 6 Dec | crypto-core `test:coverage` (Decision 066)   | 1012 passed (18 files); 99.55 / 98.41 / 100 / 99.74; `presentation-verifier.ts` 98.25 %, node `presentation-verifier.ts` 100 % branches; fuzz 1000 mutants, all invalid      |
+| 6 Dec | Backend `test:coverage` (Decision 066)       | 1984 passed (54 files, re-run 7 Dec); 95.03 / 92.82 / 96.92 / 95.15; `presentation-verification.ts` 97.72 % branches; Meeco section E 18 passed, 1 disagreement reported     |
+| 6 Dec | Wallet `test:coverage` (Decision 066)        | 2473 passed (57 suites); 99.58 / 97.79 / 99.39 / 99.95; Android export: verifier codes in, no fast-check or Meeco                                                            |
+| 6 Dec | `evidence:verify-presentation`, attacks      | 6 cases as expected; `evidence:attacks` table identical before and after the change                                                                                          |
+| 6 Dec | crypto-core `test:coverage` (Decision 065)   | 916 passed (17 files); 99.55 / 98.46 / 100 / 99.69; `presentation.ts` 99.11 %, `testing-signer.ts` 100 % branches                                                            |
+| 6 Dec | Backend `test:coverage` (Decision 065)       | 1961 passed (53 files); 95.1 / 92.93 / 96.95 / 95.24; property tests 2 × 200 runs (seed 20261206); Meeco interop section D 7 passed                                          |
+| 6 Dec | Wallet `test:coverage` (Decision 065)        | 2473 passed (57 suites); 99.58 / 97.79 / 99.39 / 99.95; `share.ts`, `keys.ts` 100 % branches; Android export: no fast-check or Meeco                                         |
+| 6 Dec | `evidence:create-presentation`, benchmark    | 4 cases as expected; `createPresentation()` N = 200: min 0.14, median 0.26, p95 1.01, max 3.21 ms                                                                            |
+| 3 Dec | Backend `test:coverage` (Decisions 050–053)  | 1597 passed (43 files); 94.7 / 92.27 / 97.27 / 95.03; `npm test` 1597 passed                                                                                                 |
+| 3 Dec | Verifier portal (result page)                | 243 passed (10 files); 99.73 / 99.53 / 99.2 / 99.85; 14 end-to-end passed                                                                                                    |
+| 3 Dec | Backend `test:coverage` (Decision 049)       | 1517 passed; 94.69 / 92.53 / 97.18 / 94.9; `verifications.routes.ts` 100% branches                                                                                           |
+| 3 Dec | Wallet `test:coverage` (Decision 049)        | 2443 passed (55 suites); 99.58 / 97.84 / 99.39 / 99.95; `share.ts` 100%, `pending-request.ts` 97.14%, `record.ts` 99.19%, `request.tsx` 98.31% branches                      |
+| 3 Dec | Independent SD-JWT verification              | `@meeco/sd-jwt` 1.3.2 agrees with UniVault on the valid presentation and all 13 forgeries; not in the exported Android bundle                                                |
+| 1 Dec | Backend `test:coverage`                      | 1040 passed; 93.83 / 90.68 / 95.87 / 94.1 (thresholds 90 / 86 / 93 / 90)                                                                                                     |
+| 1 Dec | portal-core, verifier portal, portal-ui      | 63, 30 plus 5 end-to-end, 102 passed                                                                                                                                         |
+| 1 Dec | Issuer portal (part 2)                       | 529 passed (12 moved to portal-core); 19 end-to-end passed                                                                                                                   |
+| 1 Dec | Issuer portal (part 1)                       | 541 passed; 19 end-to-end passed                                                                                                                                             |
+| 1 Dec | `s2-openid4vci.ps1`                          | All sections as expected; one issuer identifier in offer, metadata, authorization server and jwt-vc-issuer metadata                                                          |
 
 ## Sprint review (Sun 6 Dec)
 

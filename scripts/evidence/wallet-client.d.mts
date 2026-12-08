@@ -14,10 +14,14 @@ export interface TestConnection {
   message(n: number): Promise<string>;
 }
 export interface TestClient {
-  /** The seed employee's claims every new holder starts from (synthetic; employee_id is replaced per holder). */
+  /**
+   * The seed record's claims every new holder starts from (synthetic; employee_id is replaced per holder). KYC claims
+   * also hold an address object and a boolean: read only the text claims through this type.
+   */
   claims: Record<string, string>;
   loginAs(who: 'officer' | 'admin'): Promise<string>;
-  pending(token: string): Promise<string>;
+  /** A new holder (the seed's claims with `overrides`) with a pending credential; the credential's id. */
+  pending(token: string, overrides?: Record<string, unknown>): Promise<string>;
   collect(credentialId: string, token: string): Promise<HeldCredential>;
   listenTo(list: HeldCredential[]): Promise<TestConnection>;
   pull(ids: string[]): Promise<{ credentialId: string; status: string }[]>;
@@ -29,7 +33,11 @@ export function createTestClient(options: {
   issuerId?: string;
   domain?: string;
   keep?: (value: string) => string;
-  /** The letters of the generated employee ids. */
+  /** The letters of the generated employee ids (KYC: customer numbers). */
   prefix?: string;
+  /** Default EmploymentCredential; KYCCredential makes bank customers. */
+  credentialType?: 'EmploymentCredential' | 'KYCCredential';
+  /** A particular seed record (`record_id`) instead of the issuer's first one. */
+  seedRecordId?: string;
 }): TestClient;
 export function printable(text: string): string;

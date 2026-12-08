@@ -206,13 +206,14 @@ docs/
                     jira-bug-template.md), device-test-report.md (tests on REAL PHONES, end of Sprint 4)
   dev-log/          sprint logs, decisions.md, evidence/ screenshots
   testing/          also security-test-plan.md (SEC-… scenarios, threats, layers) and security-test-report.md (GENERATED: never edit by hand);
-                    e2e/ = employment-e2e-test-plan.md (E2E-EMP-01…07 on a real phone + the automated companion) and employment-e2e-test-report.md (filled by the tester)
+                    e2e/ = employment-e2e-test-plan.md (E2E-EMP-01…07 on a real phone + the automated companion) and employment-e2e-test-report.md (filled by the tester);
+                    kyc-age-e2e-test-plan.md (E2E-KYC-01…06, E2E-AGE-01…03, four-point data minimisation proof, the age_over_18 limitation) and kyc-age-e2e-test-report.md
 .github/workflows/ security-tests.yml (CI: crypto-core + backend lint, typecheck, test:security on push / PR; Node LTS; no secrets)
   spikes/sd-jwt/    SD-JWT library compatibility spike
 scripts/          check-secrets.js, generate-synthetic-data.mjs, security-tests.mjs (npm run test:security: the 3 security suites, JUnit → test-results/security/)
-  evidence/         wallet-client.mjs = the test wallet (also the delivery e2e spec's); verifier-wallet.mjs = the PROGRAMMATIC WALLET for verification requests (checks the signed
-                    request object as the wallet does, answers with createPresentation() or declines; verifier-portal/e2e/employment-verification.spec.ts);
-                    s3-session-summary.mjs (npm run evidence:session-summary: one session as a Markdown block for a test report, names and codes only, read-only); s3-engine-fixtures.mjs (present() = createPresentation(),
+  evidence/         wallet-client.mjs = the test wallet (also the delivery e2e spec's; Employment by default, KYC with credentialType / seedRecordId / overrides); verifier-wallet.mjs = the PROGRAMMATIC WALLET for verification requests (checks the signed
+                    request object as the wallet does, answers with createPresentation() or declines; verifier-portal/e2e/employment-verification.spec.ts, kyc-age-verification.spec.ts);
+                    s3-session-summary.mjs (npm run evidence:session-summary: one session as a Markdown block for a test report, names and codes only, read-only; optional claims not shared and failed value rules by name); s3-engine-fixtures.mjs (present() = createPresentation(),
                     forgeKeyBindingJwt() = attacks only); s3-create-presentation-demo.mjs, s3-create-presentation-benchmark.mjs; s3-verify-presentation-demo.mjs;
                     s3-security-report.mjs (npm run test:security-report → docs/testing/security-test-report.md; THE scenario catalogue);
                     s1-revocation.ps1, s1-status.ps1 (against npm run dev), s1-keys.ps1
@@ -321,8 +322,9 @@ cd issuer-portal && npm run test:e2e        # Playwright (19 tests), Chromium; o
                                             # (first time: npx playwright install chromium)
 cd portal-core && npm run build | typecheck | test | test:coverage   # shared portal foundation (66 tests; thresholds 98 / 94 / 98 / 99)
 cd verifier-portal && npm run dev           # http://localhost:5174
-cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 268 tests (99 / 99 / 99 / 99); 17 e2e on :4101 and :5181
+cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 268 tests (99 / 99 / 99 / 99); 23 e2e on :4101 and :5181
 cd verifier-portal && npm run test:e2e -- e2e/employment-verification.spec.ts   # only E2E-EMP-01 / 03 / 06: portal + programmatic wallet, no phone (about 1.5 min; requests live 30 s there)
+cd verifier-portal && npm run test:e2e -- e2e/kyc-age-verification.spec.ts   # only E2E-KYC-02 (+06) / 03 / 05, E2E-AGE-01 / 02 / 03: KYC credentials of Bank A, dates of birth relative to today (about 1.7 min)
 cd issuer-portal && npm run test:e2e:delivery   # only: portal click → test wallet told and pulls (Decision 036)
 cd backend && npm test                      # backend tests (2023; rebuilds crypto-core and claims-validation first)
 cd backend && npm run test:fast             # only the fast (parallel) project; test:heavy = only the heavy one
@@ -1328,7 +1330,7 @@ Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-v
 files; 98.2% statements, 92.86% branches, 98.46% functions, 98.82% lines;
 thresholds 96 / 91 / 97 / 98) plus **19 Playwright e2e tests**, **portal-core 66 tests** (6 files; 98.64% statements,
 94.71% branches, 98.31% functions, 99.46% lines; thresholds 98 / 94 / 98 / 99), **verifier-portal 268 tests** (10 files, 4 Dec; 99.73% statements,
-99.7% branches, 99.2% functions, 99.85% lines; thresholds 99 / 99 / 99 / 99) plus **17 Playwright e2e tests**, **portal-ui 102
+99.7% branches, 99.2% functions, 99.85% lines; thresholds 99 / 99 / 99 / 99) plus **23 Playwright e2e tests**, **portal-ui 102
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
 thresholds 99 / 94 / 99 / 99), **wallet 2473 tests** (57 files, Jest + RNTL, 6 Dec; 99.58% statements, 97.79% branches, 99.39% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 115 tests** (3 files, 4 Dec; 99.41%
@@ -1639,3 +1641,7 @@ replaces }`.
   report template `employment-e2e-test-report.md`; tester guide `docs/dev-log/evidence/s3-e2e-employment-guide.md`. Automated companion `verifier-portal/e2e/employment-verification.spec.ts` (E2E-EMP-01, -03, -06:
   the QR on screen, `scripts/evidence/verifier-wallet.mjs` checks the signed request object and answers with `createPresentation()`; requests live 30 s via `E2E_VERIFICATION_SESSION_TTL_SECONDS`, verifier e2e only).
   `npm run evidence:session-summary -- <reference>`. No backend or wallet code changed. Manual cases not run yet.
+- **End-to-end KYC and age verification testing** (8 Dec, Sprint 3, `docs/testing/e2e/kyc-age-e2e-test-plan.md`): 9 cases E2E-KYC-01…06, E2E-AGE-01…03 (KYC-04 N/A: new requests use KYC v2), synthetic
+  adult `KYC-REC-0004` and minor `KYC-REC-0011` (the issuer portal allows a minor: no minimum age), data minimisation at four points for KYC-02 and AGE-01, limitation "age_over_18 fixed at issuance" (expiry
+  at the 18th birthday + reissue; future work ZKP / more thresholds). Automated companion `verifier-portal/e2e/kyc-age-verification.spec.ts` (6 tests; AGE-03 as its server twin `wrong_vct`; dates of birth
+  relative to the run day: never a fixed date). Report `kyc-age-e2e-test-report.md`, guide `docs/dev-log/evidence/s3-e2e-kyc-age-guide.md`. No backend, wallet or portal code changed. Manual cases not run yet.

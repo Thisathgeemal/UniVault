@@ -250,3 +250,7 @@ again, and disabling what was never enabled, is no change and no entry. The API 
 - The history has no version, and for the time before migration 0016 only the last change.
 - No custom templates. The Sinhala texts need native-speaker review.
 - Optional claims: at most 3 per template; a verifier gets no reason why an optional claim was left out, and must cope without it.
+- **`age-verification` reads a value fixed at issuance** (8 Dec 2026, [kyc-age-e2e-test-plan.md](../testing/e2e/kyc-age-e2e-test-plan.md) §8): `age_over_18` is computed by the issuer from the date of birth on the
+  day the credential is signed (Decision 005). A credential issued before the 18th birthday says `false` until a new one is issued (the reverse cannot happen). UniVault caps such a credential's expiry at the
+  18th birthday, so the `false` never outlives it (afterwards `credential_expired`), and the bank reissues it with `true`; until then the holder cannot prove their age. Only one threshold (18). Future work:
+  predicate proofs (ZKP over a signed date of birth), more thresholds (ISO mDL style `age_over_NN`), short-lived batch-issued age credentials. Tested end to end: E2E-AGE-01 / -02 (verification-test-matrix.md §13).
