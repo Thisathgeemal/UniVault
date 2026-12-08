@@ -17,6 +17,7 @@ What proves that `verifyPresentationForSession()` refuses every attack and edge 
 | `crypto-core/test/presentation.test.ts`                                                                                                                  | §9: `createPresentation()` (Decision 065), every rule and error code, the KB-JWT exactly, two property tests (200 runs each, seed 20261206)                                                   | see §9                                                                |
 | `backend/test/create-presentation-property.test.ts`                                                                                                      | §9: `createPresentation()` → `verifyPresentationForSession()` for random credentials and subsets (2 templates × 200 runs, seed 20261206)                                                      | 2                                                                     |
 | `crypto-core/test/security-presentation.test.ts`, `backend/test/security-presentation-engine.test.ts`, `backend/test/security-presentation-http.test.ts` | §11: the named security scenarios (`SEC-…`) on three layers: crypto-core, the engine and lifecycle, HTTP end to end (`npm run test:security`)                                                 |
+| `verifier-portal/e2e/employment-verification.spec.ts`                                                                                                    | §12: the whole Employment flow through the portal with a programmatic wallet (E2E-EMP-01, -03, -06)                                                                                           | 3                                                                     |
 
 Run: `cd backend && npx vitest run test/presentation-negative-matrix.test.ts test/presentation-interop.test.ts test/presentation-verification.test.ts` (PowerShell).
 
@@ -339,3 +340,18 @@ with the scenario id (the report finds them by it). The attacks: `crypto-core/te
 
 Every L3 rejection also asserts: no disclosure row, the session `rejected` with the reason, the stored result's first failure and sub-check, and the `rejected` event with the reason first.
 Run: `npm run test:security` (root, PowerShell); 57 tests (L1 18, L2 20, L3 19), each layer with an accepted control (`SEC-BASELINE`).
+
+## 12. End to end: Employment verification (7 Dec 2026)
+
+The flow as a holder and a verifier see it, on top of the engine tests above: [employment-e2e-test-plan.md](../testing/e2e/employment-e2e-test-plan.md) (cases), [employment-e2e-test-report.md](../testing/e2e/employment-e2e-test-report.md)
+(results), [s3-e2e-employment-guide.md](../dev-log/evidence/s3-e2e-employment-guide.md) (what to capture).
+
+| Case       | What                                               | Engine outcome (check / reason)                                          | Manual (phone) | Automated (`verifier-portal/e2e/employment-verification.spec.ts`)           |
+| ---------- | -------------------------------------------------- | ------------------------------------------------------------------------ | -------------- | --------------------------------------------------------------------------- |
+| E2E-EMP-01 | Happy path, the nine activities; only the 3 claims | verified, five passed                                                    | yes            | yes: request object checked, 3 claims disclosed, result page and result API |
+| E2E-EMP-02 | Optional attribute left off                        | –                                                                        | N/A            | N/A (no optional claim in `employment-verification` v1)                     |
+| E2E-EMP-03 | Holder declines                                    | declined, `access_denied`; no result                                     | yes            | yes                                                                         |
+| E2E-EMP-04 | Authentication cancelled, retried                  | verified after the retry                                                 | yes            | no (wallet unit tests: `share-auth.test.tsx`)                               |
+| E2E-EMP-05 | Revoked while the consent is open                  | nothing sent (wallet); if sent: revocation_status / `credential_revoked` | yes            | no (wallet: `verification-request-ui.test.tsx`; engine: §2)                 |
+| E2E-EMP-06 | Request expires before scanning                    | expired; request_uri 404                                                 | yes            | yes (requests live 30 s in that run)                                        |
+| E2E-EMP-07 | Unverified verifier                                | – (warning only)                                                         | yes            | no (wallet: `verifier-identity` tests)                                      |

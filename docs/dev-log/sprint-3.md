@@ -465,6 +465,32 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 - **Blockers:** None.
 - **Evidence:** `docs/dev-log/evidence/s3-security-tests-guide.md` (8 screenshots, not taken yet); `docs/testing/security-test-report.md`.
 
+### Mon 7 Dec (end-to-end Employment credential verification testing)
+
+- **Done:**
+  - **Step 0:** `employment-verification` has v1 only, `full_name`, `employee_id`, `designation` all required (no optional claim, no v2: templates.md §2.2.1), so **E2E-EMP-02 is not applicable**.
+    Issuer Serendib Trading, verifier Lanka Talent Bridge (verified, Employment only). **No seed organisation is unverified:** E2E-EMP-07 makes UniVault Demo Bank unverified for the case with
+    `org:unverify` / `org:verify` (Lanka Talent Bridge is never renamed or unverified). Existing e2e coverage: `verify.spec.ts` (age template, request fetched, new QR, cancel, decline) and
+    `history.spec.ts` (seeded results without claims); nothing took a real presentation through the portal to its result page with claims.
+  - **Plan and cases** `docs/testing/e2e/employment-e2e-test-plan.md`: scope, environment placeholders, synthetic holder `STC-00049`, preconditions, entry / exit criteria, roles, the nine
+    activities (A1–A9: the Jira text is not in the repository, so they are the nine stages of the flow) and E2E-EMP-01…07 with steps, expected results and evidence names; "only approved attributes"
+    at four points (consent, History, result table, result API).
+  - **Automated companion** `verifier-portal/e2e/employment-verification.spec.ts` (E2E-EMP-01, -03, -06): the QR code read from the screen; a programmatic wallet
+    (`scripts/evidence/verifier-wallet.mjs`, with `wallet-client.mjs` for the credential) checks the signed request object as the wallet does and answers with ONE `createPresentation()` or declines;
+    the live screen, the result page (five passed, exactly three rows) and the result API (`disclosedClaims` = the three). Requests live **30 s in the verifier portal's e2e run only**
+    (`E2E_VERIFICATION_SESSION_TTL_SECONDS`, passed through by `portal-core/e2e/start-backend.mjs`; the issuer portal's run keeps 300 s).
+  - **Session evidence helper** `npm run evidence:session-summary -- <reference>` (`scripts/evidence/s3-session-summary.mjs`, backend tsx): one session as Markdown (times +05:30, outcome, five
+    checks with codes, status evidence, claim NAMES from the template and the result-view audit, event timings and types, the organisation's chain check); read-only, refuses while the backend
+    answers (PGlite single-process); never values, tokens, nonces or keys (checked on an accepted and a declined session).
+  - **Report template** `docs/testing/e2e/employment-e2e-test-report.md` (automated results filled in); tester guide `docs/dev-log/evidence/s3-e2e-employment-guide.md` (21 screenshot names);
+    verification-test-matrix.md §12, CLAUDE.md, README.
+  - `verifier-portal/e2e/history.spec.ts`: the accepted-result test opened the newest accepted session, which after the new spec is a fresh one with its claims still kept; it now opens the
+    oldest accepted row on the page (a seeded one). Found by the first full e2e run (16 / 17), fixed, then 17 / 17.
+  - No backend, wallet or portal source code changed.
+- **Next:** run the manual cases on the phone and fill the report; take the screenshots.
+- **Blockers:** None.
+- **Evidence:** `docs/dev-log/evidence/s3-e2e-employment-guide.md` (screenshots not taken yet); `docs/testing/e2e/employment-e2e-test-report.md`.
+
 ## Backlog
 
 - **Verifier profile:** a logo (embedded or loaded? loading tells the verifier about the holder), a version against lost updates, a warning when leaving unsaved changes.
@@ -480,6 +506,8 @@ Sprint 2 follow-up work done in this sprint's dates (30 Nov and 1 Dec) is logged
 
 | Date  | What                                         | Result                                                                                                                                                                   |
 | ----- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 7 Dec | Verifier portal e2e (Employment E2E)         | 17 passed (2.0 min): `employment-verification.spec.ts` E2E-EMP-01 7.8 s, -03 6.6 s, -06 33.5 s; lint, typecheck clean                                                    |
+| 7 Dec | `evidence:session-summary`                   | Accepted and declined sessions of a throwaway backend: no claim value, token or nonce in the output; refuses while a server answers on the port; chain OK                |
 | 7 Dec | `test:security` + report                     | 19 / 19 scenarios on every planned layer; 57 / 57 tests (L1 18, L2 20, L3 19), 15 s test time, about 40 s per run                                                        |
 | 7 Dec | crypto-core `test:coverage` (security suite) | 1030 passed (19 files); 99.55 / 98.41 / 100 / 99.74 (no source changed); two earlier runs had one 5 s timeout each in RSA-heavy older tests                              |
 | 7 Dec | Backend `test:coverage` (security suite)     | 2023 passed (56 files); 95.03 / 92.82 / 96.92 / 95.15 (no source changed); `npm test` 2023 passed                                                                        |

@@ -25,7 +25,8 @@
     "evidence:status-demo": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-status-demo.mjs",
     "evidence:decode-presentation": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-decode-presentation.mjs",
     "evidence:decode-request": "node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-decode-request.mjs",
-    "evidence:db-encrypted": "node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-db-encrypted.mjs"
+    "evidence:db-encrypted": "node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-db-encrypted.mjs",
+    "evidence:session-summary": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-session-summary.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

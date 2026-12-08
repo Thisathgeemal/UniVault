@@ -133,7 +133,7 @@ portal-ui/        @univault/portal-ui: shared, app-agnostic layout (AppShell, Si
 portal-core/      @univault/portal-core (Decision 038): what both portals share besides their looks: PortalProvider (session), API client, RequireAuth /
                   RequireRole, PortalLayout, LoginPage, StaffPage, status pages, i18n + shared texts, format, query client. One PortalConfig per portal.
                   src/vite/ = CSP, PORTAL_BUILD, PORTAL_DEDUPE; e2e/start-backend.mjs = the throwaway backend of both e2e suites
-                  (CREDENTIAL_OFFER_TTL_SECONDS=15)
+                  (CREDENTIAL_OFFER_TTL_SECONDS=15; VERIFICATION_SESSION_TTL_SECONDS only from E2E_VERIFICATION_SESSION_TTL_SECONDS: the verifier portal's config sets 30 s)
 verifier-portal/  React 19 + Vite 8 + TS, :5174 (docs/frontend/verifier-portal.md): sign-in, frame, "Coming soon" dashboard, Verification history (/history, /history/:id),
                   new verification (/verify: the live screen with the QR code, src/verify/), Active verifications (/sessions) and a session's live screen (/sessions/:id, not
                   in the menu), request templates, organisation profile, staff (admins). src/portal.ts = its PortalConfig; src/routes/app-routes.tsx = THE list
@@ -205,11 +205,14 @@ docs/
                     e2e-issuance-test-cases.md (portal → backend → wallet, with checklist and
                     jira-bug-template.md), device-test-report.md (tests on REAL PHONES, end of Sprint 4)
   dev-log/          sprint logs, decisions.md, evidence/ screenshots
-  testing/          also security-test-plan.md (SEC-… scenarios, threats, layers) and security-test-report.md (GENERATED: never edit by hand)
+  testing/          also security-test-plan.md (SEC-… scenarios, threats, layers) and security-test-report.md (GENERATED: never edit by hand);
+                    e2e/ = employment-e2e-test-plan.md (E2E-EMP-01…07 on a real phone + the automated companion) and employment-e2e-test-report.md (filled by the tester)
 .github/workflows/ security-tests.yml (CI: crypto-core + backend lint, typecheck, test:security on push / PR; Node LTS; no secrets)
   spikes/sd-jwt/    SD-JWT library compatibility spike
 scripts/          check-secrets.js, generate-synthetic-data.mjs, security-tests.mjs (npm run test:security: the 3 security suites, JUnit → test-results/security/)
-  evidence/         wallet-client.mjs = the test wallet (also the delivery e2e spec's); s3-engine-fixtures.mjs (present() = createPresentation(),
+  evidence/         wallet-client.mjs = the test wallet (also the delivery e2e spec's); verifier-wallet.mjs = the PROGRAMMATIC WALLET for verification requests (checks the signed
+                    request object as the wallet does, answers with createPresentation() or declines; verifier-portal/e2e/employment-verification.spec.ts);
+                    s3-session-summary.mjs (npm run evidence:session-summary: one session as a Markdown block for a test report, names and codes only, read-only); s3-engine-fixtures.mjs (present() = createPresentation(),
                     forgeKeyBindingJwt() = attacks only); s3-create-presentation-demo.mjs, s3-create-presentation-benchmark.mjs; s3-verify-presentation-demo.mjs;
                     s3-security-report.mjs (npm run test:security-report → docs/testing/security-test-report.md; THE scenario catalogue);
                     s1-revocation.ps1, s1-status.ps1 (against npm run dev), s1-keys.ps1
@@ -318,7 +321,8 @@ cd issuer-portal && npm run test:e2e        # Playwright (19 tests), Chromium; o
                                             # (first time: npx playwright install chromium)
 cd portal-core && npm run build | typecheck | test | test:coverage   # shared portal foundation (66 tests; thresholds 98 / 94 / 98 / 99)
 cd verifier-portal && npm run dev           # http://localhost:5174
-cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 268 tests (99 / 99 / 99 / 99); 14 e2e on :4101 and :5181
+cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 268 tests (99 / 99 / 99 / 99); 17 e2e on :4101 and :5181
+cd verifier-portal && npm run test:e2e -- e2e/employment-verification.spec.ts   # only E2E-EMP-01 / 03 / 06: portal + programmatic wallet, no phone (about 1.5 min; requests live 30 s there)
 cd issuer-portal && npm run test:e2e:delivery   # only: portal click → test wallet told and pulls (Decision 036)
 cd backend && npm test                      # backend tests (2023; rebuilds crypto-core and claims-validation first)
 cd backend && npm run test:fast             # only the fast (parallel) project; test:heavy = only the heavy one
@@ -346,6 +350,9 @@ npm run test:security                       # from repo root (PowerShell): ONLY 
 npm run test:security-report               # from repo root: runs test:security, writes docs/testing/security-test-report.md (commit it) + test-results/security/report.html; -- --no-run = re-read the last JUnit files
 npm run evidence:decode-request -- <file>   # from repo root: a request object checked as a wallet does (needs a backend)
 npm run evidence:db-encrypted [-- <url>]    # from repo root: stored disclosures are ciphertext (read-only; stop npm run dev)
+npm run evidence:session-summary -- <reference> [--db pglite://<folder> | postgres://…] [--port 4000]   # from repo root: one verification session (8-char reference) as Markdown for
+                                            # docs/testing/e2e/employment-e2e-test-report.md: times +05:30, five checks, status evidence, claim NAMES, event timings and types, the org's chain
+                                            # check; never values, tokens, nonces or keys; read-only, refuses while the backend answers on --port (PGlite single-process: STOP the backend)
 cd backend && npm run analytics:export -- --from <date> --to <date> --out analytics-out/events.csv [--format jsonl] [--keep-org-ids]   # pseudonymised events + .dictionary.json (backend STOPPED with PGlite)
 cd backend && npm run analytics:verify-chain   # recompute every verification-event hash chain; exit 1 if broken (backend STOPPED with PGlite)
 cd backend && npm run analytics:generate-synthetic -- --days 30 --orgs 5 --anomaly-rate 0.03 --seed 42 --out analytics-out/synthetic.csv   # labelled, deterministic, never in the DB
@@ -1321,7 +1328,7 @@ Test totals (backend, issuer-portal, wallet and crypto-core 1 Dec 2026, claims-v
 files; 98.2% statements, 92.86% branches, 98.46% functions, 98.82% lines;
 thresholds 96 / 91 / 97 / 98) plus **19 Playwright e2e tests**, **portal-core 66 tests** (6 files; 98.64% statements,
 94.71% branches, 98.31% functions, 99.46% lines; thresholds 98 / 94 / 98 / 99), **verifier-portal 268 tests** (10 files, 4 Dec; 99.73% statements,
-99.7% branches, 99.2% functions, 99.85% lines; thresholds 99 / 99 / 99 / 99) plus **14 Playwright e2e tests**, **portal-ui 102
+99.7% branches, 99.2% functions, 99.85% lines; thresholds 99 / 99 / 99 / 99) plus **17 Playwright e2e tests**, **portal-ui 102
 tests** (8 files; 100% statements, 98.73% branches, 100% functions, 100% lines;
 thresholds 99 / 94 / 99 / 99), **wallet 2473 tests** (57 files, Jest + RNTL, 6 Dec; 99.58% statements, 97.79% branches, 99.39% functions, 99.95% lines; thresholds 99 / 96 / 99 / 99) and
 **claims-validation 115 tests** (3 files, 4 Dec; 99.41%
@@ -1627,3 +1634,8 @@ replaces }`.
   (`issuer_signature`, `credential_integrity`, `holder_binding`) with the backend's sub-checks and codes, a resolver for issuer keys, never throws for a bad presentation, runs on the phone; the backend's `verifyPresentationWithin()` renamed `verifyPresentationForSession()`
   and composes it (behaviour unchanged: 422 verification tests, `evidence:attacks` identical); round-trip property (200 runs) and tamper fuzz (1000 mutants, 15 kinds; seed 20261206); `presentation-layering.test.ts`; Meeco section E (one disagreement reported: a
   KB-JWT 10 min old, Meeco ±600 s vs UniVault 300 s); `evidence:verify-presentation`. Stryker not run.
+- **End-to-end Employment verification testing** (7 Dec, Sprint 3, `docs/testing/e2e/employment-e2e-test-plan.md`): plan and 7 cases E2E-EMP-01…07 for a real phone (02 N/A: no optional claim in
+  `employment-verification` v1; 07 uses `org:unverify -- bank-a`, no seed organisation is unverified), "only approved attributes" checked at four points (consent, History, result table, result API);
+  report template `employment-e2e-test-report.md`; tester guide `docs/dev-log/evidence/s3-e2e-employment-guide.md`. Automated companion `verifier-portal/e2e/employment-verification.spec.ts` (E2E-EMP-01, -03, -06:
+  the QR on screen, `scripts/evidence/verifier-wallet.mjs` checks the signed request object and answers with `createPresentation()`; requests live 30 s via `E2E_VERIFICATION_SESSION_TTL_SECONDS`, verifier e2e only).
+  `npm run evidence:session-summary -- <reference>`. No backend or wallet code changed. Manual cases not run yet.

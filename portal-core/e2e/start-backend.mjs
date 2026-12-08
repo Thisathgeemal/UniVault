@@ -8,6 +8,8 @@
  *   Playwright config generated (UNIVAULT_E2E_PASSWORD, never printed);
  * - a random JWT_SECRET; CORS allows only the e2e portal origin;
  * - CREDENTIAL_OFFER_TTL_SECONDS=15 (the offer spec watches a QR code expire);
+ * - VERIFICATION_SESSION_TTL_SECONDS only when the caller sets E2E_VERIFICATION_SESSION_TTL_SECONDS (the verifier
+ *   portal's config: its employment spec watches a request expire); otherwise the backend's default (300 s);
  * - signing keys (keys:init) encrypted with a random passphrase, and the dashboard demo data
  *   (db:seed:demo: credentials of every status for Serendib Trading), so the dashboard shows
  *   real numbers;
@@ -75,6 +77,10 @@ const env = {
   LOGIN_RATE_LIMIT_MAX: '100',
   // Short offer lifetime, so e2e/offer.spec.ts can watch the QR code expire
   CREDENTIAL_OFFER_TTL_SECONDS: '15',
+  // Short request lifetime for the verifier portal's e2e/employment-verification.spec.ts (E2E-EMP-06), test config only
+  ...(process.env.E2E_VERIFICATION_SESSION_TTL_SECONDS
+    ? { VERIFICATION_SESSION_TTL_SECONDS: process.env.E2E_VERIFICATION_SESSION_TTL_SECONDS }
+    : {}),
 };
 
 const node = (args, options) =>

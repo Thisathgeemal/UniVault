@@ -131,6 +131,11 @@ backend engine, HTTP end to end): `npm run test:security` runs them and `npm run
 [docs/testing/security-test-report.md](docs/testing/security-test-report.md) (plan:
 [docs/testing/security-test-plan.md](docs/testing/security-test-plan.md)). CI runs them on every push and pull request.
 
+The Employment credential's verification is tested end to end on a real phone with seven cases
+([docs/testing/e2e/employment-e2e-test-plan.md](docs/testing/e2e/employment-e2e-test-plan.md)) and without a phone by
+`cd verifier-portal && npm run test:e2e -- e2e/employment-verification.spec.ts` (the portal and a programmatic wallet).
+`npm run evidence:session-summary -- <reference>` prints one verification session (names and codes only) for the test report.
+
 ## Project Status
 
 **Development in progress.**

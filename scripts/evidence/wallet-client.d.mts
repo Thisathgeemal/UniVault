@@ -14,6 +14,8 @@ export interface TestConnection {
   message(n: number): Promise<string>;
 }
 export interface TestClient {
+  /** The seed employee's claims every new holder starts from (synthetic; employee_id is replaced per holder). */
+  claims: Record<string, string>;
   loginAs(who: 'officer' | 'admin'): Promise<string>;
   pending(token: string): Promise<string>;
   collect(credentialId: string, token: string): Promise<HeldCredential>;

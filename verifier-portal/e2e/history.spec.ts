@@ -77,7 +77,11 @@ test('an accepted result from the history: Accepted, five checks passed, the det
   await signIn(page, ADMIN);
   await page.getByRole('checkbox', { name: 'Accepted' }).click();
   await expect(page).toHaveURL(/\/history\?result=accepted$/);
-  await table(page).locator('tbody tr').first().getByRole('link').click();
+  await expect
+    .poll(async () => new Set(await table(page).locator('[data-result]').allTextContents()))
+    .toEqual(new Set(['Accepted']));
+  // the OLDEST on the page: a seeded one (employment-verification.spec.ts adds a fresh accepted one whose claims are kept)
+  await table(page).locator('tbody tr').last().getByRole('link').click();
   await page.getByRole('link', { name: 'View result' }).click();
   await expect(page.getByRole('heading', { level: 2, name: 'Accepted' })).toBeVisible();
   const checks = page.getByRole('list', { name: 'Checks' }).locator('[data-check]');
