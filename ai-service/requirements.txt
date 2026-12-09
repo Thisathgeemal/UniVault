@@ -1,0 +1,6 @@
+# Runtime dependencies of the UniVault AI service, pinned exactly (install: pip install -r requirements.txt).
+# Upgrade deliberately: change the pin, run the full check (README "Checks"), note it in the dev log.
+flask==3.1.3
+pydantic==2.14.4
+python-dotenv==1.2.4
+waitress==3.0.2

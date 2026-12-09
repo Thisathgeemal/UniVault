@@ -1,0 +1,34 @@
+{
+  "score": 0.9241,
+  "is_anomaly": true,
+  "threshold": 0.7,
+  "model_version": "baseline-0",
+  "reasons": [
+    {
+      "feature": "feature_0",
+      "contribution": 0.1
+    },
+    {
+      "feature": "feature_1",
+      "contribution": 0.1
+    },
+    {
+      "feature": "feature_2",
+      "contribution": 0.1
+    },
+    {
+      "feature": "feature_3",
+      "contribution": 0.1
+    },
+    {
+      "feature": "feature_4",
+      "contribution": 0.1
+    },
+    {
+      "feature": "feature_5",
+      "contribution": 0.1
+    }
+  ],
+  "request_id": "0f8c2a51-6d3e-4b7a-9c1d-2e4f5a6b7c8d",
+  "contract_version": "1.0"
+}

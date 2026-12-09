@@ -368,6 +368,16 @@ disclosures, kbJwt?)`: the caller picks the disclosures and makes the KB-JWT); t
   because a timing could hint at which check failed (Decision 049).
 - **Others (verify):** published end-to-end presentation timings of the EUDI reference wallet or other SD-JWT wallets, and whether they separate human from system time: (verify).
 
+### 2.32 Anomaly detection as an advisory, stateless service with a minimised contract
+
+- **What we do:** a separate Python service (`ai-service/`, Decisions 068–070, `docs/ai/ai-service-design.md`) scores each verification event. The backend computes the features (event codes, hour and weekday, durations, and windowed counts per organisation over the
+  hash-chained events table) and sends them in a versioned JSON contract (JSON Schema 2020-12, `contract_version` 1.0, examples shared by Python and Node tests); the service is stateless, binds 127.0.0.1 only, requires a shared token compared in constant time, and never logs a payload.
+  The score is advisory: it never changes a cryptographic outcome, and the verification completes without it (`anomaly_check = unavailable`) when the service is down or slower than ~300 ms. The first scorer, `baseline-0`, is a set of transparent weighted rules, a placeholder for the trained Isolation Forest.
+- **Why:** the cryptographic checks decide validity; an anomaly model has false positives, so it should flag for a human, not refuse a holder. Keeping the data and its privacy rules in one place (the backend) and the scorer stateless makes the boundary easy to test and the model easy to replace.
+- **Strengths:** no identifiers, claims or network hints cross the boundary (unknown fields refused; a test fails on fields named like identifiers); the same feature definitions serve training and production; schema-first contract with drift tests on both sides (including the backend's reason codes); availability of verification does not depend on the model.
+- **Limitations:** `baseline-0` is hand-set from the synthetic generator's parameters, so its performance on synthetic data says nothing about real traffic; the backend integration and the trained model are not built yet; a shared static token, not mTLS (adequate on one host only); organisation age and verification status are left out because the training data has no such columns; counts over network hints reset at 00:00 UTC (Decision 063).
+- **Others (verify):** whether other SSI verifier products run anomaly detection on verification traffic, and whether it is advisory or blocking: (verify).
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")

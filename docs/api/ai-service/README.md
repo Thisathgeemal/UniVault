@@ -1,0 +1,200 @@
+# AI service REST contract 1.0
+
+**Status:** 1.0 (Wed 9 Dec 2026, Sprint 4) · **Decisions:** 068 (stateless scorer, features computed by the backend), 069 (advisory,
+fail open), 070 (service authentication, privacy) · **Design:** [ai-service-design.md](../../ai/ai-service-design.md) ·
+**Service:** [`ai-service/`](../../../ai-service/README.md)
+
+The contract between the Node backend (the only client) and the Python anomaly service. **The JSON Schemas in this folder are the
+single source of truth**; the service's pydantic models (`ai-service/app/schemas.py`) mirror them, and both sides test against the same
+example files.
+
+| File                                                         | What                                                  |
+| ------------------------------------------------------------ | ----------------------------------------------------- |
+| [score-request.schema.json](score-request.schema.json)       | `POST /score` body                                    |
+| [score-response.schema.json](score-response.schema.json)     | `POST /score` 200 answer                              |
+| [health-response.schema.json](health-response.schema.json)   | `GET /health` 200 answer                              |
+| [error.schema.json](error.schema.json)                       | every non-2xx answer                                  |
+| [examples/](examples/)                                       | `<schema>.<valid\|invalid>.<case>.json`, one defect per invalid file |
+
+## 1. Endpoints
+
+| Method and path | Token    | Body                         | Success                     | Purpose                                          |
+| --------------- | -------- | ---------------------------- | --------------------------- | ------------------------------------------------ |
+| `GET /health`   | no       | none                         | 200 health-response         | Liveness and versions (nothing sensitive)        |
+| `POST /score`   | **yes**  | score-request (JSON, ≤ 16 KB) | 200 score-response          | The anomaly score of one verification event      |
+
+Every other path is `404 NOT_FOUND`; another method on a known path is `405 METHOD_NOT_ALLOWED` with `Allow` (`OPTIONS` too: there is
+no CORS). The service listens on **127.0.0.1:5001** only (Decision 070).
+
+## 2. Headers
+
+| Header                     | Direction | Rule                                                                                                                                   |
+| -------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `X-UniVault-Service-Token` | request   | `POST /score`: the shared token (`AI_SERVICE_TOKEN` on both sides), compared in constant time. Missing or wrong → 401                   |
+| `Content-Type`             | request   | `POST /score`: `application/json` (a `charset` parameter is fine); anything else → 415                                                 |
+| `X-Request-ID`             | both      | Optional on the request; reused when it matches `^[A-Za-z0-9-]{8,64}$` (the backend's own request ids do), else a new UUID. Always on the answer and in `request_id` / `requestId` |
+| `Cache-Control: no-store`  | response  | Every answer                                                                                                                           |
+| `X-Content-Type-Options: nosniff` | response | Every answer                                                                                                                     |
+
+Checks run in this order: token (401) → media type (415) → size (413) → validation (400) → score.
+
+## 3. `POST /score`
+
+### 3.1 Request
+
+```json
+{
+  "contract_version": "1.0",
+  "event": {
+    "event_type": "rejected",
+    "template_id": "employment-verification",
+    "template_version": 1,
+    "credential_type": "urn:univault:vct:EmploymentCredential:1",
+    "hour_of_day": 10,
+    "day_of_week": 3,
+    "outcome": "rejected",
+    "reason_codes": ["wrong_nonce"],
+    "status_result": "active",
+    "status_age_seconds": 0,
+    "request_fetch_count": 1,
+    "device_platform": "android",
+    "fetch_after_create_ms": 24000,
+    "response_after_fetch_ms": 41000,
+    "verification_duration_ms": 6
+  },
+  "context": {
+    "org_sessions_1h": 9,
+    "org_failures_1h": 7,
+    "org_refusals_1h": 0,
+    "org_failure_rate_24h": 0.11,
+    "org_wrong_nonce_1h": 7,
+    "org_status_stale_1h": 0,
+    "org_fetch_limit_exceeded_1h": 0,
+    "org_distinct_network_hints_1h": 2,
+    "network_hint_sessions_1h": 7
+  }
+}
+```
+
+Every field is **required**; "nullable" fields take `null` when they do not apply (the backend always sends every key). Unknown fields
+anywhere → 400. No type coercion: `"10"` is not `10`, `true` is not `1`, `5.5` is not an integer.
+
+**`event`**: one `verification_events` row ([verification-events.md §3](../../analytics/verification-events.md)), without identifiers.
+
+| Field                      | Type, range                                     | From (backend)                                                       |
+| -------------------------- | ----------------------------------------------- | -------------------------------------------------------------------- |
+| `event_type`               | 11 codes (`VERIFICATION_EVENT_TYPES`)           | the event                                                            |
+| `template_id`              | `^[a-z0-9][a-z0-9-]{0,62}$` or null             | the session's template; null for a refusal naming no session         |
+| `template_version`         | 1–1000 or null                                  | the session's template version                                       |
+| `credential_type`          | `^urn:[A-Za-z0-9:._-]{1,190}$` or null          | the event (only after the issuer signature passed)                   |
+| `hour_of_day`              | 0–23                                            | `occurred_at` on the **Asia/Colombo** clock (UTC+05:30)               |
+| `day_of_week`              | 0–6, **0 = Sunday**                             | the same (JavaScript `getUTCDay()` of the shifted time)              |
+| `outcome`                  | 6 codes (`OUTCOME_OF`) or null                  | the event; null for non-final events                                 |
+| `reason_codes`             | ≤ 10 unique codes from a fixed list of 53       | the event: the 38 `REASON_CODES`, the 6 refusal codes, the 8 wallet error codes + `wallet_error` |
+| `status_result`            | 7 codes or null                                 | the status evidence (Decision 061)                                   |
+| `status_age_seconds`       | 0–31 536 000 or null                            | the same                                                             |
+| `request_fetch_count`      | 0–10 or null                                    | `verification_sessions.fetches`                                      |
+| `device_platform`          | `android` \| `ios` \| `unknown` or null         | the `UniVault-Wallet` header (null = no wallet contact in this event) |
+| `fetch_after_create_ms`    | 0–86 400 000 or null                            | the event                                                            |
+| `response_after_fetch_ms`  | 0–86 400 000 or null                            | the event                                                            |
+| `verification_duration_ms` | 0–600 000 or null                               | the event (verified / rejected only)                                 |
+
+**`context`**: windows that END at the event's `occurred_at` (inclusive), computed by the backend from `verification_events` (index
+`(org_id, occurred_at)`). For an event with no organisation the `org_*` values are 0.
+
+| Field                           | Type, range        | Definition                                                                                          |
+| ------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------- |
+| `org_sessions_1h`               | 0–1 000 000        | `session_created` of the organisation, last hour                                                    |
+| `org_failures_1h`               | 0–1 000 000        | `rejected` of the organisation, last hour                                                           |
+| `org_refusals_1h`               | 0–1 000 000        | `submission_refused` of the organisation, last hour                                                 |
+| `org_failure_rate_24h`          | 0–1 (number)       | `rejected` / (`verified` + `rejected`), last 24 hours; 0 when there was neither                     |
+| `org_wrong_nonce_1h`            | 0–1 000 000        | `rejected` with `wrong_nonce` in `reason_codes`, last hour                                          |
+| `org_status_stale_1h`           | 0–1 000 000        | `rejected` with `status_stale` in `reason_codes`, last hour                                         |
+| `org_fetch_limit_exceeded_1h`   | 0–1 000 000        | `request_fetch_limit_exceeded` of the organisation, last hour                                       |
+| `org_distinct_network_hints_1h` | 0–1 000 000        | distinct non-null network hints in the organisation's events, last hour (a window across 00:00 UTC can count one network twice) |
+| `network_hint_sessions_1h`      | 0–1 000 000 or null | distinct sessions (any organisation) with this event's network hint, last hour, same UTC day; null without a hint. The hint itself is never sent |
+
+**Left out of 1.0, and why** (any of them can come back as an additive 1.x field):
+
+| Candidate                                  | Why not in 1.0                                                                                                     |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `org`, `session`, `issuer_org`, `network_hint` | Identifiers (Decision 070): the service needs counts, not who                                                   |
+| `wallet_version`                           | Version drift is not an anomaly: a model would learn "new release = suspicious"                                    |
+| `handling_ms`, `request_object_ms`         | Always null in the synthetic training data (schema version 2 timings, not modelled by the generator)              |
+| `org_age_days`, `org_verified`             | Computable live (`organisations.created_at`, `verifier_profiles.verification_status`) but **absent from the training dataset**: the generator has no organisation age or verification, so the trained model could not use them (training / serving skew). Add them together with a generator change |
+
+### 3.2 Response (200)
+
+```json
+{
+  "score": 0.9992,
+  "is_anomaly": true,
+  "threshold": 0.7,
+  "model_version": "baseline-0",
+  "reasons": [
+    { "feature": "org_wrong_nonce_1h", "contribution": 0.4484 },
+    { "feature": "org_failures_1h", "contribution": 0.2466 },
+    { "feature": "network_hint_sessions_1h", "contribution": 0.2152 },
+    { "feature": "reason_codes", "contribution": 0.0897 }
+  ],
+  "request_id": "0f8c2a51-6d3e-4b7a-9c1d-2e4f5a6b7c8d",
+  "contract_version": "1.0"
+}
+```
+
+- `score`: 0–1, 4 decimals. `is_anomaly` is **exactly** `score >= threshold`. `threshold` = `AI_SERVICE_ANOMALY_THRESHOLD` (default 0.7).
+- `reasons`: at most 5, largest first; `feature` is a request field name; `contribution` is that feature's share of the evidence
+  (the shares sum to 1 up to rounding); empty when nothing contributed.
+- `model_version` names the scorer (`baseline-0` now; the trained model gets its own).
+- **Advisory** (Decision 069): the backend never changes a cryptographic outcome because of it.
+
+## 4. `GET /health` (200)
+
+```json
+{ "status": "ok", "service": "univault-ai", "service_version": "0.1.0", "model_version": "baseline-0", "contract_version": "1.0" }
+```
+
+## 5. Errors
+
+The Node backend's shape ([error-handler.ts](../../../backend/src/middleware/error-handler.ts)):
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Request validation failed",
+    "details": [{ "path": "event.hour_of_day", "message": "Input should be less than or equal to 23", "code": "less_than_equal" }],
+    "requestId": "0f8c2a51-6d3e-4b7a-9c1d-2e4f5a6b7c8d"
+  }
+}
+```
+
+| Status | `code`                   | `message` (fixed)                       | When                                                                    |
+| ------ | ------------------------ | --------------------------------------- | ----------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`       | Request validation failed               | Missing field, wrong type, out of range, bad code, unknown field, wrong `contract_version`, invalid JSON. `details[]`: `path` (dots, array indexes as numbers, `""` = the whole body), `message`, `code` (pydantic's error type); at most 50 |
+| 401    | `UNAUTHENTICATED`        | A valid service token is required       | Token header missing or wrong                                           |
+| 404    | `NOT_FOUND`              | Route not found                         | Unknown path (the path is not echoed)                                   |
+| 405    | `METHOD_NOT_ALLOWED`     | Method not allowed on this route        | Wrong method, `OPTIONS` included                                         |
+| 413    | `PAYLOAD_TOO_LARGE`      | Request body is too large               | Body over 16 384 bytes                                                  |
+| 415    | `UNSUPPORTED_MEDIA_TYPE` | Content-Type must be application/json   | Any other media type                                                    |
+| 500    | `INTERNAL_ERROR`         | An unexpected error occurred            | Anything unexpected: no stack trace, no exception message               |
+
+An error never contains a value from the request (only field paths, including the name of an unknown field).
+
+## 6. Versioning
+
+- `contract_version` is in **every request and every response** (except errors, whose shape is the backend's). The service accepts
+  exactly the versions it implements (now `"1.0"`); anything else is a 400 at `contract_version`.
+- **Additive change → minor** (1.0 → 1.1): a new optional response field, a new nullable request field the backend may send, a new
+  code in an enum the service only reads. Both sides deploy in either order.
+- **Breaking change → major** (1.x → 2.0): removing or renaming a field (`score` and `is_anomaly` are never renamed), changing a type,
+  range or meaning, making a field required. The service then accepts both majors for one release.
+- A change goes **schema first**, then examples, then `app/schemas.py`, then this page; the parity tests
+  (`ai-service/tests/test_contract_parity.py`, `backend/test/ai-service-contract.test.ts`) fail until all agree. The backend test also
+  fails when the backend gains a reason code, refusal, wallet error, event type or outcome the schema does not list.
+
+## 7. Examples
+
+`examples/` holds 52 files: 13 valid requests (5 normal, 6 anomaly patterns of the synthetic dataset, 2 range edges), 24 invalid ones
+(one defect each, with the path the 400 must name in `ai-service/tests/test_score_api.py`), and valid / invalid responses, health
+answers and errors. Use them for manual calls (`ai-service/README.md`, "Try it").

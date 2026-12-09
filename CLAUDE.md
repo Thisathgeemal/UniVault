@@ -197,7 +197,10 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
   src/fixtures/     also the synthetic SD-JWT for Diagnostics (npm run fixture:diagnostics; no keys)
   assets/           placeholder icon/splash (npm run art:placeholder), fonts/NotoSansSinhala-OFL.txt
   test/             Jest + React Native Testing Library
-ai-service/                        Python Flask + scikit-learn – Sprint 4
+ai-service/       Python 3.12+ Flask anomaly scorer (Decisions 068-070; ai-service/README.md, docs/ai/ai-service-design.md): stateless, 127.0.0.1:5001,
+                  shared token; create_app(config, scorer) (app/__init__.py), config.py (env only, refuses to start without AI_SERVICE_TOKEN unless testing),
+                  schemas.py (pydantic mirror of the contract), errors.py (the backend's error shape), logging.py (JSON lines, never payloads),
+                  api/ (health, score, auth), scoring/baseline.py (baseline-0: PLACEHOLDER rules until the Isolation Forest); tests/ (pytest, coverage >= 90 %)
 docs/
   design/           design-system.md: THE design rules ("Navy and azure"; values in portal-ui/src/tokens.ts)
   schemas/          credential JSON Schemas (single source of truth) + credential-schemas.md
@@ -365,6 +368,10 @@ cd backend && npm run analytics:generate-synthetic -- --days 30 --orgs 5 --anoma
                                             # evidence:* run the backend's tsx (they import TypeScript; plain node fails)
 cd backend && npm run keys:bundle [-- --force]   # encrypted active keys -> keys/issuer-keys.bundle.b64
 npm run seed:generate                       # from repo root: regenerate backend/seed-data
+npm run ai:test | ai:lint | ai:typecheck    # from repo root: ai-service pytest (+ coverage >= 90 %) | ruff check + format --check | mypy strict, with ai-service/.venv (create it first)
+cd ai-service; python -m venv .venv; .\.venv\Scripts\Activate.ps1; python -m pip install -r requirements-dev.txt   # once, PowerShell (py -3.13 -m venv also works)
+cd ai-service && waitress-serve --host 127.0.0.1 --port 5001 wsgi:app   # ALWAYS --host (its default is 0.0.0.0); or python serve.py; dev: flask --app wsgi run --port 5001
+cd backend && npx vitest run test/ai-service-contract.test.ts   # the AI contract's JSON Schemas + shared examples + backend codes (no HTTP)
 npm run lint && npm run format:check && npm run check:secrets   # from repo root, before every commit
 powershell -ExecutionPolicy Bypass -File scripts/evidence/s1-revocation.ps1   # revoke/reissue evidence
 powershell -ExecutionPolicy Bypass -File scripts/evidence/s1-status.ps1       # public status evidence
@@ -506,6 +513,14 @@ of `D:/...`. See Sprint 1, Issue 6.
     only when `VERIFICATION_SERVER_TIMING` (default on outside production, off in production: a timing could hint at a failed check, Decision 049). Wallet: ONLY `src/perf/perf-log.ts` (inline `!__DEV__` gate in every function; marks in `pending-request.ts` and the request screen; Diagnostics → Performance log, export by the share sheet).
     Portal: `src/verify/perf-log.ts` behind `import.meta.env.DEV` (memory only, Copy timings button). Benchmark output only under `perf-results/` (git-ignored); never disable a rate limit for it (`perf:e2e` paces itself).
   - Next task: see sprint-3.md (Sprint 3 remaining work). The wallet shares (§31); `scripts/evidence/s3-present.mjs` acts as a wallet for evidence without a phone.
+- **AI service (Decisions 068-070, `docs/ai/ai-service-design.md`, `docs/security/ai-service.md`):** a STATELESS Python scorer; the BACKEND computes every feature (it never reads the database), the
+  service validates and scores. **The JSON Schemas in `docs/api/ai-service/` are THE contract** (`contract_version` in every request and response; additive = minor, breaking = major; never rename `score` / `is_anomaly`):
+  change a schema first, then `docs/api/ai-service/examples/` (`<schema>.<valid|invalid>.<case>.json`, one defect per invalid file; a new invalid request example needs its path in `INVALID_PATHS`, `tests/test_score_api.py`), then `app/schemas.py`
+  (strict, `extra="forbid"`), then the contract README; `tests/test_contract_parity.py` and `backend/test/ai-service-contract.test.ts` fail until they agree, and the backend test fails when `REASON_CODES`, `SUBMISSION_REFUSALS`,
+  `WALLET_ERROR_CODES`, the event types or outcomes change without the schema. **Advisory only:** a score never overrides a cryptographic outcome and never rejects a valid presentation (it flags for review); service down / slow
+  (~300 ms) → the verification completes on the cryptographic result with `anomaly_check = unavailable` (integration task). **Security:** 127.0.0.1 only (config refuses another host), `X-UniVault-Service-Token` = `AI_SERVICE_TOKEN`
+  (same value in `ai-service/.env` and `backend/.env`, 32-256 chars, `hmac.compare_digest`, checked first), 16 KB, JSON only, no CORS. **Privacy:** features are codes, counts and times only (never claims, names, ids, nonces,
+  network hints, IPs, tokens); NEVER log a request body, header, token or query (request id, method, route template, status, duration only; unexpected errors by class name). Python: pinned requirements, ruff, mypy strict, LF.
 - **Organisation isolation (critical):** the organisation comes from `req.auth` / `req.verifier`
   (`requireAuth`), **never from the request body**.
   - Another issuer's record must look like `404`, not `403`.
@@ -1327,6 +1342,9 @@ secrets or personal data may appear in responses or logs.
   | 065 | Single createPresentation in crypto-core; holder key passed as a signer                           | Accepted |
   | 066 | Cryptographic presentation verification lives in crypto-core; platform checks stay in the backend | Accepted |
   | 067 | NFR-07 is measured per phase; system time separated from human time                               | Accepted |
+  | 068 | A stateless Python anomaly scorer; the backend computes the features                              | Accepted |
+  | 069 | Anomaly scores are advisory and fail open visibly                                                 | Accepted |
+  | 070 | AI service on localhost with a shared service token; codes, counts and times only                 | Accepted |
 
 - **Evidence screenshots:** `docs/dev-log/evidence/s<sprint>-<YYYY-MM-DD>-<feature>-<what>.png`.
 - **Commits:** include the Jira key, e.g. `SCRUM-XX: <summary>`.
@@ -1653,3 +1671,7 @@ replaces }`.
   adult `KYC-REC-0004` and minor `KYC-REC-0011` (the issuer portal allows a minor: no minimum age), data minimisation at four points for KYC-02 and AGE-01, limitation "age_over_18 fixed at issuance" (expiry
   at the 18th birthday + reissue; future work ZKP / more thresholds). Automated companion `verifier-portal/e2e/kyc-age-verification.spec.ts` (6 tests; AGE-03 as its server twin `wrong_vct`; dates of birth
   relative to the run day: never a fixed date). Report `kyc-age-e2e-test-report.md`, guide `docs/dev-log/evidence/s3-e2e-kyc-age-guide.md`. No backend, wallet or portal code changed. Manual cases not run yet.
+- **AI anomaly service skeleton and REST contract** (9 Dec, Sprint 4, Decisions 068–070, `docs/ai/ai-service-design.md`, `docs/api/ai-service/README.md`, `docs/security/ai-service.md`): `ai-service/` (Flask 3.1.3, pydantic 2.14.4,
+  waitress 3.0.2; Python 3.13.14 on the PC), `GET /health`, `POST /score` (token, JSON, 16 KB, strict validation), the backend's error shape, JSON logs without payloads, `baseline-0` (placeholder rules: normal 0.018, each synthetic
+  anomaly pattern 0.88–0.999); contract 1.0 (four JSON Schemas, 52 shared examples); `backend/test/ai-service-contract.test.ts`; `npm run ai:test | ai:lint | ai:typecheck`; `AI_SERVICE_TOKEN` placeholder in `backend/.env.example`.
+  **No backend integration and no model training yet.** Evidence guide `docs/dev-log/evidence/s4-ai-service-guide.md`; screenshots not taken.

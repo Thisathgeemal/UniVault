@@ -1,0 +1,8 @@
+{
+  "status": "ok",
+  "service": "univault-ai",
+  "service_version": "0.1.0",
+  "model_version": "baseline-0",
+  "contract_version": "1.0",
+  "database": "connected"
+}

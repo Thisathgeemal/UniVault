@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:univault:ai-service:contract:1.0:score-request",
+  "title": "UniVault AI service: score request (contract 1.0)",
+  "description": "One verification event to score (POST /score). The backend computes every feature; the AI service never reads the database. Codes, counts and times only: never a claim, claim name, name, id, nonce, state, handle, network hint, IP address, token or free text (Decision 070). Field names and ranges follow the verification events dataset (docs/analytics/verification-events.md §3).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "event", "context"],
+  "properties": {
+    "contract_version": {
+      "description": "The contract version the caller speaks. Must be exactly \"1.0\".",
+      "const": "1.0"
+    },
+    "event": {
+      "description": "The event being scored: the fields of one verification_events row, without identifiers.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_type",
+        "template_id",
+        "template_version",
+        "credential_type",
+        "hour_of_day",
+        "day_of_week",
+        "outcome",
+        "reason_codes",
+        "status_result",
+        "status_age_seconds",
+        "request_fetch_count",
+        "device_platform",
+        "fetch_after_create_ms",
+        "response_after_fetch_ms",
+        "verification_duration_ms"
+      ],
+      "properties": {
+        "event_type": {
+          "description": "The verification event type (VERIFICATION_EVENT_TYPES, migration 0024).",
+          "enum": [
+            "session_created",
+            "request_retrieved",
+            "request_fetch_limit_exceeded",
+            "response_received",
+            "verified",
+            "rejected",
+            "declined",
+            "expired",
+            "cancelled",
+            "submission_refused",
+            "result_viewed"
+          ]
+        },
+        "template_id": {
+          "description": "The verification template id (Decision 040); null for a refusal that names no session.",
+          "type": ["string", "null"],
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        },
+        "template_version": {
+          "description": "The template version; null when template_id is null.",
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "credential_type": {
+          "description": "The vct of a presented credential whose issuer signature was checked; null otherwise. Same pattern as the backend's CHECK.",
+          "type": ["string", "null"],
+          "pattern": "^urn:[A-Za-z0-9:._-]{1,190}$"
+        },
+        "hour_of_day": {
+          "description": "Hour of occurred_at on the Asia/Colombo clock (UTC+05:30), 0-23.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 23
+        },
+        "day_of_week": {
+          "description": "Weekday of occurred_at on the Asia/Colombo clock: 0 = Sunday … 6 = Saturday (JavaScript getUTCDay() of the shifted time).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "outcome": {
+          "description": "The event's outcome (OUTCOME_OF); null for non-final events.",
+          "enum": ["accepted", "rejected", "declined", "expired", "cancelled", "refused", null]
+        },
+        "reason_codes": {
+          "description": "Fixed codes only: every failed check of a rejected presentation (REASON_CODES, presentation-verification.md §4), the refusal code of submission_refused (SUBMISSION_REFUSALS), or the whitelisted wallet error code of a decline (WALLET_ERROR_CODES + wallet_error). Empty when none apply.",
+          "type": "array",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "malformed_presentation",
+              "malformed_credential",
+              "unsupported_algorithm",
+              "unknown_issuer",
+              "unknown_issuer_key",
+              "issuer_key_revoked",
+              "issuer_key_not_active",
+              "invalid_signature",
+              "invalid_typ",
+              "invalid_disclosure",
+              "duplicate_disclosure",
+              "missing_vct",
+              "credential_expired",
+              "credential_not_yet_valid",
+              "invalid_issued_at",
+              "key_binding_missing",
+              "invalid_key_binding",
+              "holder_key_missing",
+              "wrong_key_binding_type",
+              "invalid_key_binding_signature",
+              "sd_hash_mismatch",
+              "wrong_audience",
+              "wrong_nonce",
+              "key_binding_stale",
+              "key_binding_from_future",
+              "credential_revoked",
+              "credential_superseded",
+              "credential_status_unknown",
+              "status_unavailable",
+              "status_stale",
+              "too_many_presentations",
+              "unexpected_query",
+              "wrong_vct",
+              "issuer_not_accepted",
+              "missing_claim",
+              "extra_claim",
+              "claim_value_not_accepted",
+              "internal_error",
+              "unknown_state",
+              "malformed",
+              "oversized",
+              "unsupported_content_type",
+              "rate_limited",
+              "session_closed",
+              "access_denied",
+              "invalid_request",
+              "invalid_scope",
+              "invalid_client",
+              "vp_formats_not_supported",
+              "invalid_request_uri_method",
+              "invalid_transaction_data",
+              "wallet_unavailable",
+              "wallet_error"
+            ]
+          }
+        },
+        "status_result": {
+          "description": "What the revocation_status check saw (Decision 061); null when no status was checked.",
+          "enum": ["active", "revoked", "superseded", "expired", "unknown", "unavailable", "stale", null]
+        },
+        "status_age_seconds": {
+          "description": "Age of the status data used, in seconds; null when no status was checked.",
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 31536000
+        },
+        "request_fetch_count": {
+          "description": "How often the request object had been handed out (0-3 in practice; the dataset allows up to 10); null when the session is unknown.",
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 10
+        },
+        "device_platform": {
+          "description": "From the wallet's own UniVault-Wallet header (never a User-Agent); unknown = a client that did not identify as the wallet; null = no wallet contact in this event.",
+          "enum": ["android", "ios", "unknown", null]
+        },
+        "fetch_after_create_ms": {
+          "description": "Milliseconds from session creation to the first request fetch; null before a fetch.",
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "response_after_fetch_ms": {
+          "description": "Milliseconds from the first fetch to the wallet's answer; null before an answer.",
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "verification_duration_ms": {
+          "description": "Milliseconds the presentation check took; null where not applicable (anything but verified / rejected).",
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 600000
+        }
+      }
+    },
+    "context": {
+      "description": "Recent-history aggregates the backend computes from verification_events at the time of the event (windows end at occurred_at, inclusive). For an event without an organisation (a refusal naming no session) the org_* values are 0.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "org_sessions_1h",
+        "org_failures_1h",
+        "org_refusals_1h",
+        "org_failure_rate_24h",
+        "org_wrong_nonce_1h",
+        "org_status_stale_1h",
+        "org_fetch_limit_exceeded_1h",
+        "org_distinct_network_hints_1h",
+        "network_hint_sessions_1h"
+      ],
+      "properties": {
+        "org_sessions_1h": {
+          "description": "session_created events of the organisation in the last hour.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "org_failures_1h": {
+          "description": "rejected events of the organisation in the last hour.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "org_refusals_1h": {
+          "description": "submission_refused events of the organisation in the last hour.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "org_failure_rate_24h": {
+          "description": "rejected / (verified + rejected) of the organisation in the last 24 hours; 0 when there was neither.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "org_wrong_nonce_1h": {
+          "description": "rejected events of the organisation in the last hour whose reason_codes contain wrong_nonce.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "org_status_stale_1h": {
+          "description": "rejected events of the organisation in the last hour whose reason_codes contain status_stale.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "org_fetch_limit_exceeded_1h": {
+          "description": "request_fetch_limit_exceeded events of the organisation in the last hour.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "org_distinct_network_hints_1h": {
+          "description": "Distinct non-null network hints in the organisation's events of the last hour (hints change at 00:00 UTC, so a window across midnight can count one network twice).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "network_hint_sessions_1h": {
+          "description": "Distinct sessions (any organisation) with the event's network hint in the last hour, within the same UTC day; null when the event has no network hint. The hint itself is never sent.",
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 1000000
+        }
+      }
+    }
+  }
+}

@@ -195,5 +195,6 @@ day (the hint is not comparable across days by design).
 | Unknown device share                     | `device_platform = unknown`                                        | clients that are not the UniVault wallet      |
 | Status age                               | median of `status_age_seconds`, share of `stale` / `unavailable`   | status infrastructure problems                |
 
-Train on the synthetic data's normal rows; use the labels (`is_anomaly`, `anomaly_type`) only for evaluation
+These features became the AI service's contract 1.0 ([docs/api/ai-service/README.md](../api/ai-service/README.md), Decision 068): the backend
+computes them live per event and the service scores them. Train on the synthetic data's normal rows; use the labels (`is_anomaly`, `anomaly_type`) only for evaluation
 (precision and recall per type). The model sees pseudonymised exports only.

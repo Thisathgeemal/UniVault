@@ -1,0 +1,21 @@
+{
+  "contract_version": "1.0",
+  "event": {
+    "event_type": "verified",
+    "template_id": "employment-verification",
+    "template_version": 1,
+    "credential_type": "urn:univault:vct:EmploymentCredential:1",
+    "hour_of_day": 10,
+    "day_of_week": 3,
+    "outcome": "accepted",
+    "reason_codes": [],
+    "status_result": "active",
+    "status_age_seconds": 0,
+    "request_fetch_count": 1,
+    "device_platform": "android",
+    "fetch_after_create_ms": 24000,
+    "response_after_fetch_ms": 41000,
+    "verification_duration_ms": 6
+  },
+  "context": []
+}

@@ -1,0 +1,16 @@
+# ai-service local files (the root .gitignore covers most of these too; kept here so the service stands alone)
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.env
+models/
+*.joblib
+*.pkl

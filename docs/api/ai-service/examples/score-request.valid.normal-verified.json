@@ -1,0 +1,31 @@
+{
+  "contract_version": "1.0",
+  "event": {
+    "event_type": "verified",
+    "template_id": "employment-verification",
+    "template_version": 1,
+    "credential_type": "urn:univault:vct:EmploymentCredential:1",
+    "hour_of_day": 10,
+    "day_of_week": 3,
+    "outcome": "accepted",
+    "reason_codes": [],
+    "status_result": "active",
+    "status_age_seconds": 0,
+    "request_fetch_count": 1,
+    "device_platform": "android",
+    "fetch_after_create_ms": 24000,
+    "response_after_fetch_ms": 41000,
+    "verification_duration_ms": 6
+  },
+  "context": {
+    "org_sessions_1h": 5,
+    "org_failures_1h": 0,
+    "org_refusals_1h": 0,
+    "org_failure_rate_24h": 0.11,
+    "org_wrong_nonce_1h": 0,
+    "org_status_stale_1h": 0,
+    "org_fetch_limit_exceeded_1h": 0,
+    "org_distinct_network_hints_1h": 5,
+    "network_hint_sessions_1h": 1
+  }
+}

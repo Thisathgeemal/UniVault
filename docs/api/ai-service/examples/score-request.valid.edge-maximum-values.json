@@ -1,0 +1,42 @@
+{
+  "contract_version": "1.0",
+  "event": {
+    "event_type": "rejected",
+    "template_id": "employment-verification",
+    "template_version": 1000,
+    "credential_type": "urn:univault:vct:EmploymentCredential:1",
+    "hour_of_day": 23,
+    "day_of_week": 6,
+    "outcome": "rejected",
+    "reason_codes": [
+      "invalid_signature",
+      "credential_expired",
+      "wrong_nonce",
+      "key_binding_stale",
+      "credential_revoked",
+      "status_stale",
+      "wrong_vct",
+      "issuer_not_accepted",
+      "missing_claim",
+      "extra_claim"
+    ],
+    "status_result": "active",
+    "status_age_seconds": 31536000,
+    "request_fetch_count": 10,
+    "device_platform": "android",
+    "fetch_after_create_ms": 86400000,
+    "response_after_fetch_ms": 86400000,
+    "verification_duration_ms": 600000
+  },
+  "context": {
+    "org_sessions_1h": 1000000,
+    "org_failures_1h": 1000000,
+    "org_refusals_1h": 1000000,
+    "org_failure_rate_24h": 1,
+    "org_wrong_nonce_1h": 1000000,
+    "org_status_stale_1h": 1000000,
+    "org_fetch_limit_exceeded_1h": 1000000,
+    "org_distinct_network_hints_1h": 1000000,
+    "network_hint_sessions_1h": 1000000
+  }
+}

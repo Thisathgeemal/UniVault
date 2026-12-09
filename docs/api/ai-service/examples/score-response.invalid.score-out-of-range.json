@@ -1,0 +1,9 @@
+{
+  "score": 1.2,
+  "is_anomaly": false,
+  "threshold": 0.7,
+  "model_version": "baseline-0",
+  "reasons": [],
+  "request_id": "0f8c2a51-6d3e-4b7a-9c1d-2e4f5a6b7c8d",
+  "contract_version": "1.0"
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:univault:ai-service:contract:1.0:score-response",
+  "title": "UniVault AI service: score response (contract 1.0)",
+  "description": "The anomaly score of one event (200 from POST /score). Advisory only: it never changes a cryptographic outcome (Decision 069).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "score",
+    "is_anomaly",
+    "threshold",
+    "model_version",
+    "reasons",
+    "request_id",
+    "contract_version"
+  ],
+  "properties": {
+    "score": {
+      "description": "Anomaly score from 0 (normal) to 1 (anomalous), rounded to 4 decimals.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "is_anomaly": {
+      "description": "Exactly score >= threshold.",
+      "type": "boolean"
+    },
+    "threshold": {
+      "description": "The service's configured threshold (AI_SERVICE_ANOMALY_THRESHOLD, default 0.7).",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 1
+    },
+    "model_version": {
+      "description": "The model that scored the event, e.g. baseline-0.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "reasons": {
+      "description": "The features that contributed most, largest first (ties in a fixed order); at most 5; empty when nothing contributed.",
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["feature", "contribution"],
+        "properties": {
+          "feature": {
+            "description": "A request field name (event or context), e.g. org_sessions_1h.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "contribution": {
+            "description": "The feature's share of the anomaly evidence, 0-1 (the shares of all contributing features sum to 1, up to rounding).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      }
+    },
+    "request_id": {
+      "description": "The request id: the caller's X-Request-ID if it matches the pattern, otherwise a new UUID. Also in the X-Request-ID response header.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]{8,64}$"
+    },
+    "contract_version": {
+      "const": "1.0"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "A valid service token is required"
+  }
+}

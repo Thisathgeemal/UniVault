@@ -1,0 +1,38 @@
+# Evidence guide: AI anomaly service skeleton and REST contract (S4, 9 Dec 2026)
+
+What to do for each screenshot (Decisions 068, 069, 070; [ai-service-design.md](../../ai/ai-service-design.md),
+[contract](../../api/ai-service/README.md), [security](../../security/ai-service.md)). Save each one in this folder under the file name
+given. Run everything in **PowerShell** on the development PC.
+
+## Before you start
+
+1. Python 3.12 or later (`python --version`; the development PC has 3.13.14).
+2. The token: `cd ai-service; Copy-Item .env.example .env`, then put a generated value in `.env` as `AI_SERVICE_TOKEN`
+   (`python -c "import secrets; print(secrets.token_urlsafe(48))"`). **Never show the token or `.env` in a screenshot**; the commands
+   below read it into `$token` without printing it.
+3. Two PowerShell windows, both in `ai-service` with the venv activated (`.\.venv\Scripts\Activate.ps1`): one runs the server, the
+   other the calls.
+
+## Screenshots
+
+| #   | File name                      | What to do                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `s4-ai-structure.png`          | The editor's Explorer with `ai-service/` expanded (`app/`, `app/api/`, `app/scoring/`, `tests/`, `pyproject.toml`, `requirements*.txt`, `wsgi.py`, `serve.py`, `.env.example`) and `docs/api/ai-service/` (four schemas, `examples/`). `.env` and `.venv` greyed (ignored)                                                                                                                                                                                 |
+| 2   | `s4-ai-venv-install.png`       | `py -3.13 -m venv .venv` (or `python -m venv .venv`), `.\.venv\Scripts\Activate.ps1`, `python -m pip install -r requirements-dev.txt`, then `pip list` showing Flask 3.1.3, pydantic 2.14.4, waitress 3.0.2, pytest 9.2.0                                                                                                                                                                                                                                  |
+| 3   | `s4-ai-start-waitress.png`     | Window 1: `waitress-serve --host 127.0.0.1 --port 5001 wsgi:app` showing `Serving on http://127.0.0.1:5001`; window 2: `netstat -ano \| findstr :5001` showing `127.0.0.1:5001` only (no `0.0.0.0`)                                                                                                                                                                                                                                                        |
+| 4   | `s4-ai-health.png`             | Window 2: `Invoke-RestMethod http://127.0.0.1:5001/health` (status ok, service univault-ai, versions; no token needed)                                                                                                                                                                                                                                                                                                                                     |
+| 5   | `s4-ai-score-normal.png`       | `$token = (Select-String -Path .env -Pattern '^AI_SERVICE_TOKEN=(.+)$').Matches[0].Groups[1].Value`, then `$normal = Get-Content ..\docs\api\ai-service\examples\score-request.valid.normal-verified.json -Raw` and `Invoke-RestMethod -Method Post http://127.0.0.1:5001/score -ContentType 'application/json' -Headers @{ 'X-UniVault-Service-Token' = $token } -Body $normal \| ConvertTo-Json -Depth 5` (score 0.018, is_anomaly False, reasons empty) |
+| 6   | `s4-ai-score-anomaly.png`      | The same with `score-request.valid.anomaly-replay-attempts.json` (score 0.9992, is_anomaly True, reasons led by org_wrong_nonce_1h)                                                                                                                                                                                                                                                                                                                        |
+| 7   | `s4-ai-score-invalid.png`      | `$invalid = Get-Content ..\docs\api\ai-service\examples\score-request.invalid.out-of-range-hour.json -Raw`; `try { Invoke-RestMethod -Method Post http://127.0.0.1:5001/score -ContentType 'application/json' -Headers @{ 'X-UniVault-Service-Token' = $token } -Body $invalid } catch { $_.ErrorDetails.Message }` (400 VALIDATION_ERROR, path event.hour_of_day)                                                                                         |
+| 8   | `s4-ai-score-unauth.png`       | `try { Invoke-RestMethod -Method Post http://127.0.0.1:5001/score -ContentType 'application/json' -Body $normal } catch { $_.ErrorDetails.Message }` (401 UNAUTHENTICATED), and window 1 showing the server printed no body. Then stop the server (Ctrl+C)                                                                                                                                                                                                 |
+| 9   | `s4-ai-contract-doc.png`       | [docs/api/ai-service/README.md](../../api/ai-service/README.md) in the editor's Markdown preview, at §3.1 (request fields) or §5 (error table)                                                                                                                                                                                                                                                                                                             |
+| 10  | `s4-ai-tests-coverage.png`     | `cd ai-service; ruff check .; mypy; pytest` (all passed, coverage table with TOTAL ≥ 90 %)                                                                                                                                                                                                                                                                                                                                                                 |
+| 11  | `s4-ai-node-contract-test.png` | `cd backend; npx vitest run test/ai-service-contract.test.ts` (every example accepted / rejected as named; codes match the backend)                                                                                                                                                                                                                                                                                                                        |
+
+## Notes
+
+- The service logs one JSON line per request (request id, method, route, status, duration): it is fine in screenshot 3 or 8, it never
+  contains a body or the token.
+- `waitress-serve` without `--host` would listen on all interfaces: always pass `--host 127.0.0.1` (or use `python serve.py`).
+- `baseline-0` is a placeholder rule scorer, not the trained model; say so in captions.
+- Not taken yet when this guide was written (9 Dec 2026).

@@ -1,24 +1,51 @@
-# Python tooling config for the UniVault AI anomaly service.
-#
-# Installing Ruff in a virtual environment (run inside ai-service/):
-#   python -m venv .venv
-#   Windows:      .venv\Scripts\activate
-#   macOS/Linux:  source .venv/bin/activate
-#   python -m pip install ruff
-# Then:
-#   ruff check .          # lint
-#   ruff check . --fix    # lint and auto-fix
-#   ruff format .         # format
+# UniVault AI anomaly detection service (Flask). Setup, commands and conventions: README.md.
+# Dependencies are pinned in requirements.txt / requirements-dev.txt (installed with pip, not from this file).
+
+[project]
+name = "univault-ai-service"
+version = "0.1.0"
+description = "UniVault anomaly scoring service for verification events (advisory; contract docs/api/ai-service)"
+requires-python = ">=3.12"
+readme = "README.md"
 
 [tool.ruff]
 line-length = 100
+target-version = "py312"
 extend-exclude = [".venv", "venv", "models"]
 
 [tool.ruff.lint]
-# E: pycodestyle errors, F: Pyflakes, I: isort (import order), B: flake8-bugbear
-select = ["E", "F", "I", "B"]
+# E: pycodestyle errors, F: Pyflakes, I: isort (import order), B: flake8-bugbear,
+# UP: pyupgrade, S: flake8-bandit (security), SIM: simplifications
+select = ["E", "F", "I", "B", "UP", "S", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is how pytest checks; test tokens and hosts are fixtures, not secrets or bindings
+"tests/**" = ["S101", "S104", "S105", "S106"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "conftest"]
 
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
 line-ending = "lf"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["app", "tests", "wsgi.py", "serve.py"]
+
+[[tool.mypy.overrides]]
+module = ["waitress", "waitress.*", "jsonschema", "jsonschema.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers --cov=app --cov-report=term-missing --cov-fail-under=90"
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+source = ["app"]

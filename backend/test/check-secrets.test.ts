@@ -10,9 +10,9 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -47,6 +47,7 @@ const keyBody = (pem: string) => pem.split('\n')[1]!;
 
 /** Plants one file in a fresh index, runs the scan, then removes it from the index again. */
 async function scanWith(name: string, content: string) {
+  await mkdir(dirname(join(dir, name)), { recursive: true });
   await writeFile(join(dir, name), content);
   git('add', '--force', name);
   try {
@@ -119,6 +120,12 @@ describe('check:secrets', () => {
     ],
     ['a .pem file', 'throwaway.pem', () => 'not really a key', 'key or certificate file'],
     ['a .env file', '.env', () => 'JWT_SECRET=x', 'environment file'],
+    [
+      "the AI service's .env (Decision 070)",
+      'ai-service/.env',
+      () => 'AI_SERVICE_TOKEN=x',
+      'environment file',
+    ],
   ])(
     'fails on %s and names the file, never the secret',
     async (_label, name, content, reason) => {

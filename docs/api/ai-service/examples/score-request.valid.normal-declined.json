@@ -1,0 +1,33 @@
+{
+  "contract_version": "1.0",
+  "event": {
+    "event_type": "declined",
+    "template_id": "kyc-verification",
+    "template_version": 2,
+    "credential_type": null,
+    "hour_of_day": 10,
+    "day_of_week": 3,
+    "outcome": "declined",
+    "reason_codes": [
+      "access_denied"
+    ],
+    "status_result": null,
+    "status_age_seconds": null,
+    "request_fetch_count": 1,
+    "device_platform": "ios",
+    "fetch_after_create_ms": 24000,
+    "response_after_fetch_ms": 15000,
+    "verification_duration_ms": null
+  },
+  "context": {
+    "org_sessions_1h": 5,
+    "org_failures_1h": 0,
+    "org_refusals_1h": 0,
+    "org_failure_rate_24h": 0.11,
+    "org_wrong_nonce_1h": 0,
+    "org_status_stale_1h": 0,
+    "org_fetch_limit_exceeded_1h": 0,
+    "org_distinct_network_hints_1h": 5,
+    "network_hint_sessions_1h": 1
+  }
+}

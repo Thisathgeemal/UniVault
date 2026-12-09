@@ -83,7 +83,7 @@ UniVault/
 │
 ├── verifier-portal/   # React.js verifier application (sign-in and frame; see verifier-portal/README.md)
 │
-├── ai-service/        # Python / Flask AI anomaly service
+├── ai-service/        # Python / Flask anomaly scoring service (stateless, 127.0.0.1:5001; see ai-service/README.md)
 │
 ├── docs/              # Project documentation
 │
@@ -137,6 +137,16 @@ The Employment credential's verification is tested end to end on a real phone wi
 `npm run evidence:session-summary -- <reference>` prints one verification session (names and codes only) for the test report.
 KYC and age verification follow the same pattern ([docs/testing/e2e/kyc-age-e2e-test-plan.md](docs/testing/e2e/kyc-age-e2e-test-plan.md);
 `cd verifier-portal && npm run test:e2e -- e2e/kyc-age-verification.spec.ts`), including a data minimisation proof: an age check receives `age_over_18` and nothing else.
+
+## AI Anomaly Detection
+
+`ai-service/` is a stateless Python (Flask + waitress) service that scores each verification event for anomalous behaviour
+(FR-VER-04). The backend computes the features (codes, counts and times only, never personal data) and calls `POST /score`
+with a shared service token on 127.0.0.1; the score is **advisory**: it never overrides a cryptographic result and the
+verification completes without it if the service is unavailable. The REST contract (JSON Schemas, examples, versioning) is in
+[docs/api/ai-service/README.md](docs/api/ai-service/README.md), the design in [docs/ai/ai-service-design.md](docs/ai/ai-service-design.md).
+The current scorer, `baseline-0`, is a transparent rule placeholder until the Isolation Forest is trained. Checks from the root:
+`npm run ai:test`, `npm run ai:lint`, `npm run ai:typecheck` (after the set-up in [ai-service/README.md](ai-service/README.md)).
 
 ## Project Status
 

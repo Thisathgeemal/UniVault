@@ -82,6 +82,9 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [065](#decision-065-single-createpresentation-in-crypto-core-holder-key-passed-as-a-signer)                                                                         | Single createPresentation in crypto-core; holder key passed as a signer                                                                           | Sun 6 Dec 2026  | S3                       | Accepted                 | FR-WAL-06, FR-VER-02, NFR-01, NFR-08                          |
 | [066](#decision-066-cryptographic-presentation-verification-lives-in-crypto-core-platform-checks-stay-in-the-backend)                                               | Cryptographic presentation verification lives in crypto-core; platform checks stay in the backend                                                 | Sun 6 Dec 2026  | S3                       | Accepted                 | FR-VER-02, FR-VER-03, NFR-01, NFR-08                          |
 | [067](#decision-067-nfr-07-is-measured-per-phase-system-time-separated-from-human-time)                                                                             | NFR-07 is measured per phase; system time separated from human time                                                                               | Tue 8 Dec 2026  | S4                       | Accepted                 | NFR-07, NFR-01                                                |
+| [068](#decision-068-a-stateless-python-anomaly-scorer-the-backend-computes-the-features)                                                                            | A stateless Python anomaly scorer; the backend computes the features                                                                              | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04, NFR-01                                             |
+| [069](#decision-069-anomaly-scores-are-advisory-and-fail-open-visibly)                                                                                              | Anomaly scores are advisory and fail open visibly                                                                                                 | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04, NFR-07                                             |
+| [070](#decision-070-ai-service-on-localhost-with-a-shared-service-token-codes-counts-and-times-only)                                                                | AI service on localhost with a shared service token; codes, counts and times only                                                                 | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04, NFR-01 (PDPA)                                      |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -4425,3 +4428,145 @@ would mix in how long the holder reads and confirms, which UniVault does not con
 - The phone figures are pessimistic (development bundle, Expo Go) and LAN-only; a release build against the cloud host is Sprint 4/5
   work. The automated benchmark measures the server and the protocol, not a phone.
 - AsyncStorage now holds two dev-only keys besides preferences; `test/preferences.test.tsx` lists them with their allowed values.
+
+## Decision 068: A stateless Python anomaly scorer; the backend computes the features
+
+- **Date:** Wed 9 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (9 Dec 2026)
+- **Requirements:** FR-VER-04, NFR-01
+- **Related:** Decisions 002, 062–064, 069, 070; [ai-service-design.md](../ai/ai-service-design.md); [AI service contract](../api/ai-service/README.md); [verification-events.md](../analytics/verification-events.md)
+- **Evidence:** `ai-service/tests/` (pytest, coverage ≥ 90 %), `ai-service/tests/test_contract_parity.py`, `backend/test/ai-service-contract.test.ts`, [s4-ai-service-guide.md](evidence/s4-ai-service-guide.md)
+
+### Context
+
+FR-VER-04 asks for every verification event to be analysed for anomalous behaviour. The events dataset (Decision 062) and its
+synthetic generator exist; an Isolation Forest is planned in Python (scikit-learn). Something has to turn an event into a feature
+vector, and something has to score it. The events table lives in the backend's database, under the backend's privacy rules
+(allow-list, hash chain, pseudonymised exports).
+
+### Options considered
+
+1. **The Python service reads the database** and builds its own features: one less hop, but a second owner of the events table, a
+   database credential and driver in Python, and the minimisation rules enforced twice.
+2. **Score inside Node** (e.g. a JavaScript Isolation Forest or an exported model): one process, but the training stack (scikit-learn)
+   and the serving code would differ, and the FYP plan names a Python service.
+3. **A stateless Python scorer; the backend computes the features and sends them** (chosen).
+
+### Decision
+
+- The AI service is **stateless**: no database, no files, no cache, no outbound calls. It validates a feature vector and returns
+  `{ score, is_anomaly, threshold, model_version, reasons, request_id, contract_version }`.
+- **The backend computes every feature**: the event's own fields and windowed counts over `verification_events` (SQL, index
+  `(org_id, occurred_at)`), in the integration task. Training computes the same windows over exports or the synthetic CSV.
+- **One contract, JSON Schema 2020-12 as the source of truth** (`docs/api/ai-service/*.schema.json`, `contract_version` "1.0" in
+  every request and response; additive = minor, breaking = major). The service's pydantic models (strict, `extra="forbid"`) mirror
+  it; both sides test the same example files.
+- Feature names and ranges follow the dataset columns. Left out of 1.0: identifiers and the network hint (Decision 070),
+  `wallet_version` (version drift is not an anomaly), the NFR-07 timings (null in the training data) and `org_age_days` /
+  `org_verified` (computable live but absent from the training data: training / serving skew).
+- **`baseline-0`**: transparent weighted rules on the same features, deterministic, documented as a placeholder; the trained model
+  replaces it behind the same contract with its own `model_version`.
+- Stack: Python ≥ 3.12 (3.13 on the development PC), Flask 3.1, pydantic 2, waitress, pinned exactly; ruff, mypy (strict), pytest.
+
+### Reason
+
+- One owner of the data: the backend already enforces what may be in an event; the service never sees more than the contract.
+- A stateless service is easy to test (pure function of the request), restart and replace; the model swap changes no interface.
+- The same feature definitions serve training and production, so the model is evaluated on what it will see.
+- A versioned, schema-first contract lets the two languages evolve separately and fail tests when they drift.
+
+### Consequences
+
+- The backend carries the feature SQL and its cost (a few indexed counts per verification) in the integration task.
+- A feature the model needs must be added to the contract (minor version) and computed by the backend first.
+- The context features need history: a new organisation looks normal until it has traffic.
+
+## Decision 069: Anomaly scores are advisory and fail open visibly
+
+- **Date:** Wed 9 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (9 Dec 2026)
+- **Requirements:** FR-VER-04, NFR-07
+- **Related:** Decisions 043, 049, 053, 061, 066, 068; [ai-service-design.md §6](../ai/ai-service-design.md); [presentation-verification.md](../verification/presentation-verification.md)
+- **Evidence:** contract README §3.2; the integration task's tests (later)
+
+### Context
+
+A verification's outcome comes from cryptographic and policy checks (`verifyPresentationForSession()`, Decisions 043, 066) and must
+not depend on a statistical model with false positives. The AI service is a separate process that can be down, slow or wrong.
+
+### Options considered
+
+1. **Block or reject on an anomaly:** an attacker cannot pass with an anomalous pattern, but a false positive rejects a legitimate
+   holder with a valid credential, and a model would become part of the trust decision.
+2. **Fail closed when the service is unavailable:** strongest monitoring, but the AI service becomes a single point of failure for
+   every verification (and a denial-of-service target).
+3. **Advisory, fail open, recorded** (chosen).
+
+### Decision
+
+- **An anomaly never overrides a cryptographic outcome and never auto-rejects a valid presentation.** `is_anomaly` flags the result
+  for the verifier's review (wired in the integration task). A rejected presentation stays rejected whatever the score.
+- **Fail open, visibly:** if the service is down, refuses, errors or answers after the backend's timeout (about **300 ms**, integration
+  task), the verification completes on the cryptographic result and records `anomaly_check = unavailable`, so "not checked" is never
+  shown as "checked and normal".
+- The holder is never told about a score (Decision 049: outcome only).
+
+### Reason
+
+- Cryptography decides validity; the model adds a human-reviewed signal. False positives cost a review, not a refused holder.
+- Verification availability does not depend on the AI service; the 300 ms budget keeps NFR-07's system time within target.
+- Recording `unavailable` keeps the monitoring honest and auditable.
+
+### Consequences
+
+- An attacker who can take the AI service down avoids flags (not verification): `unavailable` rates must be visible to operators.
+- The verifier portal needs a review flag and wording (integration task).
+
+## Decision 070: AI service on localhost with a shared service token; codes, counts and times only
+
+- **Date:** Wed 9 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (9 Dec 2026)
+- **Requirements:** FR-VER-04, NFR-01 (PDPA)
+- **Related:** Decisions 014, 062, 063, 068; [docs/security/ai-service.md](../security/ai-service.md); [AI service contract](../api/ai-service/README.md)
+- **Evidence:** `ai-service/tests/test_score_api.py` (401, constant-time compare, 413, 415, 404, 405, no CORS), `ai-service/tests/test_config.py` (token required, loopback only), `ai-service/tests/test_logging.py` (no payload values), `backend/test/check-secrets.test.ts` (`ai-service/.env`)
+
+### Context
+
+The service is called only by the backend on the same host. It must not be reachable from the network or from a browser, must not
+become a place where personal data appears, and must not leak through its logs or errors.
+
+### Options considered
+
+1. **No authentication, loopback only:** simple, but any local process (or a misconfigured `0.0.0.0` bind) can call it.
+2. **Mutual TLS or signed JWTs:** strong, but PKI or key management for a loopback hop.
+3. **Loopback bind + shared token + strict input** (chosen).
+
+### Decision
+
+- **Bind 127.0.0.1 only:** the config refuses any non-loopback `AI_SERVICE_HOST`; the documented `waitress-serve` command always
+  passes `--host 127.0.0.1` (its default is 0.0.0.0).
+- **Shared token** in `X-UniVault-Service-Token`, from `AI_SERVICE_TOKEN` (32–256 printable characters; the same value in
+  `ai-service/.env` and `backend/.env`, both git-ignored; `check:secrets` refuses them), compared with `hmac.compare_digest`, checked
+  before anything else; missing or wrong → 401. The service **refuses to start without a valid token** (tests excepted). `GET /health`
+  needs none (versions only).
+- **Input limits:** 16 KB body (413), `application/json` only (415), strict validation with unknown fields refused (400); **no CORS**
+  (`OPTIONS` is 405).
+- **Privacy:** features are codes, counts and times only: never claims, claim names, names, ids, nonces, state, handles, network
+  hints, IP addresses, User-Agents, tokens or free text. **Request payloads are never logged**; log lines hold the request id, method,
+  route template, status and duration; errors hold field paths and fixed messages; unexpected errors log their class name only.
+
+### Reason
+
+- Defence in depth: the bind stops the network, the token stops other local processes and browsers, the limits stop resource abuse.
+- A shared token is adequate on one host and needs no PKI; mTLS is the documented upgrade when the service moves to another host.
+- Minimisation across the boundary keeps the service out of PDPA scope for personal data and makes its logs safe to share.
+
+### Consequences
+
+- The token must be provisioned and rotated in two `.env` files together.
+- A split deployment needs TLS, a per-environment token and a new decision on mTLS.
+- A future feature must pass the same "codes, counts and times" test; `backend/test/ai-service-contract.test.ts` fails on fields named
+  like identifiers.
