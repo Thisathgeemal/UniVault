@@ -61,16 +61,22 @@ class ApiError(Exception):
 def validation_error(exc: ValidationError) -> ApiError:
     """A pydantic error as VALIDATION_ERROR with one detail per problem (paths joined with dots)."""
     details: list[ErrorDetail] = []
-    for err in exc.errors(include_url=False, include_input=False, include_context=False)[
+    for err in exc.errors(include_url=False, include_input=False, include_context=True)[
         :MAX_DETAILS
     ]:
         message = err["msg"]
+        loc: tuple[int | str, ...] = tuple(err["loc"])
+        # the version check of ScoreRequest (schemas.VERSION_FIELDS) names its field in ctx["path"];
+        # nothing else of a context is used (it can hold limits, never the input, but stays out)
+        ctx = err.get("ctx") or {}
+        if not loc and isinstance(ctx.get("path"), str):
+            loc = tuple(ctx["path"].split("."))
         if len(message) > MAX_DETAIL_MESSAGE:
             # e.g. a Literal error that lists all 53 reason codes
             message = "Input should be one of the allowed values"
         details.append(
             ErrorDetail(
-                path=".".join(str(part) for part in err["loc"])[:MAX_PATH],
+                path=".".join(str(part) for part in loc)[:MAX_PATH],
                 message=message,
                 code=err["type"],
             )

@@ -16,6 +16,7 @@
     "ai:test": "node scripts/ai-service.mjs test",
     "ai:lint": "node scripts/ai-service.mjs lint",
     "ai:typecheck": "node scripts/ai-service.mjs typecheck",
+    "ai:dataset": "node scripts/ai-service.mjs dataset",
     "test:security": "npm run evidence:deps && node scripts/security-tests.mjs",
     "test:security-report": "node scripts/evidence/s3-security-report.mjs",
     "seed:generate": "node scripts/generate-synthetic-data.mjs && prettier --write backend/seed-data",

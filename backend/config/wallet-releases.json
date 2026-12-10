@@ -1,0 +1,6 @@
+{
+  "_comment": "Released UniVault wallet versions per platform (Decision 072). A wallet whose UniVault-Wallet header names a version not listed here counts as device_unrecognised in verification events. Add a version on release (wallet/app.config.ts `version`); never remove one still in use. current = the newest release.",
+  "current": "0.1.0",
+  "android": ["0.1.0"],
+  "ios": ["0.1.0"]
+}

@@ -1,0 +1,43 @@
+{
+  "version": "dataset-v1",
+  "contract_version": "1.1",
+  "seed": 20261209,
+  "config_sha256": "fa024dfa4810233450ab9fcc5c2d3ea4cff02594f0e5e32dae28b6b13e8d93fa",
+  "real_input_sha256": "e0af2066b766435c58d041def69ac62186b9cc89477441ee191e60a3bde128d2",
+  "source_commit": "269c579bd1a3458dd6eaebad32fc0557b971d75d-dirty",
+  "generated_at": "2026-12-10T02:07:01Z",
+  "counts": {
+    "rows": 31095,
+    "by_source": {
+      "real": 0,
+      "synthetic": 31095
+    },
+    "by_scenario": {
+      "burst_sessions": 1082,
+      "credential_multi_verifier": 377,
+      "fetch_limit_abuse": 124,
+      "normal": 26992,
+      "odd_hour_activity": 489,
+      "repeated_failures": 909,
+      "stale_status_spike": 413,
+      "unrecognised_device": 709
+    },
+    "episodes": 62,
+    "by_split": {
+      "train": 16695,
+      "validation": 6966,
+      "test": 7434
+    },
+    "excluded_anomaly_rows": 0
+  },
+  "csv_bytes": 10241408,
+  "csv_committed": true,
+  "files": {
+    "dataset.csv": "9f93403fe6733907d878db45af8d7623cbc6e7b53d0a57931a4f812e9e416006",
+    "datasheet.md": "3e96642e943b1d3cd6debcc2ae78457bb1fb1547277d29e81aff6892fa7ae2dc",
+    "test.csv": "462be7eb22ebac5ae1a5dbe58fc3f824d2ca64991f221f328856a8e9221ed65e",
+    "train.csv": "a66c15863f7576d7b7bbcde057a294bf471b68ba739481e576667e1bc45b7d97",
+    "validation-report.md": "712a0879a6008225aa3aaf55b73bbafca3231f9ba6f5abdc623b07f88540459a",
+    "validation.csv": "dd4039e67129935990ecb08d0c8249ef0b76b609f378c1b94509d2cfc39525c7"
+  }
+}

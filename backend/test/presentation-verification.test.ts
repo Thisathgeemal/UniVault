@@ -1218,6 +1218,15 @@ describe('status rules and evidence (Decisions 060, 061)', () => {
     expect(JSON.stringify(result)).not.toContain(CREDENTIAL_ID);
   });
 
+  it('the credential reference is readable in memory but never serialised (Decision 071)', async () => {
+    const result = await employmentAnswer(answering('valid', 5));
+    expect(result.outcome).toBe('accepted');
+    expect(result.credentialRef).toBe(`employer-a|${CREDENTIAL_ID}`);
+    expect(Object.keys(result)).not.toContain('credentialRef');
+    expect({ ...result }).not.toHaveProperty('credentialRef');
+    expect(JSON.stringify(result)).not.toContain(CREDENTIAL_ID);
+  });
+
   it('not checked (unknown issuer): no evidence', async () => {
     const result = await verifyPresentationForSession(
       vp(

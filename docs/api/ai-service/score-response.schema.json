@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:univault:ai-service:contract:1.0:score-response",
-  "title": "UniVault AI service: score response (contract 1.0)",
+  "$id": "urn:univault:ai-service:contract:1.1:score-response",
+  "title": "UniVault AI service: score response (contract 1.1)",
   "description": "The anomaly score of one event (200 from POST /score). Advisory only: it never changes a cryptographic outcome (Decision 069).",
   "type": "object",
   "additionalProperties": false,
@@ -43,7 +43,10 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["feature", "contribution"],
+        "required": [
+          "feature",
+          "contribution"
+        ],
         "properties": {
           "feature": {
             "description": "A request field name (event or context), e.g. org_sessions_1h.",
@@ -65,7 +68,11 @@
       "pattern": "^[A-Za-z0-9-]{8,64}$"
     },
     "contract_version": {
-      "const": "1.0"
+      "enum": [
+        "1.0",
+        "1.1"
+      ],
+      "description": "The contract version of the request this answers (the service echoes it: \"1.0\" or \"1.1\")."
     }
   }
 }

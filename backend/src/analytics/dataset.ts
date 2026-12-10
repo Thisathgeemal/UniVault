@@ -35,6 +35,9 @@ export interface DatasetRow {
   device_platform: string | null;
   wallet_version: string | null;
   network_hint: string | null;
+  credential_verifications_1h: number | null;
+  credential_distinct_verifiers_1h: number | null;
+  device_unrecognised: boolean | null;
   schema_version: number;
 }
 export interface SyntheticRow extends DatasetRow {
@@ -155,9 +158,27 @@ export const DATASET_COLUMNS: readonly {
       'HMAC-SHA256 of the client address /24 (IPv4) or /48 (IPv6) with a key of the UTC day (32 hex): equal within a day for one network, unrelated across days. Never an address.',
   },
   {
+    name: 'credential_verifications_1h',
+    type: 'integer | null',
+    description:
+      'verified / rejected with an identified credential (signature and integrity passed): presentations of the same credential in the hour up to and including this one, any verifier (schema version 3; Decision 071). Counts only: the keyed credential hash is never exported.',
+  },
+  {
+    name: 'credential_distinct_verifiers_1h',
+    type: 'integer | null',
+    description:
+      'The same window: distinct verifier organisations among those presentations, this one included (schema version 3).',
+  },
+  {
+    name: 'device_unrecognised',
+    type: 'boolean | null',
+    description:
+      'The wallet header was missing, its platform unknown or its version not in backend/config/wallet-releases.json (schema version 3; Decision 072); null = no wallet contact in this event.',
+  },
+  {
     name: 'schema_version',
     type: 'integer',
-    description: 'The event schema version (1, or 2 from migration 0025).',
+    description: 'The event schema version (1; 2 from migration 0025; 3 from migration 0026).',
   },
   {
     name: 'is_anomaly',
@@ -217,6 +238,9 @@ export function datasetRow(
     device_platform: event.devicePlatform,
     wallet_version: event.walletVersion,
     network_hint: event.networkHint,
+    credential_verifications_1h: event.credentialVerifications1h,
+    credential_distinct_verifiers_1h: event.credentialDistinctVerifiers1h,
+    device_unrecognised: event.deviceUnrecognised,
     schema_version: event.schemaVersion,
   };
 }

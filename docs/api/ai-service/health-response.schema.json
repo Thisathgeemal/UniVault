@@ -1,14 +1,24 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:univault:ai-service:contract:1.0:health-response",
-  "title": "UniVault AI service: health response (contract 1.0)",
+  "$id": "urn:univault:ai-service:contract:1.1:health-response",
+  "title": "UniVault AI service: health response (contract 1.1)",
   "description": "200 from GET /health (no token). Versions only: nothing sensitive.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["status", "service", "service_version", "model_version", "contract_version"],
+  "required": [
+    "status",
+    "service",
+    "service_version",
+    "model_version",
+    "contract_version"
+  ],
   "properties": {
-    "status": { "const": "ok" },
-    "service": { "const": "univault-ai" },
+    "status": {
+      "const": "ok"
+    },
+    "service": {
+      "const": "univault-ai"
+    },
     "service_version": {
       "description": "The service's own version (semantic versioning).",
       "type": "string",
@@ -18,6 +28,12 @@
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
     },
-    "contract_version": { "const": "1.0" }
+    "contract_version": {
+      "enum": [
+        "1.0",
+        "1.1"
+      ],
+      "description": "The newest contract version the service implements (\"1.1\"; it also accepts \"1.0\" requests)."
+    }
   }
 }

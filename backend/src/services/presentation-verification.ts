@@ -155,6 +155,14 @@ export interface PresentationVerification {
   firstFailureCode: ReasonCode | null;
   /** What the revocation_status check saw (Decision 061); null when it did not run (no UniVault issuer named). */
   status: StatusEvidence | null;
+  /**
+   * `<issuer id>|<jti>` of the presented credential, ONLY when its issuer signature and integrity passed (Decision 071):
+   * the input of the credential activity hash (credential-activity.ts). IN MEMORY ONLY: never stored, logged, returned
+   * or put into an event (recordResult() and the event builder never read it). Absent otherwise. A NON-ENUMERABLE
+   * property: JSON.stringify, spreads, Object.keys and equality checks never see it, so the credential id cannot leave
+   * by serialising the result.
+   */
+  readonly credentialRef?: string;
 }
 
 /** What the session says the answer must match. */
@@ -414,6 +422,8 @@ interface Evaluated {
   /** crypto-core's result: vct and disclosedClaims only for a trusted credential. */
   crypto: PresentationVerificationResult | null;
   issuerId: string | null;
+  /** `<issuer id>|<jti>` when this presentation's signature and integrity passed and its jti is an id (Decision 071). */
+  credentialRef: string | null;
 }
 
 /**
@@ -651,6 +661,14 @@ async function evaluate(
     statusEvidence,
     crypto,
     issuerId,
+    credentialRef:
+      issuerId &&
+      signature.status === 'passed' &&
+      integrity.status === 'passed' &&
+      typeof payload?.jti === 'string' &&
+      UUID.test(payload.jti)
+        ? `${issuerId}|${payload.jti}` // credential-activity.ts credentialRefOf()
+        : null,
   };
 }
 
@@ -797,7 +815,7 @@ async function checkAnswer(
           ),
         )
       : null;
-  return {
+  const result: PresentationVerification = {
     outcome,
     checks,
     disclosedClaims,
@@ -808,4 +826,7 @@ async function checkAnswer(
     status:
       evaluated.find((e) => e.checks.revocation_status === revocation)?.statusEvidence ?? null,
   };
+  if (trusted && first!.credentialRef)
+    Object.defineProperty(result, 'credentialRef', { value: first!.credentialRef, enumerable: false });
+  return result;
 }

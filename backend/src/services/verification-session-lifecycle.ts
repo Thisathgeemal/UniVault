@@ -94,6 +94,7 @@ export interface TransitionEvent {
     | 'verificationDurationMs'
     | 'handlingMs'
     | 'requestObjectMs'
+    | 'credentialCounts'
   >;
 }
 

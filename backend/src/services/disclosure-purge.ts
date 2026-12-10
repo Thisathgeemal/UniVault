@@ -10,9 +10,12 @@
  * - With `eventRetentionDays` (VERIFICATION_EVENT_RETENTION_DAYS, Decision 062) each run also deletes the verification
  *   events older than that (purgeVerificationEvents(): each chain keeps a checkpoint hash). A failure of one purge
  *   never stops the other.
+ * - Every run also deletes credential activity rows older than 24 hours (purgeCredentialActivity(), Decision 071; they
+ *   are also purged at start-up and in every insert). A failure there never stops the other purges either.
  */
 import type { Logger } from 'pino';
 import type { Db } from '../db/client.js';
+import { purgeCredentialActivity } from './credential-activity.js';
 import { purgeVerificationEvents } from './verification-events.js';
 import { purgeExpiredDisclosures } from './verification-results.service.js';
 
@@ -34,15 +37,33 @@ export function startDisclosurePurge(options: {
   eventRetentionDays?: number;
   /** Tests only: the event purge itself. */
   purgeEvents?: (db: Db, cutoff: Date) => Promise<number>;
+  /** Tests only: the credential activity purge itself. */
+  purgeActivity?: (db: Db, now: Date) => Promise<number>;
 }): DisclosurePurge {
   const { db, logger } = options;
   const now = options.now ?? (() => new Date());
   const purge = options.purge ?? purgeExpiredDisclosures;
   const purgeEvents = options.purgeEvents ?? purgeVerificationEvents;
+  const purgeActivity = options.purgeActivity ?? purgeCredentialActivity;
   let running: Promise<number | null> | null = null;
+
+  /** The credential activity purge of one run (24 hours, Decision 071): logged on its own, never fails the run. */
+  const runActivityPurge = async (at: Date): Promise<void> => {
+    try {
+      const deleted = await purgeActivity(db, at);
+      if (deleted > 0)
+        logger.info({ purged: deleted }, 'Credential activity older than 24 hours deleted');
+    } catch (error) {
+      logger.warn(
+        { errorClass: error instanceof Error ? error.constructor.name : typeof error },
+        'Scheduled purge of credential activity failed: tried again at the next interval',
+      );
+    }
+  };
 
   /** The event purge of one run: logged on its own, never fails the run. */
   const runEventPurge = async (at: Date): Promise<void> => {
+    await runActivityPurge(at);
     if (options.eventRetentionDays === undefined) return;
     try {
       const deleted = await purgeEvents(

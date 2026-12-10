@@ -30,6 +30,7 @@ import {
   type VerificationEventType,
   type VerificationSession,
 } from '../db/schema.js';
+import { isDeviceUnrecognised } from './wallet-releases.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Executor = Db | Tx;
@@ -37,8 +38,10 @@ type Executor = Db | Tx;
 /**
  * Bump with any change of the stored fields or their meaning (and document it in verification-events.md).
  * 2 (migration 0025, Decision 067): `handling_ms` and `request_object_ms`; the hash covers them only from version 2 on.
+ * 3 (migration 0026, Decisions 071, 072): `credential_verifications_1h`, `credential_distinct_verifiers_1h` and
+ *   `device_unrecognised`; the hash covers them only from version 3 on.
  */
-export const EVENT_SCHEMA_VERSION = 2;
+export const EVENT_SCHEMA_VERSION = 3;
 export const PLATFORM_CHAIN = 'platform';
 /** VERIFICATION_EVENT_RETENTION_DAYS default. */
 export const DEFAULT_EVENT_RETENTION_DAYS = 180;
@@ -90,8 +93,17 @@ export interface EventInput {
   /** The request_uri's own work (request_retrieved; Decision 067). */
   requestObjectMs?: number | null;
   requestFetchCount?: number | null;
+  /** The wallet's header; device_unrecognised is derived from it (Decision 072), never passed in. */
   device?: DeviceHint | null;
   networkHint?: string | null;
+  /**
+   * The credential's activity counts (credential-activity.ts, Decision 071): verified / rejected only, and only when the
+   * checks identified the credential. Counts only: the activity hash never reaches an event.
+   */
+  credentialCounts?: {
+    credentialVerifications1h: number;
+    credentialDistinctVerifiers1h: number;
+  } | null;
 }
 
 /** The fields of a row that its hash covers (all but event_hash), in the form both writer and verifier read. */
@@ -112,8 +124,8 @@ export function canonicalJson(value: unknown): string {
 
 /**
  * SHA-256 (hex) of the row's canonical JSON; prev_hash is part of it. The fields of version 2 (Decision 067) are part of it
- * only in rows of version 2 or later: a version 1 row hashes exactly as it did when it was written (canonicalJson drops
- * undefined), so the chains written before migration 0025 still verify.
+ * only in rows of version 2 or later, those of version 3 (Decisions 071, 072) only in rows of version 3 or later: an older
+ * row hashes exactly as it did when it was written (canonicalJson drops undefined), so earlier chains still verify.
  */
 export const eventHashOf = (row: HashedRow): string =>
   createHash('sha256')
@@ -139,6 +151,11 @@ export const eventHashOf = (row: HashedRow): string =>
         verificationDurationMs: row.verificationDurationMs,
         handlingMs: row.schemaVersion >= 2 ? row.handlingMs : undefined,
         requestObjectMs: row.schemaVersion >= 2 ? row.requestObjectMs : undefined,
+        credentialVerifications1h:
+          row.schemaVersion >= 3 ? row.credentialVerifications1h : undefined,
+        credentialDistinctVerifiers1h:
+          row.schemaVersion >= 3 ? row.credentialDistinctVerifiers1h : undefined,
+        deviceUnrecognised: row.schemaVersion >= 3 ? row.deviceUnrecognised : undefined,
         requestFetchCount: row.requestFetchCount,
         devicePlatform: row.devicePlatform,
         walletVersion: row.walletVersion,
@@ -164,6 +181,9 @@ export async function recordEvent(tx: Tx, input: EventInput): Promise<Verificati
   if (!reasonCodes.every((code) => REASON_CODE.test(code)))
     throw new TypeError('event reason codes are fixed codes');
   const device = input.device ?? null;
+  const counts = input.credentialCounts ?? null;
+  if (counts && input.type !== 'verified' && input.type !== 'rejected')
+    throw new TypeError('credential counts belong to a checked presentation');
   const chainKey = chainKeyOf(input.orgId);
   await tx.insert(verificationEventChains).values({ chainKey }).onConflictDoNothing();
   const [head] = await tx
@@ -205,6 +225,9 @@ export async function recordEvent(tx: Tx, input: EventInput): Promise<Verificati
     networkHint: input.networkHint ?? null,
     schemaVersion: EVENT_SCHEMA_VERSION,
     prevHash: head!.lastHash,
+    credentialVerifications1h: counts ? counts.credentialVerifications1h : null,
+    credentialDistinctVerifiers1h: counts ? counts.credentialDistinctVerifiers1h : null,
+    deviceUnrecognised: device ? isDeviceUnrecognised(device) : null,
   };
   const event: VerificationEvent = { ...row, eventHash: eventHashOf(row) };
   await tx.insert(verificationEvents).values(event);

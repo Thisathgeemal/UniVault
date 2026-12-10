@@ -79,3 +79,63 @@ def post_score(
         all_headers[TOKEN_HEADER] = token
     data = body if isinstance(body, bytes | str) else json.dumps(body)
     return client.post("/score", data=data, content_type=content_type, headers=all_headers)
+
+
+# --- the dataset pipeline (docs/ai/dataset-v1.md) -------------------------------------------------
+
+PIPELINE_CONFIG = Path(__file__).resolve().parents[1] / "pipeline" / "config" / "dataset-v1.yaml"
+
+
+def small_config_data() -> dict[str, Any]:
+    """dataset-v1.yaml shrunk for tests: 10 days from Friday 20 Nov 2026 (a Saturday, a Sunday and
+    the Poya day of 24 Nov inside), 7 verifiers, 4 episodes per scenario (2 per extra)."""
+    import yaml
+
+    data: dict[str, Any] = yaml.safe_load(PIPELINE_CONFIG.read_text(encoding="utf-8"))
+    data["seed"] = 7
+    data["period"] = {"start": "2026-11-20", "days": 10}
+    data["organisations"] = {"recruiter": 3, "bank": 2, "retailer": 2}
+    for spec in data["anomalies"]["scenarios"].values():
+        spec["episodes"] = 4
+    for spec in data["anomalies"]["extras"].values():
+        spec["episodes"] = 2
+    data["validation"].update(
+        {
+            "min_episodes_per_scenario": 4,
+            "min_rows_per_scenario": 20,
+            "anomaly_share": [0.03, 0.5],
+            "point_in_time_sample": 150,
+        }
+    )
+    data["backend_wallet_releases"] = str(
+        Path(__file__).resolve().parents[2] / "backend" / "config" / "wallet-releases.json"
+    )
+    return data
+
+
+def write_config(directory: Path, data: dict[str, Any], name: str = "config.yaml") -> Path:
+    import yaml
+
+    path = directory / name
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8", newline="\n")
+    return path
+
+
+@pytest.fixture(scope="session")
+def small_config_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return write_config(tmp_path_factory.mktemp("pipeline-config"), small_config_data())
+
+
+@pytest.fixture(scope="session")
+def small_config(small_config_path: Path) -> dict[str, Any]:
+    from pipeline.common import load_config
+
+    return load_config(small_config_path)
+
+
+@pytest.fixture(scope="session")
+def small_build(small_config: dict[str, Any]) -> dict[str, Any]:
+    """One synthetic-only build of the small config, shared (read-only) by the pipeline tests."""
+    from pipeline.run import build
+
+    return build(small_config, None)

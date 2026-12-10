@@ -38,7 +38,7 @@ npm run dev                 # http://localhost:4000/api/v1/health
 | `npm run org:unverify`                                                                                                       | The same, taking it back                                                                                                                                                                                                                                                                    |
 | `npm run analytics:export -- --from <date> --to <date> --out analytics-out/events.csv`                                       | Verification events of the period (UTC days, `to` inclusive) as CSV or JSON Lines (`--format jsonl`), pseudonymised per export unless `--keep-org-ids`, plus `<out>.dictionary.json`. **Backend stopped** with PGlite (checked). Decision 062                                               |
 | `npm run analytics:verify-chain`                                                                                             | Recomputes every verification-event hash chain from its checkpoint; prints OK per chain or the first broken event; exit code 1 if broken. **Backend stopped** with PGlite (checked). Decision 064                                                                                           |
-| `npm run analytics:generate-synthetic -- --days 30 --orgs 5 --anomaly-rate 0.03 --seed 42 --out analytics-out/synthetic.csv` | A labelled, deterministic SYNTHETIC dataset for the Sprint 4 anomaly service (never written to the database), plus its dictionary; prints a summary                                                                                                                                         |
+| `npm run analytics:generate-synthetic -- --days 30 --orgs 5 --anomaly-rate 0.03 --seed 42 --out analytics-out/synthetic.csv` | A labelled, deterministic SYNTHETIC dataset (never written to the database), plus its dictionary; prints a summary. **Superseded** by the Python dataset pipeline (`npm run ai:dataset`, Decision 073, docs/ai/dataset-v1.md); kept working                                                 |
 
 `dev`, `build`, `typecheck`, `test`, `test:coverage`, `keys:init` and `db:seed:demo` run
 `build:deps` first (npm `pre` scripts), so crypto-core is always up to date.
@@ -103,7 +103,9 @@ src/
   services/presentation-verification.ts      THE check of a presentation: five checks, 38 reason codes, computeOutcome(), limits and the 5 s time limit, RS256 + key windows, status freshness (Decisions 043, 044, 053, 056–059)
   services/disclosure-purge.ts               the scheduled retention purge (VERIFICATION_PURGE_INTERVAL_MINUTES, Decision 054), also of verification events
   services/verification-events.ts            THE insert of verification events (allow-list, hash chain), network hints, chain check, purge (Decisions 062–064)
-  services/verification-events-api.ts        GET /verifier/events: the organisation's events, cursor (Decision 062)
+  services/verification-events-api.ts        GET /verifier/events: the organisation's events, cursor (Decision 062); never the credential counts
+  services/credential-activity.ts            keyed daily credential hashes → the two credential counts of an event, 24 h purge (Decision 071)
+  services/wallet-releases.ts                the released wallet versions (config/wallet-releases.json) → device_unrecognised (Decision 072)
   analytics/                                 analytics:* commands (cli.ts), dataset columns and dictionary (dataset.ts), synthetic generator (synthetic.ts)
   services/data-key-rotation.ts              keys:rotate-data-key: re-encryption in batches under a new data key (Decision 055)
   services/disclosure-cipher.ts              AES-256-GCM sealing of disclosed claims, AAD = session id (Decision 050)
@@ -121,6 +123,7 @@ src/
                          events-server (Decision 034)
   keys/key-store.ts      the ONLY owner of private keys and data keys (file or env bundle, decrypt once)
   keys/startup-check.ts  start-up key check (strict in production)
+config/                  wallet-releases.json: released wallet versions per platform (add a release before it reaches holders)
 migrations/              versioned SQL migrations (source of truth for the schema)
 seed-data/               synthetic test data (scripts/generate-synthetic-data.mjs)
 test/                    config, HTTP (supertest), database and server-process tests; wallet-receive.test.ts and
@@ -304,6 +307,9 @@ It works within one server process: several need a broker behind the `StatusEven
 | Variable                            | Default | Meaning                                                                                                                 |
 | ----------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `VERIFICATION_EVENT_RETENTION_DAYS` | `180`   | Days events are kept (1–3650); purged at start-up and every `VERIFICATION_PURGE_INTERVAL_MINUTES`, checkpoint per chain |
+
+`credential_activity` rows (Decision 071) are kept 24 hours (fixed), purged at start-up, by the same scheduler and before every insert;
+their key is the key store data key `credential-activity` (`npm run keys:init`).
 
 **`.env.example`:** see `backend/.env.example` for every variable.
 

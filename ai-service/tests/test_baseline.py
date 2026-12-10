@@ -21,6 +21,10 @@ PATTERNS = {
     "anomaly-replay-attempts": "org_wrong_nonce_1h",
     "anomaly-fetch-limit-abuse": "org_fetch_limit_exceeded_1h",
     "anomaly-stale-status-spike": "org_status_stale_1h",
+    # contract 1.1
+    "v11-anomaly-credential-multi-verifier": "credential_distinct_verifiers_1h",
+    "v11-anomaly-unrecognised-device": "org_unrecognised_device_1h",
+    "v11-anomaly-repeated-failures": "org_failures_1h",
 }
 
 
@@ -29,7 +33,7 @@ def request(name: str) -> ScoreRequest:
 
 
 def test_every_anomaly_example_has_a_pattern() -> None:
-    anomalies = [n for n in example_names("score-request.valid") if n.startswith("anomaly-")]
+    anomalies = [n for n in example_names("score-request.valid") if "anomaly-" in n]
     assert sorted(PATTERNS) == anomalies
 
 
@@ -92,3 +96,46 @@ def test_the_scorer_is_deterministic() -> None:
 def test_ramp_and_odd_hour() -> None:
     assert [ramp(v, 2, 6) for v in (0, 2, 4, 6, 9)] == [0.0, 0.0, 0.5, 1.0, 1.0]
     assert [odd_hour(h) for h in (0, 1, 4, 5, 6, 12, 23)] == [0.5, 1, 1, 0.5, 0, 0, 0]
+
+
+# --- contract 1.1 rules ------------------------------------------------------------------------
+
+
+def _v11(**changes: object) -> ScoreRequest:
+    body = load_example("score-request.valid.v11-normal-verified")
+    for key, value in changes.items():
+        part = "event" if key in body["event"] else "context"
+        body[part][key] = value
+    return ScoreRequest.model_validate(body, strict=False)
+
+
+def test_one_verifier_for_the_credential_is_normal_three_cross_the_threshold() -> None:
+    normal = round(1 / (1 + math.exp(-BIAS)), 4)
+    assert BaselineScorer().score(_v11(credential_distinct_verifiers_1h=1)).score == normal
+    two = BaselineScorer().score(
+        _v11(credential_verifications_1h=2, credential_distinct_verifiers_1h=2)
+    )
+    assert normal < two.score < DEFAULT_THRESHOLD
+    three = BaselineScorer().score(
+        _v11(credential_verifications_1h=3, credential_distinct_verifiers_1h=3)
+    )
+    assert three.score >= DEFAULT_THRESHOLD
+    assert three.reasons[0].feature == "credential_distinct_verifiers_1h"
+
+
+def test_an_unreleased_wallet_alone_is_a_hint_a_burst_of_them_an_anomaly() -> None:
+    one = BaselineScorer().score(_v11(device_unrecognised=True))
+    assert 0.018 < one.score < DEFAULT_THRESHOLD
+    assert [r.feature for r in one.reasons] == ["device_unrecognised"]
+    burst = BaselineScorer().score(_v11(device_unrecognised=True, org_unrecognised_device_1h=6))
+    assert burst.score >= DEFAULT_THRESHOLD
+
+
+def test_an_unknown_platform_is_not_counted_twice() -> None:
+    result = BaselineScorer().score(_v11(device_platform="unknown", device_unrecognised=True))
+    assert [r.feature for r in result.reasons] == ["device_platform"]
+
+
+def test_a_1_0_request_never_fires_a_1_1_rule() -> None:
+    result = BaselineScorer().score(request("normal-verified"))
+    assert result.reasons == ()

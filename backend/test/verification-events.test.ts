@@ -30,8 +30,11 @@ const HINT = /^[0-9a-f]{32}$/;
 const COLUMNS = [
   'chainKey',
   'chainSeq',
+  'credentialDistinctVerifiers1h',
   'credentialType',
+  'credentialVerifications1h',
   'devicePlatform',
+  'deviceUnrecognised',
   'eventHash',
   'eventType',
   'fetchAfterCreateMs',
@@ -140,7 +143,7 @@ describe('one event per step, with its fields', () => {
       requestFetchCount: 0,
       devicePlatform: null,
       networkHint: null,
-      schemaVersion: 2,
+      schemaVersion: 3,
       handlingMs: null,
       requestObjectMs: null,
     });

@@ -18,6 +18,7 @@ import { checkIssuerKeysAtStartup } from './keys/startup-check.js';
 import { createLogger } from './lib/logger.js';
 import { startDisclosurePurge } from './services/disclosure-purge.js';
 import { purgeVerificationEvents } from './services/verification-events.js';
+import { purgeCredentialActivity } from './services/credential-activity.js';
 import { purgeExpiredDisclosures } from './services/verification-results.service.js';
 
 function readConfig(): AppConfig {
@@ -56,6 +57,10 @@ logger.info(`Database connected (${database.driver})`);
   const cutoff = new Date(Date.now() - config.VERIFICATION_EVENT_RETENTION_DAYS * 86_400_000);
   const events = await purgeVerificationEvents(database.db, cutoff).catch(() => null);
   if (events) logger.info({ purged: events }, 'Verification events past their retention deleted');
+  // and credential activity older than 24 hours (Decision 071)
+  const activity = await purgeCredentialActivity(database.db, new Date()).catch(() => null);
+  if (activity)
+    logger.info({ purged: activity }, 'Credential activity older than 24 hours deleted');
 }
 
 // Issuer signing keys: load and check every active key before accepting requests (Decision 014).

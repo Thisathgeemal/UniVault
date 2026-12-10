@@ -79,6 +79,16 @@ is why the key stays in the key store and the export holds per-export pseudonyms
   the log store) is future work. The chain still detects partial edits, deletions and insertions by anyone who does
   not rewrite everything after them.
 
+## 3.1 Schema version 3 (migration 0026, Decisions 071 and 072)
+
+- `credential_verifications_1h` / `credential_distinct_verifiers_1h`: two numbers, computed at the verification from the separate,
+  short-lived `credential_activity` table (keyed daily hashes, purged after 24 h, never exported or returned:
+  [credential-activity.md](credential-activity.md)). The event holds no hash and no credential id; a CHECK allows the counts only on
+  `verified` / `rejected` rows, both or neither, distinct ≤ total.
+- `device_unrecognised`: the wallet header missing, its platform unknown or its version not in `backend/config/wallet-releases.json`.
+  A release-list check, never a device identity: no fingerprint, installation id or User-Agent is read (that would be tracking).
+- The three fields are in the hash of version 3 rows; version 1 and 2 rows verify unchanged.
+
 ## 4. Retention
 
 - `VERIFICATION_EVENT_RETENTION_DAYS` (default **180**, 1–3650) in `backend/src/config/env.ts`.
@@ -91,13 +101,13 @@ is why the key stays in the key store and the export holds per-export pseudonyms
 
 ## 5. Access
 
-| Who                  | What                                                                                                                               |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `verifier_admin`     | `GET /api/v1/verifier/events`: own organisation's events only, without network hint or hashes; `no-store`; rate limited            |
-| `verifier_officer`   | No access (403)                                                                                                                    |
-| Other organisations  | Never: the organisation comes from the token; refusals without a session are on the platform chain, which no organisation can list |
-| Platform operator    | `npm run analytics:export` / `verify-chain` on the server (database access); exports pseudonymised unless `--keep-org-ids`         |
-| Anomaly service (S4) | Pseudonymised exports only                                                                                                         |
+| Who                  | What                                                                                                                                                                                                                                               |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verifier_admin`     | `GET /api/v1/verifier/events`: own organisation's events only, without network hint, hashes or the credential counts (schema version 3: the distinct-verifier count would tell a verifier the holder was seen elsewhere); `no-store`; rate limited |
+| `verifier_officer`   | No access (403)                                                                                                                                                                                                                                    |
+| Other organisations  | Never: the organisation comes from the token; refusals without a session are on the platform chain, which no organisation can list                                                                                                                 |
+| Platform operator    | `npm run analytics:export` / `verify-chain` on the server (database access); exports pseudonymised unless `--keep-org-ids`                                                                                                                         |
+| Anomaly service (S4) | Pseudonymised exports only                                                                                                                                                                                                                         |
 
 ## 6. DPIA-style note (Sri Lanka PDPA No. 9 of 2022)
 

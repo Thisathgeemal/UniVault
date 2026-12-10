@@ -14,6 +14,10 @@ The ramps start above normal traffic (a verifier has about 1-6 sessions an hour,
 reach full strength at the size of the injected anomalies, so one fully matched pattern alone scores
 at least 0.73 (above the default threshold 0.7) and normal traffic about 0.02.
 
+Contract 1.1 adds four rules for the two new signals (credential_multi_verifier,
+unrecognised_device); their fields are None in a 1.0 request, so they never fire for one and
+1.0 scores are unchanged.
+
 Reasons: each rule names the request field it reads; contributions are summed per field and given as
 shares of the total, largest first (ties in RULES order), at most 5.
 """
@@ -133,6 +137,36 @@ RULES: Final[tuple[Rule, ...]] = (
         "org_distinct_network_hints_1h",
         1.5,
         lambda r: ramp(r.context.org_distinct_network_hints_1h, 20, 40),
+    ),
+    # contract 1.1, credential_multi_verifier: one credential shown to several verifiers within an
+    # hour (normal: 1 verifier, this one; the counts include the event)
+    Rule(
+        "credential_multi_verifier",
+        "credential_distinct_verifiers_1h",
+        5.5,
+        lambda r: ramp(r.context.credential_distinct_verifiers_1h or 0, 1, 3),
+    ),
+    Rule(
+        "credential_reuse",
+        "credential_verifications_1h",
+        2.0,
+        lambda r: ramp(r.context.credential_verifications_1h or 0, 2, 6),
+    ),
+    # contract 1.1, unrecognised_device: a known platform with a version that was never released
+    # (an unknown platform is unknown_device above: not counted twice), and many such contacts
+    Rule(
+        "unreleased_wallet",
+        "device_unrecognised",
+        1.5,
+        lambda r: float(
+            r.event.device_unrecognised is True and r.event.device_platform in ("android", "ios")
+        ),
+    ),
+    Rule(
+        "unrecognised_device_burst",
+        "org_unrecognised_device_1h",
+        5.0,
+        lambda r: ramp(r.context.org_unrecognised_device_1h or 0, 2, 6),
     ),
 )
 

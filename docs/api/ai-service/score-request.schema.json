@@ -1,15 +1,22 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:univault:ai-service:contract:1.0:score-request",
-  "title": "UniVault AI service: score request (contract 1.0)",
-  "description": "One verification event to score (POST /score). The backend computes every feature; the AI service never reads the database. Codes, counts and times only: never a claim, claim name, name, id, nonce, state, handle, network hint, IP address, token or free text (Decision 070). Field names and ranges follow the verification events dataset (docs/analytics/verification-events.md §3).",
+  "$id": "urn:univault:ai-service:contract:1.1:score-request",
+  "title": "UniVault AI service: score request (contract 1.1; accepts 1.0)",
+  "description": "One verification event to score (POST /score). Contract 1.1 adds four fields (device_unrecognised, credential_verifications_1h, credential_distinct_verifiers_1h, org_unrecognised_device_1h): required in a 1.1 request, absent from a 1.0 request. The backend computes every feature; the AI service never reads the database. Codes, counts and times only: never a claim, claim name, name, id, nonce, state, handle, network hint, IP address, token or free text (Decision 070). Field names and ranges follow the verification events dataset (docs/analytics/verification-events.md §3).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["contract_version", "event", "context"],
+  "required": [
+    "contract_version",
+    "event",
+    "context"
+  ],
   "properties": {
     "contract_version": {
-      "description": "The contract version the caller speaks. Must be exactly \"1.0\".",
-      "const": "1.0"
+      "description": "The contract version the caller speaks: \"1.1\" (current) or \"1.0\" (still accepted, without the 1.1 fields).",
+      "enum": [
+        "1.0",
+        "1.1"
+      ]
     },
     "event": {
       "description": "The event being scored: the fields of one verification_events row, without identifiers.",
@@ -51,18 +58,27 @@
         },
         "template_id": {
           "description": "The verification template id (Decision 040); null for a refusal that names no session.",
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
         },
         "template_version": {
           "description": "The template version; null when template_id is null.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1,
           "maximum": 1000
         },
         "credential_type": {
           "description": "The vct of a presented credential whose issuer signature was checked; null otherwise. Same pattern as the backend's CHECK.",
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^urn:[A-Za-z0-9:._-]{1,190}$"
         },
         "hour_of_day": {
@@ -79,7 +95,15 @@
         },
         "outcome": {
           "description": "The event's outcome (OUTCOME_OF); null for non-final events.",
-          "enum": ["accepted", "rejected", "declined", "expired", "cancelled", "refused", null]
+          "enum": [
+            "accepted",
+            "rejected",
+            "declined",
+            "expired",
+            "cancelled",
+            "refused",
+            null
+          ]
         },
         "reason_codes": {
           "description": "Fixed codes only: every failed check of a rejected presentation (REASON_CODES, presentation-verification.md §4), the refusal code of submission_refused (SUBMISSION_REFUSALS), or the whitelisted wallet error code of a decline (WALLET_ERROR_CODES + wallet_error). Empty when none apply.",
@@ -146,41 +170,77 @@
         },
         "status_result": {
           "description": "What the revocation_status check saw (Decision 061); null when no status was checked.",
-          "enum": ["active", "revoked", "superseded", "expired", "unknown", "unavailable", "stale", null]
+          "enum": [
+            "active",
+            "revoked",
+            "superseded",
+            "expired",
+            "unknown",
+            "unavailable",
+            "stale",
+            null
+          ]
         },
         "status_age_seconds": {
           "description": "Age of the status data used, in seconds; null when no status was checked.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0,
           "maximum": 31536000
         },
         "request_fetch_count": {
           "description": "How often the request object had been handed out (0-3 in practice; the dataset allows up to 10); null when the session is unknown.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0,
           "maximum": 10
         },
         "device_platform": {
           "description": "From the wallet's own UniVault-Wallet header (never a User-Agent); unknown = a client that did not identify as the wallet; null = no wallet contact in this event.",
-          "enum": ["android", "ios", "unknown", null]
+          "enum": [
+            "android",
+            "ios",
+            "unknown",
+            null
+          ]
         },
         "fetch_after_create_ms": {
           "description": "Milliseconds from session creation to the first request fetch; null before a fetch.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0,
           "maximum": 86400000
         },
         "response_after_fetch_ms": {
           "description": "Milliseconds from the first fetch to the wallet's answer; null before an answer.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0,
           "maximum": 86400000
         },
         "verification_duration_ms": {
           "description": "Milliseconds the presentation check took; null where not applicable (anything but verified / rejected).",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0,
           "maximum": 600000
+        },
+        "device_unrecognised": {
+          "description": "Contract 1.1 (Decision 072): true when the client did not identify as a RELEASED UniVault wallet (UniVault-Wallet header missing, platform unknown, or version not in backend/config/wallet-releases.json); false for a released wallet; null = no wallet contact in this event (exactly when device_platform is null). Never a device identifier.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       }
     },
@@ -250,11 +310,142 @@
         },
         "network_hint_sessions_1h": {
           "description": "Distinct sessions (any organisation) with the event's network hint in the last hour, within the same UTC day; null when the event has no network hint. The hint itself is never sent.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "credential_verifications_1h": {
+          "description": "Contract 1.1 (Decision 071): presentations of the SAME credential (any verifier) in the hour up to and including this event, counted by the backend from keyed day hashes it keeps 24 hours (never sent). Only for verified / rejected events whose credential the cryptographic checks identified (issuer signature and integrity passed); null otherwise. At least 1 (this event).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "credential_distinct_verifiers_1h": {
+          "description": "Contract 1.1 (Decision 071): distinct verifier organisations among those presentations, this one included; null exactly when credential_verifications_1h is null. At least 1, never more than credential_verifications_1h (the backend guarantees it; the schema cannot compare two fields).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "org_unrecognised_device_1h": {
+          "description": "Contract 1.1 (Decision 072): events of the organisation in the last hour (window ending at the event, inclusive) with device_unrecognised = true. 0 for an event without an organisation.",
+          "type": "integer",
           "minimum": 0,
           "maximum": 1000000
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "description": "Contract 1.1: the 1.1 fields are required.",
+      "if": {
+        "type": "object",
+        "properties": {
+          "contract_version": {
+            "const": "1.1"
+          }
+        },
+        "required": [
+          "contract_version"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "object",
+            "properties": {
+              "device_unrecognised": true
+            },
+            "required": [
+              "device_unrecognised"
+            ]
+          },
+          "context": {
+            "type": "object",
+            "properties": {
+              "credential_verifications_1h": true,
+              "credential_distinct_verifiers_1h": true,
+              "org_unrecognised_device_1h": true
+            },
+            "required": [
+              "credential_verifications_1h",
+              "credential_distinct_verifiers_1h",
+              "org_unrecognised_device_1h"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "description": "Contract 1.0: the 1.1 fields are not part of it and must be absent.",
+      "if": {
+        "type": "object",
+        "properties": {
+          "contract_version": {
+            "const": "1.0"
+          }
+        },
+        "required": [
+          "contract_version"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "object",
+            "not": {
+              "properties": {
+                "device_unrecognised": true
+              },
+              "required": [
+                "device_unrecognised"
+              ]
+            }
+          },
+          "context": {
+            "type": "object",
+            "not": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "credential_verifications_1h": true
+                  },
+                  "required": [
+                    "credential_verifications_1h"
+                  ]
+                },
+                {
+                  "properties": {
+                    "credential_distinct_verifiers_1h": true
+                  },
+                  "required": [
+                    "credential_distinct_verifiers_1h"
+                  ]
+                },
+                {
+                  "properties": {
+                    "org_unrecognised_device_1h": true
+                  },
+                  "required": [
+                    "org_unrecognised_device_1h"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
 }

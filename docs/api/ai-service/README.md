@@ -1,7 +1,8 @@
-# AI service REST contract 1.0
+# AI service REST contract 1.1
 
-**Status:** 1.0 (Wed 9 Dec 2026, Sprint 4) · **Decisions:** 068 (stateless scorer, features computed by the backend), 069 (advisory,
-fail open), 070 (service authentication, privacy) · **Design:** [ai-service-design.md](../../ai/ai-service-design.md) ·
+**Status:** 1.1 (Wed 9 Dec 2026, Sprint 4; 1.0 the same day, still accepted) · **Decisions:** 068 (stateless scorer, features computed
+by the backend), 069 (advisory, fail open), 070 (service authentication, privacy), 071 (credential activity counts), 072 (unrecognised
+client) · **Dataset:** [dataset-v1.md](../../ai/dataset-v1.md) · **Design:** [ai-service-design.md](../../ai/ai-service-design.md) ·
 **Service:** [`ai-service/`](../../../ai-service/README.md)
 
 The contract between the Node backend (the only client) and the Python anomaly service. **The JSON Schemas in this folder are the
@@ -44,7 +45,7 @@ Checks run in this order: token (401) → media type (415) → size (413) → va
 
 ```json
 {
-  "contract_version": "1.0",
+  "contract_version": "1.1",
   "event": {
     "event_type": "rejected",
     "template_id": "employment-verification",
@@ -60,7 +61,8 @@ Checks run in this order: token (401) → media type (415) → size (413) → va
     "device_platform": "android",
     "fetch_after_create_ms": 24000,
     "response_after_fetch_ms": 41000,
-    "verification_duration_ms": 6
+    "verification_duration_ms": 6,
+    "device_unrecognised": false
   },
   "context": {
     "org_sessions_1h": 9,
@@ -71,12 +73,16 @@ Checks run in this order: token (401) → media type (415) → size (413) → va
     "org_status_stale_1h": 0,
     "org_fetch_limit_exceeded_1h": 0,
     "org_distinct_network_hints_1h": 2,
-    "network_hint_sessions_1h": 7
+    "network_hint_sessions_1h": 7,
+    "credential_verifications_1h": 1,
+    "credential_distinct_verifiers_1h": 1,
+    "org_unrecognised_device_1h": 0
   }
 }
 ```
 
-Every field is **required**; "nullable" fields take `null` when they do not apply (the backend always sends every key). Unknown fields
+Every field of the request's version is **required** (§6: the four 1.1 fields are required in a 1.1 request and refused in a 1.0
+one); "nullable" fields take `null` when they do not apply (the backend always sends every key). Unknown fields
 anywhere → 400. No type coercion: `"10"` is not `10`, `true` is not `1`, `5.5` is not an integer.
 
 **`event`**: one `verification_events` row ([verification-events.md §3](../../analytics/verification-events.md)), without identifiers.
@@ -98,6 +104,7 @@ anywhere → 400. No type coercion: `"10"` is not `10`, `true` is not `1`, `5.5`
 | `fetch_after_create_ms`    | 0–86 400 000 or null                            | the event                                                            |
 | `response_after_fetch_ms`  | 0–86 400 000 or null                            | the event                                                            |
 | `verification_duration_ms` | 0–600 000 or null                               | the event (verified / rejected only)                                 |
+| `device_unrecognised` (1.1) | boolean or null                                | the event (schema version 3): the wallet header missing, its platform unknown or its version not in `backend/config/wallet-releases.json` (Decision 072); null = no wallet contact |
 
 **`context`**: windows that END at the event's `occurred_at` (inclusive), computed by the backend from `verification_events` (index
 `(org_id, occurred_at)`). For an event with no organisation the `org_*` values are 0.
@@ -113,13 +120,20 @@ anywhere → 400. No type coercion: `"10"` is not `10`, `true` is not `1`, `5.5`
 | `org_fetch_limit_exceeded_1h`   | 0–1 000 000        | `request_fetch_limit_exceeded` of the organisation, last hour                                       |
 | `org_distinct_network_hints_1h` | 0–1 000 000        | distinct non-null network hints in the organisation's events, last hour (a window across 00:00 UTC can count one network twice) |
 | `network_hint_sessions_1h`      | 0–1 000 000 or null | distinct sessions (any organisation) with this event's network hint, last hour, same UTC day; null without a hint. The hint itself is never sent |
+| `credential_verifications_1h` (1.1) | 1–1 000 000 or null | the event (schema version 3, Decision 071): presentations of this credential in the last hour, **this one included**, any verifier; null unless the event is `verified` / `rejected` with an identified credential (issuer signature and integrity passed). The credential is never sent, only the count |
+| `credential_distinct_verifiers_1h` (1.1) | 1–1 000 000 or null | the same window: distinct verifier organisations among those presentations, this one included; null exactly when the count is |
+| `org_unrecognised_device_1h` (1.1) | 0–1 000 000 (never null) | events of the organisation with `device_unrecognised = true`, last hour |
 
-**Left out of 1.0, and why** (any of them can come back as an additive 1.x field):
+The point-in-time rule of the training data (every window includes the event itself and never a later event) is in
+[dataset-v1.md §3](../../ai/dataset-v1.md).
+
+**Left out of 1.0 / 1.1, and why** (any of them can come back as an additive 1.x field):
 
 | Candidate                                  | Why not in 1.0                                                                                                     |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | `org`, `session`, `issuer_org`, `network_hint` | Identifiers (Decision 070): the service needs counts, not who                                                   |
-| `wallet_version`                           | Version drift is not an anomaly: a model would learn "new release = suspicious"                                    |
+| `wallet_version`                           | Version drift is not an anomaly: a model would learn "new release = suspicious". 1.1 sends `device_unrecognised` instead (released or not, Decision 072) |
+| Device identity (fingerprint, installation id) | Tracking a holder's phone across verifiers; never collected (Decision 072)                                     |
 | `handling_ms`, `request_object_ms`         | Always null in the synthetic training data (schema version 2 timings, not modelled by the generator)              |
 | `org_age_days`, `org_verified`             | Computable live (`organisations.created_at`, `verifier_profiles.verification_status`) but **absent from the training dataset**: the generator has no organisation age or verification, so the trained model could not use them (training / serving skew). Add them together with a generator change |
 
@@ -138,7 +152,7 @@ anywhere → 400. No type coercion: `"10"` is not `10`, `true` is not `1`, `5.5`
     { "feature": "reason_codes", "contribution": 0.0897 }
   ],
   "request_id": "0f8c2a51-6d3e-4b7a-9c1d-2e4f5a6b7c8d",
-  "contract_version": "1.0"
+  "contract_version": "1.1"
 }
 ```
 
@@ -146,13 +160,16 @@ anywhere → 400. No type coercion: `"10"` is not `10`, `true` is not `1`, `5.5`
 - `reasons`: at most 5, largest first; `feature` is a request field name; `contribution` is that feature's share of the evidence
   (the shares sum to 1 up to rounding); empty when nothing contributed.
 - `model_version` names the scorer (`baseline-0` now; the trained model gets its own).
+- `contract_version` **echoes the request's** (`"1.0"` or `"1.1"`).
 - **Advisory** (Decision 069): the backend never changes a cryptographic outcome because of it.
 
 ## 4. `GET /health` (200)
 
 ```json
-{ "status": "ok", "service": "univault-ai", "service_version": "0.1.0", "model_version": "baseline-0", "contract_version": "1.0" }
+{ "status": "ok", "service": "univault-ai", "service_version": "0.2.0", "model_version": "baseline-0", "contract_version": "1.1" }
 ```
+
+`contract_version` here is the newest version the service implements.
 
 ## 5. Errors
 
@@ -184,9 +201,18 @@ An error never contains a value from the request (only field paths, including th
 ## 6. Versioning
 
 - `contract_version` is in **every request and every response** (except errors, whose shape is the backend's). The service accepts
-  exactly the versions it implements (now `"1.0"`); anything else is a 400 at `contract_version`.
-- **Additive change → minor** (1.0 → 1.1): a new optional response field, a new nullable request field the backend may send, a new
-  code in an enum the service only reads. Both sides deploy in either order.
+  exactly the versions it implements (now `"1.0"` and `"1.1"`); anything else is a 400 at `contract_version`. A response carries the
+  request's version.
+- **Per-version fields:** a field added in a minor version is required in requests of that version and later and refused (400, unknown
+  field) in older ones, so a 1.0 request is exactly as valid as before and a 1.1 request cannot silently miss a feature. The schema
+  expresses it with `allOf` / `if contract_version` (`then: required`, `else: not required`); `ScoreRequest` checks the same
+  (`VERSION_FIELDS`, errors at `event.<name>` / `context.<name>`).
+- **Additive change → minor** (1.0 → 1.1): a new optional response field, a new request field (required only for the new version,
+  see above), a new code in an enum the service only reads. The service is deployed first; the backend switches its requests to the new
+  version when it computes the new fields.
+- **1.1** (9 Dec 2026): `event.device_unrecognised`, `context.credential_verifications_1h`, `context.credential_distinct_verifiers_1h`,
+  `context.org_unrecognised_device_1h` (Decisions 071, 072); `baseline-0` gained four rules (`credential_multi_verifier`,
+  `credential_reuse`, `unreleased_wallet`, `unrecognised_device_burst`); service version 0.2.0.
 - **Breaking change → major** (1.x → 2.0): removing or renaming a field (`score` and `is_anomaly` are never renamed), changing a type,
   range or meaning, making a field required. The service then accepts both majors for one release.
 - A change goes **schema first**, then examples, then `app/schemas.py`, then this page; the parity tests
@@ -195,6 +221,7 @@ An error never contains a value from the request (only field paths, including th
 
 ## 7. Examples
 
-`examples/` holds 52 files: 13 valid requests (5 normal, 6 anomaly patterns of the synthetic dataset, 2 range edges), 24 invalid ones
-(one defect each, with the path the 400 must name in `ai-service/tests/test_score_api.py`), and valid / invalid responses, health
-answers and errors. Use them for manual calls (`ai-service/README.md`, "Try it").
+`examples/` holds 68 files: 18 valid requests (13 of 1.0: 5 normal, 6 anomaly patterns, 2 range edges; 5 of 1.1 (`*.v11-*`): 2 normal,
+3 anomaly patterns: credential multi-verifier, unrecognised device, repeated failures), 33 invalid ones (one defect each, with the path
+the 400 must name in `ai-service/tests/test_score_api.py`; 9 of them about the 1.1 fields, incl. a 1.0 request carrying one), and valid /
+invalid responses, health answers and errors. Use them for manual calls (`ai-service/README.md`, "Try it").

@@ -85,6 +85,10 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [068](#decision-068-a-stateless-python-anomaly-scorer-the-backend-computes-the-features)                                                                            | A stateless Python anomaly scorer; the backend computes the features                                                                              | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04, NFR-01                                             |
 | [069](#decision-069-anomaly-scores-are-advisory-and-fail-open-visibly)                                                                                              | Anomaly scores are advisory and fail open visibly                                                                                                 | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04, NFR-07                                             |
 | [070](#decision-070-ai-service-on-localhost-with-a-shared-service-token-codes-counts-and-times-only)                                                                | AI service on localhost with a shared service token; codes, counts and times only                                                                 | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04, NFR-01 (PDPA)                                      |
+| [071](#decision-071-credential-activity-counts-from-a-keyed-daily-hash-purged-after-24-hours)                                                                       | Credential activity counts from a keyed daily hash, purged after 24 hours                                                                         | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04, NFR-01 (PDPA)                                      |
+| [072](#decision-072-an-unrecognised-client-is-defined-by-the-release-list-never-by-device-identity)                                                                 | An unrecognised client is defined by the release list, never by device identity                                                                   | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04, NFR-01 (PDPA)                                      |
+| [073](#decision-073-the-python-pipeline-is-the-single-source-of-synthetic-data)                                                                                     | The Python pipeline is the single source of synthetic data                                                                                        | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04                                                     |
+| [074](#decision-074-episode-based-time-aware-dataset-splits)                                                                                                        | Episode-based, time-aware dataset splits                                                                                                          | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04                                                     |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -4570,3 +4574,160 @@ become a place where personal data appears, and must not leak through its logs o
 - A split deployment needs TLS, a per-environment token and a new decision on mTLS.
 - A future feature must pass the same "codes, counts and times" test; `backend/test/ai-service-contract.test.ts` fails on fields named
   like identifiers.
+
+## Decision 071: Credential activity counts from a keyed daily hash, purged after 24 hours
+
+- **Date:** Wed 9 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (9 Dec 2026)
+- **Requirements:** FR-VER-04, NFR-01 (PDPA)
+- **Related:** Decisions 062–064, 068, 070; [credential-activity.md](../security/credential-activity.md); [dataset-v1.md](../ai/dataset-v1.md); migration 0026
+- **Evidence:** `backend/test/credential-activity.test.ts`; `backend/test/ai-service-contract.test.ts`; contract 1.1 examples
+
+### Context
+
+A stolen or shared credential shows up as the same credential presented at several verifiers within a short time. Detecting that needs
+a per-credential count, but verification events must never hold a credential id (Decision 062): a stable id in an analytics table would
+let anyone with the table link one holder's verifications across organisations, which is exactly the tracking SD-JWT selective
+disclosure tries to prevent.
+
+### Options considered
+
+1. **Store the credential id (or a plain hash) in `verification_events`:** simple counts, but a permanent linking key in an append-only,
+   exported table.
+2. **No credential feature:** no linking at all, but the `credential_multi_verifier` pattern (Jira) is invisible to the model.
+3. **A separate, short-lived table of keyed hashes; only the counts are kept** (chosen).
+
+### Decision
+
+- New table `credential_activity (activity_hash, org_id, occurred_at)`, written only by `createCredentialActivity().record()` in the
+  transaction that ends a verification, and only for an **identified** presentation (issuer signature and credential integrity passed:
+  the `jti` is then the issuer's own).
+- `activity_hash` = HMAC-SHA-256 over `<issuerId>|<jti>` with a **daily key**: HKDF-SHA-256 of the key store data key
+  `credential-activity` (made by `keys:init`), info `univault-credential-activity|v1|<UTC date>`. A hash cannot be recomputed without the
+  key store and two days' hashes of one credential differ. The lookup uses today's and yesterday's key so a window crossing 00:00 UTC
+  stays continuous.
+- **Purge after 24 h:** lazily before every insert, at start-up and with the existing purge scheduler (Decision 054).
+- At the verification the backend computes `credential_verifications_1h` (presentations of that credential in `(t − 1 h, t]`,
+  **this one included**, any verifier) and `credential_distinct_verifiers_1h` (distinct organisations among them, this one included) and
+  stores **only the two numbers** in the event (schema version 3). Not identified, or any error → both null (fail open, savepoint).
+- Rows of `credential_activity` are never exported, never returned by an API and never copied into an event. The counts are left out of
+  `GET /verifier/events`: the distinct-verifier count tells a verifier that the holder was seen elsewhere.
+
+### Reason
+
+- The model gets the signal it needs while the database never holds a linking key for longer than a day, and never in a table that is
+  exported or chained.
+- Keyed, per-day hashes limit what a database dump reveals: links within one day, only with the key store.
+
+### Consequences
+
+- One more data key to back up and rotate; losing it only resets the counts.
+- Counts are approximate across key changes (a rotated key restarts the window).
+- A DPIA note (credential-activity.md) records the residual risk: an insider with database and key store access can link one credential's
+  verifications of the last 24 hours.
+
+## Decision 072: An unrecognised client is defined by the release list, never by device identity
+
+- **Date:** Wed 9 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (9 Dec 2026)
+- **Requirements:** FR-VER-04, NFR-01 (PDPA)
+- **Related:** Decisions 062, 063, 070, 071; `backend/config/wallet-releases.json`; [verification-events.md](../analytics/verification-events.md)
+- **Evidence:** `backend/test/credential-activity.test.ts` (device recognition cases), `ai-service/tests/test_baseline.py`
+
+### Context
+
+Scripted or modified clients (no wallet header, a made-up platform, a version that was never released) are a useful anomaly signal
+(`unrecognised_device`, Jira). The obvious alternative, a device fingerprint or installation id, would identify the holder's phone
+across verifiers.
+
+### Decision
+
+- `device_unrecognised` = the wallet header is missing **or** its platform is unknown **or** its version is not in
+  `backend/config/wallet-releases.json` (released versions per platform; `current` must be one of them). Computed by `recordEvent()`
+  from the parsed header, stored in the event (schema version 3); null for events without a wallet contact. A CHECK keeps it consistent
+  with `device_platform`.
+- The context feature `org_unrecognised_device_1h` (events with `device_unrecognised` at the organisation in the last hour, this one
+  included) is part of contract 1.1.
+- **No device-level identity** (fingerprint, installation id, key thumbprint, User-Agent) is used or stored: it would be tracking.
+
+### Reason
+
+- A release list answers "is this a wallet we shipped?" without telling anyone which phone it is.
+
+### Consequences
+
+- Every wallet release must be added to the list before it reaches holders, or its users look unrecognised (advisory only, Decision 069).
+- A modified client that copies a released header is not detected by this feature (other features still apply).
+
+## Decision 073: The Python pipeline is the single source of synthetic data
+
+- **Date:** Wed 9 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (9 Dec 2026)
+- **Requirements:** FR-VER-04
+- **Related:** Decisions 062, 068, 071, 072, 074; [dataset-v1.md](../ai/dataset-v1.md)
+- **Evidence:** `ai-service/tests/test_pipeline_*.py`; `ai-service/data/dataset-v1/manifest.json`
+
+### Context
+
+`backend/src/analytics/synthetic.ts` (Sprint 3) generates labelled synthetic events in the export's columns. The model is trained in
+Python, needs contract 1.1 context features computed point in time, new scenarios (`credential_multi_verifier`, `repeated_failures`,
+`unrecognised_device`) and reproducible, validated dataset versions.
+
+### Options considered
+
+1. **Extend the Node generator** and compute features in Python: two codebases describe one dataset.
+2. **Generate in Python, keep Node for nothing** (chosen); the Node generator stays working but is marked superseded.
+
+### Decision
+
+- `ai-service/pipeline/` (`python -m pipeline.run`) is THE source of synthetic events and of the dataset: real export → point-in-time
+  context features → synthetic traffic and anomaly episodes → combine (privacy) → validate → split → save, every parameter in
+  `pipeline/config/dataset-v1.yaml`, deterministic (numpy PCG64 with the config's seed), recorded in a manifest (seed, config SHA-256,
+  source commit, SHA-256 of every file).
+- The pipeline reads only the export file, never the database. `analytics:generate-synthetic` keeps working for old scripts; its file
+  header says it is superseded.
+
+### Reason
+
+- One generator, in the language of the model; the dataset can be rebuilt byte for byte and checked by its hashes.
+
+### Consequences
+
+- Python dependencies for the pipeline (pandas, numpy, pyyaml; `requirements-pipeline.txt`), never imported by the service.
+- The Node generator will be removed once nothing uses it.
+
+## Decision 074: Episode-based, time-aware dataset splits
+
+- **Date:** Wed 9 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (9 Dec 2026)
+- **Requirements:** FR-VER-04
+- **Related:** Decision 073; [dataset-v1.md §7](../ai/dataset-v1.md)
+- **Evidence:** `ai-service/tests/test_pipeline_split.py`, `ai-service/tests/test_pipeline_validate.py`
+
+### Context
+
+Rows of one anomaly episode (or one session) are strongly correlated, and context features read the past. A random row split leaks:
+the model sees half an episode in training and is "tested" on its other half, and features of test rows are computed from training rows
+of the same minutes.
+
+### Decision
+
+- The unit of assignment is a whole **episode** (anomalies) or a whole **session** (normal traffic); a unit goes to the split whose time
+  segment holds its first row. Segments are in time order: train, then validation, then test (synthetic: by the period's days; real: by
+  the export's own span; shares 0.6 / 0.2 / 0.2).
+- **Train holds normal rows only** by default (Isolation Forest is fitted on normal behaviour); `train_contamination` places that share of
+  each scenario's episodes in the train period instead. Validation and test each contain every required scenario (validation fails the
+  run otherwise).
+
+### Reason
+
+- Evaluation measures detection of unseen incidents in a later period, the situation the model will meet.
+
+### Consequences
+
+- Splits are not exactly 60 / 20 / 20 by rows; the manifest reports the counts.
+- Weekday mix differs between periods (a test period can be mostly a weekend); acceptable for v1, noted in the datasheet.

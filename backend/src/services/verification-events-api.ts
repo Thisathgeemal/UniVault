@@ -5,6 +5,9 @@
  *
  * Never in this answer: the network hint (platform-internal, Decision 063), the hashes and chain positions (the
  * platform's tamper evidence), and of course nothing the table does not hold (claims, tokens, nonces, addresses).
+ * Nor the credential activity counts (Decision 071): `credential_distinct_verifiers_1h` would tell one verifier that the
+ * holder in front of it showed the same credential to other verifiers within the hour, which is information about the
+ * holder's activity elsewhere. The counts are for the platform's anomaly service only.
  */
 import { and, desc, eq, gte, inArray, lt, lte, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.js';

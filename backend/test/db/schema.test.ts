@@ -55,12 +55,14 @@ describe('migrations', () => {
       '0023_verification_status_evidence.sql',
       '0024_verification_events.sql',
       '0025_verification_event_timings.sql',
+      '0026_credential_activity_and_device_recognition.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
       sql`select table_name from information_schema.tables where table_schema = 'public' order by 1`,
     );
     expect(tables.map((t) => t.table_name)).toEqual([
+      'credential_activity',
       'credential_offers',
       'credential_records',
       'credential_status_events',
@@ -122,6 +124,7 @@ describe('migrations', () => {
         '0023_verification_status_evidence.sql',
         '0024_verification_events.sql',
         '0025_verification_event_timings.sql',
+        '0026_credential_activity_and_device_recognition.sql',
       ],
     });
   });

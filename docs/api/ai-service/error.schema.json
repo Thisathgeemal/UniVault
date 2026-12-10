@@ -1,16 +1,22 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:univault:ai-service:contract:1.0:error",
-  "title": "UniVault AI service: error response (contract 1.0)",
+  "$id": "urn:univault:ai-service:contract:1.1:error",
+  "title": "UniVault AI service: error response (contract 1.1)",
   "description": "Every non-2xx answer. The same shape as the Node backend's errors (backend/src/middleware/error-handler.ts). Never a stack trace, an internal message or a value from the request.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["error"],
+  "required": [
+    "error"
+  ],
   "properties": {
     "error": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["code", "message", "requestId"],
+      "required": [
+        "code",
+        "message",
+        "requestId"
+      ],
       "properties": {
         "code": {
           "enum": [
@@ -36,11 +42,24 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["path", "message", "code"],
+            "required": [
+              "path",
+              "message",
+              "code"
+            ],
             "properties": {
-              "path": { "type": "string", "maxLength": 200 },
-              "message": { "type": "string", "maxLength": 300 },
-              "code": { "type": "string", "pattern": "^[a-z_]{1,64}$" }
+              "path": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "code": {
+                "type": "string",
+                "pattern": "^[a-z_]{1,64}$"
+              }
             }
           }
         },

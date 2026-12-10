@@ -49,6 +49,16 @@ INVALID_PATHS = {
     "bad-pattern-credential-type": "event.credential_type",
     "bad-pattern-template-id": "event.template_id",
     "wrong-contract-version": "contract_version",
+    # contract 1.1 fields: required in 1.1, absent from 1.0, typed and ranged like the rest
+    "v11-missing-device-unrecognised": "event.device_unrecognised",
+    "v11-missing-credential-verifications": "context.credential_verifications_1h",
+    "v11-missing-org-unrecognised-device": "context.org_unrecognised_device_1h",
+    "v11-wrong-type-device-unrecognised": "event.device_unrecognised",
+    "v11-out-of-range-credential-verifications": "context.credential_verifications_1h",
+    "v11-negative-org-unrecognised-device": "context.org_unrecognised_device_1h",
+    "v11-null-org-unrecognised-device": "context.org_unrecognised_device_1h",
+    "v11-float-distinct-verifiers": "context.credential_distinct_verifiers_1h",
+    "v10-with-v11-field": "event.device_unrecognised",
 }
 
 
@@ -78,7 +88,9 @@ def test_every_valid_example_scores_200_and_matches_the_response_schema(
     assert body["is_anomaly"] == (body["score"] >= body["threshold"])
     assert body["threshold"] == 0.7
     assert body["model_version"] == "baseline-0"
-    assert body["contract_version"] == "1.0"
+    # the answer speaks the request's version (contract 1.1 accepts 1.0 requests)
+    spoken = load_example(f"score-request.valid.{name}")["contract_version"]
+    assert body["contract_version"] == spoken
     assert UUID.fullmatch(body["request_id"])
     assert body["request_id"] == response.headers["X-Request-ID"]
     assert response.headers["Cache-Control"] == "no-store"
@@ -307,3 +319,46 @@ def _app_with(route_error: Exception) -> Flask:
 def test_other_http_errors_map_into_the_closed_code_list() -> None:
     error_of(_app_with(BadRequest()).test_client().get("/fail"), 400, "VALIDATION_ERROR")
     error_of(_app_with(ImATeapot()).test_client().get("/fail"), 500, "INTERNAL_ERROR")
+
+
+# --- contract versions 1.0 and 1.1 -------------------------------------------------------------
+
+
+def test_a_1_0_request_and_its_1_1_twin_without_new_signals_score_the_same(
+    client: FlaskClient,
+) -> None:
+    v10 = post_score(client, load_example("score-request.valid.normal-verified")).get_json()
+    v11 = post_score(client, load_example("score-request.valid.v11-normal-verified")).get_json()
+    assert (v10["contract_version"], v11["contract_version"]) == ("1.0", "1.1")
+    assert v10["score"] == v11["score"]
+    assert v10["reasons"] == v11["reasons"]
+
+
+def test_a_1_1_field_missing_is_named_with_the_pydantic_code(client: FlaskClient) -> None:
+    body = load_example("score-request.valid.v11-normal-verified")
+    del body["context"]["credential_distinct_verifiers_1h"]
+    error = error_of(post_score(client, body), 400, "VALIDATION_ERROR")
+    assert error["details"] == [
+        {
+            "path": "context.credential_distinct_verifiers_1h",
+            "message": "Field required",
+            "code": "missing",
+        }
+    ]
+
+
+def test_a_1_1_field_in_a_1_0_request_is_refused_as_extra(client: FlaskClient) -> None:
+    body = load_example("score-request.valid.normal-verified")
+    body["context"]["org_unrecognised_device_1h"] = 0
+    error = error_of(post_score(client, body), 400, "VALIDATION_ERROR")
+    assert [(d["path"], d["code"]) for d in error["details"]] == [
+        ("context.org_unrecognised_device_1h", "extra_forbidden")
+    ]
+
+
+@pytest.mark.parametrize("version", ["1.2", "2.0", "1", 1.1])
+def test_other_contract_versions_are_refused(client: FlaskClient, version: object) -> None:
+    body = load_example("score-request.valid.v11-normal-verified")
+    body["contract_version"] = version
+    error = error_of(post_score(client, body), 400, "VALIDATION_ERROR")
+    assert "contract_version" in [d["path"] for d in error["details"]]

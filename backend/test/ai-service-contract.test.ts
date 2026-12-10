@@ -1,5 +1,5 @@
 /**
- * The AI service contract 1.0 (docs/api/ai-service, Decisions 068-070), checked from the Node side: the JSON Schemas
+ * The AI service contract 1.1 (docs/api/ai-service, Decisions 068-072; 1.0 requests still accepted), checked from the Node side: the JSON Schemas
  * compile under Ajv's JSON Schema 2020-12 in strict mode, every shared example file is accepted or rejected as its
  * name says (the Python service's pydantic models are checked against the same files: ai-service/tests), and the
  * schema's codes are the backend's own (a new reason code, refusal, wallet error, event type or outcome fails here
@@ -46,12 +46,12 @@ const requestEvent = () =>
     }
   ).properties;
 
-describe('AI service contract 1.0: JSON Schemas and shared examples', () => {
+describe('AI service contract 1.1: JSON Schemas and shared examples', () => {
   it('has the four schemas, each JSON Schema 2020-12 with a contract id', () => {
     for (const name of SCHEMAS) {
       const s = schema(name);
       expect(s.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
-      expect(s.$id).toBe(`urn:univault:ai-service:contract:1.0:${name}`);
+      expect(s.$id).toBe(`urn:univault:ai-service:contract:1.1:${name}`);
       expect(s.additionalProperties).toBe(false);
     }
   });
@@ -71,15 +71,39 @@ describe('AI service contract 1.0: JSON Schemas and shared examples', () => {
     expect(ok, JSON.stringify(validate.errors)).toBe(label === 'valid');
   });
 
-  it('pins contract_version 1.0 in the request, the score response and health', () => {
+  it('names contract versions 1.0 and 1.1 in the request, the score response and health', () => {
     for (const name of ['score-request', 'score-response', 'health-response']) {
-      const props = schema(name).properties as Record<string, { const?: unknown }>;
-      expect(props.contract_version!.const).toBe('1.0');
+      const props = schema(name).properties as Record<string, { enum?: unknown[] }>;
+      expect(props.contract_version!.enum).toEqual(['1.0', '1.1']);
     }
+  });
+
+  it('1.1 fields: required in a 1.1 request, refused in a 1.0 one, every one covered by an invalid example', () => {
+    const validate = validators['score-request']!;
+    const v11 = readJson(new URL('score-request.valid.v11-normal-verified.json', examplesDir));
+    const v10 = readJson(new URL('score-request.valid.normal-verified.json', examplesDir));
+    const fields: [part: 'event' | 'context', name: string][] = [
+      ['event', 'device_unrecognised'],
+      ['context', 'credential_verifications_1h'],
+      ['context', 'credential_distinct_verifiers_1h'],
+      ['context', 'org_unrecognised_device_1h'],
+    ];
+    for (const [part, name] of fields) {
+      const without = structuredClone(v11) as Record<string, Json>;
+      delete without[part]![name];
+      expect(validate(without), `1.1 without ${name}`).toBe(false);
+      const extra = structuredClone(v10) as Record<string, Json>;
+      extra[part]![name] = (v11 as Record<string, Json>)[part]![name];
+      expect(validate(extra), `1.0 with ${name}`).toBe(false);
+    }
+    expect(validate(v11)).toBe(true);
+    expect(validate(v10)).toBe(true);
+    // the contract's 1.1 fields are the events table's (migration 0026), by meaning
+    expect(examples.filter((e) => e.file.includes('.invalid.v1')).length).toBeGreaterThanOrEqual(9);
   });
 });
 
-describe("AI service contract 1.0: the schema's codes are the backend's", () => {
+describe("AI service contract 1.1: the schema's codes are the backend's", () => {
   it('reason codes = REASON_CODES + SUBMISSION_REFUSALS + WALLET_ERROR_CODES + wallet_error', () => {
     const listed = requestEvent().reason_codes!.items!.enum;
     expect([...listed].sort()).toEqual(

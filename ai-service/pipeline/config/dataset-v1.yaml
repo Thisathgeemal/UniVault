@@ -1,0 +1,177 @@
+# UniVault anomaly dataset v1 (docs/ai/dataset-v1.md, Decisions 073 and 074).
+# EVERY parameter of the dataset is here: the same file and the same --real input give the same files,
+# byte for byte (the manifest records this file's SHA-256 and the seed).
+version: dataset-v1
+contract_version: "1.1"
+seed: 20261209
+
+# The synthetic period: whole days on the Asia/Colombo calendar (UTC+05:30), start inclusive.
+period:
+  start: "2026-11-02"
+  days: 35
+timezone_offset_minutes: 330
+
+# Released wallet versions of the SYNTHETIC world (device_unrecognised = platform unknown or version
+# not in this list). Real events use the backend's own list (backend/config/wallet-releases.json),
+# through the backend's device_unrecognised column (or recomputed for exports older than schema 3).
+synthetic_wallet_releases:
+  android: ["0.1.0", "0.2.0"]
+  ios: ["0.1.0", "0.2.0"]
+backend_wallet_releases: ../backend/config/wallet-releases.json
+
+# Verifier organisations: how many of each profile.
+organisations:
+  recruiter: 4
+  bank: 3
+  retailer: 3
+
+# Profiles. daily_sessions = Poisson mean on a full working day; templates = id@version: weight;
+# credential_pool = how many holders' credentials of that kind exist (collisions make normal
+# credential counts of 2); reject_rate = share of answered presentations that are rejected.
+profiles:
+  recruiter:
+    daily_sessions: 16
+    templates: { "employment-verification@1": 1.0 }
+    credential_kind: employment
+    reject_rate: 0.10
+  bank:
+    daily_sessions: 34
+    templates: { "kyc-verification@2": 0.8, "employment-verification@1": 0.2 }
+    credential_kind: kyc
+    reject_rate: 0.12
+  retailer:
+    daily_sessions: 24
+    templates: { "age-verification@1": 0.9, "kyc-verification@2": 0.1 }
+    credential_kind: kyc
+    reject_rate: 0.08
+
+templates:
+  employment-verification: { vct: "urn:univault:vct:EmploymentCredential:1", credential_kind: employment }
+  kyc-verification: { vct: "urn:univault:vct:KYCCredential:1", credential_kind: kyc }
+  age-verification: { vct: "urn:univault:vct:KYCCredential:1", credential_kind: kyc }
+
+credential_pools:
+  employment: 3000
+  kyc: 5000
+
+# Sri Lankan working hours (Colombo clock). Sessions fall uniformly inside the day's hours with a lunch
+# dip; outside_hours_share of them fall in the shoulders (07:00-08:30, 17:30-20:00).
+working_hours:
+  start: "08:30"
+  end: "17:30"
+  lunch: { start: "12:30", end: "13:30", keep: 0.5 }
+  outside_hours_share: 0.03
+  shoulders: [["07:00", "08:30"], ["17:30", "20:00"]]
+day_factors:
+  weekday: 1.0
+  saturday: 0.45
+  sunday: 0.08
+  poya: 0.30
+# Full moon Poya days (public and bank holidays) inside the period. Dates from the published 2026
+# calendar as remembered, NOT checked against the Government gazette: (verify) before relying on them.
+poya_days:
+  - { date: "2026-11-24", name: "Il Full Moon Poya Day (verify)" }
+
+# One session's path (probabilities per session) and its timings.
+session:
+  cancel: 0.02
+  unfetched: 0.05
+  refetch: 0.03
+  decline: 0.05
+  expire_after_fetch: 0.03
+  result_view: 0.70
+  retry_after_failure: 0.25 # a rejected / declined holder tries again at the same verifier
+  retry_delay_minutes: [2, 10]
+  ttl_seconds: 300
+  fetch_after_create_ms: { median: 25000, sigma: 0.6 }
+  response_after_fetch_ms: { median: 40000, sigma: 0.7 } # the holder's response time (lognormal)
+  verification_duration_ms: { median: 6, sigma: 0.4 }
+  result_view_after_ms: { median: 240000, sigma: 0.8 }
+  status_age_seconds_live: 0
+devices:
+  android: 0.82 # the rest ios
+  versions: { "0.2.0": 0.7, "0.1.0": 0.3 }
+  unknown_platform: 0.003 # a browser or script that opened the link (no wallet header)
+  unreleased_version: 0.004 # a beta or side-loaded build
+network:
+  daily_pool_per_org: 70 # holders' networks (hints) seen by one verifier in a day
+  shared_pool: 120 # networks shared by everyone (mobile carriers' NAT)
+  shared_share: 0.5
+
+# Rejection codes of normal traffic and their weights (presentation-verification.md section 4).
+# Small crypto-failure weights: genuine wallets rarely send a broken presentation.
+rejections:
+  credential_expired: 26
+  credential_revoked: 14
+  missing_claim: 12
+  issuer_not_accepted: 9
+  extra_claim: 6
+  claim_value_not_accepted: 8
+  key_binding_stale: 5
+  credential_superseded: 4
+  status_stale: 2
+  wrong_nonce: 1
+  invalid_signature: 1
+  invalid_key_binding_signature: 1
+  status_unavailable: 2
+second_code_share: 0.08
+
+# Anomaly scenarios (Jira: the five required ones; extras optional). episodes = how many; each value
+# range [low, high] is drawn per episode (uniform, integers inclusive). intensity scales the sizes.
+anomalies:
+  intensity: 1.0
+  scenarios:
+    burst_sessions: { episodes: 10, sessions: [30, 60], window_minutes: 10, unfetched_share: 0.8 }
+    odd_hour_activity: { episodes: 10, sessions: [8, 15], colombo_hours: [1, 4] }
+    credential_multi_verifier: { episodes: 10, verifiers: [4, 7], window_minutes: [20, 50], credentials: [1, 2] }
+    repeated_failures:
+      episodes: 10
+      sessions: [12, 25]
+      window_minutes: 60
+      codes: [wrong_nonce, invalid_signature, invalid_key_binding_signature, invalid_key_binding, sd_hash_mismatch]
+      one_network_share: 0.7
+    unrecognised_device:
+      episodes: 10
+      sessions: [10, 20]
+      window_minutes: 60
+      kinds: { missing_header: 0.35, unknown_platform: 0.25, unreleased_version: 0.40 }
+  extras:
+    fetch_limit_abuse: { enabled: true, episodes: 6, events: [10, 20] }
+    stale_status_spike: { enabled: true, episodes: 6, sessions: [10, 20] }
+
+# Real events (python -m pipeline.run --real <export>): which of them are labelled anomalies. An
+# export holds every event of the period; deliberate attack or demo runs are marked by time window
+# (UTC, from inclusive, to exclusive), optionally only for given organisations (raw ids: needs an
+# export with --keep-org-ids). Everything else is source=real, is_anomaly=false.
+real:
+  labelled_windows: []
+  # - { from: "2026-12-10T05:00:00Z", to: "2026-12-10T06:00:00Z", anomaly_type: burst_sessions, orgs: [agency-a] }
+
+# Splits (Decision 074): time-aware, whole sessions and episodes. Synthetic: by the period's days;
+# real: by its own time span. train holds normal rows only unless train_contamination > 0 (then that
+# share of each scenario's episodes is placed in the train period and kept there).
+splits:
+  train: 0.6
+  validation: 0.2
+  test: 0.2
+  train_contamination: 0.0
+
+validation:
+  min_episodes_per_scenario: 8
+  min_rows_per_scenario: 100
+  min_episodes_per_split: 2 # every scenario in validation AND test
+  anomaly_share: [0.03, 0.20]
+  point_in_time_sample: 400
+  ks_features:
+    - org_sessions_1h
+    - org_failure_rate_24h
+    - fetch_after_create_ms
+    - response_after_fetch_ms
+    - verification_duration_ms
+    - hour_of_day
+    - org_distinct_network_hints_1h
+  ks_min_rows: 20
+
+output:
+  dir: data/dataset-v1
+  commit_limit_mb: 20

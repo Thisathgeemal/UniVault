@@ -41,9 +41,14 @@ Steps 3–4 and the flag are the integration task; today the backend does steps 
 | 069 | **Advisory only, fail open visibly**: a score never overrides a cryptographic result and never auto-rejects; service down or slow (backend timeout ~300 ms) → the verification completes on the cryptographic result with `anomaly_check = unavailable` | Security comes from cryptography (Decisions 043, 066); an anomaly is a statistical hint with false positives, so it flags for a human. Visible, so "no flag" is never mistaken for "checked and normal" |
 | 070 | **127.0.0.1 only; shared token (`X-UniVault-Service-Token`, constant-time compare, from `AI_SERVICE_TOKEN`); 16 KB body; no CORS; features are codes, counts and times only; payloads never logged**                                                    | Defence in depth for a loopback service; data minimisation (Decision 062) carried across the service boundary                                                                                           |
 
-Full text: [decisions.md](../dev-log/decisions.md) (068–070).
+| 071 | **Credential activity counts** from a separate table of keyed daily hashes (HMAC, HKDF day key), purged after 24 h; only the two counts reach the event | The `credential_multi_verifier` pattern needs per-credential counts; a credential id in the events would be a permanent linking key |
+| 072 | **Unrecognised client = header missing, platform unknown or version not released** (`backend/config/wallet-releases.json`); never device identity | Catches scripted / modified clients without tracking a holder's phone |
+| 073 | **The Python pipeline (`ai-service/pipeline/`) is the single source of synthetic data** and builds the dataset (Node generator superseded) | One generator in the model's language; byte-identical, validated, hashed dataset versions |
+| 074 | **Episode-based, time-aware splits**; train normal-only by default | No leakage of an episode or session across splits; evaluation on unseen incidents in a later period |
 
-## 3. Features (contract 1.0)
+Full text: [decisions.md](../dev-log/decisions.md) (068–074). Dataset: [dataset-v1.md](dataset-v1.md).
+
+## 3. Features (contract 1.1)
 
 The event's own fields (from one `verification_events` row) and recent-history counts. Names and ranges follow the dataset columns
 ([verification-events.md §3](../analytics/verification-events.md)) so the trained model sees in production what it saw in training.
@@ -52,11 +57,12 @@ The event's own fields (from one `verification_events` row) and recent-history c
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Event   | `event_type`, `template_id`, `template_version`, `credential_type`, `hour_of_day` (Colombo), `day_of_week` (0 = Sunday), `outcome`, `reason_codes`, `status_result`, `status_age_seconds`, `request_fetch_count`, `device_platform`, `fetch_after_create_ms`, `response_after_fetch_ms`, `verification_duration_ms` |
 | Context | `org_sessions_1h`, `org_failures_1h`, `org_refusals_1h`, `org_failure_rate_24h`, `org_wrong_nonce_1h`, `org_status_stale_1h`, `org_fetch_limit_exceeded_1h`, `org_distinct_network_hints_1h`, `network_hint_sessions_1h`                                                                                            |
+| 1.1     | event `device_unrecognised`; context `credential_verifications_1h`, `credential_distinct_verifiers_1h` (stored by the backend with the event, Decision 071), `org_unrecognised_device_1h`. Required in 1.1 requests, refused in 1.0 ones; the service accepts both versions                                         |
 
-- **The synthetic dataset has no aggregate columns**: it is one row per event. The context features are windowed counts over those
-  rows, computed the same way offline (training, from an export or the generator's CSV) and live (the backend, SQL over
-  `verification_events` with the `(org_id, occurred_at)` index). The integration task writes that SQL; the training task writes the
-  same windows in Python, and a shared test vector will check they agree.
+- **Context features are windowed counts over event rows**, computed offline by the dataset pipeline (`pipeline/features_context.py`,
+  point in time: the event itself and its past, never a later event; [dataset-v1.md §3](dataset-v1.md)) and live by the backend (SQL
+  over `verification_events` with the `(org_id, occurred_at)` index, integration task; the credential counts already are). A shared
+  test vector will check the two agree.
 - **Left out on purpose** (contract README §3.1): identifiers and the network hint, `wallet_version`, the NFR-07 timings (null in the
   training data), `org_age_days` / `org_verified` (live-computable but absent from the training data).
 - **Added to the task's original list** because a synthetic anomaly pattern needs them: the context counts `org_refusals_1h` (replay
@@ -136,8 +142,9 @@ test/ai-service-contract.test.ts`.
 
 ## 8. Limitations and next steps
 
-- **baseline-0 is a placeholder**; the Isolation Forest (trained on the synthetic normal rows, evaluated per `anomaly_type`) replaces it
-  behind the same contract with its own `model_version` and a recalibrated threshold.
+- **baseline-0 is a placeholder** (19 rules since 1.1); the Isolation Forest (trained on dataset v1's train split, normal rows only,
+  evaluated per `anomaly_type` on validation / test) replaces it behind the same contract with its own `model_version` and a
+  recalibrated threshold.
 - **Backend integration not built**: feature SQL, the call with a ~300 ms timeout, `anomaly_check` (`scored` | `unavailable`), storage
   and the verifier's review flag.
 - **Shared token, not mutual TLS**: adequate on one host over loopback; a split deployment needs TLS and per-environment tokens

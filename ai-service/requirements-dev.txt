@@ -1,7 +1,9 @@
 # Development and test tools, pinned exactly (install: pip install -r requirements-dev.txt; includes the runtime set).
 -r requirements.txt
-jsonschema==4.26.0
+-r requirements-pipeline.txt
 mypy==2.4.1
+pandas-stubs==3.1.2.261202
 pytest==9.2.0
 pytest-cov==7.1.0
 ruff==0.17.6
+types-PyYAML==6.0.12.20261206

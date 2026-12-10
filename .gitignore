@@ -138,6 +138,10 @@ stryker-setup-*.js
 
 # Analytics exports and synthetic datasets (npm run analytics:*): never commit event data (Decision 062)
 **/analytics-out/
+# Raw input of the dataset pipeline (an analytics:export copied next to ai-service): never commit real events.
+# The dataset itself (ai-service/data/dataset-v1/) is committed unless its CSVs pass output.commit_limit_mb,
+# in which case pipeline.run writes data/dataset-v1/.gitignore (Decision 073, docs/ai/dataset-v1.md).
+ai-service/data/input/
 # NFR-07 measurements (npm run perf:e2e / perf:report, the wallet's and the portal's exports, the HTML charts; Decision 067):
 # raw timings stay local, only docs/testing/performance/nfr-07-performance-report.md is committed
 perf-results/

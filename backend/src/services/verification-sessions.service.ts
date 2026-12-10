@@ -53,6 +53,12 @@ import type { RequestObjectSigner } from './request-object.js';
 import type { TemplatesService } from './templates.service.js';
 import { recordResult, sealDisclosures } from './verification-results.service.js';
 import {
+  CREDENTIAL_ACTIVITY_DATA_KEY,
+  createCredentialActivity,
+  type CredentialActivity,
+  type CredentialCounts,
+} from './credential-activity.js';
+import {
   failedReasonCodes,
   recordEvent,
   refusalCodes,
@@ -237,9 +243,15 @@ export function createVerificationSessionsService(
      * logs a warning with the event type), never to the wallet, whose answer stays the same.
      */
     onEventFailure?: (eventType: string, error: unknown) => void;
+    /** Tests only: the credential activity counter (default: day keys of the key store's 'credential-activity' key). */
+    credentialActivity?: CredentialActivity;
   },
 ) {
   const { publicBaseUrl, now } = options;
+  // Decision 071: counts per identified credential; fails open (no key → no counts)
+  const credentialActivity =
+    options.credentialActivity ??
+    createCredentialActivity(() => options.keyStore.getDataKey(CREDENTIAL_ACTIVITY_DATA_KEY));
   const lifecycle = createSessionLifecycle(db, { now });
   const history = createVerificationHistory(db, { lifecycle, visibleTo });
   /** The lookups of verifyPresentationForSession(): issuers only through the `issuers` view, keys active or retired. */
@@ -674,9 +686,22 @@ export function createVerificationSessionsService(
       const disclosures = await sealDisclosures(verification, session.id, () =>
         options.keyStore.getDataKey(VERIFICATION_DATA_KEY),
       );
+      // The credential's activity hashes (Decision 071), also before the transaction (the key may be read from a file);
+      // null when the credential was not identified or there is no key
+      const activityHashes = verification.credentialRef
+        ? await credentialActivity.hashes(verification.credentialRef, now())
+        : null;
       const finished = await lifecycle.withSession(
         { sessionId: session.id },
         async ({ tx, at, transition }) => {
+          // In a savepoint: a failure leaves the counts null and never fails the verification
+          let credentialCounts: CredentialCounts | null = null;
+          if (activityHashes)
+            credentialCounts = await tx
+              .transaction((sp) =>
+                credentialActivity.record(sp, activityHashes, session.organisationId, at),
+              )
+              .catch(() => null);
           const result = await transition(
             verification.outcome === 'accepted' ? 'verified' : 'rejected',
             {
@@ -694,6 +719,7 @@ export function createVerificationSessionsService(
                   statusAgeSeconds: verification.status?.ageSeconds ?? null,
                   verificationDurationMs,
                   handlingMs: performance.now() - handlingStarted,
+                  credentialCounts,
                 },
               },
             },

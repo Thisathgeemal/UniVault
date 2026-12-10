@@ -1,4 +1,8 @@
 /**
+ * SUPERSEDED (Decision 073, 9 Dec 2026): the single source of synthetic training data is now the Python dataset pipeline
+ * (ai-service/pipeline, docs/ai/dataset-v1.md). This generator keeps working for the existing command and tests, but it
+ * does not model the schema version 3 signals (credential activity counts, device recognition): they stay null here.
+ *
  * SYNTHETIC verification events for the Sprint 4 anomaly service (Decision 062, docs/analytics/verification-events.md
  * §7): realistic normal traffic of `orgs` verifiers over `days` days (working hours in Asia/Colombo, fewer on Saturday
  * and Sunday, a template mix per verifier, the usual failure codes, declines, expiries, re-fetches, result views) with
@@ -203,6 +207,10 @@ export function generateSynthetic(options: SyntheticOptions): {
       device_platform: null,
       wallet_version: null,
       network_hint: null,
+      // schema version 3 signals (Decisions 071, 072): not modelled here; the Python pipeline (ai-service/pipeline) does
+      credential_verifications_1h: null,
+      credential_distinct_verifiers_1h: null,
+      device_unrecognised: null,
       schema_version: EVENT_SCHEMA_VERSION,
       ...fields,
       is_anomaly: anomaly !== null,

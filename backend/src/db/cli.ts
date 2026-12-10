@@ -36,6 +36,7 @@ import {
 } from '../keys/key-store.js';
 import { rotateVerificationDataKey } from '../services/data-key-rotation.js';
 import { NETWORK_HINT_DATA_KEY } from '../services/verification-events.js';
+import { CREDENTIAL_ACTIVITY_DATA_KEY } from '../services/credential-activity.js';
 import { createIssuerKeysService } from '../services/issuer-keys.service.js';
 import { createVerifierKeysService } from '../services/verifier-keys.service.js';
 import { printable, setVerification } from '../services/verifier-profile.service.js';
@@ -213,6 +214,13 @@ async function main(): Promise<void> {
           hintKey === 'created'
             ? '  generated the network-hint key (encrypted with the passphrase)'
             : '  the network-hint key already exists',
+        );
+        // The key of credential activity hashes (Decision 071): day keys are derived from it (HKDF), never printed
+        const activityKey = await keyStore.ensureDataKey(CREDENTIAL_ACTIVITY_DATA_KEY);
+        console.log(
+          activityKey === 'created'
+            ? '  generated the credential-activity key (encrypted with the passphrase)'
+            : '  the credential-activity key already exists',
         );
         console.log(`\nPrivate keys (encrypted): ${resolve(config.ISSUER_KEYS_DIR)}`);
         console.log(`Public keys: ${config.PUBLIC_BASE_URL}/api/v1/issuers/<issuer-id>/keys`);

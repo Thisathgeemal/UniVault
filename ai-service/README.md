@@ -8,9 +8,10 @@ the verifier to review. The backend integration comes in a later task.
 | What           | Where                                                                                                  |
 | -------------- | ------------------------------------------------------------------------------------------------------ |
 | Design         | [docs/ai/ai-service-design.md](../docs/ai/ai-service-design.md)                                        |
-| Contract (1.0) | [docs/api/ai-service/README.md](../docs/api/ai-service/README.md) + JSON Schemas + `examples/`         |
+| Contract (1.1) | [docs/api/ai-service/README.md](../docs/api/ai-service/README.md) + JSON Schemas + `examples/` (1.0 still accepted) |
+| Dataset        | [docs/ai/dataset-v1.md](../docs/ai/dataset-v1.md): `pipeline/`, output in `data/dataset-v1/`           |
 | Security       | [docs/security/ai-service.md](../docs/security/ai-service.md)                                          |
-| Decisions      | 068 (stateless scorer), 069 (advisory, fail open), 070 (service auth, privacy) in `docs/dev-log/decisions.md` |
+| Decisions      | 068 (stateless scorer), 069 (advisory, fail open), 070 (service auth, privacy), 071–074 (contract 1.1 signals, dataset) in `docs/dev-log/decisions.md` |
 
 **Model:** `baseline-0`, a transparent rule scorer that is a **placeholder**. The trained Isolation Forest replaces it
 behind the same contract (Sprint 4, a later task).
@@ -20,21 +21,32 @@ behind the same contract (Sprint 4, a later task).
 ```
 pyproject.toml            project metadata; ruff, mypy (strict), pytest and coverage settings
 requirements.txt          runtime pins (Flask, pydantic, python-dotenv, waitress)
-requirements-dev.txt      + test and lint pins (pytest, pytest-cov, ruff, mypy, jsonschema)
+requirements-pipeline.txt the dataset pipeline's pins (pandas, numpy, pyyaml, jsonschema); never imported by app/
+requirements-dev.txt      + pipeline + test and lint pins (pytest, pytest-cov, ruff, mypy, stubs)
 .env.example              settings, placeholders only (copy to .env: git-ignored)
 wsgi.py                   WSGI entry point (wsgi:app) for waitress-serve and flask run
 serve.py                  waitress on the CONFIGURED loopback host and port
 app/__init__.py           create_app(config, scorer): the only way to build the app
 app/config.py             ServiceConfig from env vars; refuses to start without a token (except tests)
 app/version.py            service name, service version and contract version
-app/schemas.py            pydantic models of contract 1.0 (strict, extra="forbid")
+app/schemas.py            pydantic models of contract 1.0 and 1.1 (strict, extra="forbid"; VERSION_FIELDS)
 app/errors.py             the backend's error shape; fixed messages; no stack traces
 app/logging.py            JSON log lines: request id, method, route template, status, duration
 app/api/health.py         GET /health (no token)
 app/api/score.py          POST /score (token, JSON only, 16 KB)
 app/api/auth.py           X-UniVault-Service-Token, compared in constant time
 app/scoring/baseline.py   baseline-0 rules (placeholder)
-tests/                    pytest (coverage ≥ 90 %, enforced)
+pipeline/                 the dataset (python -m pipeline.run; docs/ai/dataset-v1.md, Decisions 073, 074):
+  config/dataset-v1.yaml    every parameter (seed, period, organisations, scenarios, splits, validation)
+  export_real.py            the backend's export (CSV / JSONL) → event frame; never the database
+  synthesize.py             synthetic normal traffic + labelled anomaly episodes (numpy PCG64, seeded)
+  features_context.py       point-in-time context features (the event and its past only)
+  combine.py                contract 1.1 columns, org pseudonyms, PII deny-list scan, the CSV format
+  validate.py               contract, labels, minimums, share, point-in-time recheck, KS report
+  split.py                  episode / session units in time order
+  report.py, run.py         validation-report.md, datasheet.md, manifest.json; the CLI
+data/dataset-v1/          the generated dataset (committed while its CSVs are ≤ 20 MB)
+tests/                    pytest (coverage ≥ 90 % of app and pipeline, enforced)
 ```
 
 ## Set-up (Windows PowerShell)
@@ -103,12 +115,31 @@ curl -s -X POST http://127.0.0.1:5001/score -H "Content-Type: application/json" 
 
 ```powershell
 ruff check .                     # lint (also: ruff format --check .)
-mypy                             # strict type check (app, tests, wsgi.py, serve.py)
+mypy                             # strict type check (app, pipeline, tests, wsgi.py, serve.py)
 pytest                           # tests + coverage (fails below 90 %); HTML report: pytest --cov-report=html
 ```
 
 From the repository root, without activating the venv: `npm run ai:test`, `npm run ai:lint`, `npm run ai:typecheck`
-(they run the venv's Python; create the venv first).
+(they run the venv's Python; create the venv first). The pipeline tests (`tests/test_pipeline_*.py`) run a small config
+(10 days, 7 verifiers) and take about a minute.
+
+## Dataset (PowerShell)
+
+```powershell
+# 1. real events: the backend STOPPED (PGlite), output under the git-ignored analytics-out/
+cd ..\backend
+npm run analytics:export -- --from 2026-11-01 --to 2026-12-31 --out analytics-out/dataset-input/events.csv
+
+# 2. the dataset (venv active, from ai-service/): about a minute for ~31 000 rows
+cd ..\ai-service
+python -m pipeline.run --config pipeline/config/dataset-v1.yaml --real ..\backend\analytics-out\dataset-input\events.csv
+# from the root instead: npm run ai:dataset -- --real ../backend/analytics-out/dataset-input/events.csv
+
+# 3. reproducibility: a second run gives the same "files" hashes in data/dataset-v1/manifest.json
+Get-Content data\dataset-v1\manifest.json
+```
+
+A validation error or a PII hit prints the reason and writes nothing (exit 1). Without `--real` the dataset is synthetic only.
 
 ## Conventions
 

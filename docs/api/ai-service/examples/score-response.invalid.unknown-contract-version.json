@@ -1,0 +1,26 @@
+{
+  "score": 0.9992,
+  "is_anomaly": true,
+  "threshold": 0.7,
+  "model_version": "baseline-0",
+  "reasons": [
+    {
+      "feature": "org_wrong_nonce_1h",
+      "contribution": 0.4484
+    },
+    {
+      "feature": "org_failures_1h",
+      "contribution": 0.2466
+    },
+    {
+      "feature": "network_hint_sessions_1h",
+      "contribution": 0.2152
+    },
+    {
+      "feature": "reason_codes",
+      "contribution": 0.0897
+    }
+  ],
+  "request_id": "0f8c2a51-6d3e-4b7a-9c1d-2e4f5a6b7c8d",
+  "contract_version": "2.0"
+}

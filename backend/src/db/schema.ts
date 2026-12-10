@@ -575,8 +575,27 @@ export const verificationEvents = pgTable('verification_events', {
   schemaVersion: smallint('schema_version').notNull(),
   prevHash: text('prev_hash'),
   eventHash: text('event_hash').notNull(),
+  /** Migration 0026 (schema version 3, Decision 071): presentations of this credential in the hour up to this one. */
+  credentialVerifications1h: integer('credential_verifications_1h'),
+  /** Migration 0026: distinct verifier organisations among them. */
+  credentialDistinctVerifiers1h: integer('credential_distinct_verifiers_1h'),
+  /** Migration 0026 (Decision 072): header missing, platform unknown or version not released; null = no wallet contact. */
+  deviceUnrecognised: boolean('device_unrecognised'),
 });
 export type VerificationEvent = typeof verificationEvents.$inferSelect;
+
+/**
+ * Migration 0026 (Decision 071): keyed hashes of identified credentials, for the two credential counts of an event. A row
+ * lives at most 24 hours; never exported, never returned by an API, never copied into verification_events.
+ */
+export const credentialActivity = pgTable('credential_activity', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  activityHash: text('activity_hash').notNull(),
+  orgId: text('org_id')
+    .notNull()
+    .references(() => organisations.id),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+});
 
 /** PUBLIC signing keys (ES256) of the platform: they sign the metadata of verifiers. */
 export const platformKeys = pgTable('platform_keys', {
