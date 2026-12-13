@@ -8,6 +8,11 @@ backend's release list, exactly as recordEvent() would have (wallet-releases.ts)
 schema version 4 (migration 0027) have no org_distinct_credentials_1h: null (unknown; the
 credential hashes never leave the backend, so it cannot be recomputed).
 
+Exports from event schema version 5 (migration 0028, Decision 083) also hold anomaly_scored
+rows: the backend's record of an anomaly SCORE of another event, not a verification event. They
+are dropped here (never a dataset row, never counted in a context feature) and their anomaly_*
+columns ignored.
+
 Labels: source = real; is_anomaly only for events inside a configured labelled window (deliberate
 attack or demo runs, config real.labelled_windows: UTC from inclusive, to exclusive, optional raw
 org ids), with that window's anomaly_type and one episode id per window.
@@ -24,6 +29,9 @@ from typing import Any
 import pandas as pd
 
 from pipeline.common import EVENT_COLUMNS, SERVICE_DIR, PipelineError, to_ms
+
+# The backend's record of a score (Decision 083): not a verification event, never a dataset row
+SCORE_EVENT_TYPE = "anomaly_scored"
 
 # What every export has (schema version 1); the rest is optional
 REQUIRED: tuple[str, ...] = (
@@ -151,6 +159,8 @@ def load_real(path: Path, config: dict[str, Any]) -> pd.DataFrame:
     windows = list(config.get("real", {}).get("labelled_windows") or [])
     rows: list[dict[str, Any]] = []
     for record in records:
+        if _text(record.get("event_type")) == SCORE_EVENT_TYPE:
+            continue
         row: dict[str, Any] = {}
         for column in EVENT_COLUMNS:
             value = record.get(column)

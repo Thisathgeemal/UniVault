@@ -26,7 +26,10 @@ or "anomalous" result), the availability of verification (a slow or dead service
 - `ServiceConfig` refuses any `AI_SERVICE_HOST` other than `127.0.0.1`, `localhost` or `::1`; `python serve.py` binds exactly that.
 - `flask --app wsgi run` binds 127.0.0.1 by default. **`waitress-serve` binds 0.0.0.0 by default**: the documented command always passes
   `--host 127.0.0.1` (README, evidence guide). Running it without `--host` is a misconfiguration; the token still protects `/score`.
-- The backend reaches it as `AI_SERVICE_URL=http://localhost:5001` on the same host. Windows Firewall needs no rule (loopback).
+- The backend reaches it as `AI_SERVICE_URL=http://127.0.0.1:5001` on the same host. Windows Firewall needs no rule (loopback).
+- **Backend side (Decision 082):** `loadConfig()` refuses, in production, an enabled `AI_SERVICE_URL` with plain `http://` to a host that
+  is not loopback (the token would travel in clear); an `https://` URL is accepted. The client never follows a redirect (`redirect:
+'error'`: a redirect could carry the token elsewhere) and reads at most 64 KB of an answer.
 
 ## 3. Service token
 
@@ -106,3 +109,20 @@ can replace both. So:
 **Tests:** `tests/test_model_loader.py`: a flipped byte is refused and `joblib.load` is never called; a replaced file with a matching
 hash must still be an `IsolationForest` with 24 inputs; wrong feature names, other transformer params, bad manifests, a folder outside
 `models/`, and the version rules. `tests/test_model_serving.py`: a tampered copy stops `create_app()`.
+
+## 8. The backend as a client (Decisions 082–084, [integration.md](../ai/integration.md))
+
+- **Token:** read only by `loadConfig()` from `backend/.env` (never `.env.example`, which keeps an empty placeholder), validated (32–256
+  printable characters; the error names the variable, never the value), sent only as `X-UniVault-Service-Token` on `POST /score` (not on
+  `GET /health`). Never logged: `backend/test/ai-client.test.ts` captures every log line of a run with a score, failures, an open circuit
+  and a probe and checks that neither the token, the header name, a request value nor the answer appears.
+- **No personal data leaves the backend:** the request is built field by field by `buildScoreRequest()` from the event row (codes,
+  counts, durations, Colombo hour and weekday); never a claim, a name, an id, a session, a network hint, a credential hash or a token.
+  The contract's `additionalProperties: false` makes the service refuse anything else (`invalid_request`).
+- **Logging (backend):** per call status (`scored` | `not_scored`), reason, latency, model version, circuit; circuit changes at warn; the
+  probe's result at info. Never the request, the answer, `reasons` or the score of a particular session in a log line.
+- **Storage:** the score, label, threshold, model and contract version, up to five feature NAMES, a Not Scored reason, latency and time
+  (migration 0028; CHECKs refuse anything else). A score is advisory: it changes no outcome and is shown only through the result endpoint
+  (own organisation, audited view).
+- **Failure isolation:** every failure is a fixed Not Scored reason; the circuit breaker turns a dead or hostile service into an immediate
+  `circuit_open`; a background failure is logged by class name only.

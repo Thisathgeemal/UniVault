@@ -44,7 +44,7 @@ export const TEMPLATES = {
 /** UniVault Demo Bank's verifier officer: the seed enables all three templates for it (backend/seed-data/verifiers.json). */
 export const VERIFIER_STAFF = 'verifier-officer@bank-a.example';
 /** The development seed's documented default (backend/src/db/cli.ts); used only when neither flag nor env gives one. */
-const DEV_SEED_PASSWORD = 'UniVault-Dev-2026!';
+export const DEV_SEED_PASSWORD = 'UniVault-Dev-2026!';
 export const TERMINAL = new Set(['verified', 'rejected', 'declined', 'expired', 'cancelled']);
 
 export const CSV_COLUMNS = [
@@ -61,7 +61,13 @@ export const CSV_COLUMNS = [
   'terminal_ms',
   'outcome',
   'final_state',
+  // Decision 082: the stored anomaly result of the run's verification (from the result endpoint, after the run):
+  // scored:normal | scored:suspicious | not_scored:<reason> | none; and the AI call's wall time inside the handling
+  'anomaly_status',
+  'anomaly_latency_ms',
 ];
+/** The columns before the anomaly ones (CSVs written before Decision 082 are still read: no anomaly data). */
+const LEGACY_COLUMNS = CSV_COLUMNS.slice(0, -2);
 
 export class UsageError extends Error {}
 
@@ -167,19 +173,25 @@ export class InputError extends Error {}
 
 const NUMBER_COLUMNS = CSV_COLUMNS.filter((c) => c.endsWith('_ms') || c === 'run');
 
-/** An automated CSV (exactly CSV_COLUMNS); numbers as numbers, empty cells as null. */
+/** An automated CSV (exactly CSV_COLUMNS, or the older columns without the anomaly ones); numbers as numbers, empty cells as null. */
 export function parseAutoCsv(text, name = 'csv') {
   const lines = text.replace(/\r\n/g, '\n').trim().split('\n');
-  if (lines[0] !== CSV_COLUMNS.join(','))
+  const columns =
+    lines[0] === CSV_COLUMNS.join(',')
+      ? CSV_COLUMNS
+      : lines[0] === LEGACY_COLUMNS.join(',')
+        ? LEGACY_COLUMNS
+        : null;
+  if (columns === null)
     throw new InputError(`${name}: not an NFR-07 benchmark CSV (unexpected header)`);
   return lines.slice(1).map((line, i) => {
     const cells = line.split(',');
-    if (cells.length !== CSV_COLUMNS.length)
+    if (cells.length !== columns.length)
       throw new InputError(
-        `${name}: line ${i + 2} has ${cells.length} cells, not ${CSV_COLUMNS.length}`,
+        `${name}: line ${i + 2} has ${cells.length} cells, not ${columns.length}`,
       );
-    const row = {};
-    CSV_COLUMNS.forEach((column, j) => {
+    const row = { anomaly_status: '', anomaly_latency_ms: null };
+    columns.forEach((column, j) => {
       const raw = cells[j];
       if (NUMBER_COLUMNS.includes(column)) {
         const n = raw === '' ? null : Number(raw);

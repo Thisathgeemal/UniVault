@@ -24,6 +24,7 @@ import { createKeyStore, VERIFICATION_DATA_KEY, type KeyStore } from '../src/key
 import { loadCredentialSchemas } from '../src/services/credential-schemas.js';
 import { createCredentialStatusService } from '../src/services/credential-status.js';
 import { createCredentialsService } from '../src/services/credentials.service.js';
+import type { AnomalyScoring } from '../src/services/anomaly-scoring.js';
 import { createVerifierKeysService } from '../src/services/verifier-keys.service.js';
 import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
 import { presentClaims, type TestHolderKey } from './presentations.js';
@@ -82,7 +83,7 @@ export { vpTokenOf as vpToken };
 
 export async function createVerificationWorld(
   overrides: Record<string, string> = {},
-  options: { timeoutMs?: number } = {},
+  options: { timeoutMs?: number; anomalyScoring?: AnomalyScoring } = {},
 ): Promise<VerificationWorld> {
   const keysDir = await mkdtemp(join(tmpdir(), 'univault-world-'));
   const logged: string[] = [];
@@ -132,6 +133,7 @@ export async function createVerificationWorld(
         },
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
       },
+      ...(options.anomalyScoring === undefined ? {} : { anomalyScoring: options.anomalyScoring }),
     },
   );
   const store = createKeyStore({

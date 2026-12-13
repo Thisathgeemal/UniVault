@@ -18,6 +18,12 @@ export const DEV_EXAMPLE_KEY_PASSPHRASE = 'univault-dev-key-passphrase-change-me
 /** Minimum ISSUER_KEY_PASSPHRASE length in production (12 elsewhere). */
 export const PRODUCTION_MIN_PASSPHRASE_LENGTH = 20;
 
+/** 127.0.0.1 (any 127/8), ::1 or localhost. */
+export function isLoopbackUrl(url: string): boolean {
+  const host = new URL(url).hostname;
+  return host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host);
+}
+
 const csvList = z
   .string()
   .transform((s) =>
@@ -63,8 +69,25 @@ const envSchema = z
       .transform((v) => (v === undefined ? undefined : v === 'true')),
     // Seconds a failed issuer key load is remembered before the next signing retries it (0 = always)
     KEY_RETRY_BACKOFF_SECONDS: z.coerce.number().int().min(0).max(3600).default(30),
-    AI_SERVICE_URL: z.url().default('http://localhost:5001'),
-    AI_SERVICE_TIMEOUT_MS: z.coerce.number().int().positive().default(1500),
+    // The AI anomaly service (Decisions 068-070, 082-084; docs/ai/integration.md). Unset URL = no scoring.
+    AI_SERVICE_URL: z.url().optional(),
+    // The shared service token (X-UniVault-Service-Token, Decision 070): the same value as ai-service/.env. Secret
+    AI_SERVICE_TOKEN: z
+      .string()
+      .regex(/^[\x21-\x7e]{32,256}$/, 'must be 32-256 printable characters (no spaces)')
+      .optional(),
+    // Score verifications: default true in development when URL and token are set, else false
+    AI_SCORING_ENABLED: z
+      .enum(['true', 'false'])
+      .optional()
+      .transform((v) => (v === undefined ? undefined : v === 'true')),
+    // How long one /score call may take before it is Not Scored (timeout); the wallet waits at most this much longer
+    AI_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(50).max(10_000).default(300),
+    // Circuit breaker (Decision 082): consecutive failures that open it, and how long it stays open before one probe
+    AI_CIRCUIT_FAILURE_THRESHOLD: z.coerce.number().int().min(1).max(100).default(5),
+    AI_CIRCUIT_OPEN_MS: z.coerce.number().int().min(1000).max(600_000).default(30_000),
+    // How often the backend asks the AI service's /health (for its own /health)
+    AI_HEALTH_PROBE_INTERVAL_MS: z.coerce.number().int().min(5000).max(3_600_000).default(60_000),
     // Offer (QR code) lifetime: 5 minutes (was 10 until 26 Nov 2026; Decisions 011 and 021)
     CREDENTIAL_OFFER_TTL_SECONDS: z.coerce.number().int().positive().default(300),
     VERIFICATION_SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(300),
@@ -116,6 +139,18 @@ const envSchema = z
       .transform((v) => v === 'true'),
   })
   .superRefine((env, ctx) => {
+    // Scoring switched on explicitly needs somewhere to go and the token to get in
+    if (env.AI_SCORING_ENABLED === true) {
+      for (const key of ['AI_SERVICE_URL', 'AI_SERVICE_TOKEN'] as const) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'is required when AI_SCORING_ENABLED=true',
+          });
+        }
+      }
+    }
     // Secrets that are optional while developing become mandatory in production
     if (env.NODE_ENV === 'production') {
       for (const key of ['JWT_SECRET', 'ISSUER_KEY_PASSPHRASE'] as const) {
@@ -169,6 +204,20 @@ const envSchema = z
           message: 'must be an https:// URL in production (it is the OpenID4VCI credential_issuer)',
         });
       }
+      // The token travels in a header: plain http only to this machine (the AI service listens on 127.0.0.1, Decision 070)
+      if (
+        env.AI_SCORING_ENABLED === true &&
+        env.AI_SERVICE_URL &&
+        env.AI_SERVICE_URL.startsWith('http://') &&
+        !isLoopbackUrl(env.AI_SERVICE_URL)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['AI_SERVICE_URL'],
+          message:
+            'must be a loopback http:// URL (127.0.0.1, ::1, localhost) or https:// in production',
+        });
+      }
       // The embedded database is for development only
       if (!/^postgres(ql)?:\/\//.test(env.DATABASE_URL)) {
         ctx.addIssue({
@@ -182,8 +231,10 @@ const envSchema = z
 
 export type AppConfig = Omit<
   z.infer<typeof envSchema>,
-  'ISSUER_KEYS_STRICT_STARTUP' | 'VERIFICATION_SERVER_TIMING'
+  'ISSUER_KEYS_STRICT_STARTUP' | 'VERIFICATION_SERVER_TIMING' | 'AI_SCORING_ENABLED'
 > & {
+  /** Always set after loadConfig(): the value given, else true in development when URL and token are set. */
+  AI_SCORING_ENABLED: boolean;
   /** Always set after loadConfig(). */
   JWT_SECRET: string;
   /** Always set after loadConfig(): true in production, else the value given (default false). */
@@ -226,6 +277,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       result.data.NODE_ENV === 'production' || result.data.ISSUER_KEYS_STRICT_STARTUP === true,
     VERIFICATION_SERVER_TIMING:
       result.data.VERIFICATION_SERVER_TIMING ?? result.data.NODE_ENV !== 'production',
+    AI_SCORING_ENABLED:
+      result.data.AI_SCORING_ENABLED ??
+      (result.data.NODE_ENV === 'development' &&
+        result.data.AI_SERVICE_URL !== undefined &&
+        result.data.AI_SERVICE_TOKEN !== undefined),
     JWT_SECRET: result.data.JWT_SECRET ?? randomBytes(48).toString('base64url'),
     JWT_SECRET_IS_EPHEMERAL: ephemeral,
   };

@@ -24,6 +24,8 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 # Markdown templates of the dataset reports (tables are one line each)
 "pipeline/report.py" = ["E501"]
 "features/report.py" = ["E501"]
+# the golden event sequences are tables of keyword calls, one event per call (# fmt: skip)
+"pipeline/golden.py" = ["E501"]
 "model/report.py" = ["E501"]
 "evaluation/report.py" = ["E501"]
 "pipeline/stress.py" = ["E501"]

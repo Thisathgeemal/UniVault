@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { ConfigError, DEV_EXAMPLE_KEY_PASSPHRASE, loadConfig } from '../src/config/env.js';
+import {
+  ConfigError,
+  DEV_EXAMPLE_KEY_PASSPHRASE,
+  isLoopbackUrl,
+  loadConfig,
+} from '../src/config/env.js';
 
 const PRODUCTION = {
   NODE_ENV: 'production',
@@ -18,9 +23,15 @@ describe('environment configuration', () => {
       PORT: 4000,
       LOG_LEVEL: 'info',
       CORS_ORIGINS: ['http://localhost:5173', 'http://localhost:5174'],
-      AI_SERVICE_URL: 'http://localhost:5001',
       CREDENTIAL_OFFER_TTL_SECONDS: 300, // 5 minutes (Decisions 011, 021)
+      // the AI service (Decision 082): off until a URL AND the token are set; the client's defaults
+      AI_SCORING_ENABLED: false,
+      AI_SERVICE_TIMEOUT_MS: 300,
+      AI_CIRCUIT_FAILURE_THRESHOLD: 5,
+      AI_CIRCUIT_OPEN_MS: 30_000,
+      AI_HEALTH_PROBE_INTERVAL_MS: 60_000,
     });
+    expect(config.AI_SERVICE_URL).toBeUndefined();
   });
 
   it('reads and converts values from the environment', () => {
@@ -34,9 +45,104 @@ describe('environment configuration', () => {
     expect(config.AI_SERVICE_TIMEOUT_MS).toBe(2500);
   });
 
+  describe('the AI service (Decision 082)', () => {
+    const TOKEN = 'x'.repeat(40);
+    it('scoring defaults to on in development only when URL and token are both set', () => {
+      expect(
+        loadConfig({ AI_SERVICE_URL: 'http://127.0.0.1:5001', AI_SERVICE_TOKEN: TOKEN })
+          .AI_SCORING_ENABLED,
+      ).toBe(true);
+      expect(loadConfig({ AI_SERVICE_URL: 'http://127.0.0.1:5001' }).AI_SCORING_ENABLED).toBe(
+        false,
+      );
+      expect(loadConfig({ AI_SERVICE_TOKEN: TOKEN }).AI_SCORING_ENABLED).toBe(false);
+      expect(
+        loadConfig({
+          NODE_ENV: 'test',
+          AI_SERVICE_URL: 'http://127.0.0.1:5001',
+          AI_SERVICE_TOKEN: TOKEN,
+        }).AI_SCORING_ENABLED,
+      ).toBe(false);
+      expect(
+        loadConfig({
+          AI_SERVICE_URL: 'http://127.0.0.1:5001',
+          AI_SERVICE_TOKEN: TOKEN,
+          AI_SCORING_ENABLED: 'false',
+        }).AI_SCORING_ENABLED,
+      ).toBe(false);
+      // empty values are not set
+      expect(
+        loadConfig({ AI_SERVICE_URL: '', AI_SERVICE_TOKEN: '', AI_SCORING_ENABLED: '' })
+          .AI_SCORING_ENABLED,
+      ).toBe(false);
+    });
+
+    it('enabled needs the URL and the token; the token is 32-256 printable characters', () => {
+      expect(() => loadConfig({ AI_SCORING_ENABLED: 'true' })).toThrow(
+        /AI_SERVICE_URL: is required when AI_SCORING_ENABLED=true[\s\S]*AI_SERVICE_TOKEN/,
+      );
+      expect(() => loadConfig({ AI_SERVICE_TOKEN: 'short' })).toThrow(/AI_SERVICE_TOKEN/);
+      expect(() => loadConfig({ AI_SERVICE_TOKEN: `${'x'.repeat(31)} y` })).toThrow(
+        /AI_SERVICE_TOKEN/,
+      );
+      expect(() => loadConfig({ AI_SERVICE_TOKEN: 'x'.repeat(257) })).toThrow(/AI_SERVICE_TOKEN/);
+    });
+
+    it('the error never quotes the token', () => {
+      const secret = `${'s'.repeat(30)} secret-value`;
+      try {
+        loadConfig({ AI_SERVICE_TOKEN: secret });
+        expect.fail('should have thrown');
+      } catch (err) {
+        expect((err as Error).message).not.toContain('secret-value');
+      }
+    });
+
+    it('bounds the timeout, the circuit and the probe interval', () => {
+      for (const [key, bad] of [
+        ['AI_SERVICE_TIMEOUT_MS', '49'],
+        ['AI_SERVICE_TIMEOUT_MS', '10001'],
+        ['AI_CIRCUIT_FAILURE_THRESHOLD', '0'],
+        ['AI_CIRCUIT_OPEN_MS', '999'],
+        ['AI_HEALTH_PROBE_INTERVAL_MS', '4999'],
+      ] as const)
+        expect(() => loadConfig({ [key]: bad }), `${key}=${bad}`).toThrow(new RegExp(key));
+    });
+
+    it('production: plain http only to a loopback address when enabled', () => {
+      const enabled = { ...PRODUCTION, AI_SCORING_ENABLED: 'true', AI_SERVICE_TOKEN: TOKEN };
+      for (const url of [
+        'http://127.0.0.1:5001',
+        'http://localhost:5001',
+        'http://[::1]:5001',
+        'https://ai.internal.example',
+      ])
+        expect(loadConfig({ ...enabled, AI_SERVICE_URL: url }).AI_SCORING_ENABLED, url).toBe(true);
+      expect(() => loadConfig({ ...enabled, AI_SERVICE_URL: 'http://10.0.0.5:5001' })).toThrow(
+        /AI_SERVICE_URL: must be a loopback/,
+      );
+      // never on by itself in production
+      expect(
+        loadConfig({
+          ...PRODUCTION,
+          AI_SERVICE_URL: 'http://127.0.0.1:5001',
+          AI_SERVICE_TOKEN: TOKEN,
+        }).AI_SCORING_ENABLED,
+      ).toBe(false);
+    });
+
+    it('isLoopbackUrl()', () => {
+      expect(isLoopbackUrl('http://127.8.9.10:1')).toBe(true);
+      expect(isLoopbackUrl('http://localhost')).toBe(true);
+      expect(isLoopbackUrl('http://[::1]:5001')).toBe(true);
+      expect(isLoopbackUrl('http://128.0.0.1')).toBe(false);
+      expect(isLoopbackUrl('http://localhost.example')).toBe(false);
+    });
+  });
+
   it('treats empty values (as copied from .env.example) as not set', () => {
     const config = loadConfig({ JWT_SECRET: '', DATABASE_URL: '', PORT: '' });
-    expect(config.JWT_SECRET_IS_EPHEMERAL).toBe(true); // empty → treated as unset
+    expect(config.JWT_SECRET_IS_EPHEMERAL).toBe(true); // empty ??? treated as unset
     expect(config.DATABASE_URL).toBe('pglite://./.data/univault');
     expect(config.PORT).toBe(4000);
   });

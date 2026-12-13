@@ -22,11 +22,15 @@ import {
   credentialActivity,
   verificationEventChains,
   verificationEvents,
+  type AnomalyLabel,
+  type AnomalyNotScoredReason,
+  type AnomalyStatus,
   type DevicePlatform,
   type StoredCheck,
   type StoredStatusResult,
   type SubmissionRefusal,
   type VerificationEvent,
+  type StoredEventType,
   type VerificationEventOutcome,
   type VerificationEventType,
   type VerificationSession,
@@ -44,8 +48,10 @@ type Executor = Db | Tx;
  *   `device_unrecognised`; the hash covers them only from version 3 on.
  * 4 (migration 0027, Decision 075): `org_distinct_credentials_1h` and `org_seconds_since_last_session`, computed by
  *   recordEvent() itself (orgContextOf()); the hash covers them only from version 4 on.
+ * 5 (migration 0028, Decision 083): the event type `anomaly_scored` with `scored_event_id` and the `anomaly_*` columns (all
+ *   null on every other type); the hash covers them only from version 5 on.
  */
-export const EVENT_SCHEMA_VERSION = 4;
+export const EVENT_SCHEMA_VERSION = 5;
 /** org_seconds_since_last_session's cap (10 years; the AI contract's maximum and migration 0027's CHECK). */
 export const MAX_SECONDS_SINCE_LAST_SESSION = 315_360_000;
 export const PLATFORM_CHAIN = 'platform';
@@ -77,9 +83,24 @@ export interface WalletContext {
   networkHint: string | null;
 }
 
+/** An anomaly result (migration 0028): of a verification_results row, or of an anomaly_scored event. */
+export interface AnomalyFields {
+  status: AnomalyStatus;
+  label: AnomalyLabel | null;
+  score: number | null;
+  threshold: number | null;
+  modelVersion: string | null;
+  contractVersion: string | null;
+  /** Request field names only, at most 5. */
+  reasons: string[] | null;
+  notScoredReason: AnomalyNotScoredReason | null;
+  latencyMs: number | null;
+  scoredAt: Date;
+}
+
 /** THE allow-list: every field an event may hold. Anything not here cannot be stored. */
 export interface EventInput {
-  type: VerificationEventType;
+  type: StoredEventType;
   occurredAt: Date;
   orgId: string | null;
   sessionId: string | null;
@@ -110,6 +131,10 @@ export interface EventInput {
     credentialVerifications1h: number;
     credentialDistinctVerifiers1h: number;
   } | null;
+  /** anomaly_scored only (Decision 083): the event this score is of (an event id, never a session or credential id). */
+  scoredEventId?: string | null;
+  /** anomaly_scored only: the result. */
+  anomaly?: AnomalyFields | null;
 }
 
 /** The fields of a row that its hash covers (all but event_hash), in the form both writer and verifier read. */
@@ -166,6 +191,21 @@ export const eventHashOf = (row: HashedRow): string =>
         orgDistinctCredentials1h: row.schemaVersion >= 4 ? row.orgDistinctCredentials1h : undefined,
         orgSecondsSinceLastSession:
           row.schemaVersion >= 4 ? row.orgSecondsSinceLastSession : undefined,
+        ...(row.schemaVersion >= 5
+          ? {
+              scoredEventId: row.scoredEventId,
+              anomalyStatus: row.anomalyStatus,
+              anomalyLabel: row.anomalyLabel,
+              anomalyScore: row.anomalyScore,
+              anomalyThreshold: row.anomalyThreshold,
+              anomalyModelVersion: row.anomalyModelVersion,
+              anomalyContractVersion: row.anomalyContractVersion,
+              anomalyReasons: row.anomalyReasons,
+              anomalyNotScoredReason: row.anomalyNotScoredReason,
+              anomalyLatencyMs: row.anomalyLatencyMs,
+              anomalyScoredAt: row.anomalyScoredAt,
+            }
+          : {}),
         requestFetchCount: row.requestFetchCount,
         devicePlatform: row.devicePlatform,
         walletVersion: row.walletVersion,
@@ -240,6 +280,9 @@ export async function recordEvent(tx: Tx, input: EventInput): Promise<Verificati
   const counts = input.credentialCounts ?? null;
   if (counts && input.type !== 'verified' && input.type !== 'rejected')
     throw new TypeError('credential counts belong to a checked presentation');
+  const anomaly = input.anomaly ?? null;
+  if ((input.type === 'anomaly_scored') !== (anomaly !== null && Boolean(input.scoredEventId)))
+    throw new TypeError('an anomaly result and its scored event belong to an anomaly_scored event');
   const chainKey = chainKeyOf(input.orgId);
   await tx.insert(verificationEventChains).values({ chainKey }).onConflictDoNothing();
   const [head] = await tx
@@ -289,6 +332,18 @@ export async function recordEvent(tx: Tx, input: EventInput): Promise<Verificati
     deviceUnrecognised: device ? isDeviceUnrecognised(device) : null,
     orgDistinctCredentials1h: orgContext.orgDistinctCredentials1h,
     orgSecondsSinceLastSession: orgContext.orgSecondsSinceLastSession,
+    scoredEventId: anomaly ? input.scoredEventId! : null,
+    anomalyStatus: anomaly?.status ?? null,
+    anomalyLabel: anomaly?.label ?? null,
+    anomalyScore: anomaly?.score ?? null,
+    anomalyThreshold: anomaly?.threshold ?? null,
+    anomalyModelVersion: anomaly?.modelVersion ?? null,
+    anomalyContractVersion: anomaly?.contractVersion ?? null,
+    anomalyReasons: anomaly?.reasons ? [...anomaly.reasons] : null,
+    anomalyNotScoredReason: anomaly?.notScoredReason ?? null,
+    anomalyLatencyMs: anomaly ? wholeMs(anomaly.latencyMs) : null,
+    // the database keeps microseconds: stored exactly as hashed
+    anomalyScoredAt: anomaly ? new Date(anomaly.scoredAt.getTime()) : null,
   };
   const event: VerificationEvent = { ...row, eventHash: eventHashOf(row) };
   await tx.insert(verificationEvents).values(event);

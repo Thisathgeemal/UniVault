@@ -242,9 +242,27 @@ The result of a checked presentation, for a session that is `verified` or `rejec
     "checkedAt": "2026-12-02T08:00:41.000Z",
     "ageSeconds": 0,
     "maxAgeSeconds": 300
+  },
+  "anomaly": {
+    "status": "scored",
+    "label": "normal",
+    "score": 0.4123,
+    "threshold": 0.6421,
+    "modelVersion": "iforest-v1",
+    "contractVersion": "1.2",
+    "reasons": [],
+    "notScoredReason": null,
+    "latencyMs": 7,
+    "scoredAt": "2026-12-02T08:00:42.000Z"
   }
 }
 ```
+
+- **`anomaly` (Decisions 082, 083, migration 0028; [integration.md](../ai/integration.md)): the ADVISORY anomaly result of this verification.** It never changed anything above it: the outcome, the reason, the checks and the
+  claims are decided before it exists. `status`: `scored` | `not_scored`. Scored: `label` `normal` | `suspicious` (= `score >= threshold`), `score` 0–1 (4 decimals), `threshold` and `modelVersion` of the AI service, `contractVersion` of the request,
+  `reasons` = up to 5 request field names that contributed most (names only, approximate; Decision 078), `notScoredReason` `null`. Not Scored: `label`, `score`, `threshold`, `modelVersion`, `contractVersion` `null`, `reasons` `[]`, `notScoredReason`
+  `timeout` | `unavailable` | `unauthorized` | `invalid_request` | `invalid_response` | `server_error` | `circuit_open` | `disabled` | `error` (integration.md §3). `latencyMs`: the backend's wall time of the attempt (0 for `circuit_open`, `null` when nothing was
+  attempted); `scoredAt`: when it ended. `anomaly` is `null` for results recorded before migration 0028. **Only this endpoint returns it** (not the lists, history, events, a session or its status; tested).
 
 - **`status` (Decision 061, migration 0023): the credential status AT THE TIME OF VERIFICATION**, as the revocation check saw it ([presentation-verification.md](../verification/presentation-verification.md) §3.4.1). `result`: `active` | `revoked` | `superseded` |
   `expired` | `unknown` | `unavailable` | `stale`; `source`: `live` | `cached` | `signed_list`, or `null` when no lookup answered (a failed or timed-out lookup, or a `jti` that is no id); `checkedAt`: ISO time or `null` (with `source`); `ageSeconds`: whole seconds,

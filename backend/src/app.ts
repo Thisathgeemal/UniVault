@@ -50,6 +50,7 @@ import { createTemplatesService } from './services/templates.service.js';
 import type { PresentationDeps } from './services/presentation-verification.js';
 import { createVerificationResultsService } from './services/verification-results.service.js';
 import { createVerificationSessionsService } from './services/verification-sessions.service.js';
+import { disabledAnomalyScoring, type AnomalyScoring } from './services/anomaly-scoring.js';
 import { createVerifierKeysService } from './services/verifier-keys.service.js';
 import { createVerifierMetadataService } from './services/verifier-metadata.service.js';
 import { createVerifierProfileService } from './services/verifier-profile.service.js';
@@ -71,6 +72,11 @@ export interface AppDependencies {
   statusEvents?: StatusEventPublisher;
   /** What staff may know about notifications (Decision 036); a test may pass its own. */
   notificationStats?: NotificationStats;
+  /**
+   * The anomaly scoring of verification events (Decisions 082-084): server.ts builds it from the AI_* settings. Default:
+   * disabled (results Not Scored, /health ai.status 'disabled').
+   */
+  anomalyScoring?: AnomalyScoring;
   /** Tests only: other lookups for verifyPresentationForSession() and its time limit (verification-sessions.service.ts). */
   verification?: {
     presentationDeps?: Partial<PresentationDeps>;
@@ -196,6 +202,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
   // Credential schemas are loaded at start-up: a missing or broken schema stops the server early
   const schemas = loadCredentialSchemas(config.CREDENTIAL_SCHEMAS_DIR);
   const now = deps.now ?? (() => new Date());
+  const anomalyScoring = deps.anomalyScoring ?? disabledAnomalyScoring(now);
   const holders = deps.database ? createHoldersService(deps.database.db, schemas, now) : undefined;
   const notificationStats = deps.notificationStats ?? createNotificationStats();
   const credentials =
@@ -267,6 +274,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
           statusMaxAgeSeconds: config.STATUS_MAX_AGE_SECONDS,
           retentionHours: config.VERIFICATION_RESULT_RETENTION_HOURS,
           now,
+          anomalyScoring,
           ...(deps.verification?.presentationDeps
             ? { presentationDeps: deps.verification.presentationDeps }
             : {}),
@@ -373,6 +381,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
     apiRouter({
       now,
       notificationStats,
+      anomalyScoring,
       version: APP_VERSION,
       environment: config.NODE_ENV,
       auth,

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Database } from '../db/client.js';
 import type { KeyStore } from '../keys/key-store.js';
+import type { AnomalyScoring } from '../services/anomaly-scoring.js';
 
 const startedAt = Date.now();
 
@@ -12,12 +13,17 @@ const startedAt = Date.now();
  *
  * The keys block holds counts only: no issuer ids, kids, paths or error codes (those are in
  * the server log).
+ *
+ * The ai block (Decision 082): { status: ok | degraded | disabled, modelVersion, circuit } from the last probe of the AI
+ * service's /health (at start-up and every AI_HEALTH_PROBE_INTERVAL_MS) and the client's circuit. Advisory: an AI service
+ * that is down never makes this endpoint 503 (verification works without it, results Not Scored).
  */
 export function healthRouter(info: {
   version: string;
   environment: string;
   database?: Database;
   keyStore?: KeyStore;
+  anomalyScoring?: AnomalyScoring;
 }): Router {
   const router = Router();
   router.get('/', async (_req, res) => {
@@ -47,6 +53,11 @@ export function healthRouter(info: {
       environment: info.environment,
       database,
       keys,
+      ai: info.anomalyScoring?.health() ?? {
+        status: 'disabled',
+        modelVersion: null,
+        circuit: null,
+      },
       uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
       timestamp: new Date().toISOString(),
     });

@@ -162,14 +162,52 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 - **Blockers:** None.
 - **Evidence:** [s4-evaluation-guide.md](evidence/s4-evaluation-guide.md) (to be taken); `docs/thesis/ai-evaluation/`.
 
+### Sun 13 Dec (AI integration: the backend scores verifications)
+
+- **Done:** **Decisions 082 (synchronous and background scoring, advisory, Not Scored reasons, circuit breaker), 083 (storage: migration
+  0028, `anomaly_scored` events, schema version 5), 084 (feature parity through golden fixtures).** [integration.md](../ai/integration.md)
+  - **Step 0.** `receiveResponse` checked the presentation outside the transaction, then one `withSession` transaction (activity savepoint,
+    transition + event, `recordResult`). Only part of the context features was computed in the backend; no HTTP client convention; the
+    config read `AI_SERVICE_URL` (default localhost:5001) and a 1 500 ms timeout but no token; `/health` had no AI block.
+  - **`ai-client.ts`.** fetch with keep-alive, AbortController (300 ms), `X-UniVault-Service-Token`, the answer checked against the shared
+    JSON Schema, failures → Not Scored reasons (timeout, unavailable, unauthorized, invalid_request, invalid_response, server_error,
+    circuit_open, disabled, queue_full, error); one breaker for sync + background calls (5 failures → open 30 s → one half-open probe;
+    invalid_request does not count); counters for `/health`; never logs the token, request or answer (a test captures the logs).
+  - **`ai-features.ts`.** The score request of a stored event with the pipeline's definitions (order, (t−1h, t] windows, half-to-even
+    rounding, Colombo clock, `anomaly_scored` inert). `pipeline/golden.py` → `docs/api/ai-service/golden/` (5 sequences, `npm run ai:golden`);
+    `backend/test/ai-features-parity.test.ts` (6) and `ai-service/tests/test_pipeline_golden.py` (5) both pass.
+  - **`anomaly-scoring.ts`.** verified / rejected scored in the final transaction AFTER the transition (outcome and `univault_outcome`
+    already fixed); session_created / submission_refused queued after the commit (4 at a time, 1 000 waiting, oldest dropped as queue_full);
+    a score that the CHECK would refuse is stored as invalid_response, never fails a verification. `/health` `ai: { status, modelVersion, circuit }`,
+    probed at start-up and every 60 s, never blocking.
+  - **Migration 0028.** Ten `anomaly_*` columns on `verification_results` and `verification_events` (+ `scored_event_id`), CHECKs, event type
+    `anomaly_scored` (append-only, same chain). Score only in `GET /verifier/sessions/:id/result` and the export.
+  - **Evidence and perf.** `scripts/evidence/s4-ai-integration-demo.mjs` (`npm run evidence:ai-integration`); `perf:e2e` records the stored
+    anomaly status and latency; the NFR-07 report has §4.4 (added latency).
+- **Results:**
+  - Demo (throwaway backend :4300 + waitress :5001, iforest-v1): AI up, 5 / 5 accepted and normal 0.6349 (threshold 0.6421), AI 6–18 ms;
+    AI stopped, 8 / 8 accepted, 2 × unavailable then 6 × circuit_open (0–1 ms), `/health` ai degraded / open. `analytics:verify-chain`:
+    both chains OK with 116 `anomaly_scored` events.
+  - NFR-07, employment, 30 runs each: AI call p50 8.0 ms, p95 15.0 ms; P5 handling AI on 46.8 / 76.8 ms, AI off 27.6 / 47.5 ms; **added
+    p50 19.2 ms, p95 29.3 ms** (the AI call plus building the request and writing the `anomaly_scored` row). 30 / 30 accepted both ways.
+- **Found and fixed:**
+  - The demo's "normal" verification scored suspicious: no `UniVault-Wallet` header → `device_unrecognised`. The demo now sends the released
+    Android header. `perf:e2e`'s programmatic wallet still sends none, so its 30 runs scored suspicious (same latency).
+  - Background failures count towards the shared breaker, so the circuit opened after 2 verifications in the demo, not 5 (docs corrected).
+  - The start-up log line had the full AI URL; it now has the host only.
+- **Next:** the portal flag on the result page; feature set v2 (burst plateau); screenshots.
+- **Blockers:** None.
+- **Evidence:** [s4-ai-integration-guide.md](evidence/s4-ai-integration-guide.md) (11 screenshots, to be taken).
+
 ## Backlog
 
-- Backend integration of the AI service (Decision 069 behaviour, storage, portal flag); contract 1.1 context SQL.
+- ~~Backend integration of the AI service~~ (done 13 Dec, Decisions 082–084); still open: the portal flag on the result page, a shared breaker
+  and queue across backend instances (both in-process today), scores of background events in an API (export only today).
 - Feature set v2 with fixed caps (burst and multi-verifier saturate under v1's learned caps), then iforest-v2.
 - Signed model manifest (today: SHA-256 in a manifest from the same repository).
 - A real labelled sample to estimate the real-data FPR (not estimable from the test split: no real rows).
 - Event-level labels vs org-level context: decide whether flags near an episode count as false positives.
-- Shared test vector: the same windowed counts from the backend's SQL and the training code.
+- ~~Shared test vector~~: done as the golden fixtures (Decision 084).
 
 ## Testing evidence
 
@@ -196,6 +234,12 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 | 13 Dec | `evaluation.run`, two runs                                                          | results.json, 8 tables and 10 figures byte-identical; report and metadata differ in the timestamp only                                |
 | 13 Dec | Notebook executed headless (nbconvert, kernel python3) + HTML export                | 11 sections, 10 figures with alt text, no errors                                                                                      |
 | 13 Dec | `check:secrets`, git status                                                         | OK; no .env, keys, exports, .venv or coverage output; largest new file 6.4 MB                                                         |
+| 13 Dec | Backend (lint, typecheck, `npm test`)                                               | clean, clean, 2240 passed + 3 skipped (64 files + 1 skipped: the real-service integration test)                                       |
+| 13 Dec | Backend `test:coverage`                                                             | 95.17 / 93.2 / 96.61 / 95.34 %; ai-client 97.5 %, ai-features 98.24 %, anomaly-scoring 94.02 % branches                               |
+| 13 Dec | ai-service (ruff, format, mypy, pytest + coverage)                                  | clean, clean, clean (78 files), 690 passed + 1 xfail, 98.90 %; golden.py 100 %                                                        |
+| 13 Dec | `evidence:ai-integration`, AI up then stopped; `analytics:verify-chain`             | 5 / 5 normal; 8 / 8 accepted Not Scored (2 unavailable, 6 circuit_open); all chains OK                                                |
+| 13 Dec | `perf:e2e --runs 30`, AI on and off                                                 | 30 / 30 accepted each; added handling p50 19.2 ms, p95 29.3 ms; AI call 8.0 / 15.0 ms                                                 |
+| 13 Dec | `db:seed` on a fresh database, `check:secrets`, git status                          | OK, OK; no .env, keys, data key, exports, .venv, coverage or bundles                                                                  |
 
 ## Sprint review (Sun 13 Dec)
 

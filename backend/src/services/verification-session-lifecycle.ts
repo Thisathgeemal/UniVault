@@ -19,6 +19,7 @@ import {
   VERIFICATION_SESSION_STATES,
   verificationSessionEvents,
   verificationSessions,
+  type VerificationEvent,
   type VerificationEventType,
   type VerificationSession,
   type VerificationSessionState,
@@ -116,8 +117,8 @@ export async function recordSessionEvent(
   type: VerificationEventType,
   at: Date,
   event: TransitionEvent & { reasonCodes?: readonly string[] } = {},
-): Promise<void> {
-  await recordEvent(tx, {
+): Promise<VerificationEvent> {
+  return recordEvent(tx, {
     ...sessionFields(row),
     type,
     occurredAt: at,
@@ -130,7 +131,8 @@ export async function recordSessionEvent(
 }
 
 export type TransitionResult =
-  | { ok: true; session: VerificationSession; from: SessionState }
+  /** `event`: the verification event this change wrote (its anomaly score points at it, Decision 083). */
+  | { ok: true; session: VerificationSession; from: SessionState; event: VerificationEvent }
   | { ok: false; reason: 'not-found' }
   /** Not from its current state (which may have just become `expired`): it is as it was. */
   | { ok: false; reason: 'not-allowed'; session: VerificationSession };
@@ -199,7 +201,7 @@ async function apply(
   to: SessionState,
   at: Date,
   options: TransitionOptions,
-): Promise<VerificationSession | null> {
+): Promise<{ session: VerificationSession; event: VerificationEvent } | null> {
   const reasonCode = options.reasonCode ?? null;
   if (reasonCode !== null && !REASON_CODE.test(reasonCode))
     throw new TypeError('reason codes are fixed codes'); // a programming error, never data
@@ -230,11 +232,11 @@ async function apply(
     createdAt: at,
   });
   // every target state is also an event type of the same name
-  await recordSessionEvent(tx, updated, to as VerificationEventType, at, {
+  const event = await recordSessionEvent(tx, updated, to as VerificationEventType, at, {
     ...options.event,
     reasonCodes: options.event?.reasonCodes ?? (reasonCode === null ? [] : [reasonCode]),
   });
-  return updated;
+  return { session: updated, event };
 }
 
 export type SessionLifecycle = ReturnType<typeof createSessionLifecycle>;
@@ -268,10 +270,10 @@ export function createSessionLifecycle(db: Db, { now }: { now: () => Date }) {
         if (!row) return { ok: false, reason: 'not-found' };
         if (!canTransition(row.status, to))
           return { ok: false, reason: 'not-allowed', session: row };
-        const updated = await apply(tx, row, to, at, options);
+        const applied = await apply(tx, row, to, at, options);
         /* v8 ignore next -- see apply(): unreachable under the row lock */
-        if (!updated) return { ok: false, reason: 'not-allowed', session: row };
-        return { ok: true, session: updated, from: row.status };
+        if (!applied) return { ok: false, reason: 'not-allowed', session: row };
+        return { ok: true, session: applied.session, from: row.status, event: applied.event };
       };
       return work({ tx, row: row ?? null, at, transition });
     });
@@ -295,7 +297,7 @@ export function createSessionLifecycle(db: Db, { now }: { now: () => Date }) {
     },
 
     /** The history entry of a new session (in the transaction that inserted it). */
-    async recordCreated(tx: Tx, row: VerificationSession): Promise<void> {
+    async recordCreated(tx: Tx, row: VerificationSession): Promise<VerificationEvent> {
       await tx.insert(verificationSessionEvents).values({
         sessionId: row.id,
         organisationId: row.organisationId,
@@ -304,7 +306,7 @@ export function createSessionLifecycle(db: Db, { now }: { now: () => Date }) {
         reasonCode: null,
         createdAt: row.createdAt,
       });
-      await recordSessionEvent(tx, row, 'session_created', row.createdAt);
+      return recordSessionEvent(tx, row, 'session_created', row.createdAt);
     },
   };
 }

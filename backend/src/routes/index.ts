@@ -10,6 +10,7 @@ import type { CredentialsService } from '../services/credentials.service.js';
 import type { DashboardService } from '../services/dashboard.service.js';
 import type { HoldersService } from '../services/holders.service.js';
 import type { IssuerKeysService } from '../services/issuer-keys.service.js';
+import type { AnomalyScoring } from '../services/anomaly-scoring.js';
 import type { VerificationResultsService } from '../services/verification-results.service.js';
 import type { VerificationSessionsService } from '../services/verification-sessions.service.js';
 import type { TemplatesService } from '../services/templates.service.js';
@@ -51,6 +52,8 @@ export interface ApiRouterDeps {
   statusRateLimit: { max: number; windowMinutes: number };
   now: () => Date;
   notificationStats: NotificationStats;
+  /** For /health's ai block. */
+  anomalyScoring: AnomalyScoring;
   /** Mount the development-only /dev routes (never true in production; see loadConfig). */
   devSimulateRedemption?: boolean;
   /** GET /verifier/sessions/:id/status per staff member and minute. */

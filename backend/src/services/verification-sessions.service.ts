@@ -52,6 +52,7 @@ import {
 import type { RequestObjectSigner } from './request-object.js';
 import type { TemplatesService } from './templates.service.js';
 import { recordResult, sealDisclosures } from './verification-results.service.js';
+import { disabledAnomalyScoring, type AnomalyScoring } from './anomaly-scoring.js';
 import {
   CREDENTIAL_ACTIVITY_DATA_KEY,
   createCredentialActivity,
@@ -245,6 +246,8 @@ export function createVerificationSessionsService(
     onEventFailure?: (eventType: string, error: unknown) => void;
     /** Tests only: the credential activity counter (default: day keys of the key store's 'credential-activity' key). */
     credentialActivity?: CredentialActivity;
+    /** The anomaly scoring (Decisions 082-084; default: disabled, results Not Scored). Advisory: never changes an outcome. */
+    anomalyScoring?: AnomalyScoring;
   },
 ) {
   const { publicBaseUrl, now } = options;
@@ -253,6 +256,7 @@ export function createVerificationSessionsService(
     options.credentialActivity ??
     createCredentialActivity(() => options.keyStore.getDataKey(CREDENTIAL_ACTIVITY_DATA_KEY));
   const lifecycle = createSessionLifecycle(db, { now });
+  const anomalyScoring = options.anomalyScoring ?? disabledAnomalyScoring(now);
   const history = createVerificationHistory(db, { lifecycle, visibleTo });
   /** The lookups of verifyPresentationForSession(): issuers only through the `issuers` view, keys active or retired. */
   const presentationDeps: PresentationDeps = {
@@ -353,14 +357,14 @@ export function createVerificationSessionsService(
   ): Promise<void> => {
     try {
       const at = now();
-      await db.transaction(async (tx) => {
+      const event = await db.transaction(async (tx) => {
         const [row] = handle
           ? await tx
               .select()
               .from(verificationSessions)
               .where(eq(verificationSessions.requestHandleHash, hashBase64Url(handle)))
           : [];
-        await recordEvent(tx, {
+        return recordEvent(tx, {
           ...(row ? sessionFields(row) : { orgId: null, sessionId: null }),
           type: 'submission_refused',
           occurredAt: at,
@@ -370,6 +374,8 @@ export function createVerificationSessionsService(
           networkHint: wallet.networkHint,
         });
       });
+      // scored in the background, after the commit (Decision 082): the refusal's answer never waits for it
+      anomalyScoring.enqueue(event.id);
     } catch (error) {
       options.onEventFailure?.('submission_refused', error);
     }
@@ -400,7 +406,7 @@ export function createVerificationSessionsService(
       await options.keyStore.getSigningKey(PLATFORM_KEY_OWNER);
       const handle = secret();
       const createdAt = now();
-      const row = await db.transaction(async (tx) => {
+      const { row, event } = await db.transaction(async (tx) => {
         const [inserted] = await tx
           .insert(verificationSessions)
           .values({
@@ -417,9 +423,10 @@ export function createVerificationSessionsService(
             ),
           })
           .returning();
-        await lifecycle.recordCreated(tx, inserted!);
-        return inserted!;
+        return { row: inserted!, event: await lifecycle.recordCreated(tx, inserted!) };
       });
+      // scored in the background, after the commit (Decision 082): creating a session never waits for it
+      anomalyScoring.enqueue(event.id);
       const clientId = encodeURIComponent(verifierClientId(publicBaseUrl, organisationId));
       const requestUri = encodeURIComponent(verificationUri(publicBaseUrl, handle, 'request'));
       return {
@@ -727,6 +734,9 @@ export function createVerificationSessionsService(
           // Cancelled (or expired) while it was being checked: that stays, and nothing is kept
           /* v8 ignore next -- not-found: the session was there a moment ago */
           if (!result.ok) return result.reason === 'not-allowed' ? result.session : session;
+          // The outcome is fixed and its event written: now the advisory score (Decision 082), bounded by the AI timeout,
+          // stored with the result and appended as an anomaly_scored event. It changes nothing of the above
+          const anomaly = await anomalyScoring.scoreInTransaction(tx, result.event);
           await recordResult(tx, {
             sessionId: session.id,
             organisationId: session.organisationId,
@@ -734,6 +744,7 @@ export function createVerificationSessionsService(
             sealed: disclosures.sealed,
             at,
             retentionHours: options.retentionHours,
+            anomaly,
           });
           return result.session;
         },

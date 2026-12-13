@@ -28,6 +28,17 @@ const WALLET = { 'UniVault-Wallet': 'android/1.0.0' };
 const HINT = /^[0-9a-f]{32}$/;
 /** THE allow-list of stored columns (Decision 062): a new column must be added here on purpose. */
 const COLUMNS = [
+  // migration 0028 (schema version 5, Decision 083): only anomaly_scored rows hold them (an advisory score, codes only)
+  'anomalyContractVersion',
+  'anomalyLabel',
+  'anomalyLatencyMs',
+  'anomalyModelVersion',
+  'anomalyNotScoredReason',
+  'anomalyReasons',
+  'anomalyScore',
+  'anomalyScoredAt',
+  'anomalyStatus',
+  'anomalyThreshold',
   'chainKey',
   'chainSeq',
   'credentialDistinctVerifiers1h',
@@ -53,6 +64,7 @@ const COLUMNS = [
   'requestObjectMs',
   'responseAfterFetchMs',
   'schemaVersion',
+  'scoredEventId',
   'sessionId',
   'statusAgeSeconds',
   'statusResult',
@@ -145,7 +157,7 @@ describe('one event per step, with its fields', () => {
       requestFetchCount: 0,
       devicePlatform: null,
       networkHint: null,
-      schemaVersion: 4,
+      schemaVersion: 5,
       handlingMs: null,
       requestObjectMs: null,
     });

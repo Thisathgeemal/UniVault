@@ -117,6 +117,8 @@ async function main() {
     console.error(`No backend answers at ${origin} (start it with npm run dev in backend/).`);
     process.exit(1);
   }
+  // the backend's AI block (Decision 082): ok | degraded | disabled (older backends: none)
+  const aiAtStart = (await health.json().catch(() => ({}))).ai?.status ?? 'unknown';
 
   // 1. a credential for the synthetic holder, through the real issuance endpoints
   const client = createTestClient({
@@ -240,6 +242,25 @@ async function main() {
         );
     }
 
+    // the stored anomaly result (Decision 082), read AFTER the measured spans: the AI call's own time inside P5
+    let anomalyStatus = 'none';
+    let anomalyLatencyMs = null;
+    if (finalState === 'verified' || finalState === 'rejected') {
+      const result = await fetch(`${api}/verifier/sessions/${session.sessionId}/result`, {
+        headers: staff,
+      });
+      if (result.status === 200) {
+        const { anomaly } = await result.json();
+        if (anomaly) {
+          anomalyStatus =
+            anomaly.status === 'scored'
+              ? `scored:${anomaly.label}`
+              : `not_scored:${anomaly.notScoredReason}`;
+          anomalyLatencyMs = anomaly.latencyMs;
+        }
+      } else await result.body?.cancel();
+    }
+
     if (i < options.warmup) continue;
     rows.push({
       run: i - options.warmup + 1,
@@ -255,6 +276,8 @@ async function main() {
       terminal_ms: terminalMs,
       outcome,
       final_state: finalState ?? 'not_final',
+      anomaly_status: anomalyStatus,
+      anomaly_latency_ms: anomalyLatencyMs,
     });
     const done = rows.length;
     if (done % 10 === 0 || done === options.runs)
@@ -267,7 +290,7 @@ async function main() {
   writeFileSync(file, toCsv(rows));
   writeFileSync(
     file.replace(/\.csv$/, '.json'),
-    `${JSON.stringify(environment(options), null, 2)}\n`,
+    `${JSON.stringify({ ...environment(options), ai: aiAtStart }, null, 2)}\n`,
   );
 
   // the same statistics as the report (median of the two middle values for an even n, p95 by nearest rank)
@@ -280,6 +303,7 @@ async function main() {
     ['P4', 'p4_ms'],
     ['handling', 'handling_ms'],
     ['terminal', 'terminal_ms'],
+    ['AI call', 'anomaly_latency_ms'],
   ]) {
     const stats = summarize(rows.map((r) => r[key]));
     if (stats.n === 0) console.log(`  ${label.padEnd(12)}       –        –`);
@@ -290,6 +314,11 @@ async function main() {
   }
   const accepted = rows.filter((r) => r.outcome === 'accepted').length;
   console.log(`\n  outcomes: ${accepted}/${rows.length} accepted`);
+  const anomaly = new Map();
+  for (const r of rows) anomaly.set(r.anomaly_status, (anomaly.get(r.anomaly_status) ?? 0) + 1);
+  console.log(
+    `  anomaly results: ${[...anomaly].map(([k, v]) => `${k} ${v}`).join(', ')} (AI ${aiAtStart})`,
+  );
   if (!serverTimingSeen)
     console.log(
       '  no Server-Timing from the backend: handling_ms is empty (VERIFICATION_SERVER_TIMING=false?)',

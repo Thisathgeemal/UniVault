@@ -94,8 +94,8 @@ afterEach(async () => {
 describe('org_seconds_since_last_session (Decision 075)', () => {
   it("null for the organisation's first session; then whole seconds since the previous session_created", async () => {
     const first = await record(created(T0));
-    expect(EVENT_SCHEMA_VERSION).toBe(4);
-    expect(first).toMatchObject({ schemaVersion: 4, orgSecondsSinceLastSession: null });
+    expect(EVENT_SCHEMA_VERSION).toBe(5);
+    expect(first).toMatchObject({ schemaVersion: 5, orgSecondsSinceLastSession: null });
     // a session_created never counts itself: the gap to the one before (90.9 s → 90)
     const second = await record(created(at(90.9)));
     expect(second.orgSecondsSinceLastSession).toBe(90);
@@ -168,7 +168,7 @@ describe('org_distinct_credentials_1h (Decision 075)', () => {
     expect(rows[1]).toMatchObject({
       org_distinct_credentials_1h: 3,
       org_seconds_since_last_session: 1,
-      schema_version: 4,
+      schema_version: 5,
     });
     expect((await verifyEventChains(database.db)).every((r) => r.ok)).toBe(true);
   });
@@ -212,7 +212,7 @@ describe('migration 0027 CHECKs', () => {
     // older versions never hold them
     expect(await insert(3, 'org_distinct_credentials_1h', '0')).toMatch(CHECK);
     expect(await insert(3, 'org_seconds_since_last_session', '5')).toMatch(CHECK);
-    expect(await insert(5, 'org_distinct_credentials_1h', '0')).toMatch(
+    expect(await insert(6, 'org_distinct_credentials_1h', '0')).toMatch(
       /verification_events_schema_version/,
     );
   });

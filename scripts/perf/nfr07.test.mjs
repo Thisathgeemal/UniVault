@@ -19,6 +19,7 @@ import {
 } from './nfr07-lib.mjs';
 import {
   analyse,
+  anomalyLatency,
   boxPlotSvg,
   histogramSvg,
   judge,
@@ -220,6 +221,8 @@ const ROW = {
   terminal_ms: 40,
   outcome: 'accepted',
   final_state: 'verified',
+  anomaly_status: 'scored:normal',
+  anomaly_latency_ms: 4,
 };
 const phoneRun = (overrides = {}) => ({
   v: 1,
@@ -250,6 +253,15 @@ describe('readers of the inputs', () => {
     assert.throws(() => parseAutoCsv('a,b\n1,2'), InputError);
     assert.throws(() => parseAutoCsv(`${CSV_COLUMNS.join(',')}\n1,2`), InputError);
     assert.throws(() => parseAutoCsv(text.replace(',20,', ',twenty,')), InputError);
+    // a CSV written before Decision 082 (no anomaly columns) is still read, without anomaly data
+    const legacy = text
+      .split('\n')
+      .map((line) => line.split(',').slice(0, -2).join(','))
+      .join('\n');
+    const old = parseAutoCsv(legacy);
+    assert.equal(old[0].anomaly_status, '');
+    assert.equal(old[0].anomaly_latency_ms, null);
+    assert.equal(old[0].handling_ms, ROW.handling_ms);
   });
 
   it('the wallet export and the portal copy, checked', () => {
@@ -320,22 +332,22 @@ describe('readers of the inputs', () => {
   });
 });
 
-describe('analysis and the report', () => {
-  const ENV = {
-    commit: 'abc1234',
-    generatedAt: '2026-12-08T10:00:00.000Z',
-    cpu: 'Test CPU',
-    cores: 8,
-    ramGiB: 16,
-    os: 'test',
-    node: 'v26',
-    phoneModel: 'Pixel 7',
-    android: '15',
-    expoGo: '58',
-    network: 'LAN',
-    autoEnvironments: [],
-  };
+const ENV = {
+  commit: 'abc1234',
+  generatedAt: '2026-12-08T10:00:00.000Z',
+  cpu: 'Test CPU',
+  cores: 8,
+  ramGiB: 16,
+  os: 'test',
+  node: 'v26',
+  phoneModel: 'Pixel 7',
+  android: '15',
+  expoGo: '58',
+  network: 'LAN',
+  autoEnvironments: [],
+};
 
+describe('analysis and the report', () => {
   it('system time per run on the phone; verdicts against the targets; verifier-visible = P6 + median P5', () => {
     const phone = [
       phoneRun({ cold: true, p1Ms: 2000 }),
@@ -420,6 +432,52 @@ describe('analysis and the report', () => {
     assert.match(
       boxPlotSvg('a & b', [{ label: '<P1>', values: [1, 2, 3] }], 2),
       /a &amp; b[\s\S]*target 2 ms[\s\S]*&lt;P1&gt;/,
+    );
+  });
+});
+
+describe('anomaly scoring latency (Decision 082)', () => {
+  it('AI on vs AI off: the AI call, both handlings and the added latency; older CSVs: not measured', () => {
+    const on = [10, 12, 14].map((h, i) => ({
+      ...ROW,
+      run: i + 1,
+      handling_ms: h + 5,
+      anomaly_status: i === 2 ? 'scored:suspicious' : 'scored:normal',
+      anomaly_latency_ms: 4,
+    }));
+    const off = [10, 12, 14].map((h, i) => ({
+      ...ROW,
+      run: i + 4,
+      handling_ms: h,
+      anomaly_status: 'not_scored:disabled',
+      anomaly_latency_ms: null,
+    }));
+    const ai = anomalyLatency([...on, ...off]);
+    assert.equal(ai.measured, true);
+    assert.deepEqual(ai.statuses, {
+      'scored:normal': 2,
+      'scored:suspicious': 1,
+      'not_scored:disabled': 3,
+    });
+    assert.equal(ai.scoring.median, 4);
+    assert.equal(ai.added.median, 5);
+    assert.equal(ai.added.p95, 5);
+    const md = renderMarkdown(analyse({ phone: [], auto: [...on, ...off], portal: [] }), ENV, []);
+    assert.match(md, /### 4\.4 Anomaly scoring: added latency \(Decision 082\)/);
+    assert.match(
+      md,
+      /\*\*Added latency\*\* \(P5 handling, AI on − AI off\): median 5\.0 ms, p95 5\.0 ms/,
+    );
+    const old = anomalyLatency([{ ...ROW, anomaly_status: '' }]);
+    assert.equal(old.measured, false);
+    assert.equal(old.added.median, null);
+    assert.match(
+      renderMarkdown(
+        analyse({ phone: [], auto: [{ ...ROW, anomaly_status: '' }], portal: [] }),
+        ENV,
+        [],
+      ),
+      /4\.4 Anomaly scoring[\s\S]*Not measured: the `--auto` CSVs have no anomaly columns/,
     );
   });
 });

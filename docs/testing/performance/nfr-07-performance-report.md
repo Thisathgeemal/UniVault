@@ -8,8 +8,8 @@ Basis of the system-time target: **automated proxy** (no phone runs were given: 
 
 | Target                             |     Limit | Measured | Verdict         |
 | ---------------------------------- | --------: | -------: | --------------- |
-| System time, median                | ≤ 3000 ms | 199.3 ms | ✅ PASS         |
-| System time, p95                   | ≤ 5000 ms | 343.4 ms | ✅ PASS         |
+| System time, median                | ≤ 3000 ms |  64.3 ms | ✅ PASS         |
+| System time, p95                   | ≤ 5000 ms | 100.8 ms | ✅ PASS         |
 | Verifier-visible (P5 + P6), median | ≤ 3000 ms |     – ms | ⚪ NOT MEASURED |
 
 Human time (reading the request, biometric / PIN) is reported but never judged (plan §3).
@@ -18,11 +18,12 @@ Human time (reading the request, biometric / PIN) is reported but never judged (
 
 |                            |                                                                                                                                  |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Commit                     | `481256e`                                                                                                                        |
-| Generated                  | 2026-12-08T19:12:43.474Z                                                                                                         |
+| Commit                     | `7d3b2c5`                                                                                                                        |
+| Generated                  | 2026-12-13T12:14:53.355Z                                                                                                         |
 | PC (report)                | 13th Gen Intel(R) Core(TM) i7-13620H (16 logical cores), 15.7 GiB RAM, win32 10.0.26300 x64                                      |
 | Node.js                    | v26.13.1                                                                                                                         |
-| Benchmark run (employment) | commit `481256e`, 13th Gen Intel(R) Core(TM) i7-13620H, 15.7 GiB, Node v26.13.1, 30 runs after 5 warm-up, backend localhost:4140 |
+| Benchmark run (employment) | commit `7d3b2c5`, 13th Gen Intel(R) Core(TM) i7-13620H, 15.7 GiB, Node v26.13.1, 30 runs after 5 warm-up, backend localhost:4300 |
+| Benchmark run (employment) | commit `7d3b2c5`, 13th Gen Intel(R) Core(TM) i7-13620H, 15.7 GiB, Node v26.13.1, 30 runs after 5 warm-up, backend localhost:4300 |
 | Phone                      | not given (--phone-model)                                                                                                        |
 | Android                    | not given (--android)                                                                                                            |
 | Expo Go                    | not given (--expo-go); JavaScript bundle in development mode                                                                     |
@@ -30,7 +31,7 @@ Human time (reading the request, biometric / PIN) is reported but never judged (
 | Network                    | home Wi-Fi LAN (phone and PC on the same network)                                                                                |
 | Backend                    | `npm run dev` on the development PC (PGlite on disk), Server-Timing on                                                           |
 
-**Inputs:** `perf-results/auto/nfr07-employment-2026-12-08T19-12-32-325Z.csv` (in `perf-results/`, git-ignored).
+**Inputs:** `perf-results/auto/nfr07-employment-2026-12-13T12-12-43-722Z.csv`, `perf-results/auto/nfr07-employment-2026-12-13T12-14-46-342Z.csv` (in `perf-results/`, git-ignored).
 
 ## 3. Method (summary)
 
@@ -45,40 +46,54 @@ Human time (reading the request, biometric / PIN) is reported but never judged (
 
 Not measured yet: no `--phone` export was given (tester guide: docs/dev-log/evidence/s3-nfr07-performance-guide.md).
 
-### 4.2 Automated benchmark (n = 30)
+### 4.2 Automated benchmark (n = 60)
 
-| Metric                                                |   n |  Mean | Median |   p95 |  Min |   Max |   SD | 95 % CI of the mean |
-| ----------------------------------------------------- | --: | ----: | -----: | ----: | ---: | ----: | ---: | ------------------- |
-| Create session (staff)                                |  30 |  61.1 |   54.6 | 124.0 | 30.7 | 154.4 | 28.4 | 51.0 – 71.3         |
-| Fetch + verify request object (P1 without the screen) |  30 |  83.6 |   67.6 | 180.6 | 29.0 | 230.0 | 46.6 | 66.9 – 100.2        |
-| Request object built (server, Server-Timing)          |  30 |  56.8 |   41.1 | 129.0 | 16.9 | 186.8 | 37.5 | 43.4 – 70.2         |
-| P3 createPresentation (Node)                          |  30 |   2.3 |    1.4 |   6.0 |  0.9 |   6.3 |  1.7 | 1.7 – 2.9           |
-| P4 submission round trip                              |  30 | 128.5 |  110.1 | 250.7 | 60.8 | 263.1 | 51.5 | 110.0 – 146.9       |
-| P5 backend handling (Server-Timing)                   |  30 | 100.1 |   85.3 | 208.6 | 48.8 | 217.8 | 45.9 | 83.7 – 116.5        |
-| POST start → final status seen by staff               |  30 | 164.0 |  138.5 | 318.7 | 80.0 | 323.8 | 63.6 | 141.2 – 186.7       |
-| **System time proxy** (fetch + verify + P3 + P4)      |  30 | 214.3 |  199.3 | 343.4 | 90.8 | 430.6 | 73.8 | 187.9 – 240.8       |
+| Metric                                                |   n | Mean | Median |   p95 |  Min |   Max |   SD | 95 % CI of the mean |
+| ----------------------------------------------------- | --: | ---: | -----: | ----: | ---: | ----: | ---: | ------------------- |
+| Create session (staff)                                |  60 | 11.8 |   10.7 |  17.5 |  7.3 |  25.0 |  3.7 | 10.9 – 12.8         |
+| Fetch + verify request object (P1 without the screen) |  60 | 21.7 |   19.2 |  39.4 | 11.3 |  46.5 |  8.0 | 19.7 – 23.7         |
+| Request object built (server, Server-Timing)          |  60 | 18.8 |   16.8 |  33.0 |  9.7 |  41.4 |  6.9 | 17.0 – 20.5         |
+| P3 createPresentation (Node)                          |  60 |  0.6 |    0.4 |   1.2 |  0.3 |   2.2 |  0.4 | 0.5 – 0.7           |
+| P4 submission round trip                              |  60 | 43.8 |   42.6 |  69.9 | 19.5 |  87.7 | 16.2 | 39.7 – 47.9         |
+| P5 backend handling (Server-Timing)                   |  60 | 41.0 |   40.4 |  67.7 | 17.9 |  81.5 | 15.4 | 37.1 – 44.9         |
+| POST start → final status seen by staff               |  60 | 47.6 |   45.7 |  75.0 | 22.6 |  90.8 | 16.5 | 43.4 – 51.7         |
+| **System time proxy** (fetch + verify + P3 + P4)      |  60 | 66.1 |   64.3 | 100.8 | 33.5 | 121.3 | 19.3 | 61.2 – 70.9         |
 
-Outcomes: accepted 30.
+Outcomes: accepted 60.
 
 **employment**
 
-| Metric                                                |   n |  Mean | Median |   p95 |  Min |   Max |   SD | 95 % CI of the mean |
-| ----------------------------------------------------- | --: | ----: | -----: | ----: | ---: | ----: | ---: | ------------------- |
-| Fetch + verify request object (P1 without the screen) |  30 |  83.6 |   67.6 | 180.6 | 29.0 | 230.0 | 46.6 | 66.9 – 100.2        |
-| P3 createPresentation (Node)                          |  30 |   2.3 |    1.4 |   6.0 |  0.9 |   6.3 |  1.7 | 1.7 – 2.9           |
-| P4 submission round trip                              |  30 | 128.5 |  110.1 | 250.7 | 60.8 | 263.1 | 51.5 | 110.0 – 146.9       |
-| P5 backend handling (Server-Timing)                   |  30 | 100.1 |   85.3 | 208.6 | 48.8 | 217.8 | 45.9 | 83.7 – 116.5        |
-| **System time proxy** (fetch + verify + P3 + P4)      |  30 | 214.3 |  199.3 | 343.4 | 90.8 | 430.6 | 73.8 | 187.9 – 240.8       |
+| Metric                                                |   n | Mean | Median |   p95 |  Min |   Max |   SD | 95 % CI of the mean |
+| ----------------------------------------------------- | --: | ---: | -----: | ----: | ---: | ----: | ---: | ------------------- |
+| Fetch + verify request object (P1 without the screen) |  60 | 21.7 |   19.2 |  39.4 | 11.3 |  46.5 |  8.0 | 19.7 – 23.7         |
+| P3 createPresentation (Node)                          |  60 |  0.6 |    0.4 |   1.2 |  0.3 |   2.2 |  0.4 | 0.5 – 0.7           |
+| P4 submission round trip                              |  60 | 43.8 |   42.6 |  69.9 | 19.5 |  87.7 | 16.2 | 39.7 – 47.9         |
+| P5 backend handling (Server-Timing)                   |  60 | 41.0 |   40.4 |  67.7 | 17.9 |  81.5 | 15.4 | 37.1 – 44.9         |
+| **System time proxy** (fetch + verify + P3 + P4)      |  60 | 66.1 |   64.3 | 100.8 | 33.5 | 121.3 | 19.3 | 61.2 – 70.9         |
 
 ### 4.3 Verifier side (portal n = 0)
 
 P6 not measured: no `--portal` copy was given.
 
-| Metric                                         |   n |  Mean | Median |   p95 |  Min |   Max |   SD | 95 % CI of the mean |
-| ---------------------------------------------- | --: | ----: | -----: | ----: | ---: | ----: | ---: | ------------------- |
-| P5 backend handling (automated, Server-Timing) |  30 | 100.1 |   85.3 | 208.6 | 48.8 | 217.8 | 45.9 | 83.7 – 116.5        |
-| P6 completed → result shown (portal)           |   0 |     – |      – |     – |    – |     – |    – | –                   |
-| **Verifier-visible** (P6 + median P5)          |   0 |     – |      – |     – |    – |     – |    – | –                   |
+| Metric                                         |   n | Mean | Median |  p95 |  Min |  Max |   SD | 95 % CI of the mean |
+| ---------------------------------------------- | --: | ---: | -----: | ---: | ---: | ---: | ---: | ------------------- |
+| P5 backend handling (automated, Server-Timing) |  60 | 41.0 |   40.4 | 67.7 | 17.9 | 81.5 | 15.4 | 37.1 – 44.9         |
+| P6 completed → result shown (portal)           |   0 |    – |      – |    – |    – |    – |    – | –                   |
+| **Verifier-visible** (P6 + median P5)          |   0 |    – |      – |    – |    – |    – |    – | –                   |
+
+### 4.4 Anomaly scoring: added latency (Decision 082)
+
+Stored anomaly results: scored:suspicious 30, not_scored:disabled 30.
+
+| Metric                                              |   n | Mean | Median |   p95 |  Min |   Max |   SD | 95 % CI of the mean |
+| --------------------------------------------------- | --: | ---: | -----: | ----: | ---: | ----: | ---: | ------------------- |
+| AI call inside the handling (AI on, stored latency) |  30 |  9.2 |    8.0 |  15.0 |  6.0 |  18.0 |  3.1 | 8.1 – 10.3          |
+| P5 backend handling, AI on                          |  30 | 51.7 |   46.8 |  76.8 | 34.0 |  81.5 | 12.4 | 47.3 – 56.1         |
+| P5 backend handling, AI off (disabled)              |  30 | 30.3 |   27.6 |  47.5 | 17.9 |  59.3 |  9.7 | 26.8 – 33.8         |
+| System time proxy, AI on                            |  30 | 76.6 |   75.1 | 109.6 | 47.6 | 121.3 | 15.9 | 70.9 – 82.2         |
+| System time proxy, AI off                           |  30 | 55.6 |   49.1 |  83.2 | 33.5 | 100.8 | 16.7 | 49.6 – 61.6         |
+
+**Added latency** (P5 handling, AI on − AI off): median 19.2 ms, p95 29.3 ms. The AI call is bounded by `AI_SERVICE_TIMEOUT_MS` (300 ms) and answered at once by the circuit breaker when the service is down; the outcome is the same either way (advisory only).
 
 ## 5. Discussion
 

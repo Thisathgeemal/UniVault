@@ -1,12 +1,13 @@
 /**
  * Drizzle ORM table definitions – typed access to the tables created by
- * migrations/0001–0024. The SQL migrations are the source of truth for
+ * migrations/0001–0028. The SQL migrations are the source of truth for
  * structure and constraints; test/db/schema.test.ts checks the two match.
  */
 import { relations } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  doublePrecision,
   integer,
   jsonb,
   pgEnum,
@@ -424,6 +425,37 @@ export interface StoredCheck {
   }[];
 }
 
+/** Why an event or result has no anomaly score (migration 0028's list, Decision 082). */
+export const ANOMALY_NOT_SCORED_REASONS = [
+  'timeout',
+  'unavailable',
+  'unauthorized',
+  'invalid_request',
+  'invalid_response',
+  'server_error',
+  'circuit_open',
+  'disabled',
+  'queue_full',
+  'error',
+] as const;
+export type AnomalyNotScoredReason = (typeof ANOMALY_NOT_SCORED_REASONS)[number];
+export type AnomalyStatus = 'scored' | 'not_scored';
+export type AnomalyLabel = 'normal' | 'suspicious';
+/** The anomaly columns of verification_results and of anomaly_scored events (migration 0028). */
+const anomalyColumns = () => ({
+  anomalyStatus: text('anomaly_status').$type<AnomalyStatus>(),
+  anomalyLabel: text('anomaly_label').$type<AnomalyLabel>(),
+  anomalyScore: doublePrecision('anomaly_score'),
+  anomalyThreshold: doublePrecision('anomaly_threshold'),
+  anomalyModelVersion: text('anomaly_model_version'),
+  anomalyContractVersion: text('anomaly_contract_version'),
+  /** Request field names only (the service's top features), at most 5. */
+  anomalyReasons: text('anomaly_reasons').array(),
+  anomalyNotScoredReason: text('anomaly_not_scored_reason').$type<AnomalyNotScoredReason>(),
+  anomalyLatencyMs: integer('anomaly_latency_ms'),
+  anomalyScoredAt: timestamp('anomaly_scored_at', { withTimezone: true }),
+});
+
 /**
  * The result of checking a presentation (migration 0019, Decision 043). Accepted exactly when all five checks passed
  * (a CHECK); never a claim. Append-only.
@@ -452,6 +484,8 @@ export const verificationResults = pgTable('verification_results', {
   statusCheckedAt: timestamp('status_checked_at', { withTimezone: true }),
   statusAgeSeconds: integer('status_age_seconds'),
   statusMaxAgeSeconds: integer('status_max_age_seconds'),
+  /** Migration 0028 (Decision 082): the anomaly result, stored with the result; all null before the migration. */
+  ...anomalyColumns(),
 });
 
 /** What the revocation_status check saw (migration 0023's CHECK lists them). */
@@ -518,6 +552,13 @@ export const VERIFICATION_EVENT_TYPES = [
   'result_viewed',
 ] as const;
 export type VerificationEventType = (typeof VERIFICATION_EVENT_TYPES)[number];
+/**
+ * Every type a row of verification_events may have: the verification events (the AI contract's event_type, which a score
+ * is computed FOR) plus anomaly_scored (migration 0028, Decision 083): the record of a score, appended to the chain of the
+ * event it scores. Never scored itself, never in the AI contract.
+ */
+export const STORED_EVENT_TYPES = [...VERIFICATION_EVENT_TYPES, 'anomaly_scored'] as const;
+export type StoredEventType = (typeof STORED_EVENT_TYPES)[number];
 export const VERIFICATION_EVENT_OUTCOMES = [
   'accepted',
   'rejected',
@@ -550,7 +591,7 @@ export const verificationEvents = pgTable('verification_events', {
     .references(() => verificationEventChains.chainKey),
   chainSeq: bigint('chain_seq', { mode: 'number' }).notNull(),
   occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
-  eventType: text('event_type').$type<VerificationEventType>().notNull(),
+  eventType: text('event_type').$type<StoredEventType>().notNull(),
   orgId: text('org_id').references(() => organisations.id),
   sessionId: uuid('session_id').references(() => verificationSessions.id),
   templateId: text('template_id'),
@@ -588,6 +629,10 @@ export const verificationEvents = pgTable('verification_events', {
   orgDistinctCredentials1h: integer('org_distinct_credentials_1h'),
   /** Migration 0027: seconds since the organisation's previous session_created; null = none (first session) or no org. */
   orgSecondsSinceLastSession: integer('org_seconds_since_last_session'),
+  /** Migration 0028 (schema version 5, Decision 083): anomaly_scored events only: the event this score is of. */
+  scoredEventId: uuid('scored_event_id'),
+  /** Migration 0028: anomaly_scored events only (all null on every other event). */
+  ...anomalyColumns(),
 });
 export type VerificationEvent = typeof verificationEvents.$inferSelect;
 

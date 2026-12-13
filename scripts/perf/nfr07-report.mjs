@@ -125,6 +125,36 @@ export function judge(value, limit) {
   return value <= limit ? 'PASS' : 'FAIL';
 }
 
+/**
+ * The added latency of anomaly scoring (Decision 082): runs whose verification was scored (AI on) against runs with
+ * scoring disabled (AI off), from the same benchmark. `scoring` = the AI call's own wall time inside the handling
+ * (stored with the result); `added` = the difference of the P5 handling medians / p95s, on − off (two independent
+ * samples: a difference of statistics, not a per-run difference).
+ */
+export function anomalyLatency(rows) {
+  const on = rows.filter((r) => String(r.anomaly_status).startsWith('scored'));
+  const off = rows.filter((r) => r.anomaly_status === 'not_scored:disabled');
+  const handlingOn = summarize(on.map((r) => r.handling_ms));
+  const handlingOff = summarize(off.map((r) => r.handling_ms));
+  const diff = (a, b) => (a === null || b === null ? null : a - b);
+  return {
+    measured: rows.some((r) => r.anomaly_status !== '' && r.anomaly_status !== undefined),
+    statuses: countBy(
+      rows.filter((r) => r.anomaly_status),
+      (r) => r.anomaly_status,
+    ),
+    scoring: summarize(on.map((r) => r.anomaly_latency_ms)),
+    systemOn: summarize(autoRows(on).map((r) => r.system)),
+    systemOff: summarize(autoRows(off).map((r) => r.system)),
+    handlingOn,
+    handlingOff,
+    added: {
+      median: diff(handlingOn.median, handlingOff.median),
+      p95: diff(handlingOn.p95, handlingOff.p95),
+    },
+  };
+}
+
 /** Everything the report says, from the parsed inputs. */
 export function analyse({ phone, auto, portal }) {
   const p = phoneRows(phone);
@@ -188,6 +218,7 @@ export function analyse({ phone, auto, portal }) {
       rows: a,
     },
     portal: { n: portal.length, p6, rows: portal },
+    ai: anomalyLatency(a),
     p5,
     verifierVisible: vv,
     targets: {
@@ -375,6 +406,35 @@ export function renderMarkdown(result, env, inputs) {
       { label: '**Verifier-visible** (P6 + median P5)', stats: result.verifierVisible },
     ]),
   );
+  out();
+  out('### 4.4 Anomaly scoring: added latency (Decision 082)');
+  out();
+  if (!result.ai.measured)
+    out(
+      'Not measured: the `--auto` CSVs have no anomaly columns (written before Decision 082). Run `perf:e2e` once with the AI service on and once with `AI_SCORING_ENABLED=false`, then give both CSVs.',
+    );
+  else {
+    out(
+      `Stored anomaly results: ${Object.entries(result.ai.statuses)
+        .map(([k, v]) => `${k} ${v}`)
+        .join(', ')}.`,
+    );
+    out();
+    out(
+      table([
+        { label: 'AI call inside the handling (AI on, stored latency)', stats: result.ai.scoring },
+        { label: 'P5 backend handling, AI on', stats: result.ai.handlingOn },
+        { label: 'P5 backend handling, AI off (disabled)', stats: result.ai.handlingOff },
+        { label: 'System time proxy, AI on', stats: result.ai.systemOn },
+        { label: 'System time proxy, AI off', stats: result.ai.systemOff },
+      ]),
+    );
+    out();
+    const fmt = (v) => (v === null ? 'not measured' : `${v.toFixed(1)} ms`);
+    out(
+      `**Added latency** (P5 handling, AI on − AI off): median ${fmt(result.ai.added.median)}, p95 ${fmt(result.ai.added.p95)}. The AI call is bounded by \`AI_SERVICE_TIMEOUT_MS\` (300 ms) and answered at once by the circuit breaker when the service is down; the outcome is the same either way (advisory only).`,
+    );
+  }
   out();
   out('## 5. Discussion');
   out();

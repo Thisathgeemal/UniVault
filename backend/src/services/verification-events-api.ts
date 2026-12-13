@@ -7,9 +7,10 @@
  * platform's tamper evidence), and of course nothing the table does not hold (claims, tokens, nonces, addresses).
  * Nor the credential activity counts (Decision 071): `credential_distinct_verifiers_1h` would tell one verifier that the
  * holder in front of it showed the same credential to other verifiers within the hour, which is information about the
- * holder's activity elsewhere. The counts are for the platform's anomaly service only.
+ * holder's activity elsewhere. The counts are for the platform's anomaly service only. Nor anomaly_scored events (Decision
+ * 083): the score of a verification is shown with its result only (GET /verifier/sessions/:id/result).
  */
-import { and, desc, eq, gte, inArray, lt, lte, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, lte, ne, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import {
   verificationEvents,
@@ -87,6 +88,8 @@ export async function listOrganisationEvents(
     // the organisation's own chain only (the scope: never another organisation's, never the platform chain)
     eq(verificationEvents.chainKey, chainKeyOf(organisationId)),
     eq(verificationEvents.orgId, organisationId),
+    // anomaly scores are the platform's (Decision 083): not in this list for now
+    ne(verificationEvents.eventType, 'anomaly_scored'),
   ];
   if (filters.from) conditions.push(gte(verificationEvents.occurredAt, filters.from));
   if (filters.to) conditions.push(lte(verificationEvents.occurredAt, filters.to));
@@ -105,7 +108,8 @@ export async function listOrganisationEvents(
     events: page.map((row) => ({
       id: row.id,
       occurredAt: row.occurredAt,
-      type: row.eventType,
+      // anomaly_scored rows are filtered out above
+      type: row.eventType as VerificationEventType,
       sessionId: row.sessionId,
       templateId: row.templateId,
       templateVersion: row.templateVersion,

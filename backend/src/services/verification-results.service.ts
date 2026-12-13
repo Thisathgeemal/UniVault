@@ -32,7 +32,7 @@ import { AppError } from '../lib/errors.js';
 import { openClaims, sealClaims, storedKid } from './disclosure-cipher.js';
 import type { Check, PresentationVerification } from './presentation-verification.js';
 import type { TemplatesService } from './templates.service.js';
-import { failedReasonCodes, recordEvent } from './verification-events.js';
+import { failedReasonCodes, recordEvent, type AnomalyFields } from './verification-events.js';
 import { isTerminal, type SessionState } from './verification-session-lifecycle.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -88,6 +88,8 @@ export async function recordResult(
     sealed: string | null;
     at: Date;
     retentionHours: number;
+    /** The advisory anomaly result (Decision 082): scored, or Not Scored with its reason. Never changes the outcome. */
+    anomaly: AnomalyFields;
   },
 ): Promise<void> {
   const { sessionId, organisationId, verification, at, sealed } = input;
@@ -110,6 +112,18 @@ export async function recordResult(
     statusCheckedAt: verification.status?.checkedAt ?? null,
     statusAgeSeconds: verification.status?.ageSeconds ?? null,
     statusMaxAgeSeconds: verification.status?.maxAgeSeconds ?? null,
+    // migration 0028: the anomaly result, written once with the result (results are append-only)
+    anomalyStatus: input.anomaly.status,
+    anomalyLabel: input.anomaly.label,
+    anomalyScore: input.anomaly.score,
+    anomalyThreshold: input.anomaly.threshold,
+    anomalyModelVersion: input.anomaly.modelVersion,
+    anomalyContractVersion: input.anomaly.contractVersion,
+    anomalyReasons: input.anomaly.reasons,
+    anomalyNotScoredReason: input.anomaly.notScoredReason,
+    anomalyLatencyMs:
+      input.anomaly.latencyMs === null ? null : Math.max(0, Math.round(input.anomaly.latencyMs)),
+    anomalyScoredAt: input.anomaly.scoredAt,
   });
   if (accepted && sealed) {
     await tx.insert(verificationDisclosures).values({
@@ -165,6 +179,24 @@ export interface ResultView {
     checkedAt: Date | null;
     ageSeconds: number | null;
     maxAgeSeconds: number;
+  } | null;
+  /**
+   * The advisory anomaly result (Decision 082, docs/ai/integration.md): `scored` with label (normal | suspicious), score,
+   * threshold, model and contract version and the top request field names, or `not_scored` with the reason. null for a
+   * result older than migration 0028. Only in this endpoint (no score in lists, history, status or events). It never
+   * changed the outcome above.
+   */
+  anomaly: {
+    status: 'scored' | 'not_scored';
+    label: 'normal' | 'suspicious' | null;
+    score: number | null;
+    threshold: number | null;
+    modelVersion: string | null;
+    contractVersion: string | null;
+    reasons: string[];
+    notScoredReason: string | null;
+    latencyMs: number | null;
+    scoredAt: Date | null;
   } | null;
 }
 
@@ -327,6 +359,21 @@ export function createVerificationResultsService(
                 maxAgeSeconds: result.statusMaxAgeSeconds,
               }
             : null,
+        anomaly:
+          result.anomalyStatus === null
+            ? null
+            : {
+                status: result.anomalyStatus,
+                label: result.anomalyLabel,
+                score: result.anomalyScore,
+                threshold: result.anomalyThreshold,
+                modelVersion: result.anomalyModelVersion,
+                contractVersion: result.anomalyContractVersion,
+                reasons: result.anomalyReasons ?? [],
+                notScoredReason: result.anomalyNotScoredReason,
+                latencyMs: result.anomalyLatencyMs,
+                scoredAt: result.anomalyScoredAt,
+              },
         decryptionFailed,
       };
     },

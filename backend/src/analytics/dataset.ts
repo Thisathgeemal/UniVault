@@ -40,6 +40,19 @@ export interface DatasetRow {
   device_unrecognised: boolean | null;
   org_distinct_credentials_1h: number | null;
   org_seconds_since_last_session: number | null;
+  /** Schema version 5 (migration 0028, Decision 083): this event and, for anomaly_scored, the event it scores. */
+  event: string | null;
+  scored_event: string | null;
+  anomaly_status: string | null;
+  anomaly_label: string | null;
+  anomaly_score: number | null;
+  anomaly_threshold: number | null;
+  anomaly_model_version: string | null;
+  anomaly_contract_version: string | null;
+  anomaly_reasons: string[] | null;
+  anomaly_not_scored_reason: string | null;
+  anomaly_latency_ms: number | null;
+  anomaly_scored_at: string | null;
   schema_version: number;
 }
 export interface SyntheticRow extends DatasetRow {
@@ -63,7 +76,7 @@ export const DATASET_COLUMNS: readonly {
     name: 'event_type',
     type: 'string (code)',
     description:
-      'session_created, request_retrieved, request_fetch_limit_exceeded, response_received, verified, rejected, declined, expired, cancelled, submission_refused, result_viewed.',
+      'session_created, request_retrieved, request_fetch_limit_exceeded, response_received, verified, rejected, declined, expired, cancelled, submission_refused, result_viewed; anomaly_scored (schema version 5, Decision 083) = the advisory anomaly score of another event (scored_event), not a verification event.',
   },
   {
     name: 'org',
@@ -190,10 +203,78 @@ export const DATASET_COLUMNS: readonly {
       "Whole seconds since the organisation's previous session_created event (a session_created never counts itself), at most 315360000 (schema version 4; Decision 075); null for its first session, without an organisation, or before schema version 4.",
   },
   {
+    name: 'event',
+    type: 'string',
+    description:
+      'This event: a per-export pseudonym (evt-…) unless --keep-org-ids (then the event id). Joins an anomaly_scored row to its scored_event within one export.',
+  },
+  {
+    name: 'scored_event',
+    type: 'string | null',
+    description:
+      'anomaly_scored only (schema version 5, Decision 083): the event this score is of (same pseudonym as its event column); null on every other event.',
+  },
+  {
+    name: 'anomaly_status',
+    type: 'string | null',
+    description:
+      'anomaly_scored only: scored | not_scored (Decision 082). The score is advisory: it never changed an outcome.',
+  },
+  {
+    name: 'anomaly_label',
+    type: 'string | null',
+    description:
+      'anomaly_scored only: normal | suspicious (score >= threshold); null when not scored.',
+  },
+  {
+    name: 'anomaly_score',
+    type: 'number | null',
+    description:
+      'anomaly_scored only: the AI service score, 0 (normal) to 1 (anomalous), 4 decimals.',
+  },
+  {
+    name: 'anomaly_threshold',
+    type: 'number | null',
+    description: "anomaly_scored only: the service's decision threshold (iforest-v1: 0.6421).",
+  },
+  {
+    name: 'anomaly_model_version',
+    type: 'string | null',
+    description: 'anomaly_scored only: the model that scored, e.g. iforest-v1.',
+  },
+  {
+    name: 'anomaly_contract_version',
+    type: 'string | null',
+    description: 'anomaly_scored only: the AI contract version of the request (1.2).',
+  },
+  {
+    name: 'anomaly_reasons',
+    type: 'string[] | null (CSV: joined with |)',
+    description:
+      'anomaly_scored only: the top contributing request field names (at most 5, approximate), never values.',
+  },
+  {
+    name: 'anomaly_not_scored_reason',
+    type: 'string | null',
+    description:
+      'anomaly_scored only: timeout, unavailable, unauthorized, invalid_request, invalid_response, server_error, circuit_open, disabled, queue_full or error; null when scored.',
+  },
+  {
+    name: 'anomaly_latency_ms',
+    type: 'integer | null',
+    description:
+      "anomaly_scored only: the backend's wall time of the scoring attempt (0 for circuit_open; null when nothing was attempted).",
+  },
+  {
+    name: 'anomaly_scored_at',
+    type: 'string | null (ISO 8601, UTC)',
+    description: 'anomaly_scored only: when the scoring attempt ended.',
+  },
+  {
     name: 'schema_version',
     type: 'integer',
     description:
-      'The event schema version (1; 2 from migration 0025; 3 from migration 0026; 4 from migration 0027).',
+      'The event schema version (1; 2 from migration 0025; 3 from migration 0026; 4 from migration 0027; 5 from migration 0028).',
   },
   {
     name: 'is_anomaly',
@@ -217,13 +298,13 @@ export const SYNTHETIC_COLUMN_NAMES = DATASET_COLUMNS.map((c) => c.name);
 
 /** Stable pseudonyms within one export, unrelated across exports (the key is random and never kept). */
 export function createPseudonymiser(key: Buffer = randomBytes(32)) {
-  return (kind: 'org' | 'ses', id: string | null): string | null =>
+  return (kind: 'org' | 'ses' | 'evt', id: string | null): string | null =>
     id === null
       ? null
       : `${kind}-${createHmac('sha256', key)
           .update(`${kind}|${id}`)
           .digest('hex')
-          .slice(0, kind === 'org' ? 10 : 12)}`;
+          .slice(0, kind === 'org' ? 10 : kind === 'ses' ? 12 : 16)}`;
 }
 
 /** An event as a dataset row: pseudonymised unless keepIds. Nothing but the listed columns. */
@@ -258,6 +339,18 @@ export function datasetRow(
     device_unrecognised: event.deviceUnrecognised,
     org_distinct_credentials_1h: event.orgDistinctCredentials1h,
     org_seconds_since_last_session: event.orgSecondsSinceLastSession,
+    event: pseudonym ? pseudonym('evt', event.id) : event.id,
+    scored_event: pseudonym ? pseudonym('evt', event.scoredEventId) : event.scoredEventId,
+    anomaly_status: event.anomalyStatus,
+    anomaly_label: event.anomalyLabel,
+    anomaly_score: event.anomalyScore,
+    anomaly_threshold: event.anomalyThreshold,
+    anomaly_model_version: event.anomalyModelVersion,
+    anomaly_contract_version: event.anomalyContractVersion,
+    anomaly_reasons: event.anomalyReasons,
+    anomaly_not_scored_reason: event.anomalyNotScoredReason,
+    anomaly_latency_ms: event.anomalyLatencyMs,
+    anomaly_scored_at: event.anomalyScoredAt ? event.anomalyScoredAt.toISOString() : null,
     schema_version: event.schemaVersion,
   };
 }

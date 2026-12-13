@@ -202,9 +202,9 @@ describe('the table (migration 0024): append-only, chained, purged with a checkp
         }),
       )
       .finally(() => own.close());
-    expect(EVENT_SCHEMA_VERSION).toBe(4);
+    expect(EVENT_SCHEMA_VERSION).toBe(5);
     // whole milliseconds, never negative (as the other timings)
-    expect(event).toMatchObject({ schemaVersion: 4, handlingMs: 13, requestObjectMs: 0 });
+    expect(event).toMatchObject({ schemaVersion: 5, handlingMs: 13, requestObjectMs: 0 });
     const { eventHash, ...rest } = event;
     expect(eventHashOf(rest)).toBe(eventHash);
     expect(eventHashOf({ ...rest, handlingMs: 14 })).not.toBe(eventHash);
@@ -219,6 +219,17 @@ describe('the table (migration 0024): append-only, chained, purged with a checkp
       deviceUnrecognised: _u,
       orgDistinctCredentials1h: _o,
       orgSecondsSinceLastSession: _s,
+      scoredEventId: _e,
+      anomalyStatus: _as,
+      anomalyLabel: _al,
+      anomalyScore: _sc,
+      anomalyThreshold: _at,
+      anomalyModelVersion: _am,
+      anomalyContractVersion: _ac,
+      anomalyReasons: _ar,
+      anomalyNotScoredReason: _an,
+      anomalyLatencyMs: _lm,
+      anomalyScoredAt: _sa,
       ...before0025
     } = v1;
     const legacy = createHash('sha256').update(canonicalJson(before0025)).digest('hex');
@@ -234,6 +245,12 @@ describe('the table (migration 0024): append-only, chained, purged with a checkp
     expect(eventHashOf({ ...rest, orgSecondsSinceLastSession: 9 })).not.toBe(eventHash);
     const v3 = { ...rest, schemaVersion: 3 };
     expect(eventHashOf({ ...v3, orgDistinctCredentials1h: 7 })).toBe(eventHashOf(v3));
+    // version 5 (Decision 083): the score's fields are hashed; a version 4 row hashes without them
+    expect(eventHashOf({ ...rest, scoredEventId: rest.id })).not.toBe(eventHash);
+    expect(eventHashOf({ ...rest, anomalyScore: 0.5 })).not.toBe(eventHash);
+    expect(eventHashOf({ ...rest, anomalyNotScoredReason: 'timeout' })).not.toBe(eventHash);
+    const v4 = { ...rest, schemaVersion: 4 };
+    expect(eventHashOf({ ...v4, anomalyScore: 0.5, scoredEventId: rest.id })).toBe(eventHashOf(v4));
   });
 
   it('a chain with rows written before migration 0025 (version 1) and after (version 2) still verifies', async () => {
@@ -273,6 +290,17 @@ describe('the table (migration 0024): append-only, chained, purged with a checkp
         deviceUnrecognised: null,
         orgDistinctCredentials1h: null,
         orgSecondsSinceLastSession: null,
+        scoredEventId: null,
+        anomalyStatus: null,
+        anomalyLabel: null,
+        anomalyScore: null,
+        anomalyThreshold: null,
+        anomalyModelVersion: null,
+        anomalyContractVersion: null,
+        anomalyReasons: null,
+        anomalyNotScoredReason: null,
+        anomalyLatencyMs: null,
+        anomalyScoredAt: null,
       };
       const hash = eventHashOf(old);
       await own.db.insert(verificationEventChains).values({ chainKey: 'org:bank-a' });
@@ -284,7 +312,7 @@ describe('the table (migration 0024): append-only, chained, purged with a checkp
       const next = await own.db.transaction((tx) =>
         recordEvent(tx, { ...refusal(new Date(T0.getTime() + 1000), 'bank-a'), handlingMs: 5 }),
       );
-      expect(next).toMatchObject({ chainSeq: 2, prevHash: hash, schemaVersion: 4, handlingMs: 5 });
+      expect(next).toMatchObject({ chainSeq: 2, prevHash: hash, schemaVersion: 5, handlingMs: 5 });
       expect(await verifyEventChains(own.db)).toEqual([
         expect.objectContaining({ chainKey: 'org:bank-a', ok: true }),
       ]);
@@ -569,7 +597,7 @@ describe('dataset writers and pseudonyms', () => {
       rows: 3,
       generatedAt: T0,
     });
-    expect(dictionary.schema_version).toBe(4);
+    expect(dictionary.schema_version).toBe(5);
     expect(dictionary.columns.map((c) => c.name)).toEqual(EXPORT_COLUMN_NAMES);
     expect(EXPORT_COLUMN_NAMES).not.toContain('is_anomaly');
     expect(SYNTHETIC_COLUMN_NAMES.slice(-3)).toEqual([
@@ -689,7 +717,7 @@ describe('analytics CLI', () => {
     expect(csv).not.toContain('employer-a');
     expect(csv).toMatch(/org-[0-9a-f]{10}/);
     const dictionary = JSON.parse(await readFile(`${out}.dictionary.json`, 'utf8'));
-    expect(dictionary).toMatchObject({ schema_version: 4, rows: 5, pseudonymised: true });
+    expect(dictionary).toMatchObject({ schema_version: 5, rows: 5, pseudonymised: true });
 
     const kept = join(dir, 'kept.jsonl');
     await runCli(

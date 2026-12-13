@@ -17,6 +17,8 @@ import { keyStoreFromConfig } from './keys/key-store.js';
 import { checkIssuerKeysAtStartup } from './keys/startup-check.js';
 import { createLogger } from './lib/logger.js';
 import { startDisclosurePurge } from './services/disclosure-purge.js';
+import { createAiClient } from './services/ai-client.js';
+import { createAnomalyScoring } from './services/anomaly-scoring.js';
 import { purgeVerificationEvents } from './services/verification-events.js';
 import { purgeCredentialActivity } from './services/credential-activity.js';
 import { purgeExpiredDisclosures } from './services/verification-results.service.js';
@@ -86,8 +88,50 @@ const disclosurePurge = startDisclosurePurge({
   logger,
 });
 
+// The AI anomaly service (Decisions 082-084): advisory scoring, never blocks start-up (the first health probe runs in the
+// background) and never changes a verification outcome. Off: results are stored as Not Scored (disabled)
+const anomalyScoring =
+  config.AI_SCORING_ENABLED && config.AI_SERVICE_URL && config.AI_SERVICE_TOKEN
+    ? createAnomalyScoring({
+        db: database.db,
+        client: createAiClient({
+          url: config.AI_SERVICE_URL,
+          token: config.AI_SERVICE_TOKEN,
+          timeoutMs: config.AI_SERVICE_TIMEOUT_MS,
+          failureThreshold: config.AI_CIRCUIT_FAILURE_THRESHOLD,
+          openMs: config.AI_CIRCUIT_OPEN_MS,
+          logger,
+        }),
+        logger,
+        now: () => new Date(),
+        probeIntervalMs: config.AI_HEALTH_PROBE_INTERVAL_MS,
+      })
+    : undefined;
+logger.info(
+  anomalyScoring
+    ? {
+        ai: 'enabled',
+        // the host only: never a path, query or userinfo of the URL, never the token
+        host: new URL(config.AI_SERVICE_URL!).host,
+        timeoutMs: config.AI_SERVICE_TIMEOUT_MS,
+        circuit: {
+          failures: config.AI_CIRCUIT_FAILURE_THRESHOLD,
+          openMs: config.AI_CIRCUIT_OPEN_MS,
+        },
+      }
+    : { ai: 'disabled' },
+  anomalyScoring
+    ? 'AI anomaly scoring enabled (advisory)'
+    : 'AI anomaly scoring disabled: verification results are stored as Not Scored (disabled)',
+);
+
 const statusEvents = createInProcessStatusEvents();
-const app = createApp(config, logger, { database, keyStore, statusEvents });
+const app = createApp(config, logger, {
+  database,
+  keyStore,
+  statusEvents,
+  ...(anomalyScoring ? { anomalyScoring } : {}),
+});
 
 const server: Server = app.listen(config.PORT, () => {
   logger.info(
@@ -129,6 +173,8 @@ function shutdown(signal: string): void {
     // the purge first: a run in progress finishes before the database closes
     void disclosurePurge
       .stop()
+      // background scores in progress finish (their transactions) before the database closes
+      .then(() => anomalyScoring?.stop())
       .then(() => database.close())
       .finally(() => {
         logger.info('Server stopped');

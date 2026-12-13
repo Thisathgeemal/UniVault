@@ -273,7 +273,7 @@ describe('device recognition (Decision 072)', () => {
       devicePlatform: null,
       deviceUnrecognised: null,
     });
-    expect(released.events.every((e) => e.schemaVersion === 4)).toBe(true);
+    expect(released.events.every((e) => e.schemaVersion === 5)).toBe(true);
   });
 
   it('isDeviceUnrecognised() and the releases file', async () => {

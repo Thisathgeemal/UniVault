@@ -17,6 +17,7 @@
     "ai:lint": "node scripts/ai-service.mjs lint",
     "ai:typecheck": "node scripts/ai-service.mjs typecheck",
     "ai:dataset": "node scripts/ai-service.mjs dataset",
+    "ai:golden": "node scripts/ai-service.mjs golden",
     "test:security": "npm run evidence:deps && node scripts/security-tests.mjs",
     "test:security-report": "node scripts/evidence/s3-security-report.mjs",
     "seed:generate": "node scripts/generate-synthetic-data.mjs && prettier --write backend/seed-data",
@@ -31,6 +32,7 @@
     "evidence:decode-request": "node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-decode-request.mjs",
     "evidence:db-encrypted": "node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-db-encrypted.mjs",
     "evidence:session-summary": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-session-summary.mjs",
+    "evidence:ai-integration": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s4-ai-integration-demo.mjs",
     "perf:e2e": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/perf/nfr07-benchmark.mjs",
     "perf:report": "node backend/node_modules/tsx/dist/cli.mjs scripts/perf/nfr07-report.mjs",
     "test:perf": "node --test scripts/perf/nfr07.test.mjs"

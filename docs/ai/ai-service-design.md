@@ -162,8 +162,10 @@ test/ai-service-contract.test.ts`.
 - **Feature set v1 limits** ([features-v1.md §9](features-v1.md)): the 24 h failure ratio cannot be smoothed (no counts in the
   contract), and the learned cap of `credential_distinct_verifiers_1h` is 1 (normal-only train), which hides
   `credential_multi_verifier`.
-- **Backend integration not built**: feature SQL, the call with a ~300 ms timeout, `anomaly_check` (`scored` | `unavailable`), storage
-  and the verifier's review flag.
+- **Backend integration (13 Dec, Decisions 082–084, [integration.md](integration.md))**: built: the features in the backend (proven
+  equal to the pipeline's by golden fixtures), the call with a 300 ms timeout and a circuit breaker, storage as `anomaly_*` fields
+  (`scored` | `not_scored` with a fixed reason; the `anomaly_check = unavailable` of this design is `not_scored` with its reason) and
+  `anomaly_scored` events. Not built yet: the verifier portal's review flag.
 - **Shared token, not mutual TLS**: adequate on one host over loopback; a split deployment needs TLS and per-environment tokens
   (docs/security/ai-service.md §4).
 - **Network hints rotate at 00:00 UTC** (Decision 063): `org_distinct_network_hints_1h` and `network_hint_sessions_1h` reset or
