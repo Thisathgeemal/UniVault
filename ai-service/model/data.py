@@ -2,7 +2,9 @@
 
 Every path is passed through guard_path() before it is opened: a file named like the test split
 (X_test*, y_test*, test.csv) is refused, so training and threshold tuning cannot touch test data
-even by a configuration mistake (the test split is for the final, one-off evaluation only).
+even by a configuration mistake (the test split is for the final, one-off evaluation only). The
+out-of-distribution stress set (data/stress-v1/, X_stress*, y_stress*: evaluation only, docs/ai/
+evaluation.md) is refused the same way: any path with a folder or file whose name starts "stress".
 Each matrix's SHA-256 must equal the one in data/features-v1/manifest.json, its header must be
 FEATURE_NAMES, and the manifest must say that train holds normal rows only (Decision 077).
 """
@@ -22,8 +24,9 @@ from features.data import DatasetError, read_split
 from features.registry import FEATURE_NAMES, FEATURE_SET_VERSION
 from model.metrics import BoolArray, FloatArray
 
-TEST_MARKERS: Final = ("X_test", "y_test")
+TEST_MARKERS: Final = ("X_test", "y_test", "X_stress", "y_stress")
 TEST_DATASET_FILE: Final = "test.csv"
+STRESS_PREFIX: Final = "stress"
 
 
 class TrainingDataError(ValueError):
@@ -35,6 +38,8 @@ def guard_path(path: Path) -> Path:
     name = path.name.lower()
     if any(marker.lower() in name for marker in TEST_MARKERS) or name == TEST_DATASET_FILE:
         raise TrainingDataError(f"refused: {path.name} is the TEST split (never read here)")
+    if any(part.lower().startswith(STRESS_PREFIX) for part in path.parts):
+        raise TrainingDataError(f"refused: {path.name} is in the STRESS set (evaluation only)")
     return path
 
 

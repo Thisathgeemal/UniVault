@@ -211,6 +211,10 @@ are weak at 1 % FPR, because the normal score distribution has a long upper tail
 - **Older contract versions:** a 1.0 / 1.1 request has missing-value flags the model almost never saw in training (train has 2 real
   pre-1.2 rows); their scores were checked on the contract examples (normal 0.43–0.53) but not evaluated on a dataset.
 
+- **Test-set evaluation (13 Dec, Decision 081, [evaluation.md](evaluation.md)):** test FPR 0.0098 [0.0075, 0.0128] at 0.6421, detection
+  rate 0.138, 20 / 31 episodes; baseline-0 makes fewer errors (McNemar p = 0.0048); stress set FPR 0.0051, detection 0.107. 44 of 53
+  test false positives come from org-level context spill-over during an episode. The test split is now spent.
+
 ## 9. Files
 
 `ai-service/model/`: `core.py` (score, reasons), `metrics.py`, `data.py` (inputs, test guard), `train.py`, `report.py`, `loader.py`,

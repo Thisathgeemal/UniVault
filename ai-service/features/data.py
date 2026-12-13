@@ -10,6 +10,7 @@ the same types.
 from __future__ import annotations
 
 import csv
+import io
 from pathlib import Path
 from typing import Any, Final
 
@@ -67,19 +68,23 @@ def _value(column: str, text: str) -> Any:
     return text
 
 
+def parse_split(text: str, name: str = "dataset") -> dict[str, list[Any]]:
+    """Every column of one dataset CSV text (the pipeline's format) as a typed list."""
+    reader = csv.reader(io.StringIO(text, newline=""))
+    header = next(reader, None)
+    if not header:
+        raise DatasetError(f"{name}: empty")
+    columns: dict[str, list[Any]] = {column: [] for column in header}
+    for row in reader:
+        if len(row) != len(header):
+            raise DatasetError(f"{name}: a row has {len(row)} cells")
+        for column, text_value in zip(header, row, strict=True):
+            columns[column].append(_value(column, text_value))
+    return columns
+
+
 def read_split(path: Path) -> dict[str, list[Any]]:
     """Every column of one dataset CSV as a typed list (a Table for the transformer)."""
     if not path.is_file():
         raise DatasetError(f"no such dataset file: {path.name}")
-    with path.open(encoding="utf-8", newline="") as handle:
-        reader = csv.reader(handle)
-        header = next(reader, None)
-        if not header:
-            raise DatasetError(f"{path.name}: empty")
-        columns: dict[str, list[Any]] = {name: [] for name in header}
-        for row in reader:
-            if len(row) != len(header):
-                raise DatasetError(f"{path.name}: a row has {len(row)} cells")
-            for name, text in zip(header, row, strict=True):
-                columns[name].append(_value(name, text))
-    return columns
+    return parse_split(path.read_bytes().decode("utf-8"), path.name)

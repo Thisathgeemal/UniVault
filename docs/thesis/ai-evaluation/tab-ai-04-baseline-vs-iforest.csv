@@ -1,0 +1,13 @@
+measure,iforest_v1,baseline_0_fpr_rule,baseline_0_fixed_0_7
+threshold,0.6421,0.9976,0.7
+fpr,0.009795,0.009425,0.04343
+tpr,0.137914,0.163618,0.66782
+precision,0.840361,0.866492,0.851828
+pr_auc,0.720212,0.764034,0.764034
+roc_auc,0.867059,0.885852,0.885852
+delta_pr_auc,-0.043822,-0.083562,-0.011764
+mcnemar_both_correct,5487,,
+mcnemar_only_iforest_correct,150,,
+mcnemar_only_baseline_correct,204,,
+mcnemar_both_wrong,1593,,
+mcnemar_p_value,0.004779,,

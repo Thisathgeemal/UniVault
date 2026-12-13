@@ -1,0 +1,9 @@
+scenario,episodes,detected,n,rate,ci_low,ci_high,median_events,median_minutes,max_minutes,median_duration_minutes,baseline_detected
+burst_sessions,5,1,5,0.2,0.036224,0.624465,115.0,9.475683,9.475683,20.00995,0
+credential_multi_verifier,5,2,5,0.4,0.117621,0.769276,24.0,19.945267,20.691167,35.2339,2
+fetch_limit_abuse,3,0,3,0.0,0.0,0.561497,,,,8.853567,3
+odd_hour_activity,5,4,5,0.8,0.375535,0.963776,15.0,31.807758,70.933717,156.728267,0
+repeated_failures,5,5,5,1.0,0.565518,1.0,35.0,20.343083,49.863533,60.89165,5
+stale_status_spike,3,3,3,1.0,0.438503,1.0,23.0,14.57495,18.659483,57.572033,3
+unrecognised_device,5,5,5,1.0,0.565518,1.0,20.0,17.716783,25.1941,51.1164,1
+all,31,20,31,0.645161,0.46948,0.788833,23.0,18.929425,70.933717,56.26595,14

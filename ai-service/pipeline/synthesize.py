@@ -626,10 +626,13 @@ class Generator:
             )
 
 
-def synthesize(config: dict[str, Any]) -> tuple[pd.DataFrame, dict[str, list[str]]]:
+def synthesize(
+    config: dict[str, Any], generator: Generator | None = None
+) -> tuple[pd.DataFrame, dict[str, list[str]]]:
     """The synthetic event frame (with credential counts; hidden columns dropped) and the episode
-    ids per scenario."""
-    generator = Generator(config)
+    ids per scenario. `generator`: a Generator subclass for `config` (the stress set,
+    pipeline/stress.py); default the plain Generator."""
+    generator = generator or Generator(config)
     generator.normal_traffic()
     generator.anomalies()
     frame = pd.DataFrame(generator.rows, dtype=object)  # None stays None (pandas 3)

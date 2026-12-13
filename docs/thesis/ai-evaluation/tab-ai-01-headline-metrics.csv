@@ -1,0 +1,14 @@
+metric,iforest_v1,baseline_0
+FPR (primary),0.009795,0.009425
+Detection rate (TPR),0.137914,0.163618
+"Detection rate, episode bootstrap",0.137914,
+Precision,0.840361,0.866492
+F1,0.236943,0.27526
+Specificity,0.990205,0.990575
+PR-AUC,0.720212,0.764034
+ROC-AUC,0.867059,0.885852
+tp,279,331
+fp,53,51
+fn,1744,1692
+tn,5358,5360
+threshold,0.6421,0.9976

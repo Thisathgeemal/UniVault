@@ -211,3 +211,76 @@ def small_model_dir(
     config = write_config(base, small_model_config(small_v2_features, small_v2_dataset, out))
     assert main(["--config", str(config), "--quiet"]) == 0
     return out
+
+
+# --- the evaluation (docs/ai/evaluation.md) -------------------------------------------------------
+
+
+def small_stress_config(features: Path) -> dict[str, Any]:
+    """The small v2 config as a stress config: another seed, the stress section (two intensity
+    levels, month-end and rush peaks), every row one evaluation set, the small features' params."""
+    import hashlib
+
+    data = small_v2_config_data()
+    data["version"] = "stress-small"
+    data["seed"] = 11
+    params = features / "transformer-params.json"
+    data["stress"] = {
+        "intensity_levels": [0.5, 1.0],
+        "month_end": {"last_days": 3, "factor": 1.9},
+        "rush_hours": {"start": "10:00", "end": "11:30", "share": 0.25},
+        "transformer_params": str(params),
+        "transformer_params_sha256": hashlib.sha256(params.read_bytes()).hexdigest(),
+    }
+    data["splits"] = {"train": 0.0, "validation": 0.0, "test": 1.0, "train_contamination": 0.0}
+    data["validation"]["min_episodes_per_split"] = 0
+    data["validation"]["ks_features"] = []
+    return data
+
+
+@pytest.fixture(scope="session")
+def small_stress_dir(small_v2_features: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A small stress set written by `python -m pipeline.stress` (folder name 'stress-small')."""
+    from pipeline.stress import main
+
+    base = tmp_path_factory.mktemp("small-ood")
+    config = write_config(base, small_stress_config(small_v2_features))
+    out = base / "stress-small"
+    assert main(["--config", str(config), "--out", str(out)]) == 0
+    return out
+
+
+def small_eval_paths_data(
+    features: Path, dataset: Path, model_dir: Path, stress: Path | None, out: Path
+) -> dict[str, Any]:
+    return {
+        "features_dir": str(features),
+        "dataset_dir": str(dataset),
+        "dataset_config": str(dataset.parent / "config.yaml"),
+        "model_dir": str(model_dir),
+        "models_root": str(model_dir.parent),
+        "stress_dir": None if stress is None else str(stress),
+        "out_dir": str(out),
+        "model_card": None,
+        "resamples": 40,
+        "top_n": 5,
+    }
+
+
+@pytest.fixture(scope="session")
+def small_eval_paths(
+    small_v2_features: Path,
+    small_v2_dataset: Path,
+    small_model_dir: Path,
+    small_stress_dir: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Path:
+    """A JSON file of EvalPaths for the small fixture (the CLI's --paths, the notebook's
+    AI_EVAL_PATHS)."""
+    base = tmp_path_factory.mktemp("small-eval")
+    data = small_eval_paths_data(
+        small_v2_features, small_v2_dataset, small_model_dir, small_stress_dir, base / "out"
+    )
+    path = base / "eval-paths.json"
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return path

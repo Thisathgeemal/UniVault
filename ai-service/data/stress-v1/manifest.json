@@ -1,0 +1,132 @@
+{
+  "version": "stress-v1",
+  "purpose": "out-of-distribution stress test: evaluation only, never training or tuning",
+  "contract_version": "1.2",
+  "seed": 20261214,
+  "config_sha256": "983cc9ea61e2cba22a0e28d9cacb7d4f205ef0d9a84d59af627b8b35cdec21fa",
+  "transformer_params_sha256": "ffc21f28af7a8dfdbac5e8feace6de764097d0762eeb97cf322c5c12c9224891",
+  "feature_names": [
+    "log_org_sessions_1h",
+    "hour_sin",
+    "hour_cos",
+    "is_working_hours",
+    "log_org_distinct_credentials_1h",
+    "failure_ratio_1h",
+    "failure_ratio_24h",
+    "log_seconds_since_last",
+    "is_first_session",
+    "device_unrecognised",
+    "cred_employment",
+    "cred_kyc",
+    "cred_other",
+    "log_credential_distinct_verifiers_1h",
+    "log_org_wrong_nonce_1h",
+    "log_org_status_stale_1h",
+    "log_org_unrecognised_device_1h",
+    "log_request_fetch_count",
+    "log_org_distinct_credentials_1h_missing",
+    "log_seconds_since_last_missing",
+    "device_unrecognised_missing",
+    "log_credential_distinct_verifiers_1h_missing",
+    "log_org_unrecognised_device_1h_missing",
+    "log_request_fetch_count_missing"
+  ],
+  "source_commit": "f261079bdf79609b3b014dac0e7df2f4d632c353-dirty",
+  "generated_at": "2026-12-13T09:59:02Z",
+  "counts": {
+    "rows": 35687,
+    "normal": 33548,
+    "anomalies": 2139,
+    "episodes": 48,
+    "by_scenario": {
+      "burst_sessions": {
+        "rows": 601,
+        "episodes": 8
+      },
+      "credential_multi_verifier": {
+        "rows": 183,
+        "episodes": 8
+      },
+      "fetch_limit_abuse": {
+        "rows": 66,
+        "episodes": 4
+      },
+      "odd_hour_activity": {
+        "rows": 315,
+        "episodes": 8
+      },
+      "repeated_failures": {
+        "rows": 387,
+        "episodes": 8
+      },
+      "stale_status_spike": {
+        "rows": 186,
+        "episodes": 4
+      },
+      "unrecognised_device": {
+        "rows": 401,
+        "episodes": 8
+      }
+    },
+    "by_intensity": {
+      "0.35": {
+        "rows": 332,
+        "episodes": 12
+      },
+      "0.5": {
+        "rows": 390,
+        "episodes": 12
+      },
+      "0.75": {
+        "rows": 622,
+        "episodes": 12
+      },
+      "1.0": {
+        "rows": 795,
+        "episodes": 12
+      }
+    },
+    "episodes_by_scenario": {
+      "burst_sessions": 8,
+      "credential_multi_verifier": 8,
+      "fetch_limit_abuse": 4,
+      "odd_hour_activity": 8,
+      "repeated_failures": 8,
+      "stale_status_spike": 4,
+      "unrecognised_device": 8
+    }
+  },
+  "shape": {
+    "X_stress.csv": [
+      35687,
+      24
+    ]
+  },
+  "intensity_levels": [
+    0.35,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "org_profiles": {
+    "org_001": "bank",
+    "org_002": "bank",
+    "org_003": "bank",
+    "org_004": "bank",
+    "org_005": "recruiter",
+    "org_006": "recruiter",
+    "org_007": "retailer",
+    "org_008": "retailer",
+    "org_009": "retailer",
+    "org_010": "retailer",
+    "org_011": "telco",
+    "org_012": "telco"
+  },
+  "files": {
+    "X_stress.csv": "6e48f184c1ab5bc8c57b6542841ee9bc7445639e064e183237eda405425191a8",
+    "dataset.csv": "e71c4b091cdfd04d9cef1a0ae87bb386739e2a588433b455a40b2f5891e58b7b",
+    "datasheet.md": "44526ba772dfaa92e6f8d94248b14ebf437751309577abed69d9cb3078e230c7",
+    "episodes.csv": "60f82e383a9f3354fabcb0ba9836602e4d4ea219227a4562003672db3994c2a5",
+    "y_stress.csv": "bb546a433709503d80943b09fd0bd783dfedcd08ce925219f9aee29ccf810cfa"
+  }
+}

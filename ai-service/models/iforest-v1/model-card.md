@@ -120,3 +120,21 @@ grid points. Weakest scenario: `burst_sessions` (recall 0.0000).
   test split once, at the end.
 - The loader refuses a model whose SHA-256, feature names, transformer params or scikit-learn major
   version do not match; a scikit-learn upgrade means retraining (pickled trees are version-bound).
+
+<!-- evaluation:start (written by python -m evaluation.run; do not edit) -->
+## Test-set evaluation (one-time) and stress test
+
+Evaluated once on the untouched test split of dataset v2 at the manifest threshold 0.6421 (no refit, no threshold change; Decision 081). Full report: [docs/thesis/ai-evaluation/evaluation-report.md](../../../docs/thesis/ai-evaluation/evaluation-report.md).
+
+| set | events (normal / anomalous) | FPR [95 % CI] | detection rate [95 % CI] | PR-AUC | episodes detected |
+|---|---|---|---|---|---|
+| test | 5411 / 2023 | 0.0098 [0.0075, 0.0128] | 0.1379 [0.1236, 0.1536] | 0.7202 | 20/31 |
+| stress (OOD) | 33548 / 2139 | 0.0051 [0.0044, 0.0059] | 0.1071 [0.0947, 0.1209] | 0.3342 | 23/48 |
+
+- baseline-0 on the same test events (threshold 0.9976): FPR 0.0094 [0.0072, 0.0124], detection rate 0.1636 [0.1481, 0.1804]; McNemar exact p = 0.004779 (baseline-0 correct on more discordant events, 204 vs 150).
+- Per scenario (test detection rate): burst sessions 0.0054, multi-verifier 0.0491, fetch-limit abuse 0.0000, odd-hour activity 0.0975, repeated failures 0.2023, stale-status spike 0.4745, unrecognised device 0.1821.
+- **Real data:** the test split holds no real events, so a real-data FPR is not estimable.
+- **Added limitations:** same-generator bias (test and stress come from the generator that made the training data); correlated events within episodes (event-level CIs are optimistic); the stress set shifts parameters, not mechanics; the test split is now spent.
+
+Note: the `files` hash of model-card.md in model-manifest.json is the training-time card; this section was added afterwards by the evaluation (the model file and threshold are unchanged).
+<!-- evaluation:end -->

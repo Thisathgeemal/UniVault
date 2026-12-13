@@ -25,9 +25,13 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 "pipeline/report.py" = ["E501"]
 "features/report.py" = ["E501"]
 "model/report.py" = ["E501"]
+"evaluation/report.py" = ["E501"]
+"pipeline/stress.py" = ["E501"]
+# the notebook shows results: long display lines and late imports after the narrative are fine
+"notebooks/*.ipynb" = ["E501", "E402"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["app", "pipeline", "features", "model", "conftest"]
+known-first-party = ["app", "pipeline", "features", "model", "evaluation", "conftest"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -38,18 +42,18 @@ line-ending = "lf"
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["app", "pipeline", "features", "model", "tests", "wsgi.py", "serve.py"]
+files = ["app", "pipeline", "features", "model", "evaluation", "tests", "wsgi.py", "serve.py"]
 
 [[tool.mypy.overrides]]
-module = ["waitress", "waitress.*", "jsonschema", "jsonschema.*", "sklearn", "sklearn.*", "joblib", "joblib.*"]
+module = ["waitress", "waitress.*", "jsonschema", "jsonschema.*", "sklearn", "sklearn.*", "joblib", "joblib.*", "nbformat", "nbformat.*", "nbclient", "nbclient.*", "nbconvert", "nbconvert.*", "scipy", "scipy.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-ra --strict-markers --cov=app --cov=pipeline --cov=features --cov=model --cov-report=term-missing --cov-fail-under=90"
+addopts = "-ra --strict-markers --cov=app --cov=pipeline --cov=features --cov=model --cov=evaluation --cov-report=term-missing --cov-fail-under=90"
 filterwarnings = ["error"]
 
 [tool.coverage.run]
 branch = true
-source = ["app", "pipeline", "features", "model"]
+source = ["app", "pipeline", "features", "model", "evaluation"]

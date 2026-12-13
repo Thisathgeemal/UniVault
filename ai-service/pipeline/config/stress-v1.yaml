@@ -1,0 +1,176 @@
+# UniVault STRESS set v1 (docs/ai/evaluation.md §8): out-of-distribution, EVALUATION ONLY.
+# Never used for training, model selection or the threshold (model/data.py refuses data/stress-v1/).
+#     python -m pipeline.stress --config pipeline/config/stress-v1.yaml         (from ai-service/)
+# The same generator as dataset v2 (pipeline/synthesize.py, via pipeline/stress.py) with SHIFTED
+# parameters: another seed and a later period, other organisation profiles and volumes (a new high-volume
+# `telco` profile), other working hours, legitimate busy peaks (month-end, a mid-morning rush) and anomaly
+# episodes at four intensity levels. Rows in contract 1.2 columns, transformed with the SAVED feature
+# set v1 params (no refit). Session mechanics, templates, devices and rejection codes are dataset v2's.
+version: stress-v1
+contract_version: "1.2"
+seed: 20261214
+
+# A later period than dataset v2 (2 Nov - 6 Dec 2026), spanning a month end (29-31 Jan 2027).
+period:
+  start: "2027-01-18"
+  days: 17
+timezone_offset_minutes: 330
+
+synthetic_wallet_releases:
+  android: ["0.1.0", "0.2.0"]
+  ios: ["0.1.0", "0.2.0"]
+backend_wallet_releases: ../backend/config/wallet-releases.json
+
+# Shifted: fewer recruiters, more banks and retailers, and two high-volume telco verifiers.
+organisations:
+  recruiter: 2
+  bank: 4
+  retailer: 4
+  telco: 2
+
+profiles:
+  recruiter:
+    daily_sessions: 10
+    templates: { "employment-verification@1": 1.0 }
+    credential_kind: employment
+    reject_rate: 0.12
+  bank:
+    daily_sessions: 48
+    templates: { "kyc-verification@2": 0.85, "employment-verification@1": 0.15 }
+    credential_kind: kyc
+    reject_rate: 0.10
+  retailer:
+    daily_sessions: 30
+    templates: { "age-verification@1": 0.85, "kyc-verification@2": 0.15 }
+    credential_kind: kyc
+    reject_rate: 0.09
+  telco:
+    daily_sessions: 75
+    templates: { "kyc-verification@2": 0.7, "age-verification@1": 0.3 }
+    credential_kind: kyc
+    reject_rate: 0.14
+
+templates:
+  employment-verification: { vct: "urn:univault:vct:EmploymentCredential:1", credential_kind: employment }
+  kyc-verification: { vct: "urn:univault:vct:KYCCredential:1", credential_kind: kyc }
+  age-verification: { vct: "urn:univault:vct:KYCCredential:1", credential_kind: kyc }
+
+credential_pools:
+  employment: 3000
+  kyc: 5000
+
+# Shifted working hours: 09:00-18:00 with an earlier lunch, and more sessions in the shoulders.
+working_hours:
+  start: "09:00"
+  end: "18:00"
+  lunch: { start: "12:00", end: "13:00", keep: 0.6 }
+  outside_hours_share: 0.08
+  shoulders: [["07:30", "09:00"], ["18:00", "21:00"]]
+day_factors:
+  weekday: 1.0
+  saturday: 0.6
+  sunday: 0.15
+  poya: 0.30
+# No Poya day listed for this period (the 2027 calendar was not checked: verify before relying on it).
+poya_days: []
+
+# One session's path (probabilities per session) and its timings.
+session:
+  cancel: 0.02
+  unfetched: 0.05
+  refetch: 0.03
+  decline: 0.05
+  expire_after_fetch: 0.03
+  result_view: 0.70
+  retry_after_failure: 0.25 # a rejected / declined holder tries again at the same verifier
+  retry_delay_minutes: [2, 10]
+  ttl_seconds: 300
+  fetch_after_create_ms: { median: 25000, sigma: 0.6 }
+  response_after_fetch_ms: { median: 40000, sigma: 0.7 } # the holder's response time (lognormal)
+  verification_duration_ms: { median: 6, sigma: 0.4 }
+  result_view_after_ms: { median: 240000, sigma: 0.8 }
+  status_age_seconds_live: 0
+devices:
+  android: 0.82 # the rest ios
+  versions: { "0.2.0": 0.7, "0.1.0": 0.3 }
+  unknown_platform: 0.003 # a browser or script that opened the link (no wallet header)
+  unreleased_version: 0.004 # a beta or side-loaded build
+network:
+  daily_pool_per_org: 70 # holders' networks (hints) seen by one verifier in a day
+  shared_pool: 120 # networks shared by everyone (mobile carriers' NAT)
+  shared_share: 0.5
+
+# Rejection codes of normal traffic and their weights (presentation-verification.md section 4).
+# Small crypto-failure weights: genuine wallets rarely send a broken presentation.
+rejections:
+  credential_expired: 26
+  credential_revoked: 14
+  missing_claim: 12
+  issuer_not_accepted: 9
+  extra_claim: 6
+  claim_value_not_accepted: 8
+  key_binding_stale: 5
+  credential_superseded: 4
+  status_stale: 2
+  wrong_nonce: 1
+  invalid_signature: 1
+  invalid_key_binding_signature: 1
+  status_unavailable: 2
+second_code_share: 0.08
+
+# Anomaly scenarios: dataset v2's mechanics, more episodes, each episode at one intensity level (stress).
+anomalies:
+  intensity: 1.0
+  scenarios:
+    burst_sessions: { episodes: 8, sessions: [30, 60], window_minutes: 10, unfetched_share: 0.8 }
+    odd_hour_activity: { episodes: 8, sessions: [8, 15], colombo_hours: [1, 4] }
+    credential_multi_verifier: { episodes: 8, verifiers: [4, 7], window_minutes: [20, 50], credentials: [1, 2] }
+    repeated_failures:
+      episodes: 8
+      sessions: [12, 25]
+      window_minutes: 60
+      codes: [wrong_nonce, invalid_signature, invalid_key_binding_signature, invalid_key_binding, sd_hash_mismatch]
+      one_network_share: 0.7
+    unrecognised_device:
+      episodes: 8
+      sessions: [10, 20]
+      window_minutes: 60
+      kinds: { missing_header: 0.35, unknown_platform: 0.25, unreleased_version: 0.40 }
+  extras:
+    fetch_limit_abuse: { enabled: true, episodes: 4, events: [10, 20] }
+    stale_status_spike: { enabled: true, episodes: 4, sessions: [10, 20] }
+
+# The stress-only parameters (pipeline/stress.py).
+stress:
+  # sizes of an episode scaled by its level, in turn per scenario (minimum 2): 0.35 = subtle, 1.0 = v2
+  intensity_levels: [0.35, 0.5, 0.75, 1.0]
+  # busy but legitimate: the last days of a month carry `factor` x the sessions
+  month_end: { last_days: 3, factor: 1.9 }
+  # a mid-morning rush: this share of sessions falls in the window
+  rush_hours: { start: "10:00", end: "11:30", share: 0.25 }
+  # the SAVED feature set v1 params; their SHA-256 must be the model manifest's (no refit)
+  transformer_params: data/features-v1/transformer-params.json
+  transformer_params_sha256: ffc21f28af7a8dfdbac5e8feace6de764097d0762eeb97cf322c5c12c9224891
+
+real:
+  labelled_windows: []
+
+# No splits: every row is evaluation data (the generator's own split days are not used).
+splits:
+  train: 0.0
+  validation: 0.0
+  test: 1.0
+  train_contamination: 0.0
+
+validation:
+  min_episodes_per_scenario: 8
+  min_rows_per_scenario: 50
+  min_episodes_per_split: 0
+  anomaly_share: [0.02, 0.25]
+  point_in_time_sample: 400
+  ks_features: []
+  ks_min_rows: 20
+
+output:
+  dir: data/stress-v1
+  commit_limit_mb: 20

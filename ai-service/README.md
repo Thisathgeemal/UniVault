@@ -51,6 +51,7 @@ pipeline/                 the dataset (python -m pipeline.run; docs/ai/dataset-v
   validate.py               contract, labels, minimums, share, point-in-time recheck, KS report
   split.py                  episode / session units in time order
   report.py, run.py         validation-report.md, datasheet.md, manifest.json; the CLI
+  stress.py                 the stress set (python -m pipeline.stress; config/stress-v1.yaml): shifted, saved params, evaluation only
 features/                 feature set v1 (python -m features.build; docs/ai/features-v1.md, Decision 076):
   registry.py               THE 24 features: name, description, sources, formula, missing policy, transform, scenarios
   transformer.py            FeatureTransformer: fit (train only), transform, to_json / from_json (never pickle)
@@ -61,15 +62,22 @@ model/                    the Isolation Forest (python -m model.train; docs/ai/m
   config/iforest-v1.yaml    random_state, grid, selection (pr_auc), fpr_target 0.01, threshold rule, output
   core.py                   THE score (round(clip(-score_samples, 0, 1), 4)) and the approximate reasons
   metrics.py                PR-AUC, ROC-AUC, the threshold sweep and rule, per-scenario recall (numpy)
-  data.py                   hash-checked inputs; REFUSES X_test / y_test / test.csv
+  data.py                   hash-checked inputs; REFUSES X_test / y_test / test.csv and anything under stress*
   train.py, report.py       the grid search, threshold, baseline-0 comparison; training-report.md, charts, model-card.md
   loader.py                 load_model(): inside models/, SHA-256 BEFORE joblib.load, sklearn major, feature names
   latency.py                /score p50 / p95 over N in-process calls
 models/iforest-v1/        model.joblib, model-manifest.json, training-report.md, model-card.md, latency.md, charts/
+evaluation/               the one-time test evaluation (python -m evaluation.run; docs/ai/evaluation.md, Decision 081):
+  data.py                   input hashes = manifest or stop; FrozenModel (no fit, no threshold change); run fingerprint
+  metrics.py                confusion, rates, PR/ROC-AUC, Wilson CI, episode-aware bootstrap, McNemar exact
+  breakdowns.py, errors.py  per scenario / source / intensity, episodes, time to detection, sensitivity; top FP / FN
+  report.py, run.py         figures, tables, evaluation-report.md, model card section; the CLI + run-metadata.json
+notebooks/ai-evaluation.ipynb  the narrative over evaluation/* (executed headless; HTML in docs/thesis/ai-evaluation/)
 data/dataset-v1/          the generated dataset (committed while its CSVs are ≤ 20 MB)
 data/dataset-v2/          dataset v2 (contract 1.2 columns)
 data/features-v1/         X_*.csv, y_*.csv, feature_names.json, transformer-params.json, manifest.json, feature-report.md
-tests/                    pytest (coverage ≥ 90 % of app, pipeline, features and model, enforced)
+data/stress-v1/           the stress set: dataset.csv, X_stress.csv, y_stress.csv, episodes.csv, manifest.json, datasheet.md
+tests/                    pytest (coverage ≥ 90 % of app, pipeline, features, model and evaluation, enforced)
 ```
 
 ## Set-up (Windows PowerShell)
@@ -150,6 +158,20 @@ pytest                           # tests + coverage (fails below 90 %); HTML rep
 From the repository root, without activating the venv: `npm run ai:test`, `npm run ai:lint`, `npm run ai:typecheck`
 (they run the venv's Python; create the venv first). The pipeline tests (`tests/test_pipeline_*.py`) run a small config
 (10 days, 7 verifiers) and take about a minute.
+
+## Evaluation (PowerShell, venv active)
+
+```powershell
+python -m pipeline.stress --config pipeline/config/stress-v1.yaml   # stress set → data/stress-v1/ (deterministic)
+python -m evaluation.run                                            # → ../docs/thesis/ai-evaluation/ + the model card's evaluation section
+python -m nbconvert --to notebook --execute --inplace --ExecutePreprocessor.kernel_name=python3 --ExecutePreprocessor.timeout=1200 notebooks/ai-evaluation.ipynb
+python -m nbconvert --to html --output-dir ../docs/thesis/ai-evaluation --output ai-evaluation notebooks/ai-evaluation.ipynb
+```
+
+The evaluation verifies every input against `data/features-v1/manifest.json` and stops on a mismatch, loads the model only through
+`load_model()`, never fits and never changes the threshold (Decision 081). The test split is now spent: do not tune anything on it.
+Two runs give identical `results.json`, tables and figures (only `run-metadata.json` has a new timestamp). `--no-card` leaves the
+model card alone; `--resamples N` lowers the bootstrap for a quick look (the record uses 2 000).
 
 ## Model (PowerShell, venv active)
 

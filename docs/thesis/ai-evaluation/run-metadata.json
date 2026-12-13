@@ -1,0 +1,36 @@
+{
+  "evaluated_at": "2026-12-13T16:00:23+05:30",
+  "git_commit": "f261079bdf79609b3b014dac0e7df2f4d632c353-dirty",
+  "model_version": "iforest-v1",
+  "model_sha256": "70d51747831140a7c783355e0a76e3e2c83f352cbba69987996ee7edbc2a85fa",
+  "transformer_params_sha256": "ffc21f28af7a8dfdbac5e8feace6de764097d0762eeb97cf322c5c12c9224891",
+  "validation_scores_sha256": "c8d0e4a6bc00614fb3f4e3f49dbba765e508bee35f2ca970e887ec21efb6db39",
+  "threshold": 0.6421,
+  "hashes": {
+    "X_test.csv": "7d0dbbdd1dc5dce5d03fa6564e02ea8a1b3fc90c2d7b388e182afe85e8ecdd53",
+    "X_validation.csv": "2532d155f2cde7fc2bae14c72639a73e8be4bfbf2e45a0faab52692461f0cb04",
+    "dataset_manifest": "244c3b005b8d53549e04f355a2bb0823bb9d2022deb9099e852d2ac41b942348",
+    "dataset_test.csv": "fe43ef6c702c1361b3b2d619192d048b32edc3cafc5236adf7399cce214505be",
+    "features_manifest": "acd8f2c8b4ab770734057f6105f476347857468bdba475aa62ca2b9a5f450f7f",
+    "stress_X_stress.csv": "6e48f184c1ab5bc8c57b6542841ee9bc7445639e064e183237eda405425191a8",
+    "stress_dataset.csv": "e71c4b091cdfd04d9cef1a0ae87bb386739e2a588433b455a40b2f5891e58b7b",
+    "stress_episodes.csv": "60f82e383a9f3354fabcb0ba9836602e4d4ea219227a4562003672db3994c2a5",
+    "stress_manifest": "5f8907054a368d3fb653dfb23e610ced3713022346010d95fd744e816e1bb397",
+    "stress_y_stress.csv": "bb546a433709503d80943b09fd0bd783dfedcd08ce925219f9aee29ccf810cfa",
+    "transformer-params.json": "ffc21f28af7a8dfdbac5e8feace6de764097d0762eeb97cf322c5c12c9224891",
+    "y_test.csv": "0da6dd94adc836c642e1c39cd72dd9f3f393f9bf95548afdcd8b37abbeab76bd",
+    "y_validation.csv": "5eabdfbc5fd1c2816b6b7274e1f7c6fbb70394bcb469f1f17efa5b7b5de8293c"
+  },
+  "versions": {
+    "python": "3.13.14",
+    "numpy": "2.5.5",
+    "scikit-learn": "1.10.0",
+    "scipy": "1.18.1",
+    "joblib": "1.6.0",
+    "pandas": "3.1.2",
+    "matplotlib": "3.11.2",
+    "nbconvert": "7.18.0",
+    "nbclient": "0.11.0",
+    "ipykernel": "7.4.0"
+  }
+}

@@ -129,11 +129,46 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 - **Blockers:** None.
 - **Evidence:** [s4-model-guide.md](evidence/s4-model-guide.md) (to be taken); `ai-service/models/iforest-v1/`.
 
+### Sun 13 Dec (one-time test evaluation of iforest-v1, stress set)
+
+- **Done:** **Decision 081.** [evaluation.md](../ai/evaluation.md), [evaluation-report.md](../thesis/ai-evaluation/evaluation-report.md)
+  - **Step 0.** Test split: 7 434 rows (5 411 normal, 2 023 anomalous, 31 episodes), all synthetic (the 2 real rows are in train). X_test,
+    y_test and dataset v2's test.csv match the features manifest. Threshold 0.6421, model sha256 70d51747…85fa. Jupyter, nbconvert and
+    papermill were not installed; ipykernel, nbclient, nbconvert and nbformat are now pinned in requirements-dev.txt (papermill not needed).
+  - **`ai-service/evaluation/`.** Hash-verified inputs (mismatch = stop), the model only through `load_model()`, a `FrozenModel` with no fit
+    and no threshold change, a fingerprint before and after, validation scores = the manifest hash. Wilson and episode-aware bootstrap
+    intervals (2 000 resamples, seed 20261213), McNemar exact, per scenario / source / intensity, episode-level detection and time to
+    detection, sensitivity from validation thresholds (descriptive), top false positives and negatives with approximate reasons.
+  - **Stress set `data/stress-v1/`.** `pipeline/stress.py` + `config/stress-v1.yaml`: new seed and period (crosses a month end), a telco
+    profile not in training, 09:00–18:00 with a 10:00–11:30 rush, month-end × 1.9, intensities 0.35 / 0.5 / 0.75 / 1.0; saved transformer
+    params; 35 687 rows, 48 episodes; deterministic. `model/data.py` refuses it like the test split.
+  - **Outputs.** `docs/thesis/ai-evaluation/`: fig-ai-01…10 (PNG 300 dpi + SVG), tab-ai-01…08 (CSV + MD), evaluation-report.md with a draft
+    results paragraph, results.json, run-metadata.json, the notebook's HTML. `notebooks/ai-evaluation.ipynb` (11 sections, calculations
+    only from evaluation/*). A generated evaluation section in the model card.
+- **Results (test):**
+  - **FPR 0.0098 [0.0075, 0.0128]** (53 / 5 411), within the 1 % budget. Detection rate 0.138 [0.124, 0.154] (episode bootstrap
+    [0.081, 0.206]); precision 0.840; PR-AUC 0.720; ROC-AUC 0.867.
+  - Episodes 20 / 31 detected; median 18.9 minutes to the first flag.
+  - baseline-0 (0.9976): FPR 0.0094, DR 0.164, 14 / 31 episodes; McNemar p = 0.0048 (baseline-0 better).
+  - Stress: FPR 0.0051, DR 0.107, 23 / 48 episodes (3, 3, 8, 9 of 12 by intensity). Real-data FPR not estimable.
+- **Finding:** 44 of the 53 false positives are at an organisation with an anomaly episode in the previous hour (FPR 0.063 vs 0.0019):
+  the org-level one-hour context features spill over. Burst, multi-verifier and fetch-limit stay near zero (feature set v1's caps).
+- **Found and fixed:**
+  - Importing `model.loader` before `app` raised a circular import. `evaluation/__init__.py` imports `app` first.
+  - `read_split` now shares `parse_split()` with the stress build. Rebuilding dataset v2 and features-v1 gives identical manifests.
+  - Wilson edges came out as 0.9999999… because of float noise. They are now set exactly.
+- **Next:** feature set v2 (fixed caps, context per credential rather than per organisation), iforest-v2 on a new dataset version with its
+  own test split; screenshots.
+- **Blockers:** None.
+- **Evidence:** [s4-evaluation-guide.md](evidence/s4-evaluation-guide.md) (to be taken); `docs/thesis/ai-evaluation/`.
+
 ## Backlog
 
 - Backend integration of the AI service (Decision 069 behaviour, storage, portal flag); contract 1.1 context SQL.
 - Feature set v2 with fixed caps (burst and multi-verifier saturate under v1's learned caps), then iforest-v2.
 - Signed model manifest (today: SHA-256 in a manifest from the same repository).
+- A real labelled sample to estimate the real-data FPR (not estimable from the test split: no real rows).
+- Event-level labels vs org-level context: decide whether flags near an episode count as false positives.
 - Shared test vector: the same windowed counts from the backend's SQL and the training code.
 
 ## Testing evidence
@@ -157,6 +192,10 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 | 13 Dec | `model.train`, two runs                                                             | identical output files; manifest differs in `trained_at` only; model sha256 70d51747…85fa                                             |
 | 13 Dec | waitress on 127.0.0.1:5001 with `AI_MODEL_DIR`                                      | model verified at start; health 0.4.0 / iforest-v1; normal 0.5094, burst 0.5178 (not flagged), edge-max 0.7359 (flagged)              |
 | 13 Dec | Backend AI contract test, `check:secrets`                                           | 93 passed, OK                                                                                                                         |
+| 13 Dec | ai-service with evaluation (ruff, format, mypy, pytest + coverage)                  | clean, clean, clean (76 files), 685 passed + 1 xfail, 98.83 %; evaluation/ 94–100 %                                                   |
+| 13 Dec | `evaluation.run`, two runs                                                          | results.json, 8 tables and 10 figures byte-identical; report and metadata differ in the timestamp only                                |
+| 13 Dec | Notebook executed headless (nbconvert, kernel python3) + HTML export                | 11 sections, 10 figures with alt text, no errors                                                                                      |
+| 13 Dec | `check:secrets`, git status                                                         | OK; no .env, keys, exports, .venv or coverage output; largest new file 6.4 MB                                                         |
 
 ## Sprint review (Sun 13 Dec)
 

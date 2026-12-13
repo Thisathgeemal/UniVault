@@ -1,0 +1,8 @@
+scenario,events,iforest_dr,iforest_ci_low,iforest_ci_high,baseline_dr,baseline_ci_low,baseline_ci_high,episodes,episodes_detected_iforest
+burst_sessions,557,0.005386,0.001833,0.015714,0.0,0.0,0.006849,5,1
+credential_multi_verifier,163,0.04908,0.025076,0.093848,0.03681,0.016978,0.077972,5,2
+fetch_limit_abuse,66,0.0,0.0,0.055003,0.454545,0.340241,0.57385,3,0
+odd_hour_activity,277,0.097473,0.067856,0.138102,0.0,0.0,0.013678,5,4
+repeated_failures,440,0.202273,0.16739,0.242309,0.354545,0.311282,0.400327,5,5
+stale_status_spike,196,0.47449,0.405746,0.544214,0.55102,0.481072,0.619007,3,3
+unrecognised_device,324,0.182099,0.143883,0.227765,0.095679,0.068225,0.132608,5,5

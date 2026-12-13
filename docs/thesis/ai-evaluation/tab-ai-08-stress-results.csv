@@ -1,0 +1,19 @@
+slice,value,events,fpr,tpr,episodes_detected,baseline_tpr
+all,,35687,0.005097,0.107059,23,0.100047
+intensity,0.35,332,,0.054217,3,0.006024
+intensity,0.5,390,,0.028205,3,0.007692
+intensity,0.75,622,,0.135048,8,0.233119
+intensity,1.0,795,,0.145912,9,0.080503
+scenario,burst_sessions,601,,0.006656,2,0.071547
+scenario,credential_multi_verifier,183,,0.0,0,0.0
+scenario,fetch_limit_abuse,66,,0.348485,2,0.318182
+scenario,odd_hour_activity,315,,0.031746,4,0.0
+scenario,repeated_failures,387,,0.139535,5,0.178295
+scenario,stale_status_spike,186,,0.322581,4,0.274194
+scenario,unrecognised_device,401,,0.194514,6,0.074813
+day_type,month-end,6765,0.003695,,,
+day_type,other days,26783,0.005451,,,
+org_profile,bank,13859,0.002165,,,
+org_profile,recruiter,1609,0.011187,,,
+org_profile,retailer,8490,0.008245,,,
+org_profile,telco,9590,0.005527,,,
