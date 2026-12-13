@@ -1,6 +1,6 @@
 # UniVault Database Design (v1)
 
-**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0026` (section 8)
+**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0027` (section 8)
 **Requirements supported:** FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08
 
 ## 1. Technology decision
@@ -214,7 +214,9 @@ erDiagram
         integer credential_verifications_1h "0026, schema v3"
         integer credential_distinct_verifiers_1h "0026, schema v3"
         boolean device_unrecognised "0026, schema v3"
-        smallint schema_version "1, 2 or 3"
+        integer org_distinct_credentials_1h "0027, schema v4"
+        integer org_seconds_since_last_session "0027, schema v4"
+        smallint schema_version "1 to 4"
         text prev_hash
         text event_hash "SHA-256 of canonical JSON + prev_hash"
     }
@@ -386,9 +388,11 @@ privacy rules in [docs/security/verification-events.md](../security/verification
   codes; at most 10 reason codes of the code pattern, no NULL element; `credential_type` `^urn:[A-Za-z0-9:._-]{1,190}$`;
   `device_platform` android \| ios \| unknown, and `wallet_version` (x.y.z) only with android or ios
   (`COALESCE(..., false)`: a CHECK that is NULL passes); `network_hint` 32 hex characters; timings ≥ 0; fetch count
-  0–10; `schema_version` 1, 2 or 3 (0025, 0026); `handling_ms` / `request_object_ms` ≥ 0 and only in version 2 rows (0025); the credential counts both or neither, 1–1 000 000,
+  0–10; `schema_version` 1–4 (0025, 0026, 0027); `handling_ms` / `request_object_ms` ≥ 0 and only in version 2 rows (0025); the credential counts both or neither, 1–1 000 000,
   distinct ≤ total, only on `verified` / `rejected`, and `device_unrecognised` known exactly when `device_platform` is, true for `unknown`, all three only in version 3 rows
-  (0026); a session event always has an organisation; the chain key is the organisation's.
+  (0026); `verification_events_org_context` (0027): in version 4 rows `org_distinct_credentials_1h` is 0–1 000 000 and never null,
+  `org_seconds_since_last_session` null or 0–315 360 000, and an event without an organisation has 0 and null; older rows hold neither;
+  a session event always has an organisation; the chain key is the organisation's.
 - **Hash chain:** `event_hash` = SHA-256 of the canonical JSON of the row (fixed field order) and `prev_hash` (the version 2 fields `handling_ms` and `request_object_ms` only for rows of version 2 or later, so rows written before 0025 verify unchanged); one
   chain per organisation, `platform` for events without one. `chain_seq` and `prev_hash` come from
   `verification_event_chains`, read with `SELECT … FOR UPDATE`, so concurrent inserts are serialised per chain.
@@ -406,6 +410,8 @@ and integrity checks. `activity_hash` = HMAC-SHA-256 of `<issuerId>|<jti>` with 
 purge). Written and read only by `credential-activity.ts`; rows older than 24 h are purged lazily, at start-up and by the scheduler.
 **Never exported, never returned by an API, never copied into an event**: the event gets the two counts only
 ([docs/security/credential-activity.md](../security/credential-activity.md)). Not part of the hash chain (it is not an audit record).
+Index `credential_activity_org_time (org_id, occurred_at)` (migration 0027) serves `org_distinct_credentials_1h`: the event stores
+only the COUNT of an organisation's distinct hashes in the last hour (Decision 075), never a hash.
 
 ## 4. Credential lifecycle and status
 
@@ -582,6 +588,7 @@ never be edited; changes go in a new file.
 | `0024_verification_events.sql`                        | Tables `verification_event_chains` (chain heads and checkpoints) and `verification_events` (allow-listed columns with CHECKs, `UNIQUE (chain_key, chain_seq)`, indexes `verification_events_org_time` `(org_id, occurred_at)` and `verification_events_type_time` `(event_type, occurred_at)`); trigger function `verification_events_append_only()` (UPDATE, DELETE, TRUNCATE refused except DELETE inside the purge); function `purge_verification_events(cutoff)` (Decisions 062–064)                                                                  |
 | `0025_verification_event_timings.sql`                 | `verification_events.handling_ms` (the response endpoint's own work) and `request_object_ms` (the request_uri's own work), nullable integers ≥ 0 (CHECK `verification_events_server_timings`), only in rows of schema version 2 (CHECK `verification_events_timings_need_v2`); `verification_events_schema_version` replaced to allow 1 or 2 (NFR-07, Decision 067)                                                                                                                                                                                       |
 | `0026_credential_activity_and_device_recognition.sql` | Table `credential_activity` (keyed daily hashes, indexes `credential_activity_hash_time`, `credential_activity_time`); `verification_events.credential_verifications_1h`, `credential_distinct_verifiers_1h`, `device_unrecognised` with CHECKs `verification_events_credential_counts` and `verification_events_device_unrecognised`; `verification_events_schema_version` replaced to allow 1, 2 or 3 (Decisions 071, 072)                                                                                                                              |
+| `0027_org_context_counts.sql`                         | `verification_events.org_distinct_credentials_1h` (distinct `credential_activity` hashes of the organisation in the last hour: a count only) and `org_seconds_since_last_session` (seconds since the organisation's previous `session_created`; null for its first), CHECK `verification_events_org_context`; index `credential_activity_org_time`; `verification_events_schema_version` replaced to allow 1–4 (Decision 075)                                                                                                                             |
 
 `backend/src/db/schema.ts` (Drizzle) must match; `backend/test/db/schema.test.ts`
 checks the two agree.

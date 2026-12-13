@@ -581,6 +581,13 @@ export const verificationEvents = pgTable('verification_events', {
   credentialDistinctVerifiers1h: integer('credential_distinct_verifiers_1h'),
   /** Migration 0026 (Decision 072): header missing, platform unknown or version not released; null = no wallet contact. */
   deviceUnrecognised: boolean('device_unrecognised'),
+  /**
+   * Migration 0027 (schema version 4, Decision 075): distinct credential activity hashes of the organisation in the hour up
+   * to this event (a count only; 0 without an organisation).
+   */
+  orgDistinctCredentials1h: integer('org_distinct_credentials_1h'),
+  /** Migration 0027: seconds since the organisation's previous session_created; null = none (first session) or no org. */
+  orgSecondsSinceLastSession: integer('org_seconds_since_last_session'),
 });
 export type VerificationEvent = typeof verificationEvents.$inferSelect;
 

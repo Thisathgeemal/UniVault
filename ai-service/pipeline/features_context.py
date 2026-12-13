@@ -1,4 +1,4 @@
-"""Point-in-time context features of contract 1.1, recomputed from the event stream.
+"""Point-in-time context features of contracts 1.1 and 1.2, recomputed from the event stream.
 
 THE rule (docs/ai/dataset-v1.md §3): an event's features come from its own past only. Within one
 source the events are ordered by (occurred_at, seq) - seq is the order of writing, so two events in
@@ -15,9 +15,19 @@ stays inside the event's UTC day (a hint's key changes at 00:00 UTC, Decision 06
 an organisation has 0 for every org_* feature; an event without a hint has null
 network_hint_sessions_1h.
 
+Contract 1.2 (Decision 075): org_seconds_since_last_session = whole seconds from the organisation's
+latest session_created strictly before the event in (occurred_at, seq) order (a session_created
+event never counts itself), null without one (the organisation's first session in the stream, or
+no organisation); computed here for every source (real rows too: the export's own column is not
+read, like every other context feature the pipeline can recompute).
+
 Credential counts: for real events the backend stores them (the credential's keyed hash never leaves
 it); for synthetic events credential_counts() computes them the same way from the generator's hidden
-credential id, which is dropped before anything is written.
+credential id, which is dropped before anything is written. The same holds for
+org_distinct_credentials_1h (1.2): real rows keep the backend's stored count (null for exports
+before event schema version 4), synthetic rows count distinct (credential, UTC day) pairs among the
+organisation's identified presentations in (t - 1 h, t], this one included: the backend counts
+distinct day hashes, and a credential's hash changes at 00:00 UTC.
 """
 
 from __future__ import annotations
@@ -30,6 +40,9 @@ import numpy.typing as npt
 import pandas as pd
 
 from pipeline.common import DAY_MS, HOUR_MS
+
+# org_seconds_since_last_session is capped like the backend's (10 years, the contract's maximum)
+MAX_SECONDS_SINCE_LAST = 315_360_000
 
 Int64Array = npt.NDArray[np.int64]
 
@@ -71,6 +84,20 @@ def window_distinct(
             left += 1
         result[i] = len(counter)
     return result
+
+
+def seconds_since_last(times: Int64Array, created: npt.NDArray[np.bool_]) -> list[int | None]:
+    """For each i (in (time, seq) order): whole seconds from the latest j < i with created[j] to
+    times[i], capped at MAX_SECONDS_SINCE_LAST; None when there is no such j. Row i never counts
+    itself."""
+    out: list[int | None] = []
+    last: int | None = None
+    for i in range(len(times)):
+        at = int(times[i])
+        out.append(None if last is None else min((at - last) // 1000, MAX_SECONDS_SINCE_LAST))
+        if created[i]:
+            last = at
+    return out
 
 
 def _times(frame: pd.DataFrame) -> Int64Array:
@@ -125,6 +152,7 @@ def _org_features(sub: pd.DataFrame) -> list[dict[str, object]]:
     wrong_nonce = np.array([r and "wrong_nonce" in c for r, c in zip(rejected, codes, strict=True)])
     stale = np.array([r and "status_stale" in c for r, c in zip(rejected, codes, strict=True)])
     unrecognised = np.array([v is True for v in sub["device_unrecognised"].to_numpy(dtype=object)])
+    since_last = seconds_since_last(t, types == "session_created")
     columns = {
         "org_sessions_1h": window_counts(t, types == "session_created", HOUR_MS),
         "org_failures_1h": window_counts(t, rejected, HOUR_MS),
@@ -143,6 +171,7 @@ def _org_features(sub: pd.DataFrame) -> list[dict[str, object]]:
     for i in range(len(sub)):
         row: dict[str, object] = {name: int(values[i]) for name, values in columns.items()}
         row["org_failure_rate_24h"] = round(float(rate[i]), 4)
+        row["org_seconds_since_last_session"] = since_last[i]
         rows.append(row)
     return rows
 
@@ -165,10 +194,16 @@ def _add_context_one_source(frame: pd.DataFrame) -> pd.DataFrame:
     _check_order(frame)
     zeros: dict[str, object] = {name: 0 for name in ORG_FEATURES}
     zeros["org_failure_rate_24h"] = 0.0
+    zeros["org_seconds_since_last_session"] = None
     org_rows = _per_group(frame, "org", _org_features, zeros)
     out = frame.copy()
     for name in ORG_FEATURES:
         out[name] = [row[name] for row in org_rows]  # type: ignore[index]
+    out["org_seconds_since_last_session"] = pd.Series(  # object: None stays None
+        [row["org_seconds_since_last_session"] for row in org_rows],  # type: ignore[index]
+        index=out.index,
+        dtype=object,
+    )
 
     def hint_sessions(sub: pd.DataFrame) -> list[int]:
         return [
@@ -211,4 +246,35 @@ def credential_counts(frame: pd.DataFrame) -> pd.DataFrame:
             verifiers[position] = int(distinct[k])
     out["credential_verifications_1h"] = pd.Series(verifications, index=out.index, dtype=object)
     out["credential_distinct_verifiers_1h"] = pd.Series(verifiers, index=out.index, dtype=object)
+    out["org_distinct_credentials_1h"] = org_distinct_credentials(out)
     return out
+
+
+def org_distinct_credentials(frame: pd.DataFrame) -> pd.Series:
+    """Synthetic only (contract 1.2): for every event, distinct (credential, UTC day) pairs among
+    the organisation's identified presentations (`_identified`: verified, rejected) in
+    (t - 1 h, t], the event itself included, per source; 0 without an organisation. The frame
+    must be in (_t, seq) order within each source. The backend counts distinct day hashes in
+    credential_activity: one credential presented on both sides of 00:00 UTC counts twice, here
+    too."""
+    counts: list[object] = [0] * len(frame)
+    times = np.asarray(frame["_t"].to_numpy(), dtype=np.int64)
+    identified = frame["_identified"].to_numpy(dtype=object)
+    credentials = frame["_credential"].to_numpy(dtype=object)
+    groups: dict[tuple[object, object], list[int]] = {}
+    sources = frame["source"].to_numpy(dtype=object)
+    orgs = frame["org"].to_numpy(dtype=object)
+    for position, (source, org) in enumerate(zip(sources, orgs, strict=True)):
+        if org is not None:
+            groups.setdefault((source, org), []).append(position)
+    for idx in groups.values():
+        keys: list[Hashable | None] = [
+            (credentials[i], int(times[i]) // DAY_MS)
+            if identified[i] is True and credentials[i] is not None
+            else None
+            for i in idx
+        ]
+        distinct = window_distinct(times[idx], keys, HOUR_MS)
+        for k, position in enumerate(idx):
+            counts[position] = int(distinct[k])
+    return pd.Series(counts, index=frame.index, dtype=object)

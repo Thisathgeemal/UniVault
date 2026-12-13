@@ -211,6 +211,8 @@ export function generateSynthetic(options: SyntheticOptions): {
       credential_verifications_1h: null,
       credential_distinct_verifiers_1h: null,
       device_unrecognised: null,
+      org_distinct_credentials_1h: null,
+      org_seconds_since_last_session: null,
       schema_version: EVENT_SCHEMA_VERSION,
       ...fields,
       is_anomaly: anomaly !== null,

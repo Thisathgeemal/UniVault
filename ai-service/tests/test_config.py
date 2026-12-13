@@ -8,14 +8,20 @@ import pytest
 
 import app as app_package
 from app import create_app
-from app.config import ConfigError, ServiceConfig, load_environment
+from app.config import ConfigError, ServiceConfig, feature_params_of, load_environment
 from conftest import TOKEN
 
 
 def test_defaults_with_a_token() -> None:
     config = ServiceConfig.from_env({"AI_SERVICE_TOKEN": TOKEN})
     assert config == ServiceConfig(
-        token=TOKEN, host="127.0.0.1", port=5001, threshold=0.7, log_level="INFO", testing=False
+        token=TOKEN,
+        host="127.0.0.1",
+        port=5001,
+        threshold=0.7,
+        log_level="INFO",
+        testing=False,
+        feature_params=feature_params_of(None),
     )
     assert config.max_body_bytes == 16 * 1024
 

@@ -56,6 +56,44 @@ NFR-07 measurement, Decision 067) is logged in [sprint-3.md](sprint-3.md).
 - **Blockers:** None.
 - **Evidence:** [s4-dataset-guide.md](evidence/s4-dataset-guide.md) (to be taken); `ai-service/data/dataset-v1/`.
 
+### Sat 12 Dec (feature engineering: contract 1.2, dataset v2, feature set v1)
+
+- **Done:** **Decisions 075, 076.**
+  - **Step 0 (what the 7 planned features need).** Five come from contract 1.1 / dataset v1: frequency, time of day, failure ratio,
+    device recognised and credential type. The 24 h failure ratio is a rate without counts, so it cannot be Laplace-smoothed exactly.
+    Two need new inputs: distinct holders and time since the last session.
+  - **Backend, migration 0027 (event schema version 4).** `org_distinct_credentials_1h` = COUNT DISTINCT of the organisation's
+    `credential_activity` hashes in the last hour; only the count leaves the table, as an approximation of distinct holders, never
+    holder identity. `org_seconds_since_last_session` is null for the organisation's first session. `orgContextOf()` computes both in
+    `recordEvent()` after the chain-head lock. CHECK `verification_events_org_context`, index `credential_activity_org_time`. New
+    test `org-context-counts.test.ts`: seconds, first session, other organisations, the cap, window edges, no hash in events or
+    exports, the CHECKs.
+  - **Contract 1.2.** Two context fields, required in 1.2 and refused in 1.0 and 1.1 (four `allOf` rules). 15 new examples (83 in
+    all). Service 0.3.0. `baseline-0` is unchanged.
+  - **Dataset v2** (`dataset-v2.yaml`, the same seed). The seconds are recomputed for every row; the distinct count is computed for
+    synthetic rows. Real rows from before schema 4 are validated as 1.1. v1 is untouched (a rebuild matches every v1 hash).
+  - **`ai-service/features/`.** The registry (24 features), the `FeatureTransformer` (fit on train only; JSON params, never pickle;
+    no NaN or inf; clear errors), `serving.py` (any contract version → the same raw columns → the same vector) and
+    `python -m features.build`: matrices, labels, params, manifest, and a report with three charts.
+  - **Service wiring.** `/score` loads the params (`AI_SERVICE_FEATURE_PARAMS`) and passes the vector to `Scorer.score(request,
+features)`. numpy is now a runtime dependency; pandas and matplotlib stay offline.
+- **Found and fixed:**
+  - Real events exported before schema 4 failed the 1.2 contract check; they are now checked as the 1.1 requests they were.
+  - The transformer params recorded the dataset manifest's hash, which changes with `generated_at`; they now record train.csv's hash.
+  - The feature build now checks the split hashes before parsing the files.
+- **Findings (feature report):**
+  - Constant on train: `cred_other`, `log_credential_distinct_verifiers_1h`, two `_missing` flags.
+  - No pair has |r| > 0.9.
+  - Every required scenario has a strong single feature: burst `log_org_sessions_1h` 0.954 and `log_seconds_since_last` 0.176;
+    odd hour `hour_cos` 1.000; failures `failure_ratio_1h` 0.954; device 0.984; fetch 0.920; stale 0.971.
+  - **`credential_multi_verifier` is not separated:** the learned cap of distinct verifiers is 1 on normal-only train (TODO: a
+    fixed cap in feature set v2).
+- **Next:** Isolation Forest on `data/features-v1` (precision / recall per `anomaly_type`); backend integration sending 1.2 requests;
+  contract 1.3 with 24 h counts; screenshots.
+- **Blockers:** None. (The Jira issue text is not in the repository and the Jira connector was not authorised: the 7 features follow
+  the sprint plan's wording, marked (verify) in features-v1.md §2.1.)
+- **Evidence:** [s4-features-guide.md](evidence/s4-features-guide.md) (to be taken); `ai-service/data/features-v1/`.
+
 ## Backlog
 
 - Backend integration of the AI service (Decision 069 behaviour, storage, portal flag); contract 1.1 context SQL.
@@ -64,15 +102,21 @@ NFR-07 measurement, Decision 067) is logged in [sprint-3.md](sprint-3.md).
 
 ## Testing evidence
 
-| Date  | Suite                                                    | Result                                                                                            |
-| ----- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| 9 Dec | ai-service (ruff, mypy, pytest + coverage)               | clean, clean, 191 passed, 99.78 % (statements and branches)                                       |
-| 9 Dec | Backend AI contract test                                 | 59 passed                                                                                         |
-| 9 Dec | Backend (lint, typecheck, `npm test`)                    | clean, clean, 2089 passed (57 files, 18 min)                                                      |
-| 9 Dec | ai-service with pipeline (ruff, mypy, pytest + coverage) | clean, clean, 315 passed, 99.05 % (app + pipeline)                                                |
-| 9 Dec | Backend (lint, typecheck, `test:coverage`)               | clean, clean, 2118 passed (58 files); 95.03 / 92.89 / 96.79 / 95.15 %; new files 100 % statements |
-| 9 Dec | Dataset v1, two runs with seed 20261209                  | identical SHA-256 of every file; validation PASSED                                                |
-| 9 Dec | `db:seed` on a fresh database, `check:secrets`           | OK, OK                                                                                            |
+| Date   | Suite                                                                               | Result                                                                                                                                |
+| ------ | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 9 Dec  | ai-service (ruff, mypy, pytest + coverage)                                          | clean, clean, 191 passed, 99.78 % (statements and branches)                                                                           |
+| 9 Dec  | Backend AI contract test                                                            | 59 passed                                                                                                                             |
+| 9 Dec  | Backend (lint, typecheck, `npm test`)                                               | clean, clean, 2089 passed (57 files, 18 min)                                                                                          |
+| 9 Dec  | ai-service with pipeline (ruff, mypy, pytest + coverage)                            | clean, clean, 315 passed, 99.05 % (app + pipeline)                                                                                    |
+| 9 Dec  | Backend (lint, typecheck, `test:coverage`)                                          | clean, clean, 2118 passed (58 files); 95.03 / 92.89 / 96.79 / 95.15 %; new files 100 % statements                                     |
+| 9 Dec  | Dataset v1, two runs with seed 20261209                                             | identical SHA-256 of every file; validation PASSED                                                                                    |
+| 9 Dec  | `db:seed` on a fresh database, `check:secrets`                                      | OK, OK                                                                                                                                |
+| 12 Dec | Backend (lint, typecheck, `npm test`)                                               | clean, clean; first run 1 failed (`verification-events.test.ts` allow-list `COLUMNS` lacked the two 0027 columns, fixed), 2141 passed |
+| 12 Dec | Backend `test:coverage` (full rerun after the fix)                                  | 2142 passed (59 files); 95.06 / 92.92 / 96.79 / 95.16 %                                                                               |
+| 12 Dec | ai-service (ruff, format, mypy, pytest + coverage)                                  | clean, clean, clean, 491 passed, 99.04 % (app + pipeline + features)                                                                  |
+| 12 Dec | Dataset v2 and feature set v1, two independent runs (export of 12 Dec, 2 real rows) | identical file hashes (dataset manifest differs in `generated_at` only); features-v1 byte-identical                                   |
+| 12 Dec | waitress on 127.0.0.1:5001, contract 1.2 examples                                   | health 0.3.0 / 1.2, transformer loaded; burst 0.8808 (anomaly), first session and normal 0.018                                        |
+| 12 Dec | `db:seed` on a fresh database, `check:secrets`                                      | OK, OK                                                                                                                                |
 
 ## Sprint review (Sun 13 Dec)
 

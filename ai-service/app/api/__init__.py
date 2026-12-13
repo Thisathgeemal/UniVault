@@ -9,6 +9,7 @@ from flask import current_app
 
 from app.config import ServiceConfig
 from app.scoring import Scorer
+from features.transformer import FeatureTransformer
 
 EXTENSION_KEY: Final = "univault_ai"
 
@@ -17,6 +18,8 @@ EXTENSION_KEY: Final = "univault_ai"
 class Services:
     config: ServiceConfig
     scorer: Scorer
+    # The fitted feature transformer (from config.feature_params), or None
+    transformer: FeatureTransformer | None = None
 
 
 def services() -> Services:

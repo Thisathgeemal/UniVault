@@ -4,7 +4,9 @@ The pipeline never opens the backend's database: its only input is the export fi
 per export by default; raw ids only with --keep-org-ids). Older exports (event schema version 1 or
 2, before migration 0026) have no credential counts and no device_unrecognised: the counts stay null
 (unknown) and device_unrecognised is derived from device_platform / wallet_version with the
-backend's release list, exactly as recordEvent() would have (wallet-releases.ts).
+backend's release list, exactly as recordEvent() would have (wallet-releases.ts). Exports before
+schema version 4 (migration 0027) have no org_distinct_credentials_1h: null (unknown; the
+credential hashes never leave the backend, so it cannot be recomputed).
 
 Labels: source = real; is_anomaly only for events inside a configured labelled window (deliberate
 attack or demo runs, config real.labelled_windows: UTC from inclusive, to exclusive, optional raw
@@ -54,6 +56,7 @@ INTEGERS = {
     "request_fetch_count",
     "credential_verifications_1h",
     "credential_distinct_verifiers_1h",
+    "org_distinct_credentials_1h",
     "schema_version",
 }
 
@@ -164,12 +167,15 @@ def load_real(path: Path, config: dict[str, Any]) -> pd.DataFrame:
                 row[column] = _integer(value)
             else:
                 row[column] = _text(value)
-        if (_integer(record.get("schema_version")) or 1) < 3:
+        schema = _integer(record.get("schema_version")) or 1
+        if schema < 3:
             row["device_unrecognised"] = device_unrecognised(
                 row["device_platform"], row["wallet_version"], releases
             )
             row["credential_verifications_1h"] = None
             row["credential_distinct_verifiers_1h"] = None
+        if schema < 4:
+            row["org_distinct_credentials_1h"] = None
         label = _labels(row, windows)
         row["source"] = "real"
         row["is_anomaly"] = label is not None

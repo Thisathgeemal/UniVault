@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:univault:ai-service:contract:1.1:error",
-  "title": "UniVault AI service: error response (contract 1.1)",
+  "$id": "urn:univault:ai-service:contract:1.2:error",
+  "title": "UniVault AI service: error response (contract 1.2)",
   "description": "Every non-2xx answer. The same shape as the Node backend's errors (backend/src/middleware/error-handler.ts). Never a stack trace, an internal message or a value from the request.",
   "type": "object",
   "additionalProperties": false,

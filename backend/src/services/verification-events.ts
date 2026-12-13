@@ -16,9 +16,10 @@
  */
 import { createHash, createHmac, randomUUID, type KeyObject } from 'node:crypto';
 import { isIPv4, isIPv6 } from 'node:net';
-import { and, asc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, countDistinct, eq, gt, lte, max, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import {
+  credentialActivity,
   verificationEventChains,
   verificationEvents,
   type DevicePlatform,
@@ -30,6 +31,7 @@ import {
   type VerificationEventType,
   type VerificationSession,
 } from '../db/schema.js';
+import { CREDENTIAL_ACTIVITY_WINDOW_MS } from './credential-activity.js';
 import { isDeviceUnrecognised } from './wallet-releases.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -40,8 +42,12 @@ type Executor = Db | Tx;
  * 2 (migration 0025, Decision 067): `handling_ms` and `request_object_ms`; the hash covers them only from version 2 on.
  * 3 (migration 0026, Decisions 071, 072): `credential_verifications_1h`, `credential_distinct_verifiers_1h` and
  *   `device_unrecognised`; the hash covers them only from version 3 on.
+ * 4 (migration 0027, Decision 075): `org_distinct_credentials_1h` and `org_seconds_since_last_session`, computed by
+ *   recordEvent() itself (orgContextOf()); the hash covers them only from version 4 on.
  */
-export const EVENT_SCHEMA_VERSION = 3;
+export const EVENT_SCHEMA_VERSION = 4;
+/** org_seconds_since_last_session's cap (10 years; the AI contract's maximum and migration 0027's CHECK). */
+export const MAX_SECONDS_SINCE_LAST_SESSION = 315_360_000;
 export const PLATFORM_CHAIN = 'platform';
 /** VERIFICATION_EVENT_RETENTION_DAYS default. */
 export const DEFAULT_EVENT_RETENTION_DAYS = 180;
@@ -124,8 +130,9 @@ export function canonicalJson(value: unknown): string {
 
 /**
  * SHA-256 (hex) of the row's canonical JSON; prev_hash is part of it. The fields of version 2 (Decision 067) are part of it
- * only in rows of version 2 or later, those of version 3 (Decisions 071, 072) only in rows of version 3 or later: an older
- * row hashes exactly as it did when it was written (canonicalJson drops undefined), so earlier chains still verify.
+ * only in rows of version 2 or later, those of version 3 (Decisions 071, 072) only in rows of version 3 or later, those of
+ * version 4 (Decision 075) only in rows of version 4 or later: an older row hashes exactly as it did when it was written
+ * (canonicalJson drops undefined), so earlier chains still verify.
  */
 export const eventHashOf = (row: HashedRow): string =>
   createHash('sha256')
@@ -156,6 +163,9 @@ export const eventHashOf = (row: HashedRow): string =>
         credentialDistinctVerifiers1h:
           row.schemaVersion >= 3 ? row.credentialDistinctVerifiers1h : undefined,
         deviceUnrecognised: row.schemaVersion >= 3 ? row.deviceUnrecognised : undefined,
+        orgDistinctCredentials1h: row.schemaVersion >= 4 ? row.orgDistinctCredentials1h : undefined,
+        orgSecondsSinceLastSession:
+          row.schemaVersion >= 4 ? row.orgSecondsSinceLastSession : undefined,
         requestFetchCount: row.requestFetchCount,
         devicePlatform: row.devicePlatform,
         walletVersion: row.walletVersion,
@@ -170,6 +180,52 @@ const wholeMs = (value: number | null | undefined): number | null =>
   value === null || value === undefined || !Number.isFinite(value)
     ? null
     : Math.max(0, Math.round(value));
+
+export interface OrgContext {
+  orgDistinctCredentials1h: number;
+  orgSecondsSinceLastSession: number | null;
+}
+
+/**
+ * The two organisation context values of contract 1.2 (Decision 075, migration 0027), read in the caller's transaction at
+ * the event's time `at`, BEFORE the event is inserted:
+ * - orgDistinctCredentials1h: distinct activity hashes of the organisation in credential_activity in (at − 1 h, at]. The
+ *   presentation being recorded is already there (credential-activity.ts record() runs first), so it counts itself. Only
+ *   the count leaves the query: never a hash.
+ * - orgSecondsSinceLastSession: whole seconds from the latest session_created of the organisation at or before `at`
+ *   (the event itself is not inserted yet, so a session_created never counts itself), capped; null without one.
+ * An event without an organisation: 0 and null.
+ */
+export async function orgContextOf(tx: Tx, orgId: string | null, at: Date): Promise<OrgContext> {
+  if (orgId === null) return { orgDistinctCredentials1h: 0, orgSecondsSinceLastSession: null };
+  const [distinct] = await tx
+    .select({ credentials: countDistinct(credentialActivity.activityHash) })
+    .from(credentialActivity)
+    .where(
+      and(
+        eq(credentialActivity.orgId, orgId),
+        gt(credentialActivity.occurredAt, new Date(at.getTime() - CREDENTIAL_ACTIVITY_WINDOW_MS)),
+        lte(credentialActivity.occurredAt, at),
+      ),
+    );
+  const [previous] = await tx
+    .select({ at: max(verificationEvents.occurredAt) })
+    .from(verificationEvents)
+    .where(
+      and(
+        eq(verificationEvents.orgId, orgId),
+        eq(verificationEvents.eventType, 'session_created'),
+        lte(verificationEvents.occurredAt, at),
+      ),
+    );
+  const last = previous?.at ? new Date(previous.at) : null;
+  return {
+    orgDistinctCredentials1h: Number(distinct?.credentials ?? 0),
+    orgSecondsSinceLastSession: last
+      ? Math.min(Math.floor((at.getTime() - last.getTime()) / 1000), MAX_SECONDS_SINCE_LAST_SESSION)
+      : null,
+  };
+}
 
 /**
  * THE insert of an event, in the caller's transaction. Locks the chain head, appends with the next sequence number and
@@ -194,12 +250,15 @@ export async function recordEvent(tx: Tx, input: EventInput): Promise<Verificati
     .from(verificationEventChains)
     .where(eq(verificationEventChains.chainKey, chainKey))
     .for('update');
+  // after the lock: one organisation's events are counted in their order of writing
+  const occurredAt = new Date(input.occurredAt.getTime());
+  const orgContext = await orgContextOf(tx, input.orgId, occurredAt);
   const row: HashedRow = {
     id: randomUUID(),
     chainKey,
     chainSeq: head!.lastSeq + 1,
     // the database keeps microseconds, JavaScript milliseconds: stored exactly as hashed
-    occurredAt: new Date(input.occurredAt.getTime()),
+    occurredAt,
     eventType: input.type,
     orgId: input.orgId,
     sessionId: input.sessionId,
@@ -228,6 +287,8 @@ export async function recordEvent(tx: Tx, input: EventInput): Promise<Verificati
     credentialVerifications1h: counts ? counts.credentialVerifications1h : null,
     credentialDistinctVerifiers1h: counts ? counts.credentialDistinctVerifiers1h : null,
     deviceUnrecognised: device ? isDeviceUnrecognised(device) : null,
+    orgDistinctCredentials1h: orgContext.orgDistinctCredentials1h,
+    orgSecondsSinceLastSession: orgContext.orgSecondsSinceLastSession,
   };
   const event: VerificationEvent = { ...row, eventHash: eventHashOf(row) };
   await tx.insert(verificationEvents).values(event);

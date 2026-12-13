@@ -94,10 +94,11 @@ def build(config: dict[str, Any], real_path: Path | None) -> dict[str, Any]:
     events = pd.concat(parts, ignore_index=True).astype(object)
     events = events.where(pd.notna(events), None)
     featured = add_context(events)
-    dataset = combine(featured, colombo_offset(config))
+    version = config["contract_version"]
+    dataset = combine(featured, colombo_offset(config), version)
 
     report = Report()
-    check_contract(dataset, report)
+    check_contract(dataset, report, version)
     check_labels(dataset, report)
     check_scenarios(dataset, config, report)
     point_in_time_check(featured, config, report, int(config["seed"]))
@@ -112,7 +113,9 @@ def build(config: dict[str, Any], real_path: Path | None) -> dict[str, Any]:
     texts = {"dataset.csv": to_csv_text(dataset, lines)}
     texts.update({f"{name}.csv": to_csv_text(frame, lines) for name, frame in splits.items()})
     hits = pii_scan(texts.items())
-    texts["validation-report.md"] = validation_report(dataset, splits, report, hits, excluded)
+    texts["validation-report.md"] = validation_report(
+        dataset, splits, report, hits, excluded, config=config
+    )
     texts["datasheet.md"] = datasheet(config, dataset, splits)
     return {
         "featured": featured,

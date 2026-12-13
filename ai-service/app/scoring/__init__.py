@@ -1,11 +1,14 @@
-"""Scorers: a model_version and score(request) -> ScoreResult (ai-service-design.md §5)."""
+"""Scorers: a model_version and score(request, features) -> ScoreResult (design §5)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from app.schemas import Reason, ScoreRequest
+
+if TYPE_CHECKING:
+    from features.serving import FeatureVector
 
 
 @dataclass(frozen=True)
@@ -20,4 +23,7 @@ class Scorer(Protocol):
     @property
     def model_version(self) -> str: ...
 
-    def score(self, request: ScoreRequest) -> ScoreResult: ...
+    def score(self, request: ScoreRequest, features: FeatureVector | None = None) -> ScoreResult:
+        """`features`: the request's feature vector (feature set v1, Decision 076) when the service
+        has a fitted transformer, else None. A rule scorer may ignore it; a model needs it."""
+        ...

@@ -167,3 +167,52 @@ is committed. v1 is about 10 MB: committed. The raw export stays out of git (`ba
 - Poya dates are "(verify)". Context features of real events are computed by the pipeline; the backend's own context computation (the
   integration task) must produce the same values (shared test vector, backlog).
 - One time zone (Colombo) and Sri Lankan working patterns only.
+
+## 10. Dataset v2 (contract 1.2)
+
+Dataset v2 is the input of feature set v1 ([features-v1.md](features-v1.md), Decisions 075 and 076). Dataset v1 is **unchanged**: its
+config, folder and bytes stay as they are, and rebuilding it with the same export still matches its manifest.
+
+- **Config:** `pipeline/config/dataset-v2.yaml` is a copy of v1 with `version: dataset-v2`, `contract_version: "1.2"`,
+  `output.dir: data/dataset-v2` and two more KS features. It keeps the same seed (20261209), period, organisations, scenarios and
+  split rule, so the synthetic events are the same as v1's. Only the columns differ.
+- **Command:** `python -m pipeline.run --config pipeline/config/dataset-v2.yaml --real ../backend/analytics-out/dataset-input/events.csv`
+  (section 2, with that config). Output: `data/dataset-v2/`.
+- **Two new columns:**
+  - `org_seconds_since_last_session`: whole seconds since the organisation's latest `session_created`, strictly before the event in
+    (t, seq) order. It is capped at 315 360 000 (10 years). It is null for an organisation's first session in the stream and for
+    events without an organisation. The pipeline recomputes it for every row, real ones included (point in time, like every context
+    feature), and `validate.naive_features()` recomputes it by brute force for the point-in-time sample.
+  - `org_distinct_credentials_1h`: distinct (credential, UTC day) pairs among the organisation's identified presentations in
+    (t − 1 h, t], this event included. For synthetic rows it comes from the generator's hidden credential id, dropped before writing.
+    For real rows it is the backend's stored count (migration 0027): distinct `credential_activity` hashes, which never leave the
+    backend.
+- **Real rows recorded before event schema version 4** have no stored distinct count (null; the hashes cannot be recomputed). The
+  contract check validates them as the 1.1 requests they were (fact `real_rows_before_distinct_count`). The feature transformer
+  treats the count as missing, exactly as it does for a live 1.1 request.
+- **The export of 12 Dec 2026** had 2 real rows, both of schema version 3.
+
+**Numbers (seed 20261209, export of 12 Dec 2026):**
+
+- Rows: 31 097 (real 2, synthetic 31 095).
+- Splits: train 16 697, validation 6 966, test 7 434.
+- CSVs: 10.6 MB, committed.
+- Validation: PASSED.
+- Null `org_seconds_since_last_session`: 11 rows (each organisation's first session, and the no-org rows).
+
+**Scenario signatures of the new columns (medians):**
+
+| anomaly_type              | org_distinct_credentials_1h | org_seconds_since_last_session |
+| ------------------------- | --------------------------- | ------------------------------ |
+| normal                    | 2                           | 83                             |
+| burst_sessions            | 6                           | 13                             |
+| repeated_failures         | 9                           | 54                             |
+| stale_status_spike        | 10                          | 55                             |
+| unrecognised_device       | 9                           | 60                             |
+| odd_hour_activity         | 2                           | 76                             |
+| fetch_limit_abuse         | 1.5                         | 151                            |
+| credential_multi_verifier | 2                           | 83                             |
+
+- A burst opens sessions seconds apart.
+- The episodes that present many credentials (bursts, failures, stale, devices) raise the distinct count.
+- `test_v2_scenario_signatures_still_hold` checks the burst signature and the v1 signatures on a small v2 build.

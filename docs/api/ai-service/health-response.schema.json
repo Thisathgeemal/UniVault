@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:univault:ai-service:contract:1.1:health-response",
-  "title": "UniVault AI service: health response (contract 1.1)",
+  "$id": "urn:univault:ai-service:contract:1.2:health-response",
+  "title": "UniVault AI service: health response (contract 1.2)",
   "description": "200 from GET /health (no token). Versions only: nothing sensitive.",
   "type": "object",
   "additionalProperties": false,
@@ -31,9 +31,10 @@
     "contract_version": {
       "enum": [
         "1.0",
-        "1.1"
+        "1.1",
+        "1.2"
       ],
-      "description": "The newest contract version the service implements (\"1.1\"; it also accepts \"1.0\" requests)."
+      "description": "The newest contract version the service implements (\"1.2\"; it also accepts \"1.0\" and \"1.1\" requests)."
     }
   }
 }

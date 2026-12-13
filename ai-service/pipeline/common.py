@@ -16,14 +16,16 @@ from typing import Any, Final
 
 import yaml
 
-from app.schemas import VERSION_FIELDS
+from app.schemas import CONTRACT_VERSIONS, ContractVersion, fields_of
 
 PIPELINE_DIR: Final = Path(__file__).resolve().parent
 SERVICE_DIR: Final = PIPELINE_DIR.parent
 
 # The columns of one event as the backend's export has them (docs/analytics/verification-events.md
-# §3), without the identifiers the dataset never keeps (issuer_org) and with the three of schema
-# version 3.
+# §3), without the identifiers the dataset never keeps (issuer_org), with the three of schema
+# version 3 and org_distinct_credentials_1h of version 4 (the backend's own count: the credential
+# hashes never leave it). The export's org_seconds_since_last_session is not read: the pipeline
+# recomputes it point in time like every other context feature it can (features_context.py).
 EVENT_COLUMNS: Final = (
     "occurred_at",
     "event_type",
@@ -46,11 +48,13 @@ EVENT_COLUMNS: Final = (
     "credential_verifications_1h",
     "credential_distinct_verifiers_1h",
     "device_unrecognised",
+    "org_distinct_credentials_1h",
 )
 LABEL_COLUMNS: Final = ("source", "is_anomaly", "anomaly_type", "episode_id")
 
-# Contract 1.1 (docs/api/ai-service/score-request.schema.json), in the schema's order
-CONTRACT_EVENT_FIELDS: Final = (
+# The contract's event fields of 1.0 (docs/api/ai-service/score-request.schema.json), in the
+# schema's order; a version's own list adds the fields of later versions (fields_of)
+BASE_EVENT_FIELDS: Final = (
     "event_type",
     "template_id",
     "template_version",
@@ -66,10 +70,10 @@ CONTRACT_EVENT_FIELDS: Final = (
     "fetch_after_create_ms",
     "response_after_fetch_ms",
     "verification_duration_ms",
-    *VERSION_FIELDS["event"],
 )
-# context fields the pipeline computes from the event stream (the credential counts come from the
-# backend for real events: the credential's hash never leaves it)
+# context fields the pipeline computes from the event stream (the credential counts and the
+# organisation's distinct credentials come from the backend for real events: the credential's hash
+# never leaves it)
 COMPUTED_CONTEXT_FIELDS: Final = (
     "org_sessions_1h",
     "org_failures_1h",
@@ -81,26 +85,46 @@ COMPUTED_CONTEXT_FIELDS: Final = (
     "org_distinct_network_hints_1h",
     "network_hint_sessions_1h",
     "org_unrecognised_device_1h",
+    "org_seconds_since_last_session",
 )
 CREDENTIAL_CONTEXT_FIELDS: Final = (
     "credential_verifications_1h",
     "credential_distinct_verifiers_1h",
 )
-CONTRACT_CONTEXT_FIELDS: Final = (
-    *COMPUTED_CONTEXT_FIELDS[:-1],
-    *VERSION_FIELDS["context"],
-)
-# THE dataset columns (dataset.csv and the splits), in this order
-DATASET_COLUMNS: Final = (
-    "occurred_at",
-    "org_pseudonym",
-    *CONTRACT_EVENT_FIELDS,
-    *CONTRACT_CONTEXT_FIELDS,
-    "source",
-    "is_anomaly",
-    "anomaly_type",
-    "episode_id",
-)
+# the contract's context fields of 1.0, in the schema's order
+BASE_CONTEXT_FIELDS: Final = COMPUTED_CONTEXT_FIELDS[:-2]
+
+
+def contract_event_fields(version: ContractVersion) -> tuple[str, ...]:
+    """The event fields of a contract version's request, in the schema's order."""
+    return (*BASE_EVENT_FIELDS, *fields_of(version, "event"))
+
+
+def contract_context_fields(version: ContractVersion) -> tuple[str, ...]:
+    """The context fields of a contract version's request, in the schema's order."""
+    return (*BASE_CONTEXT_FIELDS, *fields_of(version, "context"))
+
+
+def dataset_columns(version: ContractVersion) -> tuple[str, ...]:
+    """THE dataset columns (dataset.csv and the splits) of a dataset in that contract version."""
+    return (
+        "occurred_at",
+        "org_pseudonym",
+        *contract_event_fields(version),
+        *contract_context_fields(version),
+        "source",
+        "is_anomaly",
+        "anomaly_type",
+        "episode_id",
+    )
+
+
+# Dataset v1 (contract 1.1): the columns of data/dataset-v1, kept for tests and old callers
+CONTRACT_EVENT_FIELDS: Final = contract_event_fields("1.1")
+CONTRACT_CONTEXT_FIELDS: Final = contract_context_fields("1.1")
+DATASET_COLUMNS: Final = dataset_columns("1.1")
+# the contract versions a dataset config may name (1.0 has no dataset)
+DATASET_CONTRACT_VERSIONS: Final = CONTRACT_VERSIONS[1:]
 
 REQUIRED_SCENARIOS: Final = (
     "burst_sessions",
@@ -167,8 +191,8 @@ def load_config(path: Path) -> dict[str, Any]:
     for key in ("version", "contract_version", "seed", "period", "profiles", "anomalies", "splits"):
         if key not in data:
             raise PipelineError(f"config: '{key}' is missing")
-    if data["contract_version"] != "1.1":
-        raise PipelineError("config: contract_version must be 1.1")
+    if data["contract_version"] not in DATASET_CONTRACT_VERSIONS:
+        raise PipelineError("config: contract_version must be 1.1 or 1.2")
     if not isinstance(data["seed"], int):
         raise PipelineError("config: seed must be an integer")
     split = data["splits"]

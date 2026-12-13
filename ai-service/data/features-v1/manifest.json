@@ -1,0 +1,68 @@
+{
+  "feature_set_version": "1",
+  "contract_version": "1.2",
+  "feature_count": 24,
+  "source_dataset": {
+    "version": "dataset-v2",
+    "files": {
+      "train.csv": "97f2b1c20aa67cd1fb35f4e3092dd0e53298b55f4543b31678c75a03f624c871",
+      "validation.csv": "05bc45df91da34314799d9c27ac37055c600a8fb72542bb8c87bde175d776c9d",
+      "test.csv": "fe43ef6c702c1361b3b2d619192d048b32edc3cafc5236adf7399cce214505be"
+    }
+  },
+  "source_commit": "15c3052168c53230acfd3a290300ee20bfde7a00-dirty",
+  "shapes": {
+    "X_train.csv": [
+      16697,
+      24
+    ],
+    "X_validation.csv": [
+      6966,
+      24
+    ],
+    "X_test.csv": [
+      7434,
+      24
+    ]
+  },
+  "rows_by_scenario": {
+    "train": {
+      "normal": 16697
+    },
+    "validation": {
+      "burst_sessions": 525,
+      "credential_multi_verifier": 214,
+      "fetch_limit_abuse": 58,
+      "normal": 4886,
+      "odd_hour_activity": 212,
+      "repeated_failures": 469,
+      "stale_status_spike": 217,
+      "unrecognised_device": 385
+    },
+    "test": {
+      "burst_sessions": 557,
+      "credential_multi_verifier": 163,
+      "fetch_limit_abuse": 66,
+      "normal": 5411,
+      "odd_hour_activity": 277,
+      "repeated_failures": 440,
+      "stale_status_spike": 196,
+      "unrecognised_device": 324
+    }
+  },
+  "csv_bytes": 5879894,
+  "csv_committed": true,
+  "files": {
+    "X_test.csv": "7d0dbbdd1dc5dce5d03fa6564e02ea8a1b3fc90c2d7b388e182afe85e8ecdd53",
+    "X_train.csv": "77aaaf7aa721507d28b50a543600ea85761d111348b8166b6ae3470aaf346d87",
+    "X_validation.csv": "2532d155f2cde7fc2bae14c72639a73e8be4bfbf2e45a0faab52692461f0cb04",
+    "charts/correlation.png": "cf8562b6eb101e4256a3e32ca0b3263a635f76e93d79bf2bfd62f7effbb8ac08",
+    "charts/distributions.png": "c71465cc4f50521786a2e040a76fa06cba7e424d76cb335d38b892deb56c279c",
+    "charts/scenario-separation.png": "e66cb7de89c2eec403b87931317e5aadaae4af57103e5706d75a575422e6de1f",
+    "feature-report.md": "9daa1aa277957028bbdafa22652d8297f4faf16fad301b6a66919273cc5b5b88",
+    "feature_names.json": "b2ee9a35d308cb01884c8067021c0fc5c1946e9c63361572b3f9e5a30b356253",
+    "transformer-params.json": "ffc21f28af7a8dfdbac5e8feace6de764097d0762eeb97cf322c5c12c9224891",
+    "y_test.csv": "0da6dd94adc836c642e1c39cd72dd9f3f393f9bf95548afdcd8b37abbeab76bd",
+    "y_validation.csv": "5eabdfbc5fd1c2816b6b7274e1f7c6fbb70394bcb469f1f17efa5b7b5de8293c"
+  }
+}

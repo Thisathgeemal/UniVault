@@ -1,6 +1,7 @@
 """Validation of a dataset: any error fails the run (docs/ai/dataset-v1.md §6).
 
-- every row is a valid contract 1.1 request (the service's own pydantic models, which
+- every row is a valid request of the dataset's contract version (1.1 or 1.2; the service's own
+  pydantic models, which
   tests/test_contract_parity.py holds equal to the JSON Schemas) plus label rules;
 - no duplicate rows; labels consistent (anomaly_type and episode_id exactly on anomalies);
 - every required scenario has at least the configured episodes and rows, and appears in validation
@@ -21,15 +22,15 @@ import numpy as np
 import pandas as pd
 from pydantic import ValidationError
 
-from app.schemas import ScoreRequest
+from app.schemas import ContractVersion, ScoreRequest
 from pipeline.common import (
     COMPUTED_CONTEXT_FIELDS,
-    CONTRACT_CONTEXT_FIELDS,
-    CONTRACT_EVENT_FIELDS,
-    DATASET_COLUMNS,
     DAY_MS,
     HOUR_MS,
     REQUIRED_SCENARIOS,
+    contract_context_fields,
+    contract_event_fields,
+    dataset_columns,
 )
 
 
@@ -48,26 +49,40 @@ class Report:
         return not self.errors
 
 
-def request_of(row: dict[str, Any]) -> dict[str, Any]:
-    """A dataset row as a contract 1.1 score request."""
-    event = {name: row[name] for name in CONTRACT_EVENT_FIELDS}
+def request_of(row: dict[str, Any], version: ContractVersion = "1.1") -> dict[str, Any]:
+    """A dataset row as a score request of that contract version."""
+    event = {name: row[name] for name in contract_event_fields(version)}
     codes = event["reason_codes"]
     event["reason_codes"] = list(codes) if isinstance(codes, list | tuple) else []
     return {
-        "contract_version": "1.1",
+        "contract_version": version,
         "event": event,
-        "context": {name: row[name] for name in CONTRACT_CONTEXT_FIELDS},
+        "context": {name: row[name] for name in contract_context_fields(version)},
     }
 
 
-def check_contract(dataset: pd.DataFrame, report: Report) -> None:
+def check_contract(dataset: pd.DataFrame, report: Report, version: ContractVersion = "1.1") -> None:
     invalid = 0
     first: str | None = None
-    records: list[dict[str, Any]] = dataset[list(DATASET_COLUMNS)].to_dict("records")  # type: ignore[assignment]
+    columns = list(dataset_columns(version))
+    records: list[dict[str, Any]] = dataset[columns].to_dict("records")  # type: ignore[assignment]
+    older = 0
     for position, row in enumerate(records):
         problem: str | None = None
+        # A real event recorded before event schema version 4 has no stored distinct-credential
+        # count (the credential hashes never leave the backend, so it cannot be recomputed): it is
+        # the 1.1 request it was, and the feature transformer treats the count as missing, exactly
+        # as it does for a live 1.1 request (docs/ai/features-v1.md §5).
+        as_version: ContractVersion = version
+        if (
+            version == "1.2"
+            and row.get("source") == "real"
+            and row["org_distinct_credentials_1h"] is None
+        ):
+            as_version = "1.1"
+            older += 1
         try:
-            ScoreRequest.model_validate(request_of(row))
+            ScoreRequest.model_validate(request_of(row, as_version))
         except ValidationError as exc:
             where = ".".join(str(p) for p in exc.errors()[0]["loc"]) or "(row)"
             problem = f"{where} ({exc.errors()[0]['type']})"
@@ -80,12 +95,14 @@ def check_contract(dataset: pd.DataFrame, report: Report) -> None:
             invalid += 1
             first = first or f"row {position + 1}: {problem}"
     report.facts["contract_invalid_rows"] = invalid
+    if version == "1.2":
+        report.facts["real_rows_before_distinct_count"] = older
     if invalid:
-        report.error(f"{invalid} rows are not valid contract 1.1 requests; first: {first}")
+        report.error(f"{invalid} rows are not valid contract {version} requests; first: {first}")
 
 
 def check_labels(dataset: pd.DataFrame, report: Report) -> None:
-    columns = list(DATASET_COLUMNS)
+    columns = [str(c) for c in dataset.columns if not str(c).startswith("_")]
     hashable = dataset[columns].copy()
     hashable["reason_codes"] = ["|".join(c) if c else "" for c in hashable["reason_codes"]]
     duplicates = int(hashable.duplicated().sum())
@@ -167,7 +184,18 @@ def naive_features(events: pd.DataFrame, position: int) -> dict[str, Any]:
         for name in COMPUTED_CONTEXT_FIELDS:
             out[name] = 0
         out["org_failure_rate_24h"] = 0.0
+        out["org_seconds_since_last_session"] = None
     else:
+        # the latest session_created of the organisation strictly before the event (any age)
+        created = events[
+            (events["source"] == row["source"])
+            & (events["org"] == org)
+            & (events["event_type"] == "session_created")
+        ]
+        before = created[(created["_t"] < t) | ((created["_t"] == t) & (created["seq"] < seq))]
+        out["org_seconds_since_last_session"] = (
+            min((t - int(before["_t"].max())) // 1000, 315_360_000) if len(before) else None
+        )
         own = hour[hour["org"] == org]
         own_day = day[day["org"] == org]
         rejected = own[own["event_type"] == "rejected"]

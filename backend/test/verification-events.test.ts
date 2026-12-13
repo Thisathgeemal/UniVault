@@ -43,7 +43,9 @@ const COLUMNS = [
   'issuerOrgId',
   'networkHint',
   'occurredAt',
+  'orgDistinctCredentials1h',
   'orgId',
+  'orgSecondsSinceLastSession',
   'outcome',
   'prevHash',
   'reasonCodes',
@@ -143,7 +145,7 @@ describe('one event per step, with its fields', () => {
       requestFetchCount: 0,
       devicePlatform: null,
       networkHint: null,
-      schemaVersion: 3,
+      schemaVersion: 4,
       handlingMs: null,
       requestObjectMs: null,
     });

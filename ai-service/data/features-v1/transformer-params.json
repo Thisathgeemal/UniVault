@@ -1,0 +1,71 @@
+{
+  "kind": "univault-feature-transformer",
+  "feature_set_version": "1",
+  "contract_version": "1.2",
+  "fitted_on": {
+    "dataset_version": "dataset-v2",
+    "sha256": "97f2b1c20aa67cd1fb35f4e3092dd0e53298b55f4543b31678c75a03f624c871",
+    "split": "train",
+    "rows": 16697
+  },
+  "feature_names": [
+    "log_org_sessions_1h",
+    "hour_sin",
+    "hour_cos",
+    "is_working_hours",
+    "log_org_distinct_credentials_1h",
+    "failure_ratio_1h",
+    "failure_ratio_24h",
+    "log_seconds_since_last",
+    "is_first_session",
+    "device_unrecognised",
+    "cred_employment",
+    "cred_kyc",
+    "cred_other",
+    "log_credential_distinct_verifiers_1h",
+    "log_org_wrong_nonce_1h",
+    "log_org_status_stale_1h",
+    "log_org_unrecognised_device_1h",
+    "log_request_fetch_count",
+    "log_org_distinct_credentials_1h_missing",
+    "log_seconds_since_last_missing",
+    "device_unrecognised_missing",
+    "log_credential_distinct_verifiers_1h_missing",
+    "log_org_unrecognised_device_1h_missing",
+    "log_request_fetch_count_missing"
+  ],
+  "settings": {
+    "working_hours": [
+      8,
+      18
+    ],
+    "seconds_cap": 86400,
+    "count_cap_quantile": 0.995,
+    "count_cap_floor": 1.0
+  },
+  "medians": {
+    "org_distinct_credentials_1h": 2.0,
+    "org_seconds_since_last_session": 85.0,
+    "device_unrecognised": 0.0,
+    "credential_distinct_verifiers_1h": 1.0,
+    "org_unrecognised_device_1h": 0.0,
+    "request_fetch_count": 1.0
+  },
+  "caps": {
+    "org_sessions_1h": 9.0,
+    "org_distinct_credentials_1h": 8.0,
+    "credential_distinct_verifiers_1h": 1.0,
+    "org_wrong_nonce_1h": 1.0,
+    "org_status_stale_1h": 1.0,
+    "org_unrecognised_device_1h": 3.0,
+    "request_fetch_count": 2.0
+  },
+  "categories": {
+    "employment": [
+      "urn:univault:vct:EmploymentCredential:1"
+    ],
+    "kyc": [
+      "urn:univault:vct:KYCCredential:1"
+    ]
+  }
+}

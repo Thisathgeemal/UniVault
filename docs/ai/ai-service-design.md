@@ -1,7 +1,7 @@
 # AI anomaly service: design
 
 **Sprint:** 4 (Wed 9 Dec 2026) · **Requirement:** FR-VER-04 (analyse each verification event for anomalous behaviour) · **Decisions:**
-068, 069, 070 · **Contract:** [docs/api/ai-service/README.md](../api/ai-service/README.md) · **Security:**
+068, 069, 070, 075, 076 · **Contract:** [docs/api/ai-service/README.md](../api/ai-service/README.md) · **Security:**
 [docs/security/ai-service.md](../security/ai-service.md) · **Data:** [docs/analytics/verification-events.md](../analytics/verification-events.md)
 
 This task builds the service skeleton, its REST contract and a baseline scorer. **Not in it:** the backend integration (calling the
@@ -48,16 +48,17 @@ Steps 3–4 and the flag are the integration task; today the backend does steps 
 
 Full text: [decisions.md](../dev-log/decisions.md) (068–074). Dataset: [dataset-v1.md](dataset-v1.md).
 
-## 3. Features (contract 1.1)
+## 3. Features (contract 1.2)
 
 The event's own fields (from one `verification_events` row) and recent-history counts. Names and ranges follow the dataset columns
 ([verification-events.md §3](../analytics/verification-events.md)) so the trained model sees in production what it saw in training.
 
-| Group   | Features                                                                                                                                                                                                                                                                                                            |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Event   | `event_type`, `template_id`, `template_version`, `credential_type`, `hour_of_day` (Colombo), `day_of_week` (0 = Sunday), `outcome`, `reason_codes`, `status_result`, `status_age_seconds`, `request_fetch_count`, `device_platform`, `fetch_after_create_ms`, `response_after_fetch_ms`, `verification_duration_ms` |
-| Context | `org_sessions_1h`, `org_failures_1h`, `org_refusals_1h`, `org_failure_rate_24h`, `org_wrong_nonce_1h`, `org_status_stale_1h`, `org_fetch_limit_exceeded_1h`, `org_distinct_network_hints_1h`, `network_hint_sessions_1h`                                                                                            |
-| 1.1     | event `device_unrecognised`; context `credential_verifications_1h`, `credential_distinct_verifiers_1h` (stored by the backend with the event, Decision 071), `org_unrecognised_device_1h`. Required in 1.1 requests, refused in 1.0 ones; the service accepts both versions                                         |
+| Group   | Features                                                                                                                                                                                                                                                                                                                                |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Event   | `event_type`, `template_id`, `template_version`, `credential_type`, `hour_of_day` (Colombo), `day_of_week` (0 = Sunday), `outcome`, `reason_codes`, `status_result`, `status_age_seconds`, `request_fetch_count`, `device_platform`, `fetch_after_create_ms`, `response_after_fetch_ms`, `verification_duration_ms`                     |
+| Context | `org_sessions_1h`, `org_failures_1h`, `org_refusals_1h`, `org_failure_rate_24h`, `org_wrong_nonce_1h`, `org_status_stale_1h`, `org_fetch_limit_exceeded_1h`, `org_distinct_network_hints_1h`, `network_hint_sessions_1h`                                                                                                                |
+| 1.1     | event `device_unrecognised`; context `credential_verifications_1h`, `credential_distinct_verifiers_1h` (stored by the backend with the event, Decision 071), `org_unrecognised_device_1h`. Required in 1.1 and 1.2 requests, refused in 1.0 ones                                                                                        |
+| 1.2     | context `org_distinct_credentials_1h` (distinct credential activity hashes of the organisation, last hour: a count only), `org_seconds_since_last_session` (null = the organisation's first session), both stored with the event (migration 0027, Decision 075). Required in 1.2, refused in 1.0 and 1.1; the service accepts all three |
 
 - **Context features are windowed counts over event rows**, computed offline by the dataset pipeline (`pipeline/features_context.py`,
   point in time: the event itself and its past, never a later event; [dataset-v1.md §3](dataset-v1.md)) and live by the backend (SQL
@@ -68,6 +69,12 @@ The event's own fields (from one `verification_events` row) and recent-history c
 - **Added to the task's original list** because a synthetic anomaly pattern needs them: the context counts `org_refusals_1h` (replay
   refusals, probing) and `org_fetch_limit_exceeded_1h` (`fetch_limit_abuse`), and the event fields `event_type`, `template_version`,
   `status_result` and `status_age_seconds` (all dataset columns; without them `stale_status_spike` and fetch-limit events are invisible).
+
+- **Feature set v1** (Decision 076, [features-v1.md](features-v1.md)): the model does not read these raw fields. `features/` turns them
+  into 24 numbers (log + learned caps, cyclical hour, Laplace-smoothed failure ratio, one-hot credential family, missing flags) with ONE
+  `FeatureTransformer` whose params are JSON. The same transformer builds the training matrices and, loaded at start-up from
+  `AI_SERVICE_FEATURE_PARAMS` (default `data/features-v1/transformer-params.json`), the `/score` vector of a request of any supported
+  version. A test proves a dataset row and its request give identical vectors.
 
 ## 4. Privacy
 
@@ -82,7 +89,8 @@ The event's own fields (from one `verification_events` row) and recent-history c
 
 ## 5. The scorer
 
-`Scorer` protocol (`app/scoring/__init__.py`): `model_version` + `score(request) -> ScoreResult(score, reasons)`. `create_app()` takes
+`Scorer` protocol (`app/scoring/__init__.py`): `model_version` + `score(request, features) -> ScoreResult(score, reasons)`; `features`
+is the request's feature set v1 vector when a transformer is loaded, else None (`baseline-0` ignores it). `create_app()` takes
 any scorer; the trained model will be another implementation loaded at start-up.
 
 **`baseline-0` (placeholder, `app/scoring/baseline.py`)**: transparent weighted rules, no training, deterministic.
@@ -145,6 +153,9 @@ test/ai-service-contract.test.ts`.
 - **baseline-0 is a placeholder** (19 rules since 1.1); the Isolation Forest (trained on dataset v1's train split, normal rows only,
   evaluated per `anomaly_type` on validation / test) replaces it behind the same contract with its own `model_version` and a
   recalibrated threshold.
+- **Feature set v1 limits** ([features-v1.md §9](features-v1.md)): the 24 h failure ratio cannot be smoothed (no counts in the
+  contract), and the learned cap of `credential_distinct_verifiers_1h` is 1 (normal-only train), which hides
+  `credential_multi_verifier`.
 - **Backend integration not built**: feature SQL, the call with a ~300 ms timeout, `anomaly_check` (`scored` | `unavailable`), storage
   and the verifier's review flag.
 - **Shared token, not mutual TLS**: adequate on one host over loopback; a split deployment needs TLS and per-environment tokens

@@ -25,6 +25,8 @@ PATTERNS = {
     "v11-anomaly-credential-multi-verifier": "credential_distinct_verifiers_1h",
     "v11-anomaly-unrecognised-device": "org_unrecognised_device_1h",
     "v11-anomaly-repeated-failures": "org_failures_1h",
+    # contract 1.2 (the 1.2 fields have no rule: they reach the feature transformer only)
+    "v12-anomaly-burst-sessions": "org_sessions_1h",
 }
 
 

@@ -38,6 +38,8 @@ export interface DatasetRow {
   credential_verifications_1h: number | null;
   credential_distinct_verifiers_1h: number | null;
   device_unrecognised: boolean | null;
+  org_distinct_credentials_1h: number | null;
+  org_seconds_since_last_session: number | null;
   schema_version: number;
 }
 export interface SyntheticRow extends DatasetRow {
@@ -176,9 +178,22 @@ export const DATASET_COLUMNS: readonly {
       'The wallet header was missing, its platform unknown or its version not in backend/config/wallet-releases.json (schema version 3; Decision 072); null = no wallet contact in this event.',
   },
   {
+    name: 'org_distinct_credentials_1h',
+    type: 'integer | null',
+    description:
+      'Distinct credential activity hashes of the organisation in the hour up to and including this event: an approximation of distinct holders (schema version 4; Decision 075). A count only: the keyed hashes are never exported. 0 without an organisation; null before schema version 4.',
+  },
+  {
+    name: 'org_seconds_since_last_session',
+    type: 'integer | null',
+    description:
+      "Whole seconds since the organisation's previous session_created event (a session_created never counts itself), at most 315360000 (schema version 4; Decision 075); null for its first session, without an organisation, or before schema version 4.",
+  },
+  {
     name: 'schema_version',
     type: 'integer',
-    description: 'The event schema version (1; 2 from migration 0025; 3 from migration 0026).',
+    description:
+      'The event schema version (1; 2 from migration 0025; 3 from migration 0026; 4 from migration 0027).',
   },
   {
     name: 'is_anomaly',
@@ -241,6 +256,8 @@ export function datasetRow(
     credential_verifications_1h: event.credentialVerifications1h,
     credential_distinct_verifiers_1h: event.credentialDistinctVerifiers1h,
     device_unrecognised: event.deviceUnrecognised,
+    org_distinct_credentials_1h: event.orgDistinctCredentials1h,
+    org_seconds_since_last_session: event.orgSecondsSinceLastSession,
     schema_version: event.schemaVersion,
   };
 }

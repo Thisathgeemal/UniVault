@@ -234,6 +234,12 @@ describe('credential activity counts (Decision 071)', () => {
     expect(all.some((r) => r.credential_verifications_1h !== null)).toBe(true);
     const api = JSON.stringify(answers[0]!.body);
     expect(api).not.toMatch(/credential_?[vV]erifications|[dD]istinct_?[vV]erifiers|activity/);
+    // contract 1.2 (Decision 075): the organisation's distinct-credential count is in the export (a number), never in the API
+    const verified = all.filter((r) => r.event_type === 'verified');
+    expect(verified.length).toBeGreaterThan(0);
+    expect(verified.every((r) => Number.isInteger(r.org_distinct_credentials_1h))).toBe(true);
+    expect(verified.some((r) => (r.org_distinct_credentials_1h ?? 0) >= 1)).toBe(true);
+    expect(api).not.toMatch(/[dD]istinct_?[cC]redentials|[sS]econds_?[sS]ince/);
     // and the chains still verify with the version 3 fields in the hash
     expect((await verifyEventChains(world.t.database.db)).every((r) => r.ok)).toBe(true);
   });
@@ -267,7 +273,7 @@ describe('device recognition (Decision 072)', () => {
       devicePlatform: null,
       deviceUnrecognised: null,
     });
-    expect(released.events.every((e) => e.schemaVersion === 3)).toBe(true);
+    expect(released.events.every((e) => e.schemaVersion === 4)).toBe(true);
   });
 
   it('isDeviceUnrecognised() and the releases file', async () => {

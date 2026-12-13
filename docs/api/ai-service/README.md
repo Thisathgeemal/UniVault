@@ -1,8 +1,9 @@
-# AI service REST contract 1.1
+# AI service REST contract 1.2
 
-**Status:** 1.1 (Wed 9 Dec 2026, Sprint 4; 1.0 the same day, still accepted) · **Decisions:** 068 (stateless scorer, features computed
-by the backend), 069 (advisory, fail open), 070 (service authentication, privacy), 071 (credential activity counts), 072 (unrecognised
-client) · **Dataset:** [dataset-v1.md](../../ai/dataset-v1.md) · **Design:** [ai-service-design.md](../../ai/ai-service-design.md) ·
+**Status:** 1.2 (Sat 12 Dec 2026, Sprint 4; 1.0 and 1.1 of 9 Dec still accepted) · **Decisions:** 068 (stateless scorer, features
+computed by the backend), 069 (advisory, fail open), 070 (service authentication, privacy), 071 (credential activity counts), 072
+(unrecognised client), 075 (organisation context inputs) · **Dataset:** [dataset-v1.md](../../ai/dataset-v1.md) (v2: §10) ·
+**Features:** [features-v1.md](../../ai/features-v1.md) · **Design:** [ai-service-design.md](../../ai/ai-service-design.md) ·
 **Service:** [`ai-service/`](../../../ai-service/README.md)
 
 The contract between the Node backend (the only client) and the Python anomaly service. **The JSON Schemas in this folder are the
@@ -45,7 +46,7 @@ Checks run in this order: token (401) → media type (415) → size (413) → va
 
 ```json
 {
-  "contract_version": "1.1",
+  "contract_version": "1.2",
   "event": {
     "event_type": "rejected",
     "template_id": "employment-verification",
@@ -76,13 +77,15 @@ Checks run in this order: token (401) → media type (415) → size (413) → va
     "network_hint_sessions_1h": 7,
     "credential_verifications_1h": 1,
     "credential_distinct_verifiers_1h": 1,
-    "org_unrecognised_device_1h": 0
+    "org_unrecognised_device_1h": 0,
+    "org_distinct_credentials_1h": 3,
+    "org_seconds_since_last_session": 95
   }
 }
 ```
 
-Every field of the request's version is **required** (§6: the four 1.1 fields are required in a 1.1 request and refused in a 1.0
-one); "nullable" fields take `null` when they do not apply (the backend always sends every key). Unknown fields
+Every field of the request's version is **required** (§6: the four 1.1 fields are required in 1.1 and 1.2 requests and refused in a
+1.0 one; the two 1.2 fields are required in a 1.2 request and refused in 1.0 and 1.1 ones); "nullable" fields take `null` when they do not apply (the backend always sends every key). Unknown fields
 anywhere → 400. No type coercion: `"10"` is not `10`, `true` is not `1`, `5.5` is not an integer.
 
 **`event`**: one `verification_events` row ([verification-events.md §3](../../analytics/verification-events.md)), without identifiers.
@@ -123,11 +126,13 @@ anywhere → 400. No type coercion: `"10"` is not `10`, `true` is not `1`, `5.5`
 | `credential_verifications_1h` (1.1) | 1–1 000 000 or null | the event (schema version 3, Decision 071): presentations of this credential in the last hour, **this one included**, any verifier; null unless the event is `verified` / `rejected` with an identified credential (issuer signature and integrity passed). The credential is never sent, only the count |
 | `credential_distinct_verifiers_1h` (1.1) | 1–1 000 000 or null | the same window: distinct verifier organisations among those presentations, this one included; null exactly when the count is |
 | `org_unrecognised_device_1h` (1.1) | 0–1 000 000 (never null) | events of the organisation with `device_unrecognised = true`, last hour |
+| `org_distinct_credentials_1h` (1.2) | 0–1 000 000 (never null) | the event (schema version 4, migration 0027, Decision 075): distinct credential activity hashes of the organisation in the last hour (`credential_activity`), this presentation included; 0 without an organisation. An approximation of distinct holders: it counts credentials, not people, and never holder identity ([credential-activity.md §2.1](../../security/credential-activity.md)). Only the count is sent |
+| `org_seconds_since_last_session` (1.2) | 0–315 360 000 or null | the event (schema version 4): whole seconds since the organisation's previous `session_created` (never itself), capped at 10 years; **null for the organisation's first session ever** (and without an organisation) |
 
 The point-in-time rule of the training data (every window includes the event itself and never a later event) is in
 [dataset-v1.md §3](../../ai/dataset-v1.md).
 
-**Left out of 1.0 / 1.1, and why** (any of them can come back as an additive 1.x field):
+**Left out of 1.0–1.2, and why** (any of them can come back as an additive 1.x field):
 
 | Candidate                                  | Why not in 1.0                                                                                                     |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
@@ -152,7 +157,7 @@ The point-in-time rule of the training data (every window includes the event its
     { "feature": "reason_codes", "contribution": 0.0897 }
   ],
   "request_id": "0f8c2a51-6d3e-4b7a-9c1d-2e4f5a6b7c8d",
-  "contract_version": "1.1"
+  "contract_version": "1.2"
 }
 ```
 
@@ -160,13 +165,13 @@ The point-in-time rule of the training data (every window includes the event its
 - `reasons`: at most 5, largest first; `feature` is a request field name; `contribution` is that feature's share of the evidence
   (the shares sum to 1 up to rounding); empty when nothing contributed.
 - `model_version` names the scorer (`baseline-0` now; the trained model gets its own).
-- `contract_version` **echoes the request's** (`"1.0"` or `"1.1"`).
+- `contract_version` **echoes the request's** (`"1.0"`, `"1.1"` or `"1.2"`).
 - **Advisory** (Decision 069): the backend never changes a cryptographic outcome because of it.
 
 ## 4. `GET /health` (200)
 
 ```json
-{ "status": "ok", "service": "univault-ai", "service_version": "0.2.0", "model_version": "baseline-0", "contract_version": "1.1" }
+{ "status": "ok", "service": "univault-ai", "service_version": "0.3.0", "model_version": "baseline-0", "contract_version": "1.2" }
 ```
 
 `contract_version` here is the newest version the service implements.
@@ -201,7 +206,7 @@ An error never contains a value from the request (only field paths, including th
 ## 6. Versioning
 
 - `contract_version` is in **every request and every response** (except errors, whose shape is the backend's). The service accepts
-  exactly the versions it implements (now `"1.0"` and `"1.1"`); anything else is a 400 at `contract_version`. A response carries the
+  exactly the versions it implements (now `"1.0"`, `"1.1"` and `"1.2"`); anything else is a 400 at `contract_version`. A response carries the
   request's version.
 - **Per-version fields:** a field added in a minor version is required in requests of that version and later and refused (400, unknown
   field) in older ones, so a 1.0 request is exactly as valid as before and a 1.1 request cannot silently miss a feature. The schema
@@ -213,6 +218,13 @@ An error never contains a value from the request (only field paths, including th
 - **1.1** (9 Dec 2026): `event.device_unrecognised`, `context.credential_verifications_1h`, `context.credential_distinct_verifiers_1h`,
   `context.org_unrecognised_device_1h` (Decisions 071, 072); `baseline-0` gained four rules (`credential_multi_verifier`,
   `credential_reuse`, `unreleased_wallet`, `unrecognised_device_burst`); service version 0.2.0.
+- **1.2** (12 Dec 2026): `context.org_distinct_credentials_1h` (integer 0–1 000 000, never null) and
+  `context.org_seconds_since_last_session` (integer 0–315 360 000 or null), Decision 075; required in 1.2, refused in 1.0 and 1.1 (the
+  schema's `allOf` has four rules: 1.1 / 1.2 require the 1.1 fields, 1.2 requires the 1.2 fields, 1.1 forbids the 1.2 fields, 1.0 forbids
+  both sets). `baseline-0` is unchanged (it does not read them; a 1.2 request scores like its 1.1 twin); the service computes feature
+  set v1 from them ([features-v1.md](../../ai/features-v1.md)); service version 0.3.0. **Diff:** the four schemas' `$id`s become
+  `…:contract:1.2:…`, every `contract_version` enum gains `"1.2"`, the request schema's `context` gains the two properties and the two
+  new `allOf` rules, the health example says 0.3.0 / 1.2.
 - **Breaking change → major** (1.x → 2.0): removing or renaming a field (`score` and `is_anomaly` are never renamed), changing a type,
   range or meaning, making a field required. The service then accepts both majors for one release.
 - A change goes **schema first**, then examples, then `app/schemas.py`, then this page; the parity tests
@@ -221,7 +233,9 @@ An error never contains a value from the request (only field paths, including th
 
 ## 7. Examples
 
-`examples/` holds 68 files: 18 valid requests (13 of 1.0: 5 normal, 6 anomaly patterns, 2 range edges; 5 of 1.1 (`*.v11-*`): 2 normal,
-3 anomaly patterns: credential multi-verifier, unrecognised device, repeated failures), 33 invalid ones (one defect each, with the path
-the 400 must name in `ai-service/tests/test_score_api.py`; 9 of them about the 1.1 fields, incl. a 1.0 request carrying one), and valid /
-invalid responses, health answers and errors. Use them for manual calls (`ai-service/README.md`, "Try it").
+`examples/` holds 83 files: 21 valid requests (13 of 1.0: 5 normal, 6 anomaly patterns, 2 range edges; 5 of 1.1 (`*.v11-*`): 2 normal,
+3 anomaly patterns: credential multi-verifier, unrecognised device, repeated failures; 3 of 1.2 (`*.v12-*`): normal verified, first
+session (seconds null, distinct 0), session burst), 43 invalid ones (one defect each, with the path the 400 must name in
+`ai-service/tests/test_score_api.py`; 9 of them about the 1.1 fields, incl. a 1.0 request carrying one; 10 about the 1.2 fields: each
+missing, negative, null, float, out of range or a string, a 1.2 request without a 1.1 field, and a 1.1 or 1.0 request carrying a 1.2
+field), and valid / invalid responses (incl. a 1.2 response and one with contract version 1.3), health answers and errors. Use them for manual calls (`ai-service/README.md`, "Try it").

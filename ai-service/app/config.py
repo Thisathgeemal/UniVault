@@ -21,7 +21,11 @@ MIN_TOKEN_LENGTH: Final = 32
 MAX_TOKEN_LENGTH: Final = 256
 # The request body limit (16 KB): a score request is about 1 KB
 MAX_BODY_BYTES: Final = 16 * 1024
-DEFAULT_ENV_FILE: Final = Path(__file__).resolve().parent.parent / ".env"
+SERVICE_DIR: Final = Path(__file__).resolve().parent.parent
+DEFAULT_ENV_FILE: Final = SERVICE_DIR / ".env"
+# The fitted feature transformer (Decision 076), used when the file exists; "none" turns it off
+DEFAULT_FEATURE_PARAMS: Final = SERVICE_DIR / "data" / "features-v1" / "transformer-params.json"
+FEATURE_PARAMS_OFF: Final = "none"
 
 
 class ConfigError(ValueError):
@@ -37,6 +41,8 @@ class ServiceConfig:
     log_level: str = "INFO"
     testing: bool = False
     max_body_bytes: int = MAX_BODY_BYTES
+    # The feature transformer's JSON params (features/transformer.py); None = no features computed
+    feature_params: Path | None = None
 
     def __post_init__(self) -> None:
         problems: list[str] = []
@@ -62,6 +68,10 @@ class ServiceConfig:
             problems.append(f"AI_SERVICE_LOG_LEVEL: must be one of {', '.join(LOG_LEVELS)}")
         if self.max_body_bytes < 1:
             problems.append("max_body_bytes: must be positive")
+        if self.feature_params is not None and not self.feature_params.is_file():
+            problems.append(
+                f"AI_SERVICE_FEATURE_PARAMS: must name an existing file (or '{FEATURE_PARAMS_OFF}')"
+            )
         if problems:
             raise ConfigError("Invalid AI service settings:\n  " + "\n  ".join(problems))
 
@@ -95,7 +105,19 @@ class ServiceConfig:
             port=port,
             threshold=threshold,
             log_level=(get("AI_SERVICE_LOG_LEVEL") or "INFO").upper(),
+            feature_params=feature_params_of(get("AI_SERVICE_FEATURE_PARAMS")),
         )
+
+
+def feature_params_of(raw: str | None, default: Path = DEFAULT_FEATURE_PARAMS) -> Path | None:
+    """AI_SERVICE_FEATURE_PARAMS: unset = the default file if it exists, "none" = off, else a path
+    (relative to ai-service/)."""
+    if raw is None:
+        return default if default.is_file() else None
+    if raw.lower() == FEATURE_PARAMS_OFF:
+        return None
+    path = Path(raw)
+    return path if path.is_absolute() else SERVICE_DIR / path
 
 
 def load_environment(env_file: Path = DEFAULT_ENV_FILE) -> Mapping[str, str]:

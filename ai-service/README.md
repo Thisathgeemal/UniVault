@@ -8,10 +8,11 @@ the verifier to review. The backend integration comes in a later task.
 | What           | Where                                                                                                  |
 | -------------- | ------------------------------------------------------------------------------------------------------ |
 | Design         | [docs/ai/ai-service-design.md](../docs/ai/ai-service-design.md)                                        |
-| Contract (1.1) | [docs/api/ai-service/README.md](../docs/api/ai-service/README.md) + JSON Schemas + `examples/` (1.0 still accepted) |
-| Dataset        | [docs/ai/dataset-v1.md](../docs/ai/dataset-v1.md): `pipeline/`, output in `data/dataset-v1/`           |
+| Contract (1.2) | [docs/api/ai-service/README.md](../docs/api/ai-service/README.md) + JSON Schemas + `examples/` (1.0 and 1.1 still accepted) |
+| Dataset        | [docs/ai/dataset-v1.md](../docs/ai/dataset-v1.md): `pipeline/`, output in `data/dataset-v1/` and `data/dataset-v2/` (§10) |
+| Features       | [docs/ai/features-v1.md](../docs/ai/features-v1.md): `features/`, output in `data/features-v1/`        |
 | Security       | [docs/security/ai-service.md](../docs/security/ai-service.md)                                          |
-| Decisions      | 068 (stateless scorer), 069 (advisory, fail open), 070 (service auth, privacy), 071–074 (contract 1.1 signals, dataset) in `docs/dev-log/decisions.md` |
+| Decisions      | 068 (stateless scorer), 069 (advisory, fail open), 070 (service auth, privacy), 071–074 (contract 1.1 signals, dataset), 075 (contract 1.2 inputs), 076 (feature set v1) in `docs/dev-log/decisions.md` |
 
 **Model:** `baseline-0`, a transparent rule scorer that is a **placeholder**. The trained Isolation Forest replaces it
 behind the same contract (Sprint 4, a later task).
@@ -20,8 +21,8 @@ behind the same contract (Sprint 4, a later task).
 
 ```
 pyproject.toml            project metadata; ruff, mypy (strict), pytest and coverage settings
-requirements.txt          runtime pins (Flask, pydantic, python-dotenv, waitress)
-requirements-pipeline.txt the dataset pipeline's pins (pandas, numpy, pyyaml, jsonschema); never imported by app/
+requirements.txt          runtime pins (Flask, pydantic, python-dotenv, waitress, numpy: the feature transformer)
+requirements-pipeline.txt the offline pins (pandas, pyyaml, jsonschema, matplotlib); never imported by app/
 requirements-dev.txt      + pipeline + test and lint pins (pytest, pytest-cov, ruff, mypy, stubs)
 .env.example              settings, placeholders only (copy to .env: git-ignored)
 wsgi.py                   WSGI entry point (wsgi:app) for waitress-serve and flask run
@@ -29,24 +30,33 @@ serve.py                  waitress on the CONFIGURED loopback host and port
 app/__init__.py           create_app(config, scorer): the only way to build the app
 app/config.py             ServiceConfig from env vars; refuses to start without a token (except tests)
 app/version.py            service name, service version and contract version
-app/schemas.py            pydantic models of contract 1.0 and 1.1 (strict, extra="forbid"; VERSION_FIELDS)
+app/schemas.py            pydantic models of contract 1.0, 1.1 and 1.2 (strict, extra="forbid"; VERSION_FIELDS)
 app/errors.py             the backend's error shape; fixed messages; no stack traces
 app/logging.py            JSON log lines: request id, method, route template, status, duration
 app/api/health.py         GET /health (no token)
-app/api/score.py          POST /score (token, JSON only, 16 KB)
+app/api/score.py          POST /score (token, JSON only, 16 KB); the feature vector when a transformer is loaded
 app/api/auth.py           X-UniVault-Service-Token, compared in constant time
 app/scoring/baseline.py   baseline-0 rules (placeholder)
 pipeline/                 the dataset (python -m pipeline.run; docs/ai/dataset-v1.md, Decisions 073, 074):
   config/dataset-v1.yaml    every parameter (seed, period, organisations, scenarios, splits, validation)
+  config/dataset-v2.yaml    the same in contract 1.2 columns (dataset v2)
   export_real.py            the backend's export (CSV / JSONL) → event frame; never the database
   synthesize.py             synthetic normal traffic + labelled anomaly episodes (numpy PCG64, seeded)
   features_context.py       point-in-time context features (the event and its past only)
-  combine.py                contract 1.1 columns, org pseudonyms, PII deny-list scan, the CSV format
+  combine.py                contract 1.1 / 1.2 columns, org pseudonyms, PII deny-list scan, the CSV format
   validate.py               contract, labels, minimums, share, point-in-time recheck, KS report
   split.py                  episode / session units in time order
   report.py, run.py         validation-report.md, datasheet.md, manifest.json; the CLI
+features/                 feature set v1 (python -m features.build; docs/ai/features-v1.md, Decision 076):
+  registry.py               THE 24 features: name, description, sources, formula, missing policy, transform, scenarios
+  transformer.py            FeatureTransformer: fit (train only), transform, to_json / from_json (never pickle)
+  serving.py                a validated request (any contract version) -> the same raw columns -> the vector
+  data.py, build.py         the dataset reader; the CLI (matrices, params, manifest)
+  report.py                 feature-report.md + charts (matplotlib; offline only)
 data/dataset-v1/          the generated dataset (committed while its CSVs are ≤ 20 MB)
-tests/                    pytest (coverage ≥ 90 % of app and pipeline, enforced)
+data/dataset-v2/          dataset v2 (contract 1.2 columns)
+data/features-v1/         X_*.csv, y_*.csv, feature_names.json, transformer-params.json, manifest.json, feature-report.md
+tests/                    pytest (coverage ≥ 90 % of app, pipeline and features, enforced)
 ```
 
 ## Set-up (Windows PowerShell)
@@ -115,7 +125,7 @@ curl -s -X POST http://127.0.0.1:5001/score -H "Content-Type: application/json" 
 
 ```powershell
 ruff check .                     # lint (also: ruff format --check .)
-mypy                             # strict type check (app, pipeline, tests, wsgi.py, serve.py)
+mypy                             # strict type check (app, pipeline, features, tests, wsgi.py, serve.py)
 pytest                           # tests + coverage (fails below 90 %); HTML report: pytest --cov-report=html
 ```
 
@@ -140,6 +150,16 @@ Get-Content data\dataset-v1\manifest.json
 ```
 
 A validation error or a PII hit prints the reason and writes nothing (exit 1). Without `--real` the dataset is synthetic only.
+
+Dataset v2 and feature set v1 (from ai-service/, after step 1; [features-v1.md](../docs/ai/features-v1.md)):
+
+```powershell
+python -m pipeline.run --config pipeline/config/dataset-v2.yaml --real ..\backend\analytics-out\dataset-input\events.csv
+python -m features.build --dataset data/dataset-v2 --out data/features-v1
+```
+
+The service loads `data/features-v1/transformer-params.json` at start-up when it exists (`AI_SERVICE_FEATURE_PARAMS`: another
+path, or `none`); `/score` then hands the request's feature vector to the scorer (`baseline-0` ignores it).
 
 ## Conventions
 

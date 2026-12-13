@@ -56,6 +56,7 @@ describe('migrations', () => {
       '0024_verification_events.sql',
       '0025_verification_event_timings.sql',
       '0026_credential_activity_and_device_recognition.sql',
+      '0027_org_context_counts.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -125,6 +126,7 @@ describe('migrations', () => {
         '0024_verification_events.sql',
         '0025_verification_event_timings.sql',
         '0026_credential_activity_and_device_recognition.sql',
+        '0027_org_context_counts.sql',
       ],
     });
   });

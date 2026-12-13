@@ -1,6 +1,7 @@
 """Combine real and synthetic events into dataset rows, and the privacy scan.
 
-Privacy (docs/ai/dataset-v1.md §5): the dataset keeps the contract 1.1 fields, occurred_at, the
+Privacy (docs/ai/dataset-v1.md §5): the dataset keeps the contract fields of its version (1.1 for
+dataset v1, 1.2 for dataset v2), occurred_at, the
 labels and an organisation pseudonym; it drops the session id, the network hint (raw or hashed), the
 wallet version, the issuer and every other id. Organisations become org_001, org_002, … in sorted
 order of (source, id): stable for the same input and dataset version, meaningless outside it (an
@@ -16,10 +17,11 @@ from typing import Any, Final
 
 import pandas as pd
 
+from app.schemas import ContractVersion
 from pipeline.common import (
-    CONTRACT_CONTEXT_FIELDS,
-    CONTRACT_EVENT_FIELDS,
-    DATASET_COLUMNS,
+    contract_context_fields,
+    contract_event_fields,
+    dataset_columns,
     hour_and_weekday,
     iso_ms,
 )
@@ -70,11 +72,13 @@ def org_pseudonyms(frame: pd.DataFrame) -> dict[tuple[str, str], str]:
     return {pair: f"org_{n + 1:03d}" for n, pair in enumerate(pairs)}
 
 
-def contract_parts(row: dict[str, Any], offset: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The contract 1.1 event and context of one featured row (plain Python values)."""
+def contract_parts(
+    row: dict[str, Any], offset: Any, version: ContractVersion = "1.1"
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The contract event and context of one featured row (plain Python values)."""
     hour, weekday = hour_and_weekday(row["occurred_at"], offset)
     event: dict[str, Any] = {}
-    for name in CONTRACT_EVENT_FIELDS:
+    for name in contract_event_fields(version):
         if name == "hour_of_day":
             event[name] = hour
         elif name == "day_of_week":
@@ -83,7 +87,7 @@ def contract_parts(row: dict[str, Any], offset: Any) -> tuple[dict[str, Any], di
             event[name] = list(row["reason_codes"])
         else:
             event[name] = _plain(row[name])
-    context = {name: _plain(row[name]) for name in CONTRACT_CONTEXT_FIELDS}
+    context = {name: _plain(row[name]) for name in contract_context_fields(version)}
     return event, context
 
 
@@ -97,13 +101,14 @@ def _plain(value: Any) -> Any:
     return item() if callable(item) else value
 
 
-def combine(featured: pd.DataFrame, offset: Any) -> pd.DataFrame:
-    """Dataset rows (DATASET_COLUMNS) from the featured event frame, oldest first per source."""
+def combine(featured: pd.DataFrame, offset: Any, version: ContractVersion = "1.1") -> pd.DataFrame:
+    """Dataset rows (dataset_columns(version)) from the featured event frame, oldest first per
+    source."""
     pseudonyms = org_pseudonyms(featured)
     rows: list[dict[str, Any]] = []
     records: list[dict[str, Any]] = featured.to_dict("records")  # type: ignore[assignment]
     for row in records:
-        event, context = contract_parts(row, offset)
+        event, context = contract_parts(row, offset, version)
         org = row["org"]
         rows.append(
             {
@@ -123,7 +128,8 @@ def combine(featured: pd.DataFrame, offset: Any) -> pd.DataFrame:
             }
         )
     # object columns: pandas 3 would infer a string dtype and turn None into NaN
-    frame = pd.DataFrame(rows, columns=[*DATASET_COLUMNS, "_session", "_t", "_seq"], dtype=object)
+    columns = [*dataset_columns(version), "_session", "_t", "_seq"]
+    frame = pd.DataFrame(rows, columns=columns, dtype=object)
     frame["is_anomaly"] = frame["is_anomaly"].astype(bool)
     frame["_t"] = frame["_t"].astype("int64")
     frame["_seq"] = frame["_seq"].astype("int64")
@@ -146,18 +152,23 @@ def _cell(value: Any) -> str:
     return text
 
 
+def public_columns(frame: pd.DataFrame) -> list[str]:
+    """The dataset columns of a combined frame (its hidden _session, _t, _seq left out)."""
+    return [str(c) for c in frame.columns if not str(c).startswith("_")]
+
+
 def csv_lines(frame: pd.DataFrame) -> pd.Series:
     """One CSV line (no line end) per row, indexed like the frame."""
     lines = [
         ",".join(_cell(v) for v in row)
-        for row in frame[list(DATASET_COLUMNS)].itertuples(index=False, name=None)
+        for row in frame[public_columns(frame)].itertuples(index=False, name=None)
     ]
     return pd.Series(lines, index=frame.index, dtype=object)
 
 
 def to_csv_text(frame: pd.DataFrame, lines: pd.Series | None = None) -> str:
-    """THE file format: DATASET_COLUMNS, reason_codes joined with |, booleans true/false, null
+    """THE file format: the dataset columns, reason_codes joined with |, booleans true/false, null
     empty, LF line ends. Written by hand so the bytes never depend on a pandas default. `lines` =
     csv_lines() of a frame this one is a subset of (no second formatting)."""
     body = (lines if lines is not None else csv_lines(frame)).loc[frame.index]
-    return "\n".join([",".join(DATASET_COLUMNS), *body]) + "\n"
+    return "\n".join([",".join(public_columns(frame)), *body]) + "\n"

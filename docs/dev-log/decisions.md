@@ -89,6 +89,8 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [072](#decision-072-an-unrecognised-client-is-defined-by-the-release-list-never-by-device-identity)                                                                 | An unrecognised client is defined by the release list, never by device identity                                                                   | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04, NFR-01 (PDPA)                                      |
 | [073](#decision-073-the-python-pipeline-is-the-single-source-of-synthetic-data)                                                                                     | The Python pipeline is the single source of synthetic data                                                                                        | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04                                                     |
 | [074](#decision-074-episode-based-time-aware-dataset-splits)                                                                                                        | Episode-based, time-aware dataset splits                                                                                                          | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04                                                     |
+| [075](#decision-075-contract-12-the-organisations-distinct-credentials-and-seconds-since-its-last-session)                                                          | Contract 1.2: the organisation's distinct credentials and seconds since its last session                                                          | Sat 12 Dec 2026 | S4                       | Accepted                 | FR-VER-04                                                     |
+| [076](#decision-076-feature-set-v1-with-one-shared-transformer-json-params-and-numpy-in-the-service)                                                                | Feature set v1 with one shared transformer, JSON params and numpy in the service                                                                  | Sat 12 Dec 2026 | S4                       | Accepted                 | FR-VER-04                                                     |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -4731,3 +4733,114 @@ of the same minutes.
 
 - Splits are not exactly 60 / 20 / 20 by rows; the manifest reports the counts.
 - Weekday mix differs between periods (a test period can be mostly a weekend); acceptable for v1, noted in the datasheet.
+
+## Decision 075: Contract 1.2: the organisation's distinct credentials and seconds since its last session
+
+- **Date:** Sat 12 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (12 Dec 2026)
+- **Requirements:** FR-VER-04
+- **Related:** Decisions 062, 068, 071; [features-v1.md](../ai/features-v1.md), [credential-activity.md §2.1](../security/credential-activity.md),
+  [contract README §6](../api/ai-service/README.md)
+- **Evidence:** `backend/test/org-context-counts.test.ts`, `backend/test/ai-service-contract.test.ts`, `ai-service/tests/test_score_api.py`,
+  `ai-service/tests/test_pipeline_features_v2.py`
+
+### Context
+
+Two of the seven planned anomaly features could not be computed from contract 1.1: "distinct holders" and "time since the last
+session". Neither can be derived from the other fields. The backend holds no holder identity at verification time, and the events must
+never hold one (Decision 062).
+
+### Options
+
+1. Holder identity (a holder key thumbprint or an id number) in the event. Rejected: a permanent linking key across verifiers, which is
+   tracking.
+2. Distinct `network_hint` values as a proxy for holders. Rejected: that counts networks, and the count is already a feature.
+3. **The count of distinct `credential_activity` hashes of the organisation in the last hour, plus the seconds since its previous
+   session.**
+
+### Decision
+
+- **Contract 1.2** adds `context.org_distinct_credentials_1h` (integer 0–1 000 000, never null) and
+  `context.org_seconds_since_last_session` (integer 0–315 360 000; null for the organisation's first session ever).
+- The fields are required in 1.2 and refused in 1.0 and 1.1. The service accepts all three versions.
+- **Migration 0027** stores both in `verification_events` (event schema version 4) with CHECK `verification_events_org_context`, and
+  adds the index `credential_activity_org_time`.
+- `orgContextOf()` computes both in `recordEvent()`'s transaction, after the chain head is locked (so one organisation's events are
+  counted in their order of writing). No caller passes them in.
+- Only the COUNT leaves `credential_activity`; the hashes never do.
+- **Pipeline:** dataset v2 (`dataset-v2.yaml`, the same seed) recomputes the seconds for every row. For synthetic rows it computes the
+  distinct count from the hidden credential id; real rows keep the stored count. Real rows from before schema 4 are validated as 1.1.
+
+### Reason
+
+- A burst of sessions shows in both: seconds apart, many credentials. The other scenarios that present many credentials raise the
+  count.
+- The count describes the verifier, not a holder. The keyed day hash and the 24 h purge (Decision 071) keep the linkage within one
+  day.
+
+### Consequences
+
+- The count is an **approximation of distinct holders**: it counts credentials, and day keys split a credential at 00:00 UTC.
+  Documented in [features-v1.md §6](../ai/features-v1.md).
+- The backend integration must send 1.2 requests once it calls the service. Older requests keep working: their missing fields are
+  "missing" in the features.
+- Dataset v1 is unchanged; dataset v2 is new.
+
+## Decision 076: Feature set v1 with one shared transformer, JSON params and numpy in the service
+
+- **Date:** Sat 12 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (12 Dec 2026)
+- **Requirements:** FR-VER-04
+- **Related:** Decisions 068, 073, 074, 075; [features-v1.md](../ai/features-v1.md)
+- **Evidence:** `ai-service/tests/test_features_transformer.py`, `test_features_serving.py`, `test_features_build.py`,
+  `ai-service/data/features-v1/`
+
+### Context
+
+The Isolation Forest needs numeric, bounded, comparable features, and training and serving must compute them identically. Until now
+`/score` read raw request fields only (`baseline-0`), and `numpy` was allowed in `pipeline/` only.
+
+### Options
+
+1. Transform in the pipeline (pandas) and again in the service (hand-written). Rejected: two implementations drift.
+2. A scikit-learn `Pipeline` saved with pickle or joblib. Rejected: unpickling runs code, and the file cannot be reviewed.
+3. **One `FeatureTransformer` in `ai-service/features/`, used by `features.build` AND by `/score`, with params saved as versioned
+   JSON.**
+
+### Decision
+
+- **Feature set v1:** 24 float64 features in a fixed order (`features/registry.py`). Each entry has its name, description, sources,
+  formula, dtype, missing policy, transform and scenarios.
+- **The transforms:**
+  - log1p with caps learned on train (99.5th percentile, an observed value, at least 1);
+  - a fixed 86 400 s cap for the seconds, with `is_first_session` for a null;
+  - a sin / cos hour and `is_working_hours` (08–18);
+  - the Laplace failure ratio (f + 1) / (s + 2);
+  - a one-hot credential family, with categories learned on train (unseen → `cred_other`);
+  - median imputation with `_missing` flags only where a value can be missing.
+- **Fit on train only.** Validation and test use the same params.
+- **Params:** JSON with a kind, the feature set and contract versions, what they were fitted on, the names, the settings, the medians,
+  the caps and the categories. `from_json()` validates everything. Never pickle.
+- **Serving:** `serving.raw_row()` maps a request of any supported version to the dataset's columns. A field the version lacks is
+  `ABSENT`, which counts as missing (never as a real null). The service loads the params from `AI_SERVICE_FEATURE_PARAMS` (default
+  `data/features-v1/transformer-params.json` if present) and passes the vector to `Scorer.score(request, features)`.
+- **numpy becomes a runtime dependency of the service** (`requirements.txt`). pandas, pyyaml and matplotlib stay offline
+  (`requirements-pipeline.txt`).
+- **Output:** `python -m features.build --dataset data/dataset-v2 --out data/features-v1`. It writes the matrices, labels, names,
+  params, a manifest with SHA-256s, and a report with charts. It is deterministic, and the CSVs are committed while ≤ 20 MB.
+
+### Reason
+
+- One code path and one params file make training / serving skew impossible by construction. A test compares every validation row with
+  its request, byte for byte.
+- JSON params are reviewable, diffable, hashable and cannot execute code.
+- numpy is what the trained model needs at serving time anyway; pandas is not needed to transform one request.
+
+### Consequences
+
+- A change of features, order or meaning is a new feature set version (and new params).
+- Train is normal-only, so a learned cap can erase a rare signal. `credential_distinct_verifiers_1h` has cap 1, which hides
+  `credential_multi_verifier`; this is a TODO for feature set v2 (a fixed cap).
+- The 24 h failure ratio is clipped, not smoothed (the contract has no 24 h counts; TODO for contract 1.3).

@@ -59,6 +59,17 @@ INVALID_PATHS = {
     "v11-null-org-unrecognised-device": "context.org_unrecognised_device_1h",
     "v11-float-distinct-verifiers": "context.credential_distinct_verifiers_1h",
     "v10-with-v11-field": "event.device_unrecognised",
+    # contract 1.2 fields (Decision 075): required in 1.2, absent from 1.0 and 1.1
+    "v12-missing-org-distinct-credentials": "context.org_distinct_credentials_1h",
+    "v12-missing-seconds-since-last-session": "context.org_seconds_since_last_session",
+    "v12-negative-org-distinct-credentials": "context.org_distinct_credentials_1h",
+    "v12-null-org-distinct-credentials": "context.org_distinct_credentials_1h",
+    "v12-float-seconds-since-last-session": "context.org_seconds_since_last_session",
+    "v12-out-of-range-seconds-since-last-session": "context.org_seconds_since_last_session",
+    "v12-string-seconds-since-last-session": "context.org_seconds_since_last_session",
+    "v12-missing-v11-field": "event.device_unrecognised",
+    "v11-with-v12-field": "context.org_distinct_credentials_1h",
+    "v10-with-v12-field": "context.org_distinct_credentials_1h",
 }
 
 
@@ -107,7 +118,7 @@ def test_is_anomaly_is_exactly_score_at_or_above_the_threshold() -> None:
     class Fixed:
         model_version = "fixed-1"
 
-        def score(self, request: ScoreRequest) -> ScoreResult:
+        def score(self, request: ScoreRequest, features: object = None) -> ScoreResult:
             return ScoreResult(score=0.7, reasons=())
 
     client = create_app(ServiceConfig(token=TOKEN, testing=True), Fixed()).test_client()
@@ -291,7 +302,7 @@ def test_options_is_not_answered_no_cors_preflight(client: FlaskClient) -> None:
 class Exploding:
     model_version = "boom-1"
 
-    def score(self, request: ScoreRequest) -> ScoreResult:
+    def score(self, request: ScoreRequest, features: object = None) -> ScoreResult:
         raise RuntimeError("SECRET-MARKER internal detail")
 
 
@@ -321,7 +332,7 @@ def test_other_http_errors_map_into_the_closed_code_list() -> None:
     error_of(_app_with(ImATeapot()).test_client().get("/fail"), 500, "INTERNAL_ERROR")
 
 
-# --- contract versions 1.0 and 1.1 -------------------------------------------------------------
+# --- contract versions 1.0, 1.1 and 1.2 ----------------------------------------------------------
 
 
 def test_a_1_0_request_and_its_1_1_twin_without_new_signals_score_the_same(
@@ -356,7 +367,40 @@ def test_a_1_1_field_in_a_1_0_request_is_refused_as_extra(client: FlaskClient) -
     ]
 
 
-@pytest.mark.parametrize("version", ["1.2", "2.0", "1", 1.1])
+def test_a_1_2_request_and_its_1_1_twin_score_the_same_with_baseline_0(
+    client: FlaskClient,
+) -> None:
+    # baseline-0 has no rule on the two 1.2 fields: they reach the feature transformer only
+    v11 = post_score(client, load_example("score-request.valid.v11-normal-verified")).get_json()
+    v12 = post_score(client, load_example("score-request.valid.v12-normal-verified")).get_json()
+    assert (v11["contract_version"], v12["contract_version"]) == ("1.1", "1.2")
+    assert v11["score"] == v12["score"]
+
+
+def test_a_first_session_has_a_null_seconds_since_last_session(client: FlaskClient) -> None:
+    body = load_example("score-request.valid.v12-first-session")
+    assert body["context"]["org_seconds_since_last_session"] is None
+    response = post_score(client, body)
+    assert response.status_code == 200
+    assert response.get_json()["contract_version"] == "1.2"
+
+
+def test_a_1_2_field_in_a_1_1_request_is_refused_as_extra_naming_its_version(
+    client: FlaskClient,
+) -> None:
+    body = load_example("score-request.valid.v11-normal-verified")
+    body["context"]["org_seconds_since_last_session"] = 5
+    error = error_of(post_score(client, body), 400, "VALIDATION_ERROR")
+    assert error["details"] == [
+        {
+            "path": "context.org_seconds_since_last_session",
+            "message": "Extra inputs are not permitted (a contract 1.2 field)",
+            "code": "extra_forbidden",
+        }
+    ]
+
+
+@pytest.mark.parametrize("version", ["1.3", "2.0", "1", 1.1, 1.2])
 def test_other_contract_versions_are_refused(client: FlaskClient, version: object) -> None:
     body = load_example("score-request.valid.v11-normal-verified")
     body["contract_version"] = version

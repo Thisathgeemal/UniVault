@@ -1,6 +1,8 @@
-# The dataset pipeline (python -m pipeline.run, docs/ai/dataset-v1.md), pinned exactly. Offline tooling only:
-# the service itself (requirements.txt) never imports pandas, numpy or yaml. Included by requirements-dev.txt.
+# The dataset pipeline (python -m pipeline.run, docs/ai/dataset-v1.md) and the feature build (python -m features.build,
+# docs/ai/features-v1.md), pinned exactly. Offline tooling only: the service itself (requirements.txt) never imports
+# pandas, yaml or matplotlib; numpy is in requirements.txt (the feature transformer, Decision 076). Included by
+# requirements-dev.txt.
 jsonschema==4.26.0
-numpy==2.5.5
+matplotlib==3.11.2
 pandas==3.1.2
 pyyaml==6.0.4

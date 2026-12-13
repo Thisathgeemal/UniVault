@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:univault:ai-service:contract:1.1:score-request",
-  "title": "UniVault AI service: score request (contract 1.1; accepts 1.0)",
-  "description": "One verification event to score (POST /score). Contract 1.1 adds four fields (device_unrecognised, credential_verifications_1h, credential_distinct_verifiers_1h, org_unrecognised_device_1h): required in a 1.1 request, absent from a 1.0 request. The backend computes every feature; the AI service never reads the database. Codes, counts and times only: never a claim, claim name, name, id, nonce, state, handle, network hint, IP address, token or free text (Decision 070). Field names and ranges follow the verification events dataset (docs/analytics/verification-events.md §3).",
+  "$id": "urn:univault:ai-service:contract:1.2:score-request",
+  "title": "UniVault AI service: score request (contract 1.2; accepts 1.0 and 1.1)",
+  "description": "One verification event to score (POST /score). Contract 1.1 adds four fields (device_unrecognised, credential_verifications_1h, credential_distinct_verifiers_1h, org_unrecognised_device_1h); contract 1.2 adds two (org_distinct_credentials_1h, org_seconds_since_last_session). A field is required in requests of the version that added it and later, and absent from older versions. The backend computes every feature; the AI service never reads the database. Codes, counts and times only: never a claim, claim name, name, id, nonce, state, handle, network hint, IP address, token or free text (Decision 070). Field names and ranges follow the verification events dataset (docs/analytics/verification-events.md §3).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,10 +12,11 @@
   ],
   "properties": {
     "contract_version": {
-      "description": "The contract version the caller speaks: \"1.1\" (current) or \"1.0\" (still accepted, without the 1.1 fields).",
+      "description": "The contract version the caller speaks: \"1.2\" (current), \"1.1\" or \"1.0\" (still accepted, without the fields added later).",
       "enum": [
         "1.0",
-        "1.1"
+        "1.1",
+        "1.2"
       ]
     },
     "event": {
@@ -340,18 +341,36 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 1000000
+        },
+        "org_distinct_credentials_1h": {
+          "description": "Contract 1.2 (Decision 075): DISTINCT credential activity hashes of the organisation in the last hour (window ending at the event, inclusive), counted by the backend in credential_activity (Decision 071; the hashes never leave that table, only the count). An approximation of distinct holders: one holder may hold several credentials, and a credential presented on both sides of 00:00 UTC has two day hashes. 0 for an event without an organisation.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "org_seconds_since_last_session": {
+          "description": "Contract 1.2 (Decision 075): whole seconds from the organisation's previous session_created event (the latest one recorded before this event; a session_created event does not count itself) to this event, capped at 315360000 (10 years); null when the organisation has no earlier session (its first ever) or the event has no organisation.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 315360000
         }
       }
     }
   },
   "allOf": [
     {
-      "description": "Contract 1.1: the 1.1 fields are required.",
+      "description": "Contract 1.1 and later: the 1.1 fields are required.",
       "if": {
         "type": "object",
         "properties": {
           "contract_version": {
-            "const": "1.1"
+            "enum": [
+              "1.1",
+              "1.2"
+            ]
           }
         },
         "required": [
@@ -387,7 +406,79 @@
       }
     },
     {
-      "description": "Contract 1.0: the 1.1 fields are not part of it and must be absent.",
+      "description": "Contract 1.2: the 1.2 fields are required.",
+      "if": {
+        "type": "object",
+        "properties": {
+          "contract_version": {
+            "const": "1.2"
+          }
+        },
+        "required": [
+          "contract_version"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "context": {
+            "type": "object",
+            "properties": {
+              "org_distinct_credentials_1h": true,
+              "org_seconds_since_last_session": true
+            },
+            "required": [
+              "org_distinct_credentials_1h",
+              "org_seconds_since_last_session"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "description": "Contract 1.1: the 1.2 fields are not part of it and must be absent.",
+      "if": {
+        "type": "object",
+        "properties": {
+          "contract_version": {
+            "const": "1.1"
+          }
+        },
+        "required": [
+          "contract_version"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "context": {
+            "type": "object",
+            "not": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "org_distinct_credentials_1h": true
+                  },
+                  "required": [
+                    "org_distinct_credentials_1h"
+                  ]
+                },
+                {
+                  "properties": {
+                    "org_seconds_since_last_session": true
+                  },
+                  "required": [
+                    "org_seconds_since_last_session"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "Contract 1.0: the 1.1 and 1.2 fields are not part of it and must be absent.",
       "if": {
         "type": "object",
         "properties": {
@@ -439,6 +530,22 @@
                   },
                   "required": [
                     "org_unrecognised_device_1h"
+                  ]
+                },
+                {
+                  "properties": {
+                    "org_distinct_credentials_1h": true
+                  },
+                  "required": [
+                    "org_distinct_credentials_1h"
+                  ]
+                },
+                {
+                  "properties": {
+                    "org_seconds_since_last_session": true
+                  },
+                  "required": [
+                    "org_seconds_since_last_session"
                   ]
                 }
               ]

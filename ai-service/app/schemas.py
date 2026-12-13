@@ -1,4 +1,4 @@
-"""Pydantic models of contract 1.1 (1.0 requests still accepted), mirroring docs/api/ai-service.
+"""Pydantic models of contract 1.2 (1.0 and 1.1 requests accepted), mirroring docs/api/ai-service.
 
 The JSON Schemas are the source of truth; tests/test_contract_parity.py checks that these models and
 the schemas accept and reject the same examples (docs/api/ai-service/examples) and list the same
@@ -7,10 +7,12 @@ unknown field, exactly like the schemas.
 
 Contract 1.1 adds four request fields (event.device_unrecognised;
 context.credential_verifications_1h,
-credential_distinct_verifiers_1h, org_unrecognised_device_1h). The schema's allOf makes them
-required in a 1.1 request and absent from a 1.0 one; here they have a default (so 1.0 requests
-validate) and ScoreRequest's version check enforces presence and absence by `model_fields_set`,
-naming the field's path in the error (VERSION_FIELDS).
+credential_distinct_verifiers_1h, org_unrecognised_device_1h), contract 1.2 two more
+(context.org_distinct_credentials_1h, org_seconds_since_last_session; Decision 075). The schema's
+allOf makes a field required in requests of the version that added it and later and absent from
+older ones; here they have a default (so older requests validate) and ScoreRequest's version check
+enforces presence and absence by `model_fields_set`, naming the field's path in the error
+(VERSION_FIELDS).
 """
 
 from __future__ import annotations
@@ -50,7 +52,9 @@ StatusResult = Literal[
     "active", "revoked", "superseded", "expired", "unknown", "unavailable", "stale"
 ]
 DevicePlatform = Literal["android", "ios", "unknown"]
-ContractVersion = Literal["1.0", "1.1"]
+ContractVersion = Literal["1.0", "1.1", "1.2"]
+# Every contract version in order (a field added in one is required in it and every later one)
+CONTRACT_VERSIONS: Final[tuple[ContractVersion, ...]] = ("1.0", "1.1", "1.2")
 # REASON_CODES (presentation-verification.md §4) + SUBMISSION_REFUSALS
 # + WALLET_ERROR_CODES + wallet_error
 ReasonCode = Literal[
@@ -128,6 +132,8 @@ FeatureName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$"
 Share = Annotated[float, Field(ge=0, le=1)]
 # contract 1.1: at least 1 (the event itself is counted)
 CredentialCount = Annotated[int, Field(ge=1, le=1_000_000)]
+# contract 1.2: whole seconds, at most 10 years (the backend caps it)
+SecondsSince = Annotated[int, Field(ge=0, le=315_360_000)]
 
 
 def _no_explicit_null(value: object) -> object:
@@ -178,21 +184,43 @@ class ScoreContext(_Strict):
     credential_verifications_1h: CredentialCount | None = None
     credential_distinct_verifiers_1h: CredentialCount | None = None
     org_unrecognised_device_1h: Count | None = None
+    # contract 1.2 (Decision 075); org_seconds_since_last_session null = no earlier session
+    org_distinct_credentials_1h: Count | None = None
+    org_seconds_since_last_session: SecondsSince | None = None
 
-    _org_unrecognised_not_null = field_validator("org_unrecognised_device_1h", mode="before")(
-        _no_explicit_null
-    )
+    _org_counts_not_null = field_validator(
+        "org_unrecognised_device_1h", "org_distinct_credentials_1h", mode="before"
+    )(_no_explicit_null)
 
 
-# The fields each part gained in contract 1.1: required in a 1.1 request, absent from a 1.0 one.
-VERSION_FIELDS: Final[dict[str, tuple[str, ...]]] = {
-    "event": ("device_unrecognised",),
-    "context": (
-        "credential_verifications_1h",
-        "credential_distinct_verifiers_1h",
-        "org_unrecognised_device_1h",
-    ),
+# The fields each version added, per part: required in requests of that version and every later
+# one, absent from older ones.
+VERSION_FIELDS: Final[dict[ContractVersion, dict[str, tuple[str, ...]]]] = {
+    "1.1": {
+        "event": ("device_unrecognised",),
+        "context": (
+            "credential_verifications_1h",
+            "credential_distinct_verifiers_1h",
+            "org_unrecognised_device_1h",
+        ),
+    },
+    "1.2": {
+        "event": (),
+        "context": ("org_distinct_credentials_1h", "org_seconds_since_last_session"),
+    },
 }
+
+
+def fields_of(version: ContractVersion, part: str) -> tuple[str, ...]:
+    """Every field `part` ("event" | "context") gained in the versions up to and including
+    `version` (in version order): the additive fields a request of that version carries."""
+    order = CONTRACT_VERSIONS.index(version)
+    return tuple(
+        name
+        for added, parts in VERSION_FIELDS.items()
+        if CONTRACT_VERSIONS.index(added) <= order
+        for name in parts[part]
+    )
 
 
 class ScoreRequest(_Strict):
@@ -204,19 +232,22 @@ class ScoreRequest(_Strict):
     def _fields_of_the_version(self) -> ScoreRequest:
         # ctx["path"] names the field (errors.validation_error() reads it): a model-level error
         # has no location of its own
-        for part, names in VERSION_FIELDS.items():
-            given = getattr(self, part).model_fields_set
-            for name in names:
-                if self.contract_version == "1.1" and name not in given:
-                    raise PydanticCustomError(
-                        "missing", "Field required", {"path": f"{part}.{name}"}
-                    )
-                if self.contract_version == "1.0" and name in given:
-                    raise PydanticCustomError(
-                        "extra_forbidden",
-                        "Extra inputs are not permitted (a contract 1.1 field)",
-                        {"path": f"{part}.{name}"},
-                    )
+        spoken = CONTRACT_VERSIONS.index(self.contract_version)
+        for added, parts in VERSION_FIELDS.items():
+            required = CONTRACT_VERSIONS.index(added) <= spoken
+            for part, names in parts.items():
+                given = getattr(self, part).model_fields_set
+                for name in names:
+                    if required and name not in given:
+                        raise PydanticCustomError(
+                            "missing", "Field required", {"path": f"{part}.{name}"}
+                        )
+                    if not required and name in given:
+                        raise PydanticCustomError(
+                            "extra_forbidden",
+                            "Extra inputs are not permitted (a contract {version} field)",
+                            {"path": f"{part}.{name}", "version": added},
+                        )
         return self
 
 

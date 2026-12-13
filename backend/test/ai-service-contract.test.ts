@@ -1,5 +1,5 @@
 /**
- * The AI service contract 1.1 (docs/api/ai-service, Decisions 068-072; 1.0 requests still accepted), checked from the Node side: the JSON Schemas
+ * The AI service contract 1.2 (docs/api/ai-service, Decisions 068-072, 075; 1.0 and 1.1 requests still accepted), checked from the Node side: the JSON Schemas
  * compile under Ajv's JSON Schema 2020-12 in strict mode, every shared example file is accepted or rejected as its
  * name says (the Python service's pydantic models are checked against the same files: ai-service/tests), and the
  * schema's codes are the backend's own (a new reason code, refusal, wallet error, event type or outcome fails here
@@ -15,6 +15,7 @@ import {
   VERIFICATION_EVENT_TYPES,
 } from '../src/db/schema.js';
 import { REASON_CODES } from '../src/services/presentation-verification.js';
+import { MAX_SECONDS_SINCE_LAST_SESSION } from '../src/services/verification-events.js';
 import {
   WALLET_ERROR_CODES,
   WALLET_ERROR_OTHER,
@@ -46,12 +47,12 @@ const requestEvent = () =>
     }
   ).properties;
 
-describe('AI service contract 1.1: JSON Schemas and shared examples', () => {
+describe('AI service contract 1.2: JSON Schemas and shared examples', () => {
   it('has the four schemas, each JSON Schema 2020-12 with a contract id', () => {
     for (const name of SCHEMAS) {
       const s = schema(name);
       expect(s.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
-      expect(s.$id).toBe(`urn:univault:ai-service:contract:1.1:${name}`);
+      expect(s.$id).toBe(`urn:univault:ai-service:contract:1.2:${name}`);
       expect(s.additionalProperties).toBe(false);
     }
   });
@@ -71,10 +72,10 @@ describe('AI service contract 1.1: JSON Schemas and shared examples', () => {
     expect(ok, JSON.stringify(validate.errors)).toBe(label === 'valid');
   });
 
-  it('names contract versions 1.0 and 1.1 in the request, the score response and health', () => {
+  it('names contract versions 1.0, 1.1 and 1.2 in the request, the score response and health', () => {
     for (const name of ['score-request', 'score-response', 'health-response']) {
       const props = schema(name).properties as Record<string, { enum?: unknown[] }>;
-      expect(props.contract_version!.enum).toEqual(['1.0', '1.1']);
+      expect(props.contract_version!.enum).toEqual(['1.0', '1.1', '1.2']);
     }
   });
 
@@ -101,9 +102,50 @@ describe('AI service contract 1.1: JSON Schemas and shared examples', () => {
     // the contract's 1.1 fields are the events table's (migration 0026), by meaning
     expect(examples.filter((e) => e.file.includes('.invalid.v1')).length).toBeGreaterThanOrEqual(9);
   });
+
+  it('1.2 fields (Decision 075): required in a 1.2 request, refused in 1.1 and 1.0 ones; null only for the gap', () => {
+    const validate = validators['score-request']!;
+    const v12 = readJson(new URL('score-request.valid.v12-normal-verified.json', examplesDir));
+    const v11 = readJson(new URL('score-request.valid.v11-normal-verified.json', examplesDir));
+    const v10 = readJson(new URL('score-request.valid.normal-verified.json', examplesDir));
+    for (const name of ['org_distinct_credentials_1h', 'org_seconds_since_last_session']) {
+      const without = structuredClone(v12) as Record<string, Json>;
+      delete without.context![name];
+      expect(validate(without), `1.2 without ${name}`).toBe(false);
+      for (const older of [v11, v10]) {
+        const extra = structuredClone(older) as Record<string, Json>;
+        extra.context![name] = 0;
+        expect(validate(extra), `${String(older.contract_version)} with ${name}`).toBe(false);
+      }
+    }
+    // a 1.2 request still needs every 1.1 field
+    const noV11 = structuredClone(v12) as Record<string, Json>;
+    delete noV11.event!.device_unrecognised;
+    expect(validate(noV11)).toBe(false);
+    // null: the first session (no previous one); never for the distinct count
+    const first = structuredClone(v12) as Record<string, Json>;
+    first.context!.org_seconds_since_last_session = null;
+    expect(validate(first)).toBe(true);
+    first.context!.org_distinct_credentials_1h = null;
+    expect(validate(first)).toBe(false);
+    expect(validate(v12)).toBe(true);
+    expect(examples.filter((e) => e.file.includes('.invalid.v12-')).length).toBeGreaterThanOrEqual(
+      8,
+    );
+  });
+
+  it('the 1.2 maximum of the gap is the backend cap (MAX_SECONDS_SINCE_LAST_SESSION)', () => {
+    const context = (
+      (schema('score-request').properties as Record<string, Json>).context as {
+        properties: Record<string, { maximum?: number }>;
+      }
+    ).properties;
+    expect(context.org_seconds_since_last_session!.maximum).toBe(MAX_SECONDS_SINCE_LAST_SESSION);
+    expect(context.org_distinct_credentials_1h!.maximum).toBe(1_000_000);
+  });
 });
 
-describe("AI service contract 1.1: the schema's codes are the backend's", () => {
+describe("AI service contract 1.2: the schema's codes are the backend's", () => {
   it('reason codes = REASON_CODES + SUBMISSION_REFUSALS + WALLET_ERROR_CODES + wallet_error', () => {
     const listed = requestEvent().reason_codes!.items!.enum;
     expect([...listed].sort()).toEqual(

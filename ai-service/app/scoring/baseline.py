@@ -27,10 +27,13 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from app.schemas import Reason, ScoreRequest
 from app.scoring import ScoreResult
+
+if TYPE_CHECKING:
+    from features.serving import FeatureVector
 
 MODEL_VERSION: Final = "baseline-0"
 BIAS: Final = -4.0
@@ -176,7 +179,8 @@ class BaselineScorer:
 
     model_version: Final = MODEL_VERSION
 
-    def score(self, request: ScoreRequest) -> ScoreResult:
+    def score(self, request: ScoreRequest, features: FeatureVector | None = None) -> ScoreResult:
+        """The rules read the raw request; `features` is ignored (it does not change a score)."""
         by_feature: dict[str, float] = {}
         for rule in RULES:
             contribution = rule.weight * rule.strength(request)

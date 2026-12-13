@@ -1,6 +1,6 @@
 # Credential activity counts: privacy and DPIA note
 
-**Sprint:** 4 (9 Dec 2026) · **Migration:** `0026_credential_activity_and_device_recognition.sql` · **Decision:** 071 ·
+**Sprint:** 4 (9 Dec 2026; §2.1 12 Dec) · **Migrations:** `0026_credential_activity_and_device_recognition.sql`, `0027_org_context_counts.sql` · **Decisions:** 071, 075 ·
 **Code:** `backend/src/services/credential-activity.ts`, `verification-sessions.service.ts` (the call), `disclosure-purge.ts` (the
 scheduled purge) · **Tests:** `backend/test/credential-activity.test.ts`
 
@@ -34,6 +34,29 @@ stolen or replayed credential: scenario `credential_multi_verifier`). Verificati
   event** (the event gets the two numbers). The counts are also left out of `GET /verifier/events`. A deny-list test runs every flow and
   searches every event row, every export and every API answer for the hashes and references.
 - Never used to look a holder up, never joined with another table, never logged.
+
+## 2.1 The organisation's distinct-credential count (migration 0027, Decision 075)
+
+Contract 1.2 adds one more number derived from this table: `verification_events.org_distinct_credentials_1h`, the number of
+**distinct** `activity_hash` values of the organisation in `(t − 1 h, t]`.
+
+- **How it is computed:** `orgContextOf()` in `verification-events.ts` runs `COUNT(DISTINCT activity_hash)` in the event's own
+  transaction, after the chain head is locked. Index `credential_activity_org_time` serves it.
+- **Only the count leaves the table.** No hash, reference or credential id is read into the application, stored in the event,
+  exported, returned by an API or logged. The count is also left out of `GET /verifier/events`. Tests in
+  `backend/test/org-context-counts.test.ts` (and the deny-list test in `credential-activity.test.ts`) check the event rows, the CSV
+  and JSONL exports and the API answers.
+- **What it is, and is not:** it approximates "distinct holders" at one verifier. It counts credentials, not people: one holder
+  with two credentials counts twice, and a credential presented on both sides of 00:00 UTC counts twice (the day keys).
+- **Why not holder identity:**
+  - The backend has no holder identity at verification time.
+  - Building one (a holder key thumbprint, a name or an id number in the event) would be a permanent linking key across verifiers,
+    which Decision 062 excludes.
+  - The keyed daily hash limits linkage to one UTC day, and the rows are purged after 24 h (§3).
+- **What the count reveals:** an organisation-level aggregate ("this verifier saw 9 different credentials in the last hour"). That
+  is information about the verifier's activity, not about any holder. It adds nothing to what the purpose in §4 already covers.
+- **Residual risk:** the same as §4. An insider with database and key store access could already link a known credential's
+  verifications within 24 h; the count does not widen that.
 
 ## 3. Retention
 

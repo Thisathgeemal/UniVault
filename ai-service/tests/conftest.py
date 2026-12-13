@@ -113,6 +113,19 @@ def small_config_data() -> dict[str, Any]:
     return data
 
 
+def small_v2_config_data() -> dict[str, Any]:
+    """The small config as a dataset-v2 (contract 1.2) build, like dataset-v2.yaml."""
+    data = small_config_data()
+    data["version"] = "dataset-v2"
+    data["contract_version"] = "1.2"
+    data["validation"]["ks_features"] = [
+        *data["validation"]["ks_features"],
+        "org_seconds_since_last_session",
+        "org_distinct_credentials_1h",
+    ]
+    return data
+
+
 def write_config(directory: Path, data: dict[str, Any], name: str = "config.yaml") -> Path:
     import yaml
 
@@ -139,3 +152,28 @@ def small_build(small_config: dict[str, Any]) -> dict[str, Any]:
     from pipeline.run import build
 
     return build(small_config, None)
+
+
+@pytest.fixture(scope="session")
+def small_v2_dataset(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A small dataset-v2 folder (real export rows included) written by the pipeline command."""
+    from test_pipeline_export_real import export_rows, write_csv
+
+    from pipeline.run import main
+
+    base = tmp_path_factory.mktemp("small-v2")
+    config = write_config(base, small_v2_config_data())
+    real = write_csv(base / "events.csv", export_rows())
+    out = base / "dataset"
+    assert main(["--config", str(config), "--real", str(real), "--out", str(out)]) == 0
+    return out
+
+
+@pytest.fixture(scope="session")
+def small_v2_features(small_v2_dataset: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Feature set v1 built from the small dataset-v2 by the features command."""
+    from features.build import main
+
+    out = tmp_path_factory.mktemp("small-features") / "features"
+    assert main(["--dataset", str(small_v2_dataset), "--out", str(out)]) == 0
+    return out
