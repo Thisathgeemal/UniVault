@@ -8,6 +8,9 @@
  *   credential that was not subscribed is ignored.
  * - A connection can die without a word (a phone that changed networks). Once subscribed, the wallet sends
  *   { type: 'ping' } every 30 s; without the issuer's pong within 10 s the connection is given up.
+ * - `subscribed` may list credentials whose holder key a recovery case DEACTIVATED (Decision 087): only this wallet can
+ *   learn it (its proofs show it holds the keys). They are handed to `onAnswered` before anything else; a channel
+ *   with nothing left to listen for then ends without trying again.
  * - Lost connections are tried again: 1 s, doubled up to 60 s, half of it random, so that wallets do not all
  *   come back at once. An issuer without the channel is left alone.
  * - Nothing here logs, stores or throws a value.
@@ -20,7 +23,8 @@ import { getPublicJwk, signJwt } from '../security/keys';
 export const SUBSCRIBE_TYP = 'univault-subscribe+jwt';
 /** The server's limit per connection. */
 export const MAX_SUBSCRIPTIONS = 50;
-const MAX_MESSAGE_LENGTH = 1024;
+/** 50 credential ids in `deactivated` fit. */
+const MAX_MESSAGE_LENGTH = 4096;
 /** From opening the connection to "subscribed". */
 export const SUBSCRIBE_TIMEOUT_MS = 15_000;
 /** From "subscribed" or the last pong to the next ping. */
@@ -43,6 +47,7 @@ const messageSchema = z.discriminatedUnion('type', [
     type: z.literal('subscribed'),
     accepted: z.number().int().min(0),
     rejected: z.number().int().min(0),
+    deactivated: z.array(z.string().max(100)).max(MAX_SUBSCRIPTIONS).optional(),
   }),
   z.object({ type: z.literal('status-changed'), credentialId: z.string().max(100) }),
   z.object({ type: z.literal('pong') }),
@@ -60,6 +65,11 @@ export interface LiveChannelOptions {
   /** On every (re)connect: what changed before is not repeated, so pull now. */
   onSubscribed: () => void;
   onChanged: (credentialId: string) => void;
+  /**
+   * The issuer answered the subscription: `deactivated` = the subscribed credentials whose holder key it deactivated
+   * (lost device, Decision 087), every other one was asked about. Called on every answer, before onSubscribed.
+   */
+  onAnswered?: (deactivated: readonly string[]) => void;
 }
 
 export interface LiveChannel {
@@ -93,6 +103,15 @@ export function openLiveChannel(options: LiveChannelOptions): LiveChannel {
     liveSince = null;
     detach(ws);
     again();
+  };
+
+  /** Ends `ws` for good: the channel stays closed until it is opened again. */
+  const finished = (ws: WebSocket) => {
+    if (socket !== ws) return;
+    clearTimeout(timer);
+    socket = null;
+    liveSince = null;
+    detach(ws);
   };
 
   async function connect(): Promise<void> {
@@ -139,7 +158,14 @@ export function openLiveChannel(options: LiveChannelOptions): LiveChannel {
         if (subscriptions.length === 0) return lost(ws);
         step = 'subscribing';
         ws.send(JSON.stringify({ type: 'subscribe', subscriptions }));
-      } else if (message.type === 'subscribed' && step === 'subscribing' && message.accepted > 0) {
+      } else if (message.type === 'subscribed' && step === 'subscribing') {
+        const deactivated = (message.deactivated ?? []).filter((id) => subscribed.has(id));
+        options.onAnswered?.(deactivated);
+        if (message.accepted === 0) {
+          // every key deactivated: nothing to listen for, and asking again would change nothing
+          if (deactivated.length > 0 && message.rejected === 0) return finished(ws);
+          return lost(ws);
+        }
         step = 'live';
         liveSince = Date.now();
         alive();

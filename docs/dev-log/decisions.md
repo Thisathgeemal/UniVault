@@ -99,6 +99,9 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [082](#decision-082-anomaly-scoring-synchronous-for-final-outcomes-background-for-the-rest-advisory-with-a-circuit-breaker)                                         | Anomaly scoring: synchronous for verified / rejected after the outcome is fixed, background for the rest; advisory; Not Scored reasons; circuit breaker | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-VER-04                                                     |
 | [083](#decision-083-a-score-is-an-appended-anomaly_scored-event-schema-version-5-and-a-field-set-of-the-result)                                                     | A score is an appended anomaly_scored event (schema version 5) and fields of the result, never an update                                                | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-VER-04                                                     |
 | [084](#decision-084-feature-parity-between-the-backend-and-the-pipeline-is-proven-with-golden-fixtures)                                                             | Feature parity between the backend and the pipeline is proven with golden fixtures                                                                      | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-VER-04                                                     |
+| [085](#decision-085-lost-device-recovery-is-issuer-assisted-with-four-eyes-approval)                                                                                | Lost-device recovery is issuer-assisted, with four-eyes approval                                                                                        | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-WAL-04                                                     |
+| [086](#decision-086-a-recovered-devices-holder-keys-are-deactivated-and-refused-everywhere)                                                                         | A recovered device's holder keys are deactivated and refused everywhere                                                                                 | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-WAL-04, FR-VER-02                                          |
+| [087](#decision-087-the-reason-device_lost-is-told-to-the-key-holder-and-the-issuer-only)                                                                           | The reason `device_lost` is told to the key holder and the issuer only                                                                                  | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-WAL-04, NFR-08                                             |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -2539,7 +2542,7 @@ a privacy choice. Sprint 2 runs in Expo Go, which has no native signing API.
 
 ### Consequences
 
-- **Key loss on a new or reset phone is by design;** recovery is reissue (FR-WAL-04, Decision 012).
+- **Key loss on a new or reset phone is by design;** recovery is reissue (FR-WAL-04, Decision 012); since 13 Dec 2026 an issuer-assisted recovery case (Decision 085).
 - **The index is paged** (3 entries per item, at most about 1.1 KB; 48 keys): a single index item
   would pass the 2 KB guidance at about six keys.
 - **A PIN without an installation key** (interrupted setup) opens "Finish setting up", which asks for
@@ -5226,3 +5229,164 @@ contract_parts` builds for it (validated with `app.schemas.ScoreRequest`).
 ### Consequences
 
 - A feature change needs the pipeline, the backend and the goldens in the same change (and, for the model, a new feature set version).
+
+## Decision 085: Lost-device recovery is issuer-assisted, with four-eyes approval
+
+- **Date:** Sun 13 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (13 Dec 2026)
+- **Requirements:** FR-WAL-04
+- **Related:** Decisions 010, 012, 086, 087
+- **Evidence:** `backend/migrations/0029_device_recovery.sql`, `backend/src/services/recovery-cases.service.ts`,
+  `backend/src/routes/recovery-cases.routes.ts`, `backend/test/recovery-cases.test.ts`, `npm run evidence:device-recovery`,
+  [device-recovery.md](../security/device-recovery.md), [recovery-cases-api.md](../api/recovery-cases-api.md)
+
+### Context
+
+UniVault has no holder accounts: each credential is bound to its own holder key (`cnf.jwk`), generated in the phone's secure
+hardware and never exported (Decision 007, [holder-keys.md](../security/holder-keys.md)). A lost or broken phone therefore takes
+every credential with it, and the holder cannot prove anything to anyone. The existing reissue (Decision 012) needs a staff member to
+pick each credential and has no identity check, no approval and no record of why. A recovery must not become the easiest way to steal
+an identity: a thief with the phone, a malicious staff member and a social engineer on the phone to the HR desk are all in scope.
+
+### Options
+
+1. **Holder self-service with a recovery code / backup key** (the wallet derives per-issuer keys from a secret the holder wrote down,
+   challenge-response with each issuer). Rejected for now: a new secret for the holder to keep, a key-derivation design that must
+   not let issuers link a holder, and a self-service path a thief with the code could also use. Designed as future work
+   ([device-recovery.md](../security/device-recovery.md) §8).
+2. Encrypted cloud backup of the wallet. Rejected: the holder keys are non-exportable by design; a backup would be a copy of the
+   identity outside the phone.
+3. **Issuer-assisted recovery: the issuer that issued the credential checks the holder by its own process, opens a recovery case,
+   a SECOND staff member (an administrator) approves it, and the approval revokes the old credentials, deactivates their keys and
+   offers replacements with the same claims to the new phone.**
+
+### Decision
+
+- A **recovery case** (`recovery_cases`, migration 0029) of ONE organisation lists 1–20 of its credentials that are `valid` and were
+  delivered to a wallet (they have a holder key thumbprint). States: `opened` → `approved` → `completed`; `opened` → `cancelled` |
+  `expired` (unapproved after `RECOVERY_CASE_TTL_HOURS`, default 168 h; lazily, no scheduler). A database trigger allows only these
+  transitions; final states never change.
+- **Identity check, recorded without personal data:** `identity_check_method` from a fixed list (`in_person_id_document`,
+  `existing_hr_record`, `bank_kyc_callback`, `other`) and `identity_check_reference`, the issuer's own short reference (3–48 characters:
+  letters, digits, space, `. _ / # -`; no `@`, no NIC, no run of 9+ digits: refused by the API AND the database CHECK).
+- **Open:** an officer or an administrator. **Approve:** an administrator who did NOT open it (the API refuses with 403
+  `SELF_APPROVAL_FORBIDDEN` and records `approval_refused`; the database CHECK `approved_by <> opened_by` holds it too). **Cancel:** the
+  opener or an administrator, while opened. A credential can be in one open or approved case at a time (partial unique index).
+- **Approval, ONE transaction:** per credential: revoke it with reason `device_lost` (offers invalidated `credential_revoked`, a status
+  event), deactivate its holder key (Decision 086), create a pending replacement with the SAME claims snapshot, type and expiry and
+  `replaces_credential_id` = the old one, and an offer for it. The offers (QR content with the one-time code) are returned ONCE and
+  never again. Any failure rolls everything back.
+- The old credential stays **revoked** (not superseded): its key is not trusted any more, and a verifier must see a definite "no".
+- **Refresh:** an administrator, only after a replacement's offer expired unredeemed; the old offer is invalidated (`replaced`).
+- **Redemption:** the wallet endpoint records it in the signing transaction; the last replacement completes the case.
+- **Audit:** `recovery_case_events` (append-only): `case_opened`, `case_approved`, `keys_deactivated` (count only),
+  `credentials_revoked` (ids), `offers_created` (replacement ids), `offer_refreshed`, `replacement_redeemed`, `case_completed`,
+  `case_cancelled`, `case_expired`, `approval_refused`. Types, staff ids, credential ids and counts only: never the reference.
+- API: `/api/v1/recovery-cases` (issuer portal; officer/admin), rate-limited per staff member (`RECOVERY_RATE_LIMIT_MAX` per
+  `RECOVERY_RATE_LIMIT_WINDOW_MINUTES`).
+
+### Reason
+
+- The issuer already knows the holder (HR record, KYC) and is the only party that can re-sign the claims: recovery stays inside the
+  trust relationship that created the credential, with no new secret for the holder.
+- Four eyes turns "one staff member can move anyone's identity to any phone" into a collusion of two, each recorded.
+- Revoke-then-reissue reuses Decision 012's machinery (status events, offers, `replaces_credential_id`) and the wallet's normal
+  receive flow: no special wallet path.
+
+### Consequences
+
+- Per-issuer: a holder with credentials from three issuers goes through three recoveries (device-recovery.md §6).
+- The case API is ready; the issuer-portal screens are TODO (the API and the evidence script drive it now).
+- Self-service recovery is future work with its own privacy analysis (device-recovery.md §8).
+
+## Decision 086: A recovered device's holder keys are deactivated and refused everywhere
+
+- **Date:** Sun 13 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (13 Dec 2026)
+- **Requirements:** FR-WAL-04, FR-VER-02
+- **Related:** Decisions 034, 066, 085, 087
+- **Evidence:** `holder_key_deactivations` (migration 0029), `backend/src/services/presentation-verification.ts` (`keyActive()`),
+  `backend/src/services/openid4vci.service.ts`, `backend/src/events/events-server.ts`, `backend/test/recovery-cases.test.ts`,
+  SEC-RECOVERY-01 ([security-test-plan.md](../testing/security-test-plan.md))
+
+### Context
+
+Revoking the old credential stops a verifier that checks the status. But the thief holds the old phone: its holder keys still sign,
+and a status can be stale or cached. The old key must also never receive a NEW credential (a thief scanning the replacement's QR
+code, or a later offer) or keep listening on the live channel.
+
+### Options
+
+1. Revocation only. Rejected: one stale status and the lost phone is accepted again.
+2. A deactivation flag on the credential. Rejected: the key, not the credential, is what the thief holds.
+3. **A deactivation list of holder keys (RFC 7638 thumbprints) per issuer organisation, checked at every place a key is used.**
+
+### Decision
+
+- `holder_key_deactivations` (`key_thumbprint` primary key, `org_id`, `case_id`, `deactivated_at`, reason `device_lost`;
+  append-only) is written by the approval (Decision 085).
+- **Issuance:** the token endpoint refuses a DPoP key that is deactivated (`invalid_dpop_proof`, "This key was deactivated: the wallet
+  must use a new key") before the code is used, the credential endpoint refuses such a proof key (`invalid_proof`), and
+  `signCredential()` checks again inside its transaction (409 `HOLDER_KEY_DEACTIVATED`).
+- **Verification:** `holder_binding` gains the platform sub-check `holder_key_active` (after crypto-core's nine; crypto-core stays
+  pure, like issuer-key trust): `cnf.jwk`'s thumbprint deactivated by the issuer `iss` names → `holder_key_deactivated` (reason code 39).
+  Asked only when crypto-core's binding passed and the status is not `credential_revoked` / `credential_superseded` (Decision 087);
+  a lookup that throws → `internal_error` (fail closed).
+- **Live channel:** a subscription proven by a deactivated key is refused (not subscribed) and its credential id listed in
+  `deactivated` (Decision 087). The public `GET /status` and the signed batch `POST <issuer>/status` are unsigned requests (Decision
+  033): there is no key to refuse, and their answers stay unchanged (`revoked`).
+- Deactivation is **per organisation**: another issuer's credentials of the same phone are not affected (each has its own key anyway).
+
+### Reason
+
+- Every layer that trusts a holder key now asks the same list: revocation and deactivation are two independent locks.
+- The thumbprint is what every layer already computes (DPoP `jkt`, `holder_key_thumbprint`, `cnf.jwk`); nothing new is stored about
+  the holder.
+
+### Consequences
+
+- 39 reason codes; the AI contract's enum, the verifier portal's words (EN + SI) and the negative matrix know the new one.
+- A verifier result of a revoked credential now shows holder_binding "not checked" (its last sub-check was not asked).
+
+## Decision 087: The reason `device_lost` is told to the key holder and the issuer only
+
+- **Date:** Sun 13 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (13 Dec 2026)
+- **Requirements:** FR-WAL-04, NFR-08
+- **Related:** Decisions 033, 034, 049, 085, 086
+- **Evidence:** `backend/src/events/events-server.ts`, `wallet/src/status/live-channel.ts`, `wallet/src/status/sync.ts`,
+  `wallet/src/credentials/status.ts`, `wallet/test/status-sync.test.ts`, `wallet/test/status-sync-ui.test.tsx`
+
+### Context
+
+"This device was reported lost" helps the holder who finds the old phone again (or wonders why it stopped working). Told to a
+verifier, it says something about the holder that the verifier has no need to know, and it would make the public status richer than
+"valid / revoked / …" (Decision 033: never add a member to public status answers).
+
+### Options
+
+1. A reason in the public status. Rejected: anyone with a credential id learns it.
+2. Nothing to anyone. Rejected: the old phone would show an unexplained "Revoked".
+3. **The reason only where the asker proves it holds the key: the live channel's answer to a subscription.**
+
+### Decision
+
+- The issuer sees the reason in its portal and API (`revocationReason: device_lost`, the case and its audit).
+- The live channel's `subscribed` message gains `deactivated: [credentialId, …]` (absent when empty) for subscriptions whose proof
+  was signed by a deactivated key: only the key's holder can produce that proof.
+- The wallet stores it in the status cache (`reason: 'device_lost'`), shows the wallet-only state **Deactivated** ("Deactivated —
+  this device was reported lost", EN + SI), never offers the credential for sharing, and no longer subscribes it. A revoked
+  credential is subscribed once more to ask (`keyChecked`).
+- Verifiers: `credential_revoked`, and `holder_key_active` is not asked for a revoked or replaced credential, so no result shows
+  `holder_key_deactivated` for it. Only a credential whose status still looks valid fails with `holder_key_deactivated`.
+
+### Reason
+
+- The proof of key possession is the one thing a thief and the holder share, and both already know the phone is gone.
+
+### Consequences
+
+- An old phone learns the reason on its next sync while online; offline it shows "Revoked" after its next status pull.

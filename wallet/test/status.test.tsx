@@ -46,7 +46,8 @@ describe('walletStatusFromBackend', () => {
   it('every wallet state is either mapped from the backend or wallet-only', () => {
     const mapped = new Set(BACKEND_STATUSES.map(walletStatusFromBackend));
     const walletOnly = WALLET_STATUSES.filter((s) => !mapped.has(s));
-    expect(walletOnly).toEqual(['notChecked', 'checking']);
+    // deactivated: revoked with the reason device_lost, which only the live channel tells (Decision 087)
+    expect(walletOnly).toEqual(['notChecked', 'checking', 'deactivated']);
   });
 });
 
@@ -69,6 +70,8 @@ describe('presentation: never colour alone', () => {
     // design rule: stale or offline status uses the expired colours
     ['notChecked', 'expired', 'cloud-offline', 'Not checked yet', 'තවම පරීක්ෂා කර නැත'],
     ['checking', 'pending', 'sync', 'Checking…', 'පරීක්ෂා කරමින්…'],
+    // a lost device (Decision 087): revoked colours, its own icon and word
+    ['deactivated', 'revoked', 'phone-portrait', 'Deactivated', 'අක්‍රිය කළ'],
   ] as const)('%s → %s colours, icon %s, "%s"', (state, set, icon, english, sinhala) => {
     expect(STATUS_PRESENTATION[state]).toEqual({ set, icon });
     expect(en.status[state]).toBe(english);

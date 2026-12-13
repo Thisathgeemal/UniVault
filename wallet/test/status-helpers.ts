@@ -150,8 +150,13 @@ export class FakeSocket {
   challenge(nonce = 'N'.repeat(43)) {
     this.receive({ type: 'challenge', nonce });
   }
-  subscribed(accepted = 1, rejected = 0) {
-    this.receive({ type: 'subscribed', accepted, rejected });
+  subscribed(accepted = 1, rejected = 0, deactivated?: string[]) {
+    this.receive({
+      type: 'subscribed',
+      accepted,
+      rejected,
+      ...(deactivated ? { deactivated } : {}),
+    });
   }
   changed(credentialId: string) {
     this.receive({ type: 'status-changed', credentialId });

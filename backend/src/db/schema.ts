@@ -1,6 +1,6 @@
 /**
  * Drizzle ORM table definitions – typed access to the tables created by
- * migrations/0001–0028. The SQL migrations are the source of truth for
+ * migrations/0001–0029. The SQL migrations are the source of truth for
  * structure and constraints; test/db/schema.test.ts checks the two match.
  */
 import { relations } from 'drizzle-orm';
@@ -657,6 +657,108 @@ export const platformKeys = pgTable('platform_keys', {
   status: issuerKeyStatus('status').notNull().default('active'),
   ...timestamps,
   retiredAt: timestamp('retired_at', { withTimezone: true }),
+});
+
+// ---------------------------------------------------------------------------
+// Lost-device recovery (migration 0029, Decisions 085-087, docs/security/device-recovery.md)
+// ---------------------------------------------------------------------------
+export const RECOVERY_CASE_STATUSES = [
+  'opened',
+  'approved',
+  'completed',
+  'cancelled',
+  'expired',
+] as const;
+export const IDENTITY_CHECK_METHODS = [
+  'in_person_id_document',
+  'existing_hr_record',
+  'bank_kyc_callback',
+  'other',
+] as const;
+export const RECOVERY_EVENT_TYPES = [
+  'case_opened',
+  'case_approved',
+  'keys_deactivated',
+  'credentials_revoked',
+  'offers_created',
+  'offer_refreshed',
+  'replacement_redeemed',
+  'case_completed',
+  'case_cancelled',
+  'case_expired',
+  'approval_refused',
+] as const;
+
+/** One recovery case: a fixed identity-check method and a short non-personal reference, never personal data. */
+export const recoveryCases = pgTable('recovery_cases', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: text('org_id')
+    .notNull()
+    .references(() => organisations.id),
+  status: text('status', { enum: RECOVERY_CASE_STATUSES }).notNull().default('opened'),
+  identityCheckMethod: text('identity_check_method', { enum: IDENTITY_CHECK_METHODS }).notNull(),
+  identityCheckReference: text('identity_check_reference').notNull(),
+  openedBy: uuid('opened_by').notNull(),
+  openedAt: timestamp('opened_at', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  approvedBy: uuid('approved_by'),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  cancelledBy: uuid('cancelled_by'),
+  cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  expiredAt: timestamp('expired_at', { withTimezone: true }),
+  version: integer('version').notNull().default(1),
+});
+export type RecoveryCase = typeof recoveryCases.$inferSelect;
+
+/** The credentials of a case; `caseActive` is kept by a trigger (at most one open or approved case each). */
+export const recoveryCaseCredentials = pgTable(
+  'recovery_case_credentials',
+  {
+    caseId: uuid('case_id')
+      .notNull()
+      .references(() => recoveryCases.id),
+    credentialId: uuid('credential_id').notNull(),
+    orgId: text('org_id').notNull(),
+    oldHolderKeyThumbprint: text('old_holder_key_thumbprint').notNull(),
+    caseActive: boolean('case_active').notNull().default(true),
+    replacementOfferId: uuid('replacement_offer_id').references(() => credentialOffers.id),
+    replacementCredentialId: uuid('replacement_credential_id')
+      .unique()
+      .references((): AnyPgColumn => credentialRecords.id),
+    redeemedAt: timestamp('redeemed_at', { withTimezone: true }),
+  },
+  (table) => [primaryKey({ columns: [table.caseId, table.credentialId] })],
+);
+
+/** Holder keys never accepted again (append-only): issuance, presentations, the live status channel. */
+export const holderKeyDeactivations = pgTable('holder_key_deactivations', {
+  keyThumbprint: text('key_thumbprint').primaryKey(),
+  orgId: text('org_id')
+    .notNull()
+    .references(() => organisations.id),
+  caseId: uuid('case_id')
+    .notNull()
+    .references(() => recoveryCases.id),
+  deactivatedAt: timestamp('deactivated_at', { withTimezone: true }).notNull(),
+  reason: text('reason', { enum: ['device_lost'] }).notNull(),
+});
+
+/** THE audit log of recovery (append-only): types, staff ids, credential ids and counts only. */
+export const recoveryCaseEvents = pgTable('recovery_case_events', {
+  /** In the order written: the entries of one step share created_at. */
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  caseId: uuid('case_id')
+    .notNull()
+    .references(() => recoveryCases.id),
+  orgId: text('org_id')
+    .notNull()
+    .references(() => organisations.id),
+  eventType: text('event_type', { enum: RECOVERY_EVENT_TYPES }).notNull(),
+  staffId: uuid('staff_id').references(() => organisationStaff.id),
+  credentialIds: uuid('credential_ids').array().notNull().default([]),
+  itemCount: integer('item_count'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
 });
 
 // ---------------------------------------------------------------------------

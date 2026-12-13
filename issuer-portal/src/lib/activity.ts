@@ -6,7 +6,7 @@
 import type { TFunction } from 'i18next';
 import type { DashboardActivity } from '../api/dashboard.js';
 
-/** Reason codes the backend stores (REVOCATION_REASONS and REISSUE_REASONS). */
+/** Reason codes the backend stores (REVOCATION_REASONS, REISSUE_REASONS and RECOVERY_REVOCATION_REASON). */
 export const ACTIVITY_REASONS = [
   'details_changed',
   'employment_ended',
@@ -15,6 +15,7 @@ export const ACTIVITY_REASONS = [
   'issued_in_error',
   'validity_extension',
   'other',
+  'device_lost', // set only by an approved recovery case (Decision 085)
 ] as const;
 type ActivityReason = (typeof ACTIVITY_REASONS)[number];
 

@@ -9,6 +9,7 @@ import { MIGRATIONS_DIR, runMigrations } from '../../src/db/migrate.js';
 import * as schema from '../../src/db/schema.js';
 import {
   DEV_EVENT_REASONS,
+  RECOVERY_REVOCATION_REASON,
   REDELIVERED_REASON,
   REISSUE_REASONS,
   REVOCATION_REASONS,
@@ -58,6 +59,7 @@ describe('migrations', () => {
       '0026_credential_activity_and_device_recognition.sql',
       '0027_org_context_counts.sql',
       '0028_anomaly_results.sql',
+      '0029_device_recovery.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -69,6 +71,7 @@ describe('migrations', () => {
       'credential_records',
       'credential_status_events',
       'holder_change_events',
+      'holder_key_deactivations',
       'holders',
       'issuance_access_tokens',
       'issuance_dpop_nonces',
@@ -81,6 +84,9 @@ describe('migrations', () => {
       'organisation_templates',
       'organisations',
       'platform_keys',
+      'recovery_case_credentials',
+      'recovery_case_events',
+      'recovery_cases',
       'schema_migrations',
       'verification_disclosures',
       'verification_event_chains',
@@ -129,6 +135,7 @@ describe('migrations', () => {
         '0026_credential_activity_and_device_recognition.sql',
         '0027_org_context_counts.sql',
         '0028_anomaly_results.sql',
+        '0029_device_recovery.sql',
       ],
     });
   });
@@ -445,6 +452,7 @@ describe('migration 0007 (dev simulated expiry event)', () => {
           ...REISSUE_REASONS,
           ...DEV_EVENT_REASONS,
           REDELIVERED_REASON,
+          RECOVERY_REVOCATION_REASON, // 0029 (re-added NOT VALID)
         ]),
       ].sort(),
     );

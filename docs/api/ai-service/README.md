@@ -233,6 +233,9 @@ An error never contains a value from the request (only field paths, including th
   set v1 from them ([features-v1.md](../../ai/features-v1.md)); service version 0.3.0. **Diff:** the four schemas' `$id`s become
   `…:contract:1.2:…`, every `contract_version` enum gains `"1.2"`, the request schema's `context` gains the two properties and the two
   new `allOf` rules, the health example says 0.3.0 / 1.2.
+- **1.2 addendum** (13 Dec 2026, Decision 086): the reason-code enum gains `holder_key_deactivated` (the holder key was
+  deactivated by its issuer after a lost device, FR-WAL-04). A new code in an enum the service only reads; `baseline-0` does not
+  read it, so no contract version change.
 - **Breaking change → major** (1.x → 2.0): removing or renaming a field (`score` and `is_anomaly` are never renamed), changing a type,
   range or meaning, making a field required. The service then accepts both majors for one release.
 - A change goes **schema first**, then examples, then `app/schemas.py`, then this page; the parity tests

@@ -27,6 +27,7 @@ import { z } from 'zod';
 import type { VerifierSession } from '../auth/auth-service.js';
 import type { Db } from '../db/client.js';
 import {
+  holderKeyDeactivations,
   issuerKeys,
   issuers,
   organisationStaff,
@@ -295,6 +296,20 @@ export function createVerificationSessionsService(
         at,
       );
       return { status, source: 'live', checkedAt: now(), statusUpdatedAt };
+    },
+    // Decision 086: a key the issuer itself deactivated in a recovery case (internal, like the status: nothing an issuer
+    // can see is written). Another organisation's deactivation never counts for this issuer's credentials
+    async isHolderKeyDeactivated(issuerId, thumbprint) {
+      const [row] = await db
+        .select({ thumbprint: holderKeyDeactivations.keyThumbprint })
+        .from(holderKeyDeactivations)
+        .where(
+          and(
+            eq(holderKeyDeactivations.keyThumbprint, thumbprint),
+            eq(holderKeyDeactivations.orgId, issuerId),
+          ),
+        );
+      return row !== undefined;
     },
     statusMaxAgeSeconds: options.statusMaxAgeSeconds ?? STATUS_MAX_AGE_SECONDS,
     ...options.presentationDeps,

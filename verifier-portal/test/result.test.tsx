@@ -84,7 +84,7 @@ describe('an accepted result', () => {
       text.checks.details.replace('{{check}}', text.checks.names.holder_binding),
     );
     expect(details.tagName).toBe('SUMMARY');
-    expect(checkItem('holder_binding').querySelectorAll('[data-sub-check]')).toHaveLength(9);
+    expect(checkItem('holder_binding').querySelectorAll('[data-sub-check]')).toHaveLength(10);
     expect(
       within(checkItem('holder_binding')).getByText(
         `${text.checks.sub.nonce}: ${text.checks.status.passed}`,

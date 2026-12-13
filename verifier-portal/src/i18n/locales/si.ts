@@ -184,6 +184,8 @@ export const si: Messages = {
       wrong_nonce: 'ප්‍රතිචාරය සාදා ඇත්තේ වෙනත් සත්‍යාපන ඉල්ලීමක් සඳහා ය (නැවත යැවීමක්).',
       key_binding_stale: 'පසුම්බියේ සාක්ෂිය ඉතා පැරණි ය (මිනිත්තු 5 කට වඩා).',
       key_binding_from_future: 'පසුම්බියේ සාක්ෂියේ දිනය අනාගතයේ ය.',
+      // needs native-speaker review (Decision 086, 13 Dec 2026)
+      holder_key_deactivated: 'නිකුත් කරන්නා පසුම්බියේ යතුර අක්‍රිය කර ඇත: එය තිබූ උපාංගය නැති වූ බව වාර්තා විය.',
     },
     revocation_status: {
       credential_revoked: 'අක්තපත්‍රය එහි නිකුත් කරන්නා විසින් අවලංගු කර ඇත.',
@@ -275,6 +277,7 @@ export const si: Messages = {
         audience: 'ඔබගේ ආයතනය සඳහා සාදා ඇත',
         nonce: 'මෙම ඉල්ලීම සඳහා සාදා ඇත',
         freshness: 'දැන් සාදා ඇත',
+        holder_key_active: 'පසුම්බි යතුර තවමත් සක්‍රියයි', // needs native-speaker review (Decision 086)
         status: 'නිකුත් කරන්නා සතු තත්ත්වය',
         status_fresh: 'තත්ත්වය මෑතකදී පරීක්ෂා කළා',
         presentations: 'ඉල්ලීමට එක් අක්තපත්‍රයක්',

@@ -504,6 +504,80 @@ describe('live channel', () => {
     expect(socket().subscriptions).toHaveLength(50);
   });
 
+  it('deactivated keys (Decision 087): handed on before onSubscribed, only subscribed ids; the rest stays live', async () => {
+    const onAnswered = jest.fn();
+    channel = openLiveChannel({
+      issuerId: EMPLOYER.id,
+      credentials,
+      onSubscribed,
+      onChanged,
+      onAnswered,
+    });
+    await settle();
+    socket().challenge();
+    await settle();
+    socket().subscribed(1, 0, [jti(2), jti(9)]);
+    await settle();
+    expect(onAnswered).toHaveBeenCalledWith([jti(2)]);
+    expect(onAnswered.mock.invocationCallOrder[0]).toBeLessThan(
+      onSubscribed.mock.invocationCallOrder[0]!,
+    );
+    expect(socket().closed).toBe(false);
+  });
+
+  it('every key deactivated: answered, then closed for good (never tried again)', async () => {
+    const onAnswered = jest.fn();
+    channel = openLiveChannel({
+      issuerId: EMPLOYER.id,
+      credentials,
+      onSubscribed,
+      onChanged,
+      onAnswered,
+    });
+    await settle();
+    socket().challenge();
+    await settle();
+    socket().subscribed(0, 0, [jti(1), jti(2)]);
+    await settle();
+    expect(onAnswered).toHaveBeenCalledWith([jti(1), jti(2)]);
+    expect(onSubscribed).not.toHaveBeenCalled();
+    expect(FakeSocket.all[0]!.closed).toBe(true);
+    await advance(MAX_RECONNECT_MS);
+    await settle();
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+
+  it('nothing accepted, some deactivated and some refused: answered, then tried again', async () => {
+    const onAnswered = jest.fn();
+    channel = openLiveChannel({
+      issuerId: EMPLOYER.id,
+      credentials,
+      onSubscribed,
+      onChanged,
+      onAnswered,
+    });
+    await settle();
+    socket().challenge();
+    await settle();
+    socket().subscribed(0, 1, [jti(1)]);
+    await settle();
+    expect(onAnswered).toHaveBeenCalledWith([jti(1)]);
+    expect(FakeSocket.all[0]!.closed).toBe(true);
+    await advance(1000);
+    await settle();
+    expect(FakeSocket.all).toHaveLength(2);
+  });
+
+  it('a deactivated list that is not a list of ids is not the protocol', async () => {
+    await open();
+    socket().challenge();
+    await settle();
+    socket().receive({ type: 'subscribed', accepted: 1, rejected: 0, deactivated: 'all' });
+    await settle();
+    expect(FakeSocket.all[0]!.closed).toBe(true);
+    expect(onSubscribed).not.toHaveBeenCalled();
+  });
+
   it('a credential whose key is gone is left out; without any, the connection is given up', async () => {
     await keys.deleteKey(credentials[0]!.holderKid);
     await open();
@@ -913,11 +987,85 @@ describe('startStatusSync()', () => {
   });
 
   it('no channel for credentials that are final, or samples', async () => {
-    await world.stored(1, EMPLOYER, { value: 'revoked', checkedAt: '2026-11-29T08:00:00.000Z' });
+    await world.stored(1, EMPLOYER, {
+      value: 'revoked',
+      checkedAt: '2026-11-29T08:00:00.000Z',
+      keyChecked: true,
+    });
     await world.stored(2, EMPLOYER, { value: 'superseded', checkedAt: '2026-11-29T08:00:00.000Z' });
     await vault.put(await newRecord({ credentialId: 'sample', issuer: EMPLOYER }));
     await start();
     expect(FakeSocket.all).toHaveLength(0);
+  });
+
+  it('a lost device (Decision 087): the issuer names the credential, it becomes revoked with device_lost', async () => {
+    const a = await world.stored(1, EMPLOYER);
+    const b = await world.stored(2, EMPLOYER);
+    await start();
+    await until(() => FakeSocket.to(EMPLOYER).length === 1);
+    const [socket] = FakeSocket.to(EMPLOYER);
+    socket!.challenge();
+    await until(() => socket!.sent.length === 1);
+    socket!.subscribed(1, 0, [jti(1)]);
+    await until(() => announce.mock.calls.length > 0);
+    await wait();
+    expect(await statusOf(a)).toMatchObject({
+      value: 'revoked',
+      reason: 'device_lost',
+      keyChecked: true,
+    });
+    expect((await statusOf(b))!.value).toBe('valid');
+    expect(announce.mock.calls.at(-1)![0]).toMatchObject([{ credential: a, status: 'revoked' }]);
+    // a's key is final now: the channel is opened again for b alone
+    await until(() => socket!.closed && FakeSocket.to(EMPLOYER).length === 1);
+    const [again] = FakeSocket.to(EMPLOYER);
+    again!.challenge();
+    await until(() => again!.sent.length === 1);
+    expect(again!.subscriptions.map((s) => s.credentialId)).toEqual([jti(2)]);
+  });
+
+  it('a revoked credential is asked about once: not deactivated, it is final from then on', async () => {
+    const a = await world.stored(1, EMPLOYER, {
+      value: 'revoked',
+      checkedAt: '2026-11-29T08:00:00.000Z',
+    });
+    world.statuses.set(jti(1), 'revoked');
+    await start();
+    await until(() => FakeSocket.to(EMPLOYER).length === 1);
+    const [socket] = FakeSocket.to(EMPLOYER);
+    socket!.challenge();
+    await until(() => socket!.sent.length === 1);
+    expect(socket!.subscriptions.map((s) => s.credentialId)).toEqual([jti(1)]);
+    socket!.subscribed(1, 0);
+    await until(() => socket!.closed);
+    await wait();
+    const status = await statusOf(a);
+    expect(status).toMatchObject({ value: 'revoked', keyChecked: true });
+    expect(status!.reason).toBeUndefined();
+    expect(FakeSocket.all).toHaveLength(1); // nothing left to listen for: not opened again
+    expect(FakeSocket.to(EMPLOYER)).toHaveLength(0);
+  });
+
+  it('a revoked credential already known as deactivated keeps its reason when the issuer confirms revoked', () => {
+    const known = {
+      value: 'revoked' as const,
+      checkedAt: '2026-12-13T08:00:00.000Z',
+      reason: 'device_lost' as const,
+      keyChecked: true as const,
+    };
+    expect(nextStatus(known, { value: 'revoked', checkedAt: '2026-12-13T09:00:00.000Z' })).toEqual({
+      ...known,
+      checkedAt: '2026-12-13T09:00:00.000Z',
+    });
+    expect(nextStatus(known, { value: 'valid', checkedAt: '2026-12-13T09:00:00.000Z' })).toBe(
+      known,
+    );
+    expect(
+      nextStatus(
+        { value: 'superseded', checkedAt: known.checkedAt },
+        { value: 'revoked', checkedAt: known.checkedAt, reason: 'device_lost' },
+      ),
+    ).toEqual({ value: 'revoked', checkedAt: known.checkedAt, reason: 'device_lost' });
   });
 
   it('a credential received or removed meanwhile: the channel follows', async () => {

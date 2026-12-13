@@ -509,6 +509,13 @@ describe('NFR-07 display timing (development only, Decision 067)', () => {
     };
     expect(copied).toEqual({ kind: 'univault-nfr07-portal', version: 1, timings: [timing] });
     expect(await screen.findByText('Copied 1 timing')).toBeInTheDocument();
+    // a refused clipboard write: the plain label again, nothing claimed as copied
+    const write = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockRejectedValueOnce(new Error('denied'));
+    await user.click(screen.getByTestId('copy-timings'));
+    expect(await screen.findByText(en.verify.perf.copy)).toBeInTheDocument();
+    write.mockRestore();
     // a later poll or render records nothing more
     await advance(4000);
     expect(displayTimings()).toHaveLength(1);

@@ -14,7 +14,9 @@
  *                           elements, each referenced once, salts of 16+), no envelope claim disclosed, `vct`, iat / nbf /
  *                           exp with 60 s of clock skew
  *   3 holder_binding        crypto-core: the key-binding JWT, typ kb+jwt, signed by cnf.jwk, aud = the session's
- *                           client_id, nonce = the session's, iat 5 min old at most, sd_hash
+ *                           client_id, nonce = the session's, iat 5 min old at most, sd_hash; then the platform's
+ *                           sub-check holder_key_active: cnf.jwk was not deactivated by the issuer's recovery case
+ *                           (Decision 086; holder_key_deactivated)
  *   4 revocation_status     the credential's status, looked up inside the backend (no request, no record, no log),
  *                           checked at most the effective limit ago (STATUS_MAX_AGE_SECONDS, or the template's
  *                           stricter maxStatusAgeSeconds: Decisions 057, 060), not dated in the future; the evidence
@@ -36,6 +38,7 @@ import {
 } from '@univault/claims-validation/templates';
 import {
   base64UrlToBytes,
+  computeEcJwkThumbprint,
   ISSUER_KEY_ALG,
   jsonDepthWithin,
   NEVER_DISCLOSED_CLAIMS,
@@ -66,6 +69,9 @@ export type CheckStatus = 'passed' | 'failed' | 'not_checked';
 export const SUB_CHECKS = {
   // the first three are crypto-core's verifyPresentation() (Decision 066)
   ...PRESENTATION_SUB_CHECKS,
+  // + the platform's own sub-check: the issuer did not deactivate the holder key (Decision 086). crypto-core stays pure:
+  // which keys were deactivated is a fact of the platform, like which issuer keys are trusted
+  holder_binding: [...PRESENTATION_SUB_CHECKS.holder_binding, 'holder_key_active'],
   revocation_status: ['status', 'status_fresh'],
   policy: [
     'presentations',
@@ -108,6 +114,7 @@ export const REASON_CODES = [
   'wrong_nonce',
   'key_binding_stale',
   'key_binding_from_future',
+  'holder_key_deactivated',
   'credential_revoked',
   'credential_superseded',
   'credential_status_unknown',
@@ -233,6 +240,12 @@ export interface PresentationDeps {
   findIssuerKey: (issuerId: string, kid: string) => Promise<IssuerKeyRecord | null>;
   /** The credential's status, internally: nothing an issuer can see is written. */
   lookupStatus: (issuerId: string, credentialId: string, at: Date) => Promise<StatusLookup>;
+  /**
+   * Whether the ISSUER deactivated this holder key (RFC 7638 thumbprint of cnf.jwk) in a recovery case (Decision 086).
+   * Asked only after holder_binding passed; throwing fails the check (internal_error). Absent: no key is deactivated
+   * (unit tests of other checks); the service always passes it.
+   */
+  isHolderKeyDeactivated?: (issuerId: string, thumbprint: string) => Promise<boolean>;
   /**
    * STATUS_MAX_AGE_SECONDS: the platform's limit on how old a status may be (default 300). A template may only make it
    * stricter (maxStatusAgeSeconds, Decision 060).
@@ -586,6 +599,43 @@ async function revocationStatus(
   };
 }
 
+/**
+ * holder_binding with the platform's sub-check holder_key_active appended (Decision 086). Asked ONLY when crypto-core's
+ * holder binding passed (the KB-JWT was signed with cnf.jwk) and the issuer did not revoke or replace the credential
+ * (`ask`); otherwise not_checked: the check keeps crypto-core's verdict, and a revoked credential fails with
+ * credential_revoked alone, so a verifier never learns that a device was reported lost (Decision 087). A key deactivated by the issuer `iss` names fails it with
+ * holder_key_deactivated; without a UniVault issuer no deactivation can exist (passed); a lookup that throws fails it
+ * with internal_error (fail closed).
+ */
+async function keyActive(
+  binding: Check,
+  ask: boolean,
+  payload: Record<string, unknown> | undefined,
+  issuerId: string | null,
+  deps: PresentationDeps,
+): Promise<Check> {
+  const results = Object.fromEntries(
+    binding.subChecks.map((sub) => [sub.id, sub.status === 'failed' ? sub.reasonCode : sub.status]),
+  ) as Outcome<'holder_binding'>;
+  if (binding.status === 'passed' && ask) {
+    if (issuerId === null) {
+      results.holder_key_active = 'passed';
+    } else {
+      try {
+        const jwk = (payload?.cnf as { jwk?: unknown } | undefined)?.jwk;
+        const thumbprint = computeEcJwkThumbprint(
+          jwk as Parameters<typeof computeEcJwkThumbprint>[0],
+        );
+        const deactivated = (await deps.isHolderKeyDeactivated?.(issuerId, thumbprint)) ?? false;
+        results.holder_key_active = deactivated ? 'holder_key_deactivated' : 'passed';
+      } catch {
+        results.holder_key_active = 'internal_error';
+      }
+    }
+  }
+  return check('holder_binding', results);
+}
+
 async function evaluate(
   token: string,
   context: PresentationContext,
@@ -642,6 +692,11 @@ async function evaluate(
     statusEvidence = outcome.evidence;
     return outcome.check;
   });
+  // B: the holder key is still active (Decision 086), not asked about a credential the issuer revoked or replaced: a
+  // recovered credential is revoked, and a verifier sees credential_revoked, never why (Decision 087)
+  const statusFinal =
+    status.reasonCode === 'credential_revoked' || status.reasonCode === 'credential_superseded';
+  binding = await keyActive(binding, !statusFinal, payload, issuerId, deps);
   // A check that threw (internal_error) had no usable status either: recorded as unavailable, never as active
   if (status.reasonCode === 'internal_error')
     statusEvidence = {
@@ -827,6 +882,9 @@ async function checkAnswer(
       evaluated.find((e) => e.checks.revocation_status === revocation)?.statusEvidence ?? null,
   };
   if (trusted && first!.credentialRef)
-    Object.defineProperty(result, 'credentialRef', { value: first!.credentialRef, enumerable: false });
+    Object.defineProperty(result, 'credentialRef', {
+      value: first!.credentialRef,
+      enumerable: false,
+    });
   return result;
 }

@@ -162,8 +162,12 @@ collected from the page text, however damaged, and from the names.
 There is no key export or backup, by design: a key that can be copied no longer proves that the
 credential is on this phone. The items are this-device-only, so a device backup or a phone
 migration does not carry them. **A lost, replaced or reset phone loses the keys, and with them the
-credentials bound to them; recovery is reissue by the issuer (FR-WAL-04)**, which replaces the old
-credential with one bound to the new phone's key (Decision 012).
+credentials bound to them; recovery is by the issuer (FR-WAL-04)**: since 13 Dec 2026 a **recovery case**
+([device-recovery.md](device-recovery.md), Decision 085) revokes the old credential (`device_lost`), offers one with the same
+claims to the new phone, bound to the new phone's key, and **deactivates the old key** (Decision 086): the old key is refused by
+the token and credential endpoints, by signing, by verification (`holder_binding` / `holder_key_active` /
+`holder_key_deactivated`) and by the live status channel. A deactivated key is never used again: the wallet always makes a new key
+per credential, so nothing changes on the phone's side.
 
 iOS keeps Keychain items when an app is deleted. They are **not** reused: a new installation has no
 `installationId`, so everything left over is wiped at the first start (wallet-authentication.md §10).

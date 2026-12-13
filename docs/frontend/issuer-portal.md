@@ -1008,3 +1008,5 @@ Open issues and backlog items of Sprints 1 and 2 that affect the portal:
 | 16  | Dev simulate routes, `demo:sdjwt` (backend)                                               | **Left:** removed when the wallet flow is verified on a phone; not portal code                                                 |
 | 17  | `frame-ancestors` and other headers at the host                                           | **Left:** part of the deployment (issuer-portal.md §6)                                                                         |
 | 18  | Jira field list                                                                           | **Left:** outside the repository                                                                                               |
+
+**Sinhala strings for review, 13 Dec 2026 (Decision 087, lost-device recovery):** `dashboard.activity.reasons.device_lost` and `credentials.reasons.device_lost` (marked `// needs native-speaker review` in `si.ts`). The portal has no recovery screens yet: cases are opened and approved through the API ([recovery-cases-api.md](../api/recovery-cases-api.md)).

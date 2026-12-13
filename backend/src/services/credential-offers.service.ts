@@ -122,6 +122,16 @@ export interface OfferForRedemption {
 
 export interface CredentialOffersService {
   createOffer(staff: StaffProfile, credentialId: string): Promise<CreatedOffer>;
+  /**
+   * The same as createOffer() INSIDE the caller's transaction (a recovery case's approval or refresh, Decision 085):
+   * same rules, same lifetime, same one-time code. The caller returns the code once and never stores it.
+   */
+  createOfferWithin(
+    tx: OfferExecutor,
+    staff: StaffProfile,
+    credentialId: string,
+    createdAt: Date,
+  ): Promise<CreatedOffer>;
   getOffer(staff: StaffProfile, offerId: string): Promise<OfferDetail>;
   /**
    * Cancels an ACTIVE offer of the staff member's issuer (404 otherwise; 409 OFFER_NOT_ACTIVE
@@ -142,6 +152,8 @@ export const offerNotFound = () =>
   new AppError(404, 'OFFER_NOT_FOUND', 'Credential offer not found');
 
 type Executor = Pick<Db, 'select' | 'update'>;
+/** What creating an offer needs: the database or a transaction handle. */
+export type OfferExecutor = Pick<Db, 'select' | 'update' | 'insert'>;
 
 /** Base64url SHA-256 of a pre-authorised code – the only form that is stored. */
 export function hashPreAuthorizedCode(code: string): string {
@@ -221,103 +233,108 @@ export function createCredentialOffersService(
     };
   };
 
+  /** THE creation of an offer (the credential row locked FOR UPDATE by `tx`): createOffer() and createOfferWithin(). */
+  const createOfferWithin = async (
+    tx: OfferExecutor,
+    staff: StaffProfile,
+    credentialId: string,
+    createdAt: Date,
+  ): Promise<CreatedOffer> => {
+    const code = randomBytes(CODE_BYTES).toString('base64url');
+    // Lock the credential row: simultaneous offers for one credential are serialised,
+    // so "one usable offer per credential" holds
+    const [credential] = await tx
+      .select()
+      .from(credentialRecords)
+      .where(
+        and(
+          eq(credentialRecords.id, credentialId),
+          eq(credentialRecords.issuerId, staff.issuer.id), // issuer scope
+        ),
+      )
+      .for('update');
+    if (!credential) throw credentialNotFound();
+    if (credential.status !== 'pending') {
+      throw new AppError(
+        409,
+        'CREDENTIAL_NOT_PENDING',
+        `Only a pending credential can be offered (this one is ${credential.status})`,
+      );
+    }
+    if (credential.expiresAt <= createdAt) {
+      throw new AppError(409, 'CREDENTIAL_EXPIRED', 'This credential has expired');
+    }
+
+    const [holder] = await tx
+      .select({ id: holders.id, fullName: holders.fullName, externalRef: holders.externalRef })
+      .from(holders)
+      .where(eq(holders.id, credential.holderId));
+
+    // An offer never outlives the credential it is for
+    const ttlExpiry = new Date(createdAt.getTime() + options.ttlSeconds * 1000);
+    const expiresAt = credential.expiresAt < ttlExpiry ? credential.expiresAt : ttlExpiry;
+
+    // Only one usable offer per credential: invalidate earlier ones that could still be redeemed,
+    // and expired ones whose code was used (their access token may still be valid)
+    const invalidated = await tx
+      .update(credentialOffers)
+      .set({ invalidatedAt: createdAt, invalidationReason: 'replaced' })
+      .where(
+        and(
+          eq(credentialOffers.credentialId, credential.id),
+          isNull(credentialOffers.redeemedAt),
+          isNull(credentialOffers.invalidatedAt),
+          or(gt(credentialOffers.expiresAt, createdAt), isNotNull(credentialOffers.codeRedeemedAt)),
+        ),
+      )
+      .returning({ id: credentialOffers.id });
+
+    const [offer] = await tx
+      .insert(credentialOffers)
+      .values({
+        credentialId: credential.id,
+        preAuthorizedCodeHash: hashPreAuthorizedCode(code),
+        expiresAt,
+        createdByStaffId: staff.id,
+        createdAt,
+      })
+      .returning({ id: credentialOffers.id });
+
+    const result = {
+      offerId: offer!.id,
+      credential,
+      holder: holder!,
+      expiresAt,
+      invalidatedOfferIds: invalidated.map((o) => o.id),
+    };
+
+    const credentialOffer: CredentialOfferPayload = {
+      credential_issuer: issuerIdentifier(options.publicBaseUrl, result.credential.issuerId),
+      credential_configuration_ids: [result.credential.credentialType],
+      grants: { [PRE_AUTHORIZED_CODE_GRANT]: { 'pre-authorized_code': code } },
+    };
+    return {
+      offerId: result.offerId,
+      credentialId: result.credential.id,
+      credentialType: result.credential.credentialType,
+      holder: result.holder,
+      status: 'active',
+      expiresAt: result.expiresAt.toISOString(),
+      expiresInSeconds: Math.round((result.expiresAt.getTime() - createdAt.getTime()) / 1000),
+      serverTime: createdAt.toISOString(),
+      credentialOffer,
+      qrContent: CREDENTIAL_OFFER_URI_PREFIX + encodeURIComponent(JSON.stringify(credentialOffer)),
+      invalidatedOfferIds: result.invalidatedOfferIds,
+    };
+  };
+
   return {
-    async createOffer(staff, credentialId) {
-      const createdAt = now();
-      const code = randomBytes(CODE_BYTES).toString('base64url');
-
-      const result = await db.transaction(async (tx) => {
-        // Lock the credential row: simultaneous offers for one credential are serialised,
-        // so "one usable offer per credential" holds
-        const [credential] = await tx
-          .select()
-          .from(credentialRecords)
-          .where(
-            and(
-              eq(credentialRecords.id, credentialId),
-              eq(credentialRecords.issuerId, staff.issuer.id), // issuer scope
-            ),
-          )
-          .for('update');
-        if (!credential) throw credentialNotFound();
-        if (credential.status !== 'pending') {
-          throw new AppError(
-            409,
-            'CREDENTIAL_NOT_PENDING',
-            `Only a pending credential can be offered (this one is ${credential.status})`,
-          );
-        }
-        if (credential.expiresAt <= createdAt) {
-          throw new AppError(409, 'CREDENTIAL_EXPIRED', 'This credential has expired');
-        }
-
-        const [holder] = await tx
-          .select({ id: holders.id, fullName: holders.fullName, externalRef: holders.externalRef })
-          .from(holders)
-          .where(eq(holders.id, credential.holderId));
-
-        // An offer never outlives the credential it is for
-        const ttlExpiry = new Date(createdAt.getTime() + options.ttlSeconds * 1000);
-        const expiresAt = credential.expiresAt < ttlExpiry ? credential.expiresAt : ttlExpiry;
-
-        // Only one usable offer per credential: invalidate earlier ones that could still be redeemed,
-        // and expired ones whose code was used (their access token may still be valid)
-        const invalidated = await tx
-          .update(credentialOffers)
-          .set({ invalidatedAt: createdAt, invalidationReason: 'replaced' })
-          .where(
-            and(
-              eq(credentialOffers.credentialId, credential.id),
-              isNull(credentialOffers.redeemedAt),
-              isNull(credentialOffers.invalidatedAt),
-              or(
-                gt(credentialOffers.expiresAt, createdAt),
-                isNotNull(credentialOffers.codeRedeemedAt),
-              ),
-            ),
-          )
-          .returning({ id: credentialOffers.id });
-
-        const [offer] = await tx
-          .insert(credentialOffers)
-          .values({
-            credentialId: credential.id,
-            preAuthorizedCodeHash: hashPreAuthorizedCode(code),
-            expiresAt,
-            createdByStaffId: staff.id,
-            createdAt,
-          })
-          .returning({ id: credentialOffers.id });
-
-        return {
-          offerId: offer!.id,
-          credential,
-          holder: holder!,
-          expiresAt,
-          invalidatedOfferIds: invalidated.map((o) => o.id),
-        };
-      });
-
-      const credentialOffer: CredentialOfferPayload = {
-        credential_issuer: issuerIdentifier(options.publicBaseUrl, result.credential.issuerId),
-        credential_configuration_ids: [result.credential.credentialType],
-        grants: { [PRE_AUTHORIZED_CODE_GRANT]: { 'pre-authorized_code': code } },
-      };
-      return {
-        offerId: result.offerId,
-        credentialId: result.credential.id,
-        credentialType: result.credential.credentialType,
-        holder: result.holder,
-        status: 'active',
-        expiresAt: result.expiresAt.toISOString(),
-        expiresInSeconds: Math.round((result.expiresAt.getTime() - createdAt.getTime()) / 1000),
-        serverTime: createdAt.toISOString(),
-        credentialOffer,
-        qrContent:
-          CREDENTIAL_OFFER_URI_PREFIX + encodeURIComponent(JSON.stringify(credentialOffer)),
-        invalidatedOfferIds: result.invalidatedOfferIds,
-      };
+    createOffer(staff, credentialId) {
+      return db.transaction((tx) => createOfferWithin(tx, staff, credentialId, now()));
     },
+
+    createOfferWithin: (tx, staff, credentialId, createdAt) =>
+      createOfferWithin(tx, staff, credentialId, createdAt),
 
     getOffer: (staff, offerId) => readOffer(db, staff, offerId),
 

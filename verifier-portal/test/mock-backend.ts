@@ -312,6 +312,7 @@ const SUBS: Record<(typeof CHECKS)[number], string[]> = {
     'audience',
     'nonce',
     'freshness',
+    'holder_key_active', // the backend's own sub-check (Decision 086)
   ],
   revocation_status: ['status'],
   policy: [

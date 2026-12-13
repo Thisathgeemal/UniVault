@@ -11,9 +11,13 @@ import { announcing } from './announcing';
 import { openLiveChannel, type LiveChannel } from './live-channel';
 import { isCredentialId } from './status-client';
 
-/** No notification can come for these any more: there is nothing to listen for. */
+/**
+ * No notification can come for these any more: there is nothing to listen for. A revoked credential is subscribed
+ * ONCE more, so that the issuer can say whether its key was deactivated (lost device, Decision 087).
+ */
 const isFinal = ({ status }: StatusTarget) =>
-  status?.value === 'revoked' || status?.value === 'superseded';
+  status?.value === 'superseded' ||
+  (status?.value === 'revoked' && (status.reason !== undefined || status.keyChecked === true));
 
 /** `announce`: tells the holder now (a toast). Returns the function that stops everything at once. */
 export function startStatusSync(announce: (changes: readonly StatusChange[]) => void): () => void {
@@ -24,6 +28,7 @@ export function startStatusSync(announce: (changes: readonly StatusChange[]) => 
     openLiveChannel({
       issuerId,
       credentials: targets,
+      onAnswered: (deactivated) => void keyAnswers(targets, deactivated),
       // what happened before the subscription; the banner tells the holder
       onSubscribed: () => void refreshStatuses(targets.map(({ id }) => id)),
       onChanged: (credentialId) => {
@@ -34,6 +39,38 @@ export function startStatusSync(announce: (changes: readonly StatusChange[]) => 
         });
       },
     });
+
+  /**
+   * What the issuer's answer says about the keys: a deactivated one's credential is revoked for a lost device (the
+   * issuer revoked it in the same step), every revoked one was asked about.
+   */
+  const keyAnswers = async (targets: readonly StatusTarget[], deactivated: readonly string[]) => {
+    const off = new Set(deactivated);
+    const at = new Date().toISOString();
+    const answers = targets.flatMap(({ id, credentialId, issuerId, status }) => {
+      if (off.has(credentialId)) {
+        const value = 'revoked' as const;
+        return [
+          {
+            id,
+            credentialId,
+            issuerId,
+            value,
+            checkedAt: at,
+            reason: 'device_lost' as const,
+            keyChecked: true as const,
+          },
+        ];
+      }
+      if (status?.value !== 'revoked') return [];
+      return [{ id, credentialId, issuerId, ...status, keyChecked: true as const }];
+    });
+    if (answers.length === 0 || stopped) return;
+    const changes = await vault.applyStatuses(answers, announcing.add).catch(() => []);
+    if (stopped) return changes.forEach(({ id }) => announcing.remove(id));
+    announce(changes);
+    next(); // the revoked ones are final now: the channel listens for less
+  };
 
   /** Opens and closes channels until they are those of the vault's credentials. */
   const reconcile = async () => {

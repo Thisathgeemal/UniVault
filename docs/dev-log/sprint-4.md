@@ -199,6 +199,32 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 - **Blockers:** None.
 - **Evidence:** [s4-ai-integration-guide.md](evidence/s4-ai-integration-guide.md) (11 screenshots, to be taken).
 
+### Sun 13 Dec (lost-device recovery, FR-WAL-04)
+
+- **Done:** **Decisions 085 (issuer-assisted recovery, four eyes, self-service only as future work), 086 (deactivated holder keys refused
+  everywhere, reason `holder_key_deactivated`), 087 (`device_lost` told to the key holder and the issuer only).** Migration 0029.
+  [device-recovery.md](../security/device-recovery.md), [recovery-cases-api.md](../api/recovery-cases-api.md)
+  - **Step 0.** Each credential has its own holder key (`cnf.jwk`; `holder_key_thumbprint`, RFC 7638, stored on the record). Revoke and
+    reissue are admin actions with a fixed reason list and `replaced_by` links. A status subscription is proven with the holder key
+    (subscription-proof). The presentation check had no notion of a deactivated key, and the only audit was the credential events.
+  - **API.** `/api/v1/recovery-cases`: create (201), list (status filter, cursor), get (no personal data), approve (an admin who is not
+    the opener; ONE transaction: deactivate the keys, revoke `device_lost`, new pending credentials, offers returned once), refresh-offer,
+    cancel, events; lazy expiry; redeeming the last replacement completes the case. Rate limited.
+  - **Enforcement.** Presentation: the sub-check `holder_key_active` is appended to holder_binding (asked only when the status is not
+    revoked / superseded, so verifiers see `credential_revoked`). Status channel: `subscribed.deactivated`. Issuance: the credential
+    endpoint refuses a deactivated key. Wallet: "Deactivated — this device was reported lost" (EN + SI), never offered for sharing.
+  - **Audit.** `recovery_case_events` (append-only, in written order): case_opened, approval_refused, case_approved, keys_deactivated,
+    credentials_revoked, offers_created, offer_refreshed, replacement_redeemed, case_completed, case_cancelled, case_expired. The reference text is never logged.
+  - **Evidence.** `scripts/evidence/s4-device-recovery-demo.mjs` (`npm run evidence:device-recovery`); SEC-RECOVERY-01 (L2, L3).
+- **Found and fixed:**
+  - At first a revoked credential showed `holder_key_deactivated` as its main reason, which told every verifier "device lost". The key
+    check is now asked only when the status is not final.
+  - Audit events with uuid ids came back in random order; the id is now an identity column.
+  - The verifier portal's sub-check parity test already failed at HEAD (a spread in crypto-core); the test now resolves the spread.
+- **Next:** issuer-portal recovery screens (cases are API-only); screenshots; Sinhala review of the new strings.
+- **Blockers:** None.
+- **Evidence:** [s4-device-recovery-guide.md](evidence/s4-device-recovery-guide.md) (10 screenshots, to be taken).
+
 ## Backlog
 
 - ~~Backend integration of the AI service~~ (done 13 Dec, Decisions 082–084); still open: the portal flag on the result page, a shared breaker
@@ -208,6 +234,10 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 - A real labelled sample to estimate the real-data FPR (not estimable from the test split: no real rows).
 - Event-level labels vs org-level context: decide whether flags near an episode count as false positives.
 - ~~Shared test vector~~: done as the golden fixtures (Decision 084).
+- Issuer-portal screens for recovery cases (open, approve, refresh, cancel; API only today); holder self-service recovery stays
+  future work (device-recovery.md §8).
+- Sinhala review: wallet `status.deactivated` / `detail.status.deactivated`, verifier portal `reasons.holder_binding.holder_key_deactivated`
+  and `result.checks.sub.holder_key_active`, issuer portal `*.reasons.device_lost`.
 
 ## Testing evidence
 
@@ -240,6 +270,14 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 | 13 Dec | `evidence:ai-integration`, AI up then stopped; `analytics:verify-chain`             | 5 / 5 normal; 8 / 8 accepted Not Scored (2 unavailable, 6 circuit_open); all chains OK                                                |
 | 13 Dec | `perf:e2e --runs 30`, AI on and off                                                 | 30 / 30 accepted each; added handling p50 19.2 ms, p95 29.3 ms; AI call 8.0 / 15.0 ms                                                 |
 | 13 Dec | `db:seed` on a fresh database, `check:secrets`, git status                          | OK, OK; no .env, keys, data key, exports, .venv, coverage or bundles                                                                  |
+| 13 Dec | Recovery: backend (lint, typecheck, `npm test`)                                     | clean, clean, 2270 passed + 3 skipped (66 files)                                                                                      |
+| 13 Dec | Recovery: backend `test:coverage` (after 3 more tests)                              | 2273 passed; 95.11 / 93.17 / 95.83 / 95.31 %; recovery-cases.service 94.82 %, routes 100 %, events-server 90.76 % branches            |
+| 13 Dec | Recovery: `test:security`, `test:security-report`                                   | 3 / 3 suites (18 + 21 + 20); 20 / 20 scenarios, SEC-RECOVERY-01 L2 + L3 PASS                                                          |
+| 13 Dec | Recovery: wallet (lint, typecheck, `test:coverage --maxWorkers=4`)                  | clean, clean, 2503 passed (58 suites), 97.46 % branches; status 100 %, live-channel 94.73 %, sync 97.36 %                             |
+| 13 Dec | Recovery: verifier portal (lint, typecheck, `test:coverage`)                        | clean, clean, 274 passed; 99.62 / 99.28 / 99.23 / 99.86 %                                                                             |
+| 13 Dec | Recovery: issuer portal tests; ai-service contract parity                           | 529 passed; 95 passed                                                                                                                 |
+| 13 Dec | `evidence:device-recovery` (throwaway backend :4300, fresh seed)                    | 11 / 11 steps OK; audit 7 events; case completed                                                                                      |
+| 13 Dec | Recovery: `db:seed` on a fresh database, `check:secrets`, git status                | OK, OK; no .env, keys, data key, exports, .venv, coverage or bundles; not committed                                                   |
 
 ## Sprint review (Sun 13 Dec)
 

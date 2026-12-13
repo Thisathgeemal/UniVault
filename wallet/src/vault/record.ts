@@ -15,7 +15,17 @@ export interface StatusCache {
   value: BackendStatus;
   /** ISO 8601 instant. */
   checkedAt: string;
+  /**
+   * Why it was revoked, when the issuer told THIS wallet (Decision 087): only `device_lost`, learnt from the live
+   * channel's `deactivated` list (a recovery case deactivated the credential's holder key). Public status answers
+   * never carry a reason. Absent in indexes written before 13 Dec 2026.
+   */
+  reason?: 'device_lost';
+  /** A revoked credential's key was asked about once on the live channel (no need to subscribe it again). */
+  keyChecked?: true;
 }
+
+export const STATUS_REASONS = ['device_lost'] as const;
 
 /**
  * One credential. The disclosures are part of `sdJwt` (compact form, after each "~") and are not
@@ -161,7 +171,9 @@ function isStatus(value: unknown): value is StatusCache | null {
   return (
     isObject(value) &&
     (BACKEND_STATUSES as readonly unknown[]).includes(value.value) &&
-    isInstant(value.checkedAt)
+    isInstant(value.checkedAt) &&
+    (value.reason === undefined || (STATUS_REASONS as readonly unknown[]).includes(value.reason)) &&
+    (value.keyChecked === undefined || value.keyChecked === true)
   );
 }
 
@@ -350,7 +362,16 @@ export function nextStatus(known: StatusCache | null, answer: StatusCache): Stat
   if (known?.value === 'superseded' && !['superseded', 'revoked'].includes(answer.value)) {
     return known;
   }
-  return { value: answer.value, checkedAt: answer.checkedAt };
+  // what the wallet learnt about a revocation (reason, key asked about) stays while it stays revoked
+  const same = known?.value === answer.value ? known : null;
+  const reason = answer.reason ?? same?.reason;
+  const keyChecked = answer.keyChecked ?? same?.keyChecked;
+  return {
+    value: answer.value,
+    checkedAt: answer.checkedAt,
+    ...(reason ? { reason } : {}),
+    ...(keyChecked ? { keyChecked } : {}),
+  };
 }
 
 export const summaryOf = (record: VaultRecord, status: StatusCache | null): VaultSummary => ({

@@ -82,7 +82,7 @@ def test_the_enums_are_the_same() -> None:
     assert _enum(event["status_result"]) == set(get_args(StatusResult)) | {None}
     assert _enum(event["device_platform"]) == set(get_args(DevicePlatform)) | {None}
     assert _enum(event["reason_codes"]["items"]) == set(get_args(ReasonCode))
-    assert len(get_args(ReasonCode)) == 53  # 38 check codes + 6 refusals + 8 wallet errors + 1
+    assert len(get_args(ReasonCode)) == 54  # 39 check codes + 6 refusals + 8 wallet errors + 1
     error = load_schema("error")["properties"]["error"]["properties"]
     assert _enum(error["code"]) == set(get_args(ErrorCode))
 

@@ -1044,15 +1044,21 @@ issuer's identifier and `receivedAt` too (credential-vault.md §3).
 
 The cached status and the phone's clock; the first row that matches. It works **offline**.
 
-| Cached status | Date (`now >= expiresAt` = past) | Shown           |
-| ------------- | -------------------------------- | --------------- |
-| `revoked`     | any                              | Revoked         |
-| `superseded`  | any                              | Replaced        |
-| any other     | past                             | Expired         |
-| never checked | not past                         | Not checked yet |
-| `expired`     | not past                         | Expired         |
-| `valid`       | not past                         | Valid           |
+| Cached status                    | Date (`now >= expiresAt` = past) | Shown           |
+| -------------------------------- | -------------------------------- | --------------- |
+| `revoked` + reason `device_lost` | any                              | Deactivated     |
+| `revoked`                        | any                              | Revoked         |
+| `superseded`                     | any                              | Replaced        |
+| any other                        | past                             | Expired         |
+| never checked                    | not past                         | Not checked yet |
+| `expired`                        | not past                         | Expired         |
+| `valid`                          | not past                         | Valid           |
 
+- **Deactivated** (13 Dec 2026, Decision 087): a revoked credential whose holder key the issuer deactivated in a recovery case (the
+  phone was reported lost). Only the live channel says so, to this wallet (its subscription proof shows it holds the key): the
+  status cache keeps `reason: 'device_lost'`. Revoked colours, its own icon (`phone-portrait`) and word; the detail says
+  "Deactivated — this device was reported lost. The organisation can issue it again to your new device. Verifiers will reject this
+  copy." (EN + SI, SI marked for native-speaker review). Not in `USABLE_STATUSES`: never offered for sharing.
 - The expiry instant is inclusive, like the backend's `effectiveStatus()`.
 - **Never checked and past its date is Expired:** the date is signed, so no check is needed.
 - **Cached `expired` stays Expired** although the phone's date is earlier: a clock that is behind must not turn the
@@ -1257,7 +1263,8 @@ sequenceDiagram
 
 ### 28.2 Live channel (`src/status/live-channel.ts`, `sync.ts`, `StatusSync.tsx`)
 
-- **While unlocked, in the foreground and not offline:** one WebSocket per issuer that holds credentials which can still change (not for revoked or replaced ones). `inactive` (the
+- **While unlocked, in the foreground and not offline:** one WebSocket per issuer that holds credentials which can still change (not for replaced ones, nor for revoked ones once
+  their key was asked about: a revoked credential is subscribed ONCE more so the issuer can say whether its key was deactivated, then `keyChecked` is stored). `inactive` (the
   notification shade) counts as the foreground.
 - The endpoint is `univault_events_endpoint` from the issuer's metadata, on the issuer's own origin, `wss` exactly when the issuer is https. An issuer without it is left alone.
 - **The challenge is answered with one proof per credential, signed by that credential's holder key** (`signJwt()`; no key leaves `keys.ts`). Nonces and proofs are in memory for that message.
@@ -1265,6 +1272,9 @@ sequenceDiagram
 - **Reconnect:** 1 s, doubled up to 60 s, half of it random; from the start again after a connection that lasted a minute. "Subscribed" must come within 15 s. Every (re)connect pulls.
 - **Heartbeat:** `{ type: "ping" }` every 30 s once subscribed; no `{ type: "pong" }` within 10 s → closed, reconnected, pulled.
 - **Closed at once** on lock, in the background, offline, and when the credentials of the issuer change (then opened anew).
+- **Deactivated keys** (Decision 087): `subscribed` may carry `deactivated: [credentialId]`. `onAnswered` stores those credentials as
+  revoked with reason `device_lost` (a history entry and a toast if they were not revoked yet) and marks every revoked target
+  `keyChecked`; the channel is then reopened without them. A channel whose every key is deactivated ends without reconnecting.
 
 ### 28.3 What is stored
 

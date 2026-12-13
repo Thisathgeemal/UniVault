@@ -92,6 +92,7 @@ export const en = {
         issued_in_error: 'issued in error',
         validity_extension: 'validity extended',
         other: 'other reason',
+        device_lost: 'device reported lost (recovery case)',
         unknown: 'no reason given',
       },
     },
@@ -574,6 +575,7 @@ export const en = {
       validity_extension: 'Validity extended',
       other: 'Other',
       dev_simulated_expiry: 'Expiry simulated (development only)',
+      device_lost: 'The holder’s device was reported lost (recovery case)',
     },
     list: {
       searchLabel: 'Search credentials',

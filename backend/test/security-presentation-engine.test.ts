@@ -13,7 +13,12 @@
  */
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { findTemplate } from '@univault/claims-validation/templates';
-import { createSdJwt, generateIssuerKeys, type IssuerKeyPair } from '@univault/crypto-core/node';
+import {
+  computeEcJwkThumbprint,
+  createSdJwt,
+  generateIssuerKeys,
+  type IssuerKeyPair,
+} from '@univault/crypto-core/node';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hashBase64Url } from '../src/services/dpop-proof.js';
 import {
@@ -103,7 +108,7 @@ const present = async (
     issuedAt: to.issuedAt ?? NOW_S,
   });
 
-const deps = (): PresentationDeps => ({
+const deps = (over: Partial<PresentationDeps> = {}): PresentationDeps => ({
   publicBaseUrl: BASE,
   findIssuer: async (id) => (id === 'employer-a' ? { id } : null),
   findIssuerKey: async (_issuer, kid) =>
@@ -113,10 +118,11 @@ const deps = (): PresentationDeps => ({
     source: 'live',
     checkedAt: at,
   }),
+  ...over,
 });
 
 /** The engine for the session that handed out `nonce` (only its hash is stored). */
-const check = (token: string, nonce = NONCE_A) =>
+const check = (token: string, nonce = NONCE_A, over: Partial<PresentationDeps> = {}) =>
   verifyPresentationForSession(
     JSON.stringify({ [QUERY]: [token] }),
     {
@@ -125,7 +131,7 @@ const check = (token: string, nonce = NONCE_A) =>
       nonceHash: hashBase64Url(nonce),
       now: NOW,
     },
-    deps(),
+    deps(over),
   );
 
 describe('layer 2: verifyPresentationForSession()', () => {
@@ -285,6 +291,37 @@ describe('layer 2: verifyPresentationForSession()', () => {
       ['holder_binding', 'freshness', 'key_binding_from_future'],
       [P, P, F, P, P],
     );
+  });
+
+  it('SEC-RECOVERY-01 the lost phone’s key, deactivated by a recovery case: holder_binding / holder_key_deactivated while the status looks active; credential_revoked once it is revoked', async () => {
+    // the thief holds the lost phone: the credential AND its holder key; the issuer deactivated that key
+    const deactivated = async (_issuer: string, thumbprint: string) =>
+      thumbprint === computeEcJwkThumbprint(HOLDER.jwk);
+    const token = await present();
+    expectEngineRejected(
+      await check(token, NONCE_A, { isHolderKeyDeactivated: deactivated }),
+      ['holder_binding', 'holder_key_active', 'holder_key_deactivated'],
+      [P, P, F, P, P],
+    );
+    // revoked by the same approval: the verifier sees credential_revoked, never why (Decision 087)
+    const revoked = await check(token, NONCE_A, {
+      isHolderKeyDeactivated: deactivated,
+      lookupStatus: async (_issuer, _credential, at) => ({
+        status: 'revoked',
+        source: 'live',
+        checkedAt: at,
+      }),
+    });
+    expectEngineRejected(
+      revoked,
+      ['revocation_status', 'status', 'credential_revoked'],
+      [P, P, N, F, P],
+    );
+    expect(JSON.stringify(revoked)).not.toContain('holder_key_deactivated');
+    // another phone's key of the same holder is not affected
+    expect(
+      (await check(token, NONCE_A, { isHolderKeyDeactivated: async () => false })).outcome,
+    ).toBe('accepted');
   });
 
   it('SEC-EXP-03 the credential’s exp passed: credential_integrity / credential_expired', async () => {

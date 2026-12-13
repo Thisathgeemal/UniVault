@@ -1,7 +1,7 @@
 /**
  * SYNTHETIC sample credentials (UI kit) and history entries (History tab), shown in development
  * builds only (sampleDataEnabled()). The Credentials tab shows the vault (src/vault). Invented people; issuers are the
- * "(Demo)" organisations of backend/seed-data. Not SD-JWTs and no keys. One credential per backend status (plus the two wallet-only
+ * "(Demo)" organisations of backend/seed-data. Not SD-JWTs and no keys. One credential per backend status (plus the wallet-only
  * states) so every badge can be seen.
  */
 import {
@@ -19,8 +19,8 @@ export interface SampleCredential {
   expiresAt: string;
   /** What GET /status would say; null = never checked (wallet-only states). */
   backendStatus: BackendStatus | null;
-  /** Only for the wallet-only states. */
-  walletStatus?: Extract<WalletStatus, 'notChecked' | 'checking'>;
+  /** Only for the wallet-only states (deactivated: revoked with reason device_lost, Decision 087). */
+  walletStatus?: Extract<WalletStatus, 'notChecked' | 'checking' | 'deactivated'>;
 }
 
 export const SAMPLE_CREDENTIALS: readonly SampleCredential[] = [
@@ -81,6 +81,15 @@ export const SAMPLE_CREDENTIALS: readonly SampleCredential[] = [
     expiresAt: '2027-09-30T00:00:00Z',
     backendStatus: null,
     walletStatus: 'checking',
+  },
+  {
+    id: 'sample-kyc-deactivated',
+    issuerName: 'UniVault Demo Bank',
+    type: 'KYCCredential',
+    holderName: 'Sample Holder One',
+    expiresAt: '2028-05-05T00:00:00Z',
+    backendStatus: 'revoked',
+    walletStatus: 'deactivated',
   },
 ];
 

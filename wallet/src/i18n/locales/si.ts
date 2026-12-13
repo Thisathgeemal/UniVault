@@ -44,6 +44,7 @@ export const si: Messages = {
     replaced: 'ප්‍රතිස්ථාපනය කළ',
     notChecked: 'තවම පරීක්ෂා කර නැත',
     checking: 'පරීක්ෂා කරමින්…',
+    deactivated: 'අක්‍රිය කළ', // needs native-speaker review (Decision 087)
   },
   credentialTypes: {
     EmploymentCredential: 'රැකියා අක්තපත්‍රය',
@@ -111,6 +112,9 @@ export const si: Messages = {
       notChecked: 'තත්ත්වය තවම පරීක්ෂා කර නැත.',
       // needs native-speaker review
       checking: 'තත්ත්වය පරීක්ෂා කරමින්…',
+      // needs native-speaker review (Decision 087)
+      deactivated:
+        'අක්‍රිය කළ — මෙම උපාංගය නැති වූ බව වාර්තා විය. ආයතනයට එය ඔබගේ නව උපාංගයට නැවත නිකුත් කළ හැක. පරීක්ෂා කරන්නන් මෙම පිටපත ප්‍රතික්ෂේප කරනු ඇත.',
     },
     // needs native-speaker review
     checkNow: 'දැන් පරීක්ෂා කරන්න',

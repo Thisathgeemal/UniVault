@@ -97,6 +97,7 @@ export const si: Messages = {
         issued_in_error: 'වැරදීමකින් නිකුත් කළ',
         validity_extension: 'වලංගු කාලය දීර්ඝ කළ',
         other: 'වෙනත් හේතුවක්',
+        device_lost: 'උපාංගය නැති වූ බව වාර්තා විය (ප්‍රතිසාධන අවස්ථාව)', // needs native-speaker review (Decision 085)
         unknown: 'හේතුවක් දක්වා නැත',
       },
     },
@@ -574,6 +575,7 @@ export const si: Messages = {
       validity_extension: 'වලංගු කාලය දීර්ඝ කළ',
       other: 'වෙනත්',
       dev_simulated_expiry: 'කල් ඉකුත් වීම අනුකරණය කළ (සංවර්ධනය සඳහා පමණි)',
+      device_lost: 'හිමිකරුගේ උපාංගය නැති වූ බව වාර්තා විය (ප්‍රතිසාධන අවස්ථාව)', // needs native-speaker review (Decision 085)
     },
     list: {
       searchLabel: 'අක්තපත්‍ර සොයන්න',

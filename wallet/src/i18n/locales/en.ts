@@ -38,6 +38,7 @@ export const en = {
     replaced: 'Replaced',
     notChecked: 'Not checked yet',
     checking: 'Checking…',
+    deactivated: 'Deactivated',
   },
   /** Same words as the issuer portal's credentialTypes. */
   credentialTypes: {
@@ -82,6 +83,8 @@ export const en = {
       replaced: 'A newer version of this credential exists.',
       notChecked: 'The status hasn’t been checked yet.',
       checking: 'Checking the status…',
+      deactivated:
+        'Deactivated — this device was reported lost. The organisation can issue it again to your new device. Verifiers will reject this copy.',
     },
     checkNow: 'Check now',
     connect: 'Connect to the internet to check it again.',

@@ -4,7 +4,7 @@
  */
 import { lastCheckedText } from '../src/credentials/last-checked';
 import { buildCredentialSections, issuerHostOf } from '../src/credentials/sections';
-import { displayStatus, type BackendStatus } from '../src/credentials/status';
+import { displayStatus, USABLE_STATUSES, type BackendStatus } from '../src/credentials/status';
 import { i18n } from '../src/i18n';
 import type { VaultSummary } from '../src/vault/record';
 import type { VaultListItem } from '../src/vault/vault';
@@ -26,8 +26,25 @@ describe('displayStatus', () => {
     ['superseded, past its date', cached('superseded'), PAST, 'replaced'],
     ['never checked', null, FUTURE, 'notChecked'],
     ['never checked, past its date', null, PAST, 'expired'],
+    // a lost device (Decision 087): only the live channel tells this wallet
+    [
+      'revoked, device_lost',
+      { ...cached('revoked'), reason: 'device_lost' },
+      FUTURE,
+      'deactivated',
+    ],
+    [
+      'revoked, device_lost, past its date',
+      { ...cached('revoked'), reason: 'device_lost' },
+      PAST,
+      'deactivated',
+    ],
   ] as const)('%s', (_name, status, expiresAt, expected) => {
     expect(displayStatus({ status, expiresAt }, NOW)).toBe(expected);
+  });
+
+  it('a deactivated credential cannot be shared', () => {
+    expect(USABLE_STATUSES).not.toContain('deactivated');
   });
 
   it.each([

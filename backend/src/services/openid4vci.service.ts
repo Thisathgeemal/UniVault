@@ -33,7 +33,12 @@ import {
   type CredentialOffersService,
 } from './credential-offers.service.js';
 import { verifyJwtProof } from './credential-proof.js';
-import type { CredentialsService, HolderPublicJwk } from './credentials.service.js';
+import {
+  isHolderKeyDeactivated,
+  type CredentialsService,
+  type Executor,
+  type HolderPublicJwk,
+} from './credentials.service.js';
 import {
   DPOP_ALG,
   DpopProofError,
@@ -94,6 +99,9 @@ const requestDenied = () =>
 const invalidRequest = (description: string) => oauthBadRequest('invalid_request', description);
 const invalidCredentialRequest = (description: string) =>
   oauthBadRequest('invalid_credential_request', description);
+/** A key deactivated by a recovery case (Decision 086): the wallet must make a new key and start again. */
+export const deactivatedKeyProof = () =>
+  oauthBadRequest('invalid_proof', 'This key was deactivated: the wallet must use a new key');
 
 /** Log context: ids only. */
 export interface IssuanceIds {
@@ -143,6 +151,11 @@ export function createOpenId4VciService(
     offers: CredentialOffersService;
     credentials: CredentialsService;
     now: () => Date;
+    /**
+     * Inside the transaction of the FIRST delivery (pending → valid): the recovery service records a redeemed
+     * replacement and completes its case (Decision 085). It throws only to undo the delivery.
+     */
+    onFirstDelivery?: (tx: Executor, credentialId: string, at: Date) => Promise<void>;
   },
 ): OpenId4VciService {
   const { now, offers, credentials } = options;
@@ -317,6 +330,7 @@ export function createOpenId4VciService(
             )
             .returning({ id: credentialOffers.id });
           if (used.length === 0 || redeemed.length === 0) throw invalidToken();
+          await options.onFirstDelivery?.(tx, token.credentialId, signedAt);
         },
       });
       return sdJwt;
@@ -424,6 +438,13 @@ export function createOpenId4VciService(
       const at = now();
       // Before the code is looked at: a request without a valid proof leaves it usable
       const { jkt } = await acceptDpop(issuerId, dpop, at, { endpoint: 'token' });
+      // The token's key becomes the credential's key: a deactivated one (Decision 086) must not use up the code
+      if (await isHolderKeyDeactivated(db, jkt)) {
+        throw oauthBadRequest(
+          'invalid_dpop_proof',
+          'This key was deactivated: the wallet must use a new key',
+        );
+      }
 
       const accessToken = newSecret();
       const redeemed = await db.transaction(async (tx) => {
@@ -532,6 +553,9 @@ export function createOpenId4VciService(
       if (computeEcJwkThumbprint(holderKey) !== jkt) {
         throw oauthBadRequest('invalid_proof', 'The key proof must use the key of the DPoP proof');
       }
+      // A key deactivated by a recovery case is never bound again (Decision 086). Before the c_nonce is used up: a
+      // refused key costs the wallet nothing but a new key
+      if (await isHolderKeyDeactivated(db, jkt)) throw deactivatedKeyProof();
       // Used up before signing, whatever happens next (§8.3.1.2: the wallet fetches a new one)
       if (!(await consumeNonce(issuerId, nonce, at))) {
         throw oauthBadRequest('invalid_nonce', 'The c_nonce is unknown, expired or already used');
@@ -560,6 +584,9 @@ export function createOpenId4VciService(
         ) {
           throw requestDenied();
         }
+        // deactivated between the check above and the signing transaction
+        if (err instanceof AppError && err.code === 'HOLDER_KEY_DEACTIVATED')
+          throw deactivatedKeyProof();
         throw err;
       }
     },

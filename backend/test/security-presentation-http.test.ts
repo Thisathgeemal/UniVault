@@ -11,6 +11,7 @@
  */
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { createSdJwt, generateIssuerKeys } from '@univault/crypto-core/node';
+import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { verifierClientId } from '../src/lib/issuer-identifier.js';
 import {
@@ -34,6 +35,7 @@ import {
   withoutDisclosure,
   withoutKbJwt,
 } from './security-scenarios.js';
+import { STAFF } from './auth-helpers.js';
 import {
   BASE,
   createVerificationWorld,
@@ -408,6 +410,64 @@ describe('EXPIRY', () => {
       );
     } finally {
       w.now = start;
+    }
+  });
+});
+
+describe('RECOVERY', () => {
+  it('SEC-RECOVERY-01 the lost phone after recovery: credential_revoked; with its status mocked active, holder_binding / holder_key_deactivated', async () => {
+    // its own world: the recovery revokes the world's credential
+    const r = await createVerificationWorld();
+    try {
+      const officer = await r.bearer(STAFF.employerOfficer, 'issuer');
+      const admin = await r.bearer(STAFF.employerAdmin, 'issuer');
+      const opened = await request(r.t.app)
+        .post('/api/v1/recovery-cases')
+        .set(officer)
+        .send({
+          credentialIds: [r.employment.id],
+          identityCheckMethod: 'existing_hr_record',
+          identityCheckReference: 'HR-FILE 77',
+        });
+      expect(opened.status, opened.text).toBe(201);
+      const approved = await request(r.t.app)
+        .post(`/api/v1/recovery-cases/${opened.body.id}/approve`)
+        .set(admin);
+      expect(approved.status, approved.text).toBe(200);
+
+      // the thief answers with the lost phone (its credential and key): the status says revoked
+      const first = await r.fetched();
+      const res = await r.answer(first, {
+        vp_token: vpToken(await r.presentation(EMPLOYMENT_NAMES, first)),
+        state: first.state,
+      });
+      await expectHttpRejected(
+        r,
+        first.sessionId,
+        res,
+        ['revocation_status', 'status', 'credential_revoked'],
+        [P, P, N, F, P],
+      );
+      expect(JSON.stringify(await r.resultRow(first.sessionId))).not.toContain(
+        'holder_key_deactivated',
+      );
+
+      // a status that still looks active (a cache, a race): the deactivated key alone refuses it
+      r.statusMockedValid = true;
+      const second = await r.fetched();
+      const again = await r.answer(second, {
+        vp_token: vpToken(await r.presentation(EMPLOYMENT_NAMES, second)),
+        state: second.state,
+      });
+      await expectHttpRejected(
+        r,
+        second.sessionId,
+        again,
+        ['holder_binding', 'holder_key_active', 'holder_key_deactivated'],
+        [P, P, F, P, P],
+      );
+    } finally {
+      await r.close();
     }
   });
 });

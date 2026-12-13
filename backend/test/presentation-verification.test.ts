@@ -13,6 +13,7 @@ import {
 } from '@univault/claims-validation/templates';
 import {
   bytesToBase64Url,
+  computeEcJwkThumbprint,
   createSdJwt,
   generateIssuerKeys,
   type IssuerKeyPair,
@@ -647,6 +648,100 @@ describe('holder_binding', () => {
 });
 
 // ---------------------------------------------------------------------------
+describe('holder_binding: holder_key_active (Decision 086)', () => {
+  const run = async (d: ReturnType<typeof deps>) =>
+    verifyPresentationForSession(
+      vp('employment-verification', await present(await credential('employment'), employmentNames)),
+      context(EMPLOYMENT()),
+      d.value,
+    );
+  const keyActive = (result: Awaited<ReturnType<typeof run>>) => result.checks[2]!.subChecks.at(-1);
+
+  it('a key the issuer deactivated: failed with holder_key_deactivated, asked with cnf.jwk’s thumbprint', async () => {
+    const asked: string[] = [];
+    const result = await run(
+      deps({
+        isHolderKeyDeactivated: async (issuerId, thumbprint) => {
+          asked.push(`${issuerId}/${thumbprint}`);
+          return true;
+        },
+      }),
+    );
+    expect(asked).toEqual([`employer-a/${computeEcJwkThumbprint(holder.jwk)}`]);
+    expect(statuses(result)).toEqual([P, P, F, P, P]);
+    expect(keyActive(result)).toEqual({
+      id: 'holder_key_active',
+      status: 'failed',
+      reasonCode: 'holder_key_deactivated',
+    });
+    expect(result).toMatchObject({
+      outcome: 'rejected',
+      firstFailureCode: 'holder_key_deactivated',
+    });
+  });
+
+  it('an active key passes; without the lookup no key is deactivated', async () => {
+    const active = await run(deps({ isHolderKeyDeactivated: async () => false }));
+    expect(active.outcome).toBe('accepted');
+    expect(keyActive(active)).toMatchObject({ status: 'passed' });
+    const without = await run(deps());
+    expect(keyActive(without)).toMatchObject({ status: 'passed' });
+  });
+
+  it('a lookup that throws: internal_error (fail closed)', async () => {
+    const result = await run(
+      deps({
+        isHolderKeyDeactivated: async () => {
+          throw new Error('database gone');
+        },
+      }),
+    );
+    expect(keyActive(result)).toEqual({
+      id: 'holder_key_active',
+      status: 'failed',
+      reasonCode: 'internal_error',
+    });
+    expect(result.outcome).toBe('rejected');
+  });
+
+  it('revoked: not asked at all, so the verifier sees credential_revoked only (Decision 087)', async () => {
+    let asked = 0;
+    const result = await run(
+      deps({
+        statuses: 'revoked',
+        isHolderKeyDeactivated: async () => {
+          asked += 1;
+          return true;
+        },
+      }),
+    );
+    expect(asked).toBe(0);
+    expect(result.firstFailureCode).toBe('credential_revoked');
+    expect(JSON.stringify(result)).not.toContain('holder_key_deactivated');
+  });
+
+  it('a wrong key binding: crypto-core’s verdict stays, the key is not asked about', async () => {
+    let asked = 0;
+    const d = deps({
+      isHolderKeyDeactivated: async () => {
+        asked += 1;
+        return true;
+      },
+    });
+    const result = await verifyPresentationForSession(
+      vp(
+        'employment-verification',
+        await present(await credential('employment'), employmentNames, { nonce: 'x'.repeat(40) }),
+      ),
+      context(EMPLOYMENT()),
+      d.value,
+    );
+    expect(asked).toBe(0);
+    expect(result.checks[2]!.reasonCode).toBe('wrong_nonce');
+    expect(keyActive(result)).toMatchObject({ status: 'not_checked' });
+  });
+});
+
 describe('revocation_status (looked up internally)', () => {
   it.each<[LookedUpStatus, string]>([
     ['revoked', 'credential_revoked'],
@@ -659,7 +754,15 @@ describe('revocation_status (looked up internally)', () => {
       context(EMPLOYMENT()),
       deps({ statuses: status }).value,
     );
-    expect(statuses(result)).toEqual([P, P, P, F, P]);
+    // revoked or replaced: the holder key is not asked about (Decision 087), so holder_binding is not_checked
+    const final = status === 'revoked' || status === 'superseded';
+    expect(statuses(result)).toEqual([P, P, final ? N : P, F, P]);
+    if (final)
+      expect(result.checks[2]!.subChecks.at(-1)).toEqual({
+        id: 'holder_key_active',
+        status: 'not_checked',
+        reasonCode: null,
+      });
     expect(result).toMatchObject({
       outcome: 'rejected',
       firstFailureCode: reason,

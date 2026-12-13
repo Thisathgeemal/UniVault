@@ -12,9 +12,12 @@
  * | superseded               | replaced     | pending    | swap-horizontal     | Replaced        |
  * | – (stale / offline)      | notChecked   | expired    | cloud-offline       | Not checked yet |
  * | – (request running)      | checking     | pending    | sync (refresh)      | Checking…       |
+ * | revoked + device_lost    | deactivated  | revoked    | phone-portrait      | Deactivated     |
  *
  * Design rules: a stale or offline status uses the expired colours; verification failures and
- * anomalies (later) use the revoked colours. `pending` never reaches a wallet (an unsigned
+ * anomalies (later) use the revoked colours. `deactivated` (Decision 087) is a revoked credential whose holder key a
+ * recovery case deactivated: this device was reported lost; only the live channel tells it, to this wallet alone.
+ * `pending` never reaches a wallet (an unsigned
  * credential has no public status: 404), so an unknown value is shown as notChecked.
  */
 import type { StatusSet } from '@univault/portal-ui/tokens';
@@ -36,6 +39,7 @@ export const WALLET_STATUSES = [
   'replaced',
   'notChecked',
   'checking',
+  'deactivated',
 ] as const;
 export type WalletStatus = (typeof WALLET_STATUSES)[number];
 
@@ -61,24 +65,28 @@ export const isPastExpiry = (expiresAt: string, now: number): boolean =>
 /**
  * THE state shown for a stored credential, from its cached status and this phone's clock (so it works
  * offline). The first rule that matches:
- *   1. cached revoked → revoked; cached superseded → replaced (final)
+ *   1. cached revoked → revoked (deactivated if the reason is device_lost); cached superseded → replaced (final)
  *   2. now >= expiresAt → expired, whatever is cached, also if nothing is
  *   3. never checked → notChecked
  *   4. the cached value: valid, or expired (the issuer said so; a phone clock that is behind must not
  *      turn that into valid)
  */
 export function displayStatus(
-  credential: { status: { value: BackendStatus } | null; expiresAt: string },
+  credential: {
+    status: { value: BackendStatus; reason?: 'device_lost' } | null;
+    expiresAt: string;
+  },
   now: number,
 ): WalletStatus {
   const cached = walletStatusFromBackend(credential.status?.value);
+  if (cached === 'revoked' && credential.status?.reason === 'device_lost') return 'deactivated';
   if (cached === 'revoked' || cached === 'replaced') return cached;
   return isPastExpiry(credential.expiresAt, now) ? 'expired' : cached;
 }
 
 /**
- * The states a credential can be shared in (mobile-wallet.md §30–§31): valid, or never checked yet. Revoked, replaced and
- * expired ones cannot; the consent and sharePendingRequest() (just before signing) both use this.
+ * The states a credential can be shared in (mobile-wallet.md §30–§31): valid, or never checked yet. Revoked, deactivated,
+ * replaced and expired ones cannot; the consent and sharePendingRequest() (just before signing) both use this.
  */
 export const USABLE_STATUSES: readonly WalletStatus[] = ['valid', 'notChecked'];
 
@@ -90,4 +98,5 @@ export const STATUS_PRESENTATION: Record<WalletStatus, { set: StatusSet; icon: I
   replaced: { set: 'pending', icon: 'swap-horizontal' },
   notChecked: { set: 'expired', icon: 'cloud-offline' },
   checking: { set: 'pending', icon: 'sync' },
+  deactivated: { set: 'revoked', icon: 'phone-portrait' },
 };

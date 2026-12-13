@@ -31,6 +31,7 @@ export const SUB_CHECKS = {
     'audience',
     'nonce',
     'freshness',
+    'holder_key_active', // the platform's sub-check (Decision 086)
   ],
   revocation_status: ['status', 'status_fresh'],
   policy: [
@@ -76,6 +77,7 @@ export const REASON_GROUPS = {
     'wrong_nonce',
     'key_binding_stale',
     'key_binding_from_future',
+    'holder_key_deactivated',
   ],
   revocation_status: [
     'credential_revoked',

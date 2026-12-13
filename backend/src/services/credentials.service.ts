@@ -59,6 +59,7 @@ import {
   credentialOffers,
   credentialRecords,
   credentialStatusEvents,
+  holderKeyDeactivations,
   holders,
   issuerKeys,
   issuers,
@@ -120,6 +121,32 @@ export const DEV_EVENT_REASONS = ['dev_simulated_expiry'] as const;
 
 /** Reason of the status event of a re-delivery: valid → valid, no staff (migration 0011). */
 export const REDELIVERED_REASON = 'redelivered';
+
+/**
+ * Revocation reason set ONLY by an approved lost-device recovery case (migration 0029, Decision 085): never accepted
+ * by POST /credentials/:id/revoke. Visible to the issuer (metadata, history) and to the holder's old wallet (the live
+ * channel, Decision 087); a verifier sees `credential_revoked` like any other revocation.
+ */
+export const RECOVERY_REVOCATION_REASON = 'device_lost';
+
+/** The key of a wallet proof was deactivated by a recovery case (Decision 086): never accepted again. */
+export const holderKeyDeactivated = () =>
+  new AppError(
+    409,
+    'HOLDER_KEY_DEACTIVATED',
+    'This holder key was deactivated and cannot be used again: the wallet must use a new key',
+  );
+
+/** What recoverWithin() did to one credential (inside the caller's transaction). */
+export interface RecoveredCredential {
+  credentialId: string;
+  issuerId: string;
+  /** The new pending credential: same claims and expiry, replaces_credential_id = the old one. */
+  replacementId: string;
+  /** RFC 7638 thumbprint of the key the old credential was bound to (to be deactivated). */
+  oldHolderKeyThumbprint: string;
+  invalidatedOfferIds: string[];
+}
 
 export interface StaffRef {
   id: string;
@@ -393,6 +420,21 @@ export interface CredentialsService {
    * minute into the past and records a 'dev_simulated_expiry' event. Only the dev router calls it.
    */
   simulateExpiry(staff: StaffProfile, credentialId: string): Promise<CredentialMetadata>;
+  /**
+   * Lost-device recovery (Decision 085), INSIDE the caller's transaction (the approval of a case): a signed, valid,
+   * unexpired credential of the staff member's issuer → revoked with reason device_lost (open offers invalidated, event
+   * recorded), plus a pending replacement with the SAME claims snapshot, type and expiry (replaces_credential_id). 404
+   * for another issuer's, 409 for one that is revoked, superseded, pending or expired. Announce after the commit with
+   * announceStatusChange().
+   */
+  recoverWithin(
+    tx: Executor,
+    staff: StaffProfile,
+    credentialId: string,
+    at: Date,
+  ): Promise<RecoveredCredential>;
+  /** Tells subscribed wallets that a credential's status changed (after the commit; never throws). */
+  announceStatusChange(change: { issuerId: string; credentialId: string; route: string }): void;
 }
 
 export interface CredentialsServiceOptions {
@@ -584,7 +626,19 @@ export function parseHolderPublicJwk(input: unknown): HolderPublicJwk {
 const ACTIVE_STATUSES: CredentialStatus[] = ['pending', 'valid'];
 
 /** Query executor: the database or a transaction handle (inside a transaction always pass `tx`). */
-type Executor = Pick<Db, 'select' | 'insert' | 'update'>;
+export type Executor = Pick<Db, 'select' | 'insert' | 'update'>;
+
+/** True when a holder key's thumbprint was deactivated by a recovery case (Decision 086). */
+export async function isHolderKeyDeactivated(
+  executor: Pick<Db, 'select'>,
+  thumbprint: string,
+): Promise<boolean> {
+  const [row] = await executor
+    .select({ thumbprint: holderKeyDeactivations.keyThumbprint })
+    .from(holderKeyDeactivations)
+    .where(eq(holderKeyDeactivations.keyThumbprint, thumbprint));
+  return row !== undefined;
+}
 
 /** Tie-break for events written at the same instant: creation, then signing, then the rest. */
 export const EVENT_ORDER = sql`case ${credentialStatusEvents.toStatus} when 'pending' then 0 when 'valid' then 1 else 2 end`;
@@ -1400,12 +1454,16 @@ export function createCredentialsService(
           'This credential expired before it was signed',
         );
       }
+      // A key deactivated by a recovery case is never bound again (Decision 086), for any issuer
+      const holderKeyThumbprint = computeEcJwkThumbprint(holderKey);
+      if (await isHolderKeyDeactivated(db, holderKeyThumbprint)) throw holderKeyDeactivated();
       const { sdJwt, kid } = await sign(record, holderKey, signedAt);
 
       // "status = 'pending'" makes signing single-use even if two redemptions race, and means
       // a credential revoked or superseded meanwhile can never become valid
-      const holderKeyThumbprint = computeEcJwkThumbprint(holderKey);
       const signed = await db.transaction(async (tx) => {
+        // again under the transaction: a key deactivated meanwhile is refused all the same
+        if (await isHolderKeyDeactivated(tx, holderKeyThumbprint)) throw holderKeyDeactivated();
         const updated = await tx
           .update(credentialRecords)
           .set({
@@ -1526,6 +1584,84 @@ export function createCredentialsService(
         });
       });
       return (await loadMetadata(eq(credentialRecords.id, credentialId)))!;
+    },
+
+    async recoverWithin(tx, staff, credentialId, at) {
+      const credential = await lockCredential(tx, staff, credentialId);
+      await assertNotFinal(tx, credential);
+      if (credential.status !== 'valid' || credential.holderKeyThumbprint === null) {
+        throw new AppError(
+          409,
+          'CREDENTIAL_NOT_RECOVERABLE',
+          'Only a credential that was delivered to a wallet can be recovered',
+        );
+      }
+      if (credential.expiresAt <= at) {
+        throw new AppError(409, 'CREDENTIAL_EXPIRED', 'This credential has expired');
+      }
+      await tx
+        .update(credentialRecords)
+        .set({
+          status: 'revoked',
+          revokedAt: at,
+          revokedByStaffId: staff.id,
+          revocationReason: RECOVERY_REVOCATION_REASON,
+          statusUpdatedAt: at,
+        })
+        .where(and(eq(credentialRecords.id, credential.id), eq(credentialRecords.status, 'valid')));
+      const invalidatedOfferIds = await invalidateOpenOffers(
+        tx,
+        credential.id,
+        at,
+        'credential_revoked',
+      );
+      await recordEvent(tx, {
+        credentialId: credential.id,
+        issuerId: credential.issuerId,
+        fromStatus: 'valid',
+        toStatus: 'revoked',
+        reason: RECOVERY_REVOCATION_REASON,
+        staffId: staff.id,
+        createdAt: at,
+      });
+      // The replacement: the SAME claims and expiry (the holder was checked by the issuer, not their record), only
+      // the key will be new. age_over_18 is recalculated at signing, as for every credential
+      const [replacement] = await tx
+        .insert(credentialRecords)
+        .values({
+          issuerId: credential.issuerId,
+          holderId: credential.holderId,
+          credentialType: credential.credentialType,
+          vct: credential.vct,
+          schemaVersion: credential.schemaVersion,
+          status: 'pending',
+          claimsSnapshot: credential.claimsSnapshot,
+          expiresAt: credential.expiresAt,
+          replacesCredentialId: credential.id,
+          createdByStaffId: staff.id,
+          createdAt: at,
+          statusUpdatedAt: at,
+        })
+        .returning({ id: credentialRecords.id });
+      await recordEvent(tx, {
+        credentialId: replacement!.id,
+        issuerId: credential.issuerId,
+        fromStatus: null,
+        toStatus: 'pending',
+        staffId: staff.id,
+        createdAt: at,
+      });
+      return {
+        credentialId: credential.id,
+        issuerId: credential.issuerId,
+        replacementId: replacement!.id,
+        oldHolderKeyThumbprint: credential.holderKeyThumbprint,
+        invalidatedOfferIds,
+      };
+    },
+
+    announceStatusChange(change) {
+      options.events?.announce(change);
     },
   };
 }

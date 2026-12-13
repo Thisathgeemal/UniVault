@@ -33,6 +33,7 @@
     "evidence:db-encrypted": "node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-db-encrypted.mjs",
     "evidence:session-summary": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s3-session-summary.mjs",
     "evidence:ai-integration": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s4-ai-integration-demo.mjs",
+    "evidence:device-recovery": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s4-device-recovery-demo.mjs",
     "perf:e2e": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/perf/nfr07-benchmark.mjs",
     "perf:report": "node backend/node_modules/tsx/dist/cli.mjs scripts/perf/nfr07-report.mjs",
     "test:perf": "node --test scripts/perf/nfr07.test.mjs"

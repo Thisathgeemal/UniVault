@@ -678,7 +678,7 @@ describe('the negative matrix', () => {
       'a revoked credential (even with a stale status: revoked is final)',
       () => build(),
       ['revocation_status', 'status', 'credential_revoked'],
-      STATUS,
+      [P, P, N, F, P], // revoked: the holder key is not asked about (Decision 087)
       () => deps({ status: 'revoked', source: 'cached', checkedAt: new Date(0) }),
     ],
 

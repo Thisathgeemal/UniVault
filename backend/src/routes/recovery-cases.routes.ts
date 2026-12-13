@@ -1,0 +1,192 @@
+import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import { z } from 'zod';
+import type { AuthMiddleware } from '../auth/middleware.js';
+import { AppError } from '../lib/errors.js';
+import { getValidated, validate } from '../middleware/validate.js';
+import {
+  IDENTITY_CHECK_METHODS,
+  MAX_CASE_CREDENTIALS,
+  RECOVERY_CASE_STATUSES,
+  referenceProblem,
+  type RecoveryCasesService,
+} from '../services/recovery-cases.service.js';
+
+export const openCaseBody = z.strictObject({
+  credentialIds: z
+    .array(z.uuid('must be a UUID'))
+    .min(1)
+    .max(MAX_CASE_CREDENTIALS)
+    .refine(
+      (ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length,
+      'must not contain duplicates',
+    ),
+  identityCheckMethod: z.enum(IDENTITY_CHECK_METHODS),
+  // The issuer's own short reference, never personal data (recovery-cases.service.ts referenceProblem())
+  identityCheckReference: z
+    .string()
+    .trim()
+    .superRefine((reference, ctx) => {
+      const problem = referenceProblem(reference);
+      if (problem) ctx.addIssue({ code: 'custom', message: problem });
+    }),
+});
+
+export const listCasesQuery = z.object({
+  status: z.enum(RECOVERY_CASE_STATUSES).optional(),
+  cursor: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+export const caseParams = z.object({ caseId: z.uuid('must be a UUID') });
+export const caseCredentialParams = z.object({
+  caseId: z.uuid('must be a UUID'),
+  credentialId: z.uuid('must be a UUID'),
+});
+
+export interface RecoveryCasesRouterDeps {
+  auth: AuthMiddleware;
+  cases?: RecoveryCasesService;
+  /** Per staff member (RECOVERY_RATE_LIMIT_MAX per RECOVERY_RATE_LIMIT_WINDOW_MINUTES). */
+  rateLimit: { max: number; windowMinutes: number };
+}
+
+/**
+ * /api/v1/recovery-cases – lost-device recovery (FR-WAL-04; Decisions 085–087; docs/api/recovery-cases-api.md). Issuer
+ * portal only (the issuer audience); the organisation always comes from the token, another organisation's case or
+ * credential is 404.
+ *   POST /                                       officer/admin – open a case                         → 201
+ *   GET  /?status=&cursor=&limit=                officer/admin – the organisation's cases, newest first
+ *   GET  /:caseId                                officer/admin – one case (no personal data, never a code)
+ *   GET  /:caseId/events                         officer/admin – the case's audit, in the order written
+ *   POST /:caseId/approve                        admin, not the opener – keys deactivated, credentials revoked
+ *                                                (device_lost), replacements + offers; the offers ONCE
+ *   POST /:caseId/offers/:credentialId/refresh   admin – a new offer after the old one expired unredeemed
+ *   POST /:caseId/cancel                         the opener or an admin, while opened
+ * Logs ids and the action only: never the reference, an offer code or QR content.
+ */
+export function recoveryCasesRouter(deps: RecoveryCasesRouterDeps): Router {
+  const router = Router();
+  const { auth } = deps;
+  router.use(auth.requireAuth);
+  router.use(auth.requireRole('issuer_officer', 'issuer_admin'));
+  // requireAuth has run: one counter per staff member (a shared office address must not starve the others)
+  router.use(
+    rateLimit({
+      windowMs: deps.rateLimit.windowMinutes * 60_000,
+      limit: deps.rateLimit.max,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      keyGenerator: (req) => `recovery-staff:${req.auth!.id}`,
+      handler: (_req, _res, next) =>
+        next(new AppError(429, 'RATE_LIMITED', 'Too many recovery requests. Try again later.')),
+    }),
+  );
+  const service = () => {
+    if (!deps.cases)
+      throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Recovery service is not available');
+    return deps.cases;
+  };
+
+  router.post('/', validate({ body: openCaseBody }), async (req, res) => {
+    const { body } = getValidated<{ body: z.infer<typeof openCaseBody> }>(res);
+    const recoveryCase = await service().open(req.auth!, body);
+    req.log?.info(
+      {
+        caseId: recoveryCase.id,
+        issuerId: req.auth!.issuer.id,
+        staffId: req.auth!.id,
+        credentialIds: recoveryCase.credentials.map((c) => c.credentialId),
+        action: 'recovery_case_open',
+      },
+      'Recovery case opened',
+    );
+    res
+      .status(201)
+      .location(`${req.baseUrl}/${recoveryCase.id}`)
+      .set('Cache-Control', 'no-store')
+      .json(recoveryCase);
+  });
+
+  router.get('/', validate({ query: listCasesQuery }), async (req, res) => {
+    const { query } = getValidated<{ query: z.infer<typeof listCasesQuery> }>(res);
+    res.set('Cache-Control', 'no-store').json(await service().list(req.auth!, query));
+  });
+
+  router.get('/:caseId', validate({ params: caseParams }), async (req, res) => {
+    const { params } = getValidated<{ params: z.infer<typeof caseParams> }>(res);
+    res.set('Cache-Control', 'no-store').json(await service().get(req.auth!, params.caseId));
+  });
+
+  router.get('/:caseId/events', validate({ params: caseParams }), async (req, res) => {
+    const { params } = getValidated<{ params: z.infer<typeof caseParams> }>(res);
+    res
+      .set('Cache-Control', 'no-store')
+      .json({ events: await service().events(req.auth!, params.caseId) });
+  });
+
+  router.post(
+    '/:caseId/approve',
+    auth.requireRole('issuer_admin'),
+    validate({ params: caseParams }),
+    async (req, res) => {
+      const { params } = getValidated<{ params: z.infer<typeof caseParams> }>(res);
+      const { recoveryCase, offers } = await service().approve(req.auth!, params.caseId);
+      req.log?.info(
+        {
+          caseId: recoveryCase.id,
+          issuerId: req.auth!.issuer.id,
+          staffId: req.auth!.id,
+          credentialIds: recoveryCase.credentials.map((c) => c.credentialId),
+          offerIds: offers.map((o) => o.offerId),
+          action: 'recovery_case_approve',
+        },
+        'Recovery case approved',
+      );
+      // The one-time codes: never cached, never shown again
+      res.set('Cache-Control', 'no-store').json({ recoveryCase, offers });
+    },
+  );
+
+  router.post(
+    '/:caseId/offers/:credentialId/refresh',
+    auth.requireRole('issuer_admin'),
+    validate({ params: caseCredentialParams }),
+    async (req, res) => {
+      const { params } = getValidated<{ params: z.infer<typeof caseCredentialParams> }>(res);
+      const { recoveryCase, offer } = await service().refreshOffer(
+        req.auth!,
+        params.caseId,
+        params.credentialId,
+      );
+      req.log?.info(
+        {
+          caseId: recoveryCase.id,
+          issuerId: req.auth!.issuer.id,
+          staffId: req.auth!.id,
+          offerId: offer.offerId,
+          action: 'recovery_offer_refresh',
+        },
+        'Recovery offer refreshed',
+      );
+      res.set('Cache-Control', 'no-store').json({ recoveryCase, offer });
+    },
+  );
+
+  router.post('/:caseId/cancel', validate({ params: caseParams }), async (req, res) => {
+    const { params } = getValidated<{ params: z.infer<typeof caseParams> }>(res);
+    const recoveryCase = await service().cancel(req.auth!, params.caseId);
+    req.log?.info(
+      {
+        caseId: recoveryCase.id,
+        issuerId: req.auth!.issuer.id,
+        staffId: req.auth!.id,
+        action: 'recovery_case_cancel',
+      },
+      'Recovery case cancelled',
+    );
+    res.set('Cache-Control', 'no-store').json(recoveryCase);
+  });
+
+  return router;
+}

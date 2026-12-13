@@ -44,6 +44,7 @@ import { createHoldersService } from './services/holders.service.js';
 import { createIssuerKeysService } from './services/issuer-keys.service.js';
 import { createOpenId4VciMetadataService } from './services/openid4vci-metadata.service.js';
 import { createOpenId4VciService } from './services/openid4vci.service.js';
+import { createRecoveryCasesService } from './services/recovery-cases.service.js';
 import { createRequestObjectSigner } from './services/request-object.js';
 import { createStatusResponseService } from './services/status-response.js';
 import { createTemplatesService } from './services/templates.service.js';
@@ -313,6 +314,16 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
         now,
       })
     : undefined;
+  // Lost-device recovery (Decisions 085-087): its approval revokes, deactivates and offers in one transaction
+  const recoveryCases =
+    deps.database && credentials && credentialOffers
+      ? createRecoveryCasesService(deps.database.db, {
+          credentials,
+          offers: credentialOffers,
+          ttlHours: config.RECOVERY_CASE_TTL_HOURS,
+          now,
+        })
+      : undefined;
   // DEV ONLY (remove in Sprint 2 with wallet redemption): one warning when the app is built,
   // so an enabled simulated-redemption route is never silent
   const devSimulateRedemption =
@@ -341,6 +352,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
           offers: credentialOffers,
           credentials,
           now,
+          ...(recoveryCases ? { onFirstDelivery: recoveryCases.recordRedemption } : {}),
         })
       : undefined;
   app.use(
@@ -396,6 +408,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       ...(holders ? { holders } : {}),
       ...(credentials ? { credentials } : {}),
       ...(credentialOffers ? { credentialOffers } : {}),
+      ...(recoveryCases ? { recoveryCases } : {}),
       ...(credentialStatus ? { credentialStatus } : {}),
       ...(dashboard ? { dashboard } : {}),
       publicBaseUrl: config.PUBLIC_BASE_URL,
@@ -407,6 +420,10 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       statusRateLimit: {
         max: config.STATUS_RATE_LIMIT_MAX,
         windowMinutes: config.STATUS_RATE_LIMIT_WINDOW_MINUTES,
+      },
+      recoveryRateLimit: {
+        max: config.RECOVERY_RATE_LIMIT_MAX,
+        windowMinutes: config.RECOVERY_RATE_LIMIT_WINDOW_MINUTES,
       },
       devSimulateRedemption,
       verifierStatusRateLimitMax: config.VERIFIER_STATUS_RATE_LIMIT_MAX,

@@ -10,6 +10,7 @@ import type { CredentialsService } from '../services/credentials.service.js';
 import type { DashboardService } from '../services/dashboard.service.js';
 import type { HoldersService } from '../services/holders.service.js';
 import type { IssuerKeysService } from '../services/issuer-keys.service.js';
+import type { RecoveryCasesService } from '../services/recovery-cases.service.js';
 import type { AnomalyScoring } from '../services/anomaly-scoring.js';
 import type { VerificationResultsService } from '../services/verification-results.service.js';
 import type { VerificationSessionsService } from '../services/verification-sessions.service.js';
@@ -25,6 +26,7 @@ import { devRouter } from './dev.routes.js';
 import { healthRouter } from './health.routes.js';
 import { holdersRouter } from './holders.routes.js';
 import { issuersRouter } from './issuers.routes.js';
+import { recoveryCasesRouter } from './recovery-cases.routes.js';
 import { staffRouter } from './staff.routes.js';
 import { statusRouter } from './status.routes.js';
 import { verifierRouter } from './verifier.routes.js';
@@ -39,6 +41,7 @@ export interface ApiRouterDeps {
   holders?: HoldersService;
   credentials?: CredentialsService;
   credentialOffers?: CredentialOffersService;
+  recoveryCases?: RecoveryCasesService;
   credentialStatus?: CredentialStatusService;
   dashboard?: DashboardService;
   verifierProfiles?: VerifierProfileService;
@@ -50,6 +53,8 @@ export interface ApiRouterDeps {
   auth: PortalAuthMiddleware;
   loginRateLimit: { max: number; windowMinutes: number };
   statusRateLimit: { max: number; windowMinutes: number };
+  /** /recovery-cases per staff member (Decision 085). */
+  recoveryRateLimit: { max: number; windowMinutes: number };
   now: () => Date;
   notificationStats: NotificationStats;
   /** For /health's ai block. */
@@ -87,6 +92,14 @@ export function apiRouter(deps: ApiRouterDeps): Router {
   router.use('/credential-schemas', credentialSchemasRouter(issuer, deps.credentials));
   router.use('/dashboard', dashboardRouter(issuer, deps.dashboard));
   router.use('/credential-offers', credentialOffersRouter(issuer, deps.credentialOffers));
+  router.use(
+    '/recovery-cases',
+    recoveryCasesRouter({
+      auth: issuer,
+      rateLimit: deps.recoveryRateLimit,
+      ...(deps.recoveryCases ? { cases: deps.recoveryCases } : {}),
+    }),
+  );
   if (deps.devSimulateRedemption && deps.credentials) {
     router.use('/dev', devRouter(issuer, deps.credentials));
   }

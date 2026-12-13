@@ -1,6 +1,6 @@
 # UniVault Database Design (v1)
 
-**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0028` (section 8)
+**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0029` (section 8)
 **Requirements supported:** FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08
 
 ## 1. Technology decision
@@ -18,6 +18,11 @@
 ```mermaid
 erDiagram
     ORGANISATIONS ||--o{ ISSUER_KEYS : "signs with"
+    ORGANISATIONS ||--o{ RECOVERY_CASES : "recovers lost devices in"
+    RECOVERY_CASES ||--|{ RECOVERY_CASE_CREDENTIALS : lists
+    CREDENTIAL_RECORDS ||--o{ RECOVERY_CASE_CREDENTIALS : "recovered in"
+    RECOVERY_CASES ||--o{ HOLDER_KEY_DEACTIVATIONS : deactivates
+    RECOVERY_CASES ||--o{ RECOVERY_CASE_EVENTS : "audited by"
     ORGANISATIONS ||--o{ ORGANISATION_STAFF : employs
     ORGANISATIONS ||--o| VERIFIER_PROFILES : "presents itself with"
     ORGANISATIONS ||--o{ VERIFIER_KEYS : "signs requests with"
@@ -315,6 +320,38 @@ erDiagram
         text org_id FK
         timestamptz occurred_at "purged after 24 h"
     }
+    RECOVERY_CASES {
+        uuid id PK
+        text org_id FK
+        text status "opened | approved | completed | cancelled | expired"
+        text identity_check_method "fixed list"
+        text identity_check_reference "3-48, no e-mail, NIC or phone"
+        uuid opened_by FK
+        uuid approved_by FK "<> opened_by"
+        timestamptz expires_at
+    }
+    RECOVERY_CASE_CREDENTIALS {
+        uuid case_id PK
+        uuid credential_id PK
+        text old_holder_key_thumbprint "RFC 7638"
+        uuid replacement_credential_id UK
+        uuid replacement_offer_id FK
+        timestamptz redeemed_at
+    }
+    HOLDER_KEY_DEACTIVATIONS {
+        text key_thumbprint PK "RFC 7638"
+        text org_id FK
+        uuid case_id FK
+        text reason "device_lost"
+    }
+    RECOVERY_CASE_EVENTS {
+        bigint id PK "written order"
+        uuid case_id FK
+        text event_type "11 types"
+        uuid staff_id FK "NULL: wallet or clock"
+        uuid_array credential_ids "at most 50"
+        int item_count
+    }
     CREDENTIAL_STATUS_EVENTS {
         uuid id PK "0005, append-only"
         uuid credential_id FK "with issuer_id"
@@ -361,6 +398,10 @@ reference `organisations (id)`: the organisation in its role as issuer.
 | `issuance_nonces`                | Unused `c_nonce` values (migration 0009)                                                                    | SHA-256 hash only (primary key); belongs to one issuer; deleted when used, expired ones deleted by the next nonce request; index on `expires_at`                                                                                                                                                                                                                                                                                                              |
 | `issuance_dpop_nonces`           | Server-provided DPoP nonces (migration 0010, Decision 031)                                                  | SHA-256 hash only; belongs to one issuer; usable until it expires, then deleted by the next one                                                                                                                                                                                                                                                                                                                                                               |
 | `issuance_dpop_proofs`           | DPoP proofs already used (migration 0010)                                                                   | SHA-256 of key thumbprint and `jti` (primary key: one atomic INSERT detects a replay); deleted when the proof would be too old                                                                                                                                                                                                                                                                                                                                |
+| `recovery_cases`                 | Lost-device recovery cases of an issuer (migration 0029, Decision 085). **No personal data**                | Status `opened`/`approved`/`completed`/`cancelled`/`expired` with the fields of each set exactly (CHECKs); method from a fixed list; reference 3–48 characters, no `@`, no 9+ digits, no old NIC; `approved_by <> opened_by` (four eyes); staff of the same organisation (composite FKs); trigger: only the allowed transitions, final states and opening fields never change; no DELETE                                                                      |
+| `recovery_case_credentials`      | The credentials of a case (migration 0029)                                                                  | PK `(case_id, credential_id)`; credential of the case's organisation (composite FK); the OLD key thumbprint (43 base64url); replacement and its offer; `case_active` kept by a trigger, partial UNIQUE index: one open or approved case per credential; replacement UNIQUE                                                                                                                                                                                    |
+| `holder_key_deactivations`       | Holder keys deactivated by a recovery case (migration 0029, Decision 086)                                   | RFC 7638 thumbprint (PK), organisation, case, time, reason `device_lost`; append-only (trigger); read by issuance, verification and the live channel                                                                                                                                                                                                                                                                                                          |
+| `recovery_case_events`           | The recovery audit (migration 0029)                                                                         | Eleven event types (CHECK); staff id NULL exactly for the wallet / clock events; credential ids ≤ 50; `keys_deactivated` has a count and no ids; identity id (written order); append-only (trigger). Never the reference                                                                                                                                                                                                                                      |
 | `schema_migrations`              | Applied migrations and checksums                                                                            | Created by the migration runner                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ### 3.1 Organisations, capabilities and staff (migration 0013, Decision 037)
@@ -420,6 +461,15 @@ purge). Written and read only by `credential-activity.ts`; rows older than 24 h 
 ([docs/security/credential-activity.md](../security/credential-activity.md)). Not part of the hash chain (it is not an audit record).
 Index `credential_activity_org_time (org_id, occurred_at)` (migration 0027) serves `org_distinct_credentials_1h`: the event stores
 only the COUNT of an organisation's distinct hashes in the last hour (Decision 075), never a hash.
+
+### 3.4 Lost-device recovery (migration 0029, Decisions 085–087)
+
+A case belongs to one organisation and lists 1–20 of its credentials. Approval (one transaction) revokes each credential with reason
+`device_lost` (a value only the recovery service writes; not in the API's revoke reasons), writes its old key thumbprint to
+`holder_key_deactivations`, creates a pending replacement (`replaces_credential_id` = the old credential, same claims snapshot, type and
+expiry) and an offer, and records both in `recovery_case_credentials`. The wallet's first delivery of a replacement sets `redeemed_at`;
+the last one completes the case. `recovery_case_events` is the audit (types, staff ids, credential ids, counts); the identity-check
+reference lives in `recovery_cases` only ([device-recovery.md](../security/device-recovery.md)).
 
 ## 4. Credential lifecycle and status
 
@@ -597,6 +647,7 @@ never be edited; changes go in a new file.
 | `0025_verification_event_timings.sql`                 | `verification_events.handling_ms` (the response endpoint's own work) and `request_object_ms` (the request_uri's own work), nullable integers ≥ 0 (CHECK `verification_events_server_timings`), only in rows of schema version 2 (CHECK `verification_events_timings_need_v2`); `verification_events_schema_version` replaced to allow 1 or 2 (NFR-07, Decision 067)                                                                                                                                                                                       |
 | `0026_credential_activity_and_device_recognition.sql` | Table `credential_activity` (keyed daily hashes, indexes `credential_activity_hash_time`, `credential_activity_time`); `verification_events.credential_verifications_1h`, `credential_distinct_verifiers_1h`, `device_unrecognised` with CHECKs `verification_events_credential_counts` and `verification_events_device_unrecognised`; `verification_events_schema_version` replaced to allow 1, 2 or 3 (Decisions 071, 072)                                                                                                                              |
 | `0027_org_context_counts.sql`                         | `verification_events.org_distinct_credentials_1h` (distinct `credential_activity` hashes of the organisation in the last hour: a count only) and `org_seconds_since_last_session` (seconds since the organisation's previous `session_created`; null for its first), CHECK `verification_events_org_context`; index `credential_activity_org_time`; `verification_events_schema_version` replaced to allow 1–4 (Decision 075)                                                                                                                             |
+| `0029_device_recovery.sql`                            | `organisation_staff (id, organisation_id)` UNIQUE (for composite FKs); tables `recovery_cases`, `recovery_case_credentials`, `holder_key_deactivations`, `recovery_case_events` with their CHECKs, triggers (allowed transitions, `case_active`, append-only) and the partial unique index `recovery_case_credentials_one_active`; the reason CHECKs of `credential_records` and `credential_status_events` re-added `NOT VALID` with `device_lost` (Decisions 085–087)                                                                                   |
 | `0028_anomaly_results.sql`                            | Function `anomaly_fields_valid()`; ten `anomaly_*` columns on `verification_results` (CHECK `verification_results_anomaly`: all null for older results, else a valid set) and on `verification_events` with `scored_event_id` (CHECK `verification_events_anomaly`); `anomaly_scored` added to the type CHECK, the scope CHECK lets it have no session; `schema_version` 1–5; indexes `verification_events_hint_time` (partial, the hint feature) and `verification_events_scored_event` (Decisions 082–084)                                              |
 
 `backend/src/db/schema.ts` (Drizzle) must match; `backend/test/db/schema.test.ts`

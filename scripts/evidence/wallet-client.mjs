@@ -94,7 +94,21 @@ export function createTestClient({
   async function collect(credentialId, token) {
     const offer = await http('POST', '/credential-offers', { token, json: { credentialId } });
     const code = keep(offer.body.credentialOffer.grants[PRE_AUTH]['pre-authorized_code']);
-    const { jwk, privateKey } = newKey();
+    const received = await receive(code, newKey());
+    if (!received.ok) throw new Error(`the credential was not issued (HTTP ${received.status})`);
+    return { id: credentialId, ...received.held };
+  }
+  /** The pre-authorised code in an offer's QR content (openid-credential-offer://?credential_offer=…). */
+  const codeOf = (qrContent) =>
+    keep(
+      JSON.parse(decodeURIComponent(new URL(qrContent).searchParams.get('credential_offer')))
+        .grants[PRE_AUTH]['pre-authorized_code'],
+    );
+  /**
+   * Token (DPoP) → nonce → credential with the offer's `code` and the wallet key `key` ({ jwk, privateKey }).
+   * `{ ok: true, held }` or `{ ok: false, step: 'token' | 'credential', status, error }` (the OAuth error code only).
+   */
+  async function receive(code, { jwk, privateKey }) {
     const dpop = (url, nonce, accessToken) =>
       jws(
         { typ: 'dpop+jwt', alg: 'ES256', jwk },
@@ -115,6 +129,13 @@ export function createTestClient({
     const challenged = await http('POST', url, { form, dpop: dpop(url) });
     const first = keep(challenged.headers.get('dpop-nonce'));
     const granted = await http('POST', url, { form, dpop: dpop(url, first) });
+    if (granted.status !== 200)
+      return {
+        ok: false,
+        step: 'token',
+        status: granted.status,
+        error: granted.body?.error ?? null,
+      };
     const accessToken = keep(granted.body.access_token);
     const nonce = await http('POST', `${issuer}/nonce`);
     const second = keep(nonce.headers.get('dpop-nonce'));
@@ -130,9 +151,10 @@ export function createTestClient({
       dpop: dpop(target, second, accessToken),
       json: { credential_configuration_id: credentialType, proofs: { jwt: [proof] } },
     });
-    if (res.status !== 200) throw new Error(`the credential was not issued (HTTP ${res.status})`);
+    if (res.status !== 200)
+      return { ok: false, step: 'credential', status: res.status, error: res.body?.error ?? null };
     const credential = keep(res.body.credentials[0].credential);
-    return { id: credentialId, jwk, privateKey, credential };
+    return { ok: true, held: { jwk, privateKey, credential } };
   }
   /** The issuer's OpenID4VCI metadata: where the events and the status are. */
   const metadata = async () =>
@@ -195,6 +217,8 @@ export function createTestClient({
     pending,
     newKey,
     collect,
+    codeOf,
+    receive,
     metadata,
     connect,
     entry,

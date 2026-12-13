@@ -83,6 +83,7 @@ ReasonCode = Literal[
     "wrong_nonce",
     "key_binding_stale",
     "key_binding_from_future",
+    "holder_key_deactivated",
     "credential_revoked",
     "credential_superseded",
     "credential_status_unknown",

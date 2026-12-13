@@ -4,13 +4,16 @@
  *
  *   server → { type: 'challenge', nonce }
  *   wallet → { type: 'subscribe', subscriptions: [{ credentialId, proof }] }     once, within 10 s
- *   server → { type: 'subscribed', accepted, rejected }
+ *   server → { type: 'subscribed', accepted, rejected[, deactivated] }
  *   server → { type: 'status-changed', credentialId }                            from then on
  *   wallet → { type: 'ping' }   server → { type: 'pong' }                        every 30 s, once subscribed
  *
  * - PUSH TRIGGERS PULL: an event is a hint without content; the wallet then asks for the signed status.
  * - A subscription needs a proof of the credential's holder key; everything else is "rejected",
  *   identically, so that nobody learns whether a credential exists.
+ * - A proof by a key that a recovery case DEACTIVATED (Decision 086) is refused too, and its credential id is
+ *   listed in `deactivated`: only the holder of that key can learn it (the proof shows it holds the key), so the
+ *   old phone can say "this device was reported lost" (Decision 087). The member is absent when the list is empty.
  * - Attached to the HTTP server, next to Express: an upgrade request never reaches the app.
  * - Credential ids are logged at debug only; nonces, proofs, messages and IP addresses never.
  */
@@ -23,7 +26,7 @@ import type { Logger } from 'pino';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { z } from 'zod';
 import type { Db } from '../db/client.js';
-import { credentialRecords, issuers } from '../db/schema.js';
+import { credentialRecords, holderKeyDeactivations, issuers } from '../db/schema.js';
 import { issuerIdentifier } from '../lib/issuer-identifier.js';
 import type { StatusEvents } from './status-events.js';
 import { verifySubscription } from './subscription-proof.js';
@@ -232,16 +235,26 @@ export function attachStatusEvents(
             : null,
         ),
       );
-      const accepted = await allowed(
+      const { accepted, deactivated } = await allowed(
         issuerId,
         checked.filter((entry) => entry !== null),
       );
       // closed meanwhile, by the wallet or by the deadline
       if (ws.readyState !== WebSocket.OPEN) return;
       for (const id of accepted) unsubscribe.push(events.subscribe(id, changed));
-      const rejected = subscriptions.length - accepted.size;
-      ws.send(JSON.stringify({ type: 'subscribed', accepted: accepted.size, rejected }));
-      logger.debug({ issuerId, credentialIds: [...accepted], rejected }, 'Status subscription');
+      const rejected = subscriptions.length - accepted.size - deactivated.length;
+      ws.send(
+        JSON.stringify({
+          type: 'subscribed',
+          accepted: accepted.size,
+          rejected,
+          ...(deactivated.length > 0 ? { deactivated } : {}),
+        }),
+      );
+      logger.debug(
+        { issuerId, credentialIds: [...accepted], rejected, deactivated: deactivated.length },
+        'Status subscription',
+      );
       live = accepted.size > 0;
       if (live) clearTimeout(deadline);
       else ws.close(POLICY_VIOLATION, 'no subscription');
@@ -274,13 +287,14 @@ export function attachStatusEvents(
 
   /**
    * The credentials that may be subscribed to: of this issuer, signed (not pending, nor revoked while
-   * pending), and bound to the key of the proof. One query for all, whatever the ids are.
+   * pending), and bound to the key of the proof, unless that key was deactivated by this issuer's recovery case
+   * (then `deactivated`, in the order asked). Two queries for all, whatever the ids are.
    */
   async function allowed(
     issuerId: string,
     entries: { credentialId: string; thumbprint: string }[],
-  ): Promise<Set<string>> {
-    if (entries.length === 0) return new Set();
+  ): Promise<{ accepted: Set<string>; deactivated: string[] }> {
+    if (entries.length === 0) return { accepted: new Set(), deactivated: [] };
     const rows = await db
       .select({ id: credentialRecords.id, thumbprint: credentialRecords.holderKeyThumbprint })
       .from(credentialRecords)
@@ -296,11 +310,37 @@ export function attachStatusEvents(
         ),
       );
     const bound = new Map(rows.map((row) => [row.id, row.thumbprint]));
-    return new Set(
-      entries
-        .filter(({ credentialId, thumbprint }) => bound.get(credentialId) === thumbprint)
-        .map(({ credentialId }) => credentialId),
+    const proven = entries.filter(
+      ({ credentialId, thumbprint }) => bound.get(credentialId) === thumbprint,
     );
+    const off =
+      proven.length === 0
+        ? new Set<string>()
+        : new Set(
+            (
+              await db
+                .select({ thumbprint: holderKeyDeactivations.keyThumbprint })
+                .from(holderKeyDeactivations)
+                .where(
+                  and(
+                    eq(holderKeyDeactivations.orgId, issuerId),
+                    inArray(
+                      holderKeyDeactivations.keyThumbprint,
+                      proven.map(({ thumbprint }) => thumbprint),
+                    ),
+                  ),
+                )
+            ).map((row) => row.thumbprint),
+          );
+    const deactivated = [
+      ...new Set(proven.filter(({ thumbprint }) => off.has(thumbprint)).map((e) => e.credentialId)),
+    ];
+    return {
+      accepted: new Set(
+        proven.filter(({ thumbprint }) => !off.has(thumbprint)).map((e) => e.credentialId),
+      ),
+      deactivated,
+    };
   }
 
   // --- Heartbeat and shutdown --------------------------------------------------------------------

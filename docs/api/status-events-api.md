@@ -110,6 +110,18 @@ answer, same close code, and one query for all ids whatever they are. A credenti
 Numbers only. With `accepted: 0` the server closes the connection (1008). **The wallet then pulls once:** a change between its last pull and the subscription is not
 repeated here.
 
+**Deactivated keys (13 Dec 2026, Decisions 086, 087).** A subscription whose proof was signed by a holder key that a recovery case of
+THIS issuer deactivated is not accepted, and its credential id is listed:
+
+```json
+{ "type": "subscribed", "accepted": 0, "rejected": 0, "deactivated": ["5d0c…"] }
+```
+
+`rejected` = asked − accepted − deactivated. The member is absent when the list is empty (older wallets ignore it). Only the holder
+of the key can make that proof, so only it learns that its device was reported lost; the wallet shows the credential as
+**Deactivated** and stops subscribing it. With nothing accepted the connection is closed as before; a wallet whose every credential
+is deactivated does not reconnect. See [recovery-cases-api.md](recovery-cases-api.md).
+
 ### 3.4 Server → wallet: status-changed
 
 ```json

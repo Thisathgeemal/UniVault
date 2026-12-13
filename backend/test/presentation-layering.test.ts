@@ -126,11 +126,18 @@ describe('the backend checks cryptography only through crypto-core verifyPresent
     });
     // the three checks ARE crypto-core's result
     const crypto = (await spy.mock.results[0]!.value) as PresentationVerificationResult;
-    expect(result.checks.slice(0, 3)).toEqual([
+    expect(result.checks.slice(0, 2)).toEqual([
       crypto.checks.issuer_signature,
       crypto.checks.credential_integrity,
-      crypto.checks.holder_binding,
     ]);
+    // holder_binding: crypto-core's sub-checks, then the platform's holder_key_active (Decision 086)
+    expect(result.checks[2]).toEqual({
+      ...crypto.checks.holder_binding,
+      subChecks: [
+        ...crypto.checks.holder_binding.subChecks,
+        { id: 'holder_key_active', status: 'passed', reasonCode: null },
+      ],
+    });
     expect(result.disclosedClaims).toEqual(crypto.disclosedClaims);
     expect(result.credentialType).toBe(crypto.vct);
   });

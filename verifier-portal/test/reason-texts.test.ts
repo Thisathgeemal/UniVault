@@ -26,22 +26,38 @@ const listOf = (name: string) => {
   if (!match) throw new Error(`${name} not found in the backend`);
   return [...match[1]!.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
 };
+const CRYPTO_CORE = readFileSync(
+  resolve(process.cwd(), '../crypto-core/src/common/presentation-verifier.ts'),
+  'utf8',
+);
 const SINHALA = /[඀-෿]/;
 
 describe('the reason codes', () => {
-  it('are exactly the backend’s REASON_CODES (38), each once', () => {
+  it('are exactly the backend’s REASON_CODES (39), each once', () => {
     const backend = listOf('REASON_CODES');
-    expect(backend).toHaveLength(38);
+    expect(backend).toHaveLength(39);
     expect([...REASON_CODES].sort()).toEqual([...backend].sort());
     expect(new Set(REASON_CODES).size).toBe(REASON_CODES.length);
   });
 
   it('the checks and sub-checks are the backend’s', () => {
     expect([...CHECK_IDS]).toEqual(listOf('CHECK_IDS'));
+    // the backend spreads crypto-core's PRESENTATION_SUB_CHECKS (the first three checks) and appends its own
+    // holder_key_active (Decision 086): resolve `...PRESENTATION_SUB_CHECKS.<id>` from crypto-core's source
+    const codesIn = (list: string) => [...list.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+    const crypto = (id: string) => {
+      const match = new RegExp(`${id}: \\[([^\\]]*)\\]`).exec(CRYPTO_CORE);
+      return match ? codesIn(match[1]!) : [];
+    };
     for (const id of CHECK_IDS) {
-      const match = new RegExp(`${id}: \\[([^\\]]*)\\]`).exec(BACKEND)!;
-      expect([...SUB_CHECKS[id]]).toEqual([...match[1]!.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]));
+      const match = new RegExp(`\\n  ${id}: \\[([^\\]]*)\\]`).exec(BACKEND);
+      const own = match ? match[1]! : `...PRESENTATION_SUB_CHECKS.${id}`;
+      const spread = own.includes(`...PRESENTATION_SUB_CHECKS.${id}`) ? crypto(id) : [];
+      const expected = [...spread, ...codesIn(own)];
+      expect(expected.length).toBeGreaterThan(0);
+      expect([...SUB_CHECKS[id]]).toEqual(expected);
     }
+    expect(SUB_CHECKS.holder_binding.at(-1)).toBe('holder_key_active');
   });
 
   it.each([...REASON_CODES])('%s has words in English and Sinhala', (code) => {

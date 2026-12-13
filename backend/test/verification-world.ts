@@ -65,6 +65,8 @@ export interface VerificationWorld {
   delayMs: number;
   /** When set, the status lookup of verifyPresentationForSession() throws (fail closed). */
   statusLookupFails: boolean;
+  /** When set, the status lookup answers "valid" whatever is stored (SEC-RECOVERY-01: a status mocked active). */
+  statusMockedValid: boolean;
   bearer(email: string, portal?: 'verifier' | 'issuer'): Promise<{ Authorization: string }>;
   opened(email?: string): Promise<Omit<Fetched, 'nonce' | 'state' | 'clientId'>>;
   fetchRequest(path: string): Promise<{ nonce: string; state: string; clientId: string }>;
@@ -99,7 +101,7 @@ export async function createVerificationWorld(
     );
 
   // The clock and the injected faults, read by the app's closures from the first request on
-  const live = { now: new Date(), delayMs: 0, statusLookupFails: false };
+  const live = { now: new Date(), delayMs: 0, statusLookupFails: false, statusMockedValid: false };
   const t = await authedTestApp(
     {
       PUBLIC_BASE_URL: BASE,
@@ -125,6 +127,7 @@ export async function createVerificationWorld(
           },
           async lookupStatus(issuerId, credentialId, at) {
             if (live.statusLookupFails) throw new Error('status lookup unavailable');
+            if (live.statusMockedValid) return { status: 'valid', source: 'live', checkedAt: at };
             const [entry] = await createCredentialStatusService(t.database.db, {
               now: () => live.now,
             }).lookupMany(issuerId, [credentialId], at);
@@ -227,6 +230,12 @@ export async function createVerificationWorld(
     },
     set statusLookupFails(value: boolean) {
       live.statusLookupFails = value;
+    },
+    get statusMockedValid() {
+      return live.statusMockedValid;
+    },
+    set statusMockedValid(value: boolean) {
+      live.statusMockedValid = value;
     },
     bearer,
     opened,

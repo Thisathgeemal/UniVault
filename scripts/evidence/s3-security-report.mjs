@@ -162,6 +162,14 @@ export const SCENARIOS = [
     'Refused (400, session_closed); session expired, no response taken, no result',
     ['L2', 'L3'],
   ],
+  // RECOVERY (Sprint 4, Decisions 085-087)
+  [
+    'SEC-RECOVERY-01',
+    'Recovery',
+    'The lost phone (its credential AND holder key) presented after a recovery case was approved',
+    'Rejected: revocation_status / status / credential_revoked; status mocked active: holder_binding / holder_key_active / holder_key_deactivated',
+    ['L2', 'L3'],
+  ],
 ].map(([id, group, description, expected, layers]) => ({
   id,
   group,

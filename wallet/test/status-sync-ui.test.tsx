@@ -201,6 +201,35 @@ describe('when it asks', () => {
     expect(screen.queryByTestId('status-changes')).toBeNull();
   });
 
+  it('a lost device (Decision 087): the old phone shows Deactivated, its sentence, and cannot share it', async () => {
+    const id = await stored(1);
+    await openApp(ROUTES.credential(id));
+    await screen.findByTestId('credential-detail-header', {}, SLOW);
+    await waitFor(() => expect(FakeSocket.to(EMPLOYER)).toHaveLength(1), SLOW);
+    const [socket] = FakeSocket.to(EMPLOYER);
+    await act(async () => socket!.challenge());
+    await waitFor(() => expect(socket!.sent).toHaveLength(1), SLOW);
+    world.statuses.set(jti(1), 'revoked');
+    await act(async () => socket!.subscribed(0, 0, [jti(1)]));
+    for (let i = 0; i < 5; i += 1) await act(async () => jest.advanceTimersByTime(10));
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('credential-detail-sentence')).toHaveTextContent(
+          en.detail.status.deactivated,
+        ),
+      SLOW,
+    );
+    expect(en.detail.status.deactivated).toContain('Deactivated — this device was reported lost');
+    expect(screen.getByTestId('status-deactivated')).toBeOnTheScreen();
+    expect(await toast()).toHaveTextContent(
+      'Your Employment credential from Alpha Works was revoked',
+    );
+    expect(await vault.get(id)).toMatchObject({
+      status: { value: 'revoked', reason: 'device_lost' },
+    });
+    for (let i = 0; i < 5; i += 1) await act(async () => jest.advanceTimersByTime(10));
+  });
+
   it('Check now: this credential only; its screen shows the answer', async () => {
     const id = await stored(1, EMPLOYER, null);
     await stored(2);

@@ -973,6 +973,29 @@ describe('connection', () => {
     expect(client.messages).toHaveLength(1);
   });
 
+  it('a failure that is not an Error: still 500 / 1011, logged by its type only', async () => {
+    let failing = true;
+    const db = {
+      select: (fields: never) => {
+        if (failing) throw 'secret database detail';
+        return t.database.db.select(fields);
+      },
+    } as never;
+    const { port } = await listen({ db });
+    expect(await open(port).refused).toBe(500);
+    failing = false;
+    const a = await held();
+    const client = open(port);
+    const { nonce } = await client.next('challenge');
+    failing = true;
+    send(client, [entry(a, nonce!)]);
+    expect(await client.closed).toEqual({ code: 1011, reason: '' });
+    const failed = logs().filter(
+      (l) => l.msg === 'Upgrade failed' || l.msg === 'Status subscription failed',
+    );
+    expect(failed.some((l) => l.errorName === 'string')).toBe(true);
+  });
+
   it('a wallet that leaves while its proofs are checked is not subscribed', async () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));

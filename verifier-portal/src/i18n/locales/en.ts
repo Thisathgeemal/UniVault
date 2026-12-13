@@ -183,6 +183,8 @@ export const en = {
       wrong_nonce: 'The response was made for another verification request (a replay).',
       key_binding_stale: 'The wallet’s proof is too old (more than 5 minutes).',
       key_binding_from_future: 'The wallet’s proof is dated in the future.',
+      holder_key_deactivated:
+        'The wallet’s key was deactivated by the issuer: the device holding it was reported lost.',
     },
     revocation_status: {
       credential_revoked: 'The credential has been revoked by its issuer.',
@@ -276,6 +278,7 @@ export const en = {
         audience: 'Made for your organisation',
         nonce: 'Made for this request',
         freshness: 'Made just now',
+        holder_key_active: 'Wallet key still active',
         status: 'Status with the issuer',
         status_fresh: 'Status checked recently',
         presentations: 'One credential for the request',
