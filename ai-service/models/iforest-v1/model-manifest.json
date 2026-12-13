@@ -1,0 +1,383 @@
+{
+  "model_version": "iforest-v1",
+  "estimator": "sklearn.ensemble.IsolationForest",
+  "model_file": "model.joblib",
+  "model_sha256": "70d51747831140a7c783355e0a76e3e2c83f352cbba69987996ee7edbc2a85fa",
+  "model_bytes": 587798,
+  "model_committed": true,
+  "hyperparameters": {
+    "n_estimators": 100,
+    "max_samples": 512,
+    "max_features": 0.6,
+    "contamination": "auto",
+    "bootstrap": false,
+    "n_jobs": 1
+  },
+  "contamination": "auto",
+  "contamination_note": "sets sklearn's offset_ only (predict); UniVault uses threshold",
+  "random_state": 20261213,
+  "score": "round(clip(-score_samples(x), 0, 1), 4)",
+  "threshold": 0.6421,
+  "fpr_target": 0.01,
+  "threshold_rule": "lowest_threshold_with_fpr_at_most_target",
+  "selection": {
+    "metric": "pr_auc",
+    "tie_tolerance": 0.001,
+    "grid_size": 54
+  },
+  "validation_metrics": {
+    "pr_auc": 0.767731,
+    "roc_auc": 0.868788,
+    "at_threshold": {
+      "threshold": 0.6421,
+      "tp": 411,
+      "fp": 48,
+      "fn": 1669,
+      "tn": 4838,
+      "recall": 0.197596,
+      "precision": 0.895425,
+      "fpr": 0.009824,
+      "f1": 0.32375
+    },
+    "per_scenario": {
+      "burst_sessions": {
+        "rows": 525,
+        "flagged": 0,
+        "recall": 0.0
+      },
+      "credential_multi_verifier": {
+        "rows": 214,
+        "flagged": 0,
+        "recall": 0.0
+      },
+      "fetch_limit_abuse": {
+        "rows": 58,
+        "flagged": 9,
+        "recall": 0.155172
+      },
+      "odd_hour_activity": {
+        "rows": 212,
+        "flagged": 25,
+        "recall": 0.117925
+      },
+      "repeated_failures": {
+        "rows": 469,
+        "flagged": 111,
+        "recall": 0.236674
+      },
+      "stale_status_spike": {
+        "rows": 217,
+        "flagged": 98,
+        "recall": 0.451613
+      },
+      "unrecognised_device": {
+        "rows": 385,
+        "flagged": 168,
+        "recall": 0.436364
+      }
+    }
+  },
+  "baseline_validation_metrics": {
+    "pr_auc": 0.790717,
+    "roc_auc": 0.8921,
+    "at_threshold": {
+      "threshold": 0.9976,
+      "tp": 360,
+      "fp": 26,
+      "fn": 1720,
+      "tn": 4860,
+      "recall": 0.173077,
+      "precision": 0.932642,
+      "fpr": 0.005321,
+      "f1": 0.291971
+    },
+    "per_scenario": {
+      "burst_sessions": {
+        "rows": 525,
+        "flagged": 0,
+        "recall": 0.0
+      },
+      "credential_multi_verifier": {
+        "rows": 214,
+        "flagged": 1,
+        "recall": 0.004673
+      },
+      "fetch_limit_abuse": {
+        "rows": 58,
+        "flagged": 27,
+        "recall": 0.465517
+      },
+      "odd_hour_activity": {
+        "rows": 212,
+        "flagged": 0,
+        "recall": 0.0
+      },
+      "repeated_failures": {
+        "rows": 469,
+        "flagged": 177,
+        "recall": 0.377399
+      },
+      "stale_status_spike": {
+        "rows": 217,
+        "flagged": 110,
+        "recall": 0.506912
+      },
+      "unrecognised_device": {
+        "rows": 385,
+        "flagged": 45,
+        "recall": 0.116883
+      }
+    },
+    "at_default_threshold": {
+      "threshold": 0.7,
+      "tp": 1312,
+      "fp": 178,
+      "fn": 768,
+      "tn": 4708,
+      "recall": 0.630769,
+      "precision": 0.880537,
+      "fpr": 0.036431,
+      "f1": 0.735014
+    },
+    "per_scenario_at_default": {
+      "burst_sessions": {
+        "rows": 525,
+        "flagged": 305,
+        "recall": 0.580952
+      },
+      "credential_multi_verifier": {
+        "rows": 214,
+        "flagged": 32,
+        "recall": 0.149533
+      },
+      "fetch_limit_abuse": {
+        "rows": 58,
+        "flagged": 42,
+        "recall": 0.724138
+      },
+      "odd_hour_activity": {
+        "rows": 212,
+        "flagged": 109,
+        "recall": 0.514151
+      },
+      "repeated_failures": {
+        "rows": 469,
+        "flagged": 308,
+        "recall": 0.656716
+      },
+      "stale_status_spike": {
+        "rows": 217,
+        "flagged": 162,
+        "recall": 0.746544
+      },
+      "unrecognised_device": {
+        "rows": 385,
+        "flagged": 354,
+        "recall": 0.919481
+      }
+    }
+  },
+  "validation_scores_sha256": "c8d0e4a6bc00614fb3f4e3f49dbba765e508bee35f2ca970e887ec21efb6db39",
+  "feature_set_version": "1",
+  "feature_names": [
+    "log_org_sessions_1h",
+    "hour_sin",
+    "hour_cos",
+    "is_working_hours",
+    "log_org_distinct_credentials_1h",
+    "failure_ratio_1h",
+    "failure_ratio_24h",
+    "log_seconds_since_last",
+    "is_first_session",
+    "device_unrecognised",
+    "cred_employment",
+    "cred_kyc",
+    "cred_other",
+    "log_credential_distinct_verifiers_1h",
+    "log_org_wrong_nonce_1h",
+    "log_org_status_stale_1h",
+    "log_org_unrecognised_device_1h",
+    "log_request_fetch_count",
+    "log_org_distinct_credentials_1h_missing",
+    "log_seconds_since_last_missing",
+    "device_unrecognised_missing",
+    "log_credential_distinct_verifiers_1h_missing",
+    "log_org_unrecognised_device_1h_missing",
+    "log_request_fetch_count_missing"
+  ],
+  "transformer_params_sha256": "ffc21f28af7a8dfdbac5e8feace6de764097d0762eeb97cf322c5c12c9224891",
+  "reason_stats": {
+    "log_org_sessions_1h": {
+      "median": 1.386294,
+      "iqr": 0.693147,
+      "scale": 0.693147
+    },
+    "hour_sin": {
+      "median": -0.258819,
+      "iqr": 1.207107,
+      "scale": 1.207107
+    },
+    "hour_cos": {
+      "median": -0.866025,
+      "iqr": 0.465926,
+      "scale": 0.465926
+    },
+    "is_working_hours": {
+      "median": 1.0,
+      "iqr": 0.0,
+      "scale": 0.142049
+    },
+    "log_org_distinct_credentials_1h": {
+      "median": 1.098612,
+      "iqr": 0.693147,
+      "scale": 0.693147
+    },
+    "failure_ratio_1h": {
+      "median": 0.25,
+      "iqr": 0.166667,
+      "scale": 0.166667
+    },
+    "failure_ratio_24h": {
+      "median": 0.0952,
+      "iqr": 0.1062,
+      "scale": 0.1062
+    },
+    "log_seconds_since_last": {
+      "median": 4.454347,
+      "iqr": 1.94591,
+      "scale": 1.94591
+    },
+    "is_first_session": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 0.025659
+    },
+    "device_unrecognised": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 0.065071
+    },
+    "cred_employment": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 0.318794
+    },
+    "cred_kyc": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 0.403925
+    },
+    "cred_other": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 1.0
+    },
+    "log_credential_distinct_verifiers_1h": {
+      "median": 0.693147,
+      "iqr": 0.0,
+      "scale": 1.0
+    },
+    "log_org_wrong_nonce_1h": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 0.026801
+    },
+    "log_org_status_stale_1h": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 0.04933
+    },
+    "log_org_unrecognised_device_1h": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 0.201133
+    },
+    "log_request_fetch_count": {
+      "median": 0.693147,
+      "iqr": 0.0,
+      "scale": 0.305347
+    },
+    "log_org_distinct_credentials_1h_missing": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 0.010944
+    },
+    "log_seconds_since_last_missing": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 1.0
+    },
+    "device_unrecognised_missing": {
+      "median": 0.0,
+      "iqr": 1.0,
+      "scale": 1.0
+    },
+    "log_credential_distinct_verifiers_1h_missing": {
+      "median": 1.0,
+      "iqr": 0.0,
+      "scale": 0.390997
+    },
+    "log_org_unrecognised_device_1h_missing": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 1.0
+    },
+    "log_request_fetch_count_missing": {
+      "median": 0.0,
+      "iqr": 0.0,
+      "scale": 0.342929
+    }
+  },
+  "inputs": {
+    "features_manifest_sha256": "acd8f2c8b4ab770734057f6105f476347857468bdba475aa62ca2b9a5f450f7f",
+    "dataset_manifest_sha256": "244c3b005b8d53549e04f355a2bb0823bb9d2022deb9099e852d2ac41b942348",
+    "X_train.csv": "77aaaf7aa721507d28b50a543600ea85761d111348b8166b6ae3470aaf346d87",
+    "X_validation.csv": "2532d155f2cde7fc2bae14c72639a73e8be4bfbf2e45a0faab52692461f0cb04",
+    "y_validation.csv": "5eabdfbc5fd1c2816b6b7274e1f7c6fbb70394bcb469f1f17efa5b7b5de8293c",
+    "dataset_validation.csv": "05bc45df91da34314799d9c27ac37055c600a8fb72542bb8c87bde175d776c9d",
+    "train_rows": 16697,
+    "validation_rows": 6966
+  },
+  "data": {
+    "dataset_version": "dataset-v2",
+    "dataset_by_source": {
+      "real": 2,
+      "synthetic": 31095
+    },
+    "synthetic_share": 0.9999356851143197,
+    "validation_by_source": {
+      "synthetic": 6966
+    },
+    "validation_groups": {
+      "burst_sessions": 525,
+      "credential_multi_verifier": 214,
+      "fetch_limit_abuse": 58,
+      "normal": 4886,
+      "odd_hour_activity": 212,
+      "repeated_failures": 469,
+      "stale_status_spike": 217,
+      "unrecognised_device": 385
+    }
+  },
+  "config_sha256": "ab26097f7f28ff3147911163f1d91763b10d5f1d2ed26c9dbfc2dbf9ec85708d",
+  "versions": {
+    "python": "3.13.14",
+    "sklearn": "1.10.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "joblib": "1.6.0"
+  },
+  "trained_at": "2026-12-13T02:34:38+00:00",
+  "files": {
+    "charts/per-scenario-recall.png": "7ac98244b759d4986d2fee3e18591e7be430b1c7a8184e6b6a8a7b91aea18f35",
+    "charts/pr-curve.png": "3d51f6fc4fbf124e8a7711ce5ff0e875f1be0822c6fc6bad08496ee151a042dc",
+    "charts/roc-curve.png": "d8a9686a29eda5fb261d84b53e26b51b6972028b70a22349e5e87670ded13c8f",
+    "charts/score-histograms.png": "165692016e170a5d2c982553117e83b07be578ea388220efa4fcdf4ec4663197",
+    "charts/threshold-sweep.png": "cd0e56c5ccbf88d4d66ac0bbb7ba57bdebb3f64c0ef30f3453360236b35c34c6",
+    "grid-results.csv": "36d112f423f33b9791dd443b54a881d5b17397f952bfe42f945c8c3d9a965ce4",
+    "model-card.md": "a2db97d8749b187a3db8f691f8738ddd5527d292a08328a2b49ad0959cdbc2c5",
+    "model.joblib": "70d51747831140a7c783355e0a76e3e2c83f352cbba69987996ee7edbc2a85fa",
+    "threshold-sweep.csv": "9590ea83727c91eaa94e8b7ba8bb55e20c6618c7ab1cb96034e0490f10d5254a",
+    "training-report.md": "f265e4ba829cbbcedb00eec9b1a39b096520e7f0163752ad98237f97680a4549"
+  }
+}

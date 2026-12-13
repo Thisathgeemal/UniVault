@@ -11,17 +11,20 @@ the verifier to review. The backend integration comes in a later task.
 | Contract (1.2) | [docs/api/ai-service/README.md](../docs/api/ai-service/README.md) + JSON Schemas + `examples/` (1.0 and 1.1 still accepted) |
 | Dataset        | [docs/ai/dataset-v1.md](../docs/ai/dataset-v1.md): `pipeline/`, output in `data/dataset-v1/` and `data/dataset-v2/` (§10) |
 | Features       | [docs/ai/features-v1.md](../docs/ai/features-v1.md): `features/`, output in `data/features-v1/`        |
+| Model          | [docs/ai/model-iforest-v1.md](../docs/ai/model-iforest-v1.md): `model/`, output in `models/iforest-v1/` (model card, training report) |
 | Security       | [docs/security/ai-service.md](../docs/security/ai-service.md)                                          |
-| Decisions      | 068 (stateless scorer), 069 (advisory, fail open), 070 (service auth, privacy), 071–074 (contract 1.1 signals, dataset), 075 (contract 1.2 inputs), 076 (feature set v1) in `docs/dev-log/decisions.md` |
+| Decisions      | 068 (stateless scorer), 069 (advisory, fail open), 070 (service auth, privacy), 071–074 (contract 1.1 signals, dataset), 075 (contract 1.2 inputs), 076 (feature set v1), 077–080 (the model: normal-only training, threshold by FPR, joblib + SHA-256, start-up) in `docs/dev-log/decisions.md` |
 
-**Model:** `baseline-0`, a transparent rule scorer that is a **placeholder**. The trained Isolation Forest replaces it
-behind the same contract (Sprint 4, a later task).
+**Model:** `iforest-v1`, an Isolation Forest trained on normal events (`models/iforest-v1/`, committed, verified by SHA-256 at
+start-up; threshold 0.6421 = FPR ≤ 1 % on validation). Without a configured model the service falls back to `baseline-0`, the
+placeholder rule scorer, and logs a warning (development only). Read the model card before relying on a flag: the data is
+synthetic and some anomaly types are not detected yet ([model-iforest-v1.md §8](../docs/ai/model-iforest-v1.md)).
 
 ## Layout
 
 ```
 pyproject.toml            project metadata; ruff, mypy (strict), pytest and coverage settings
-requirements.txt          runtime pins (Flask, pydantic, python-dotenv, waitress, numpy: the feature transformer)
+requirements.txt          runtime pins (Flask, pydantic, python-dotenv, waitress, numpy, scikit-learn, joblib: the model)
 requirements-pipeline.txt the offline pins (pandas, pyyaml, jsonschema, matplotlib); never imported by app/
 requirements-dev.txt      + pipeline + test and lint pins (pytest, pytest-cov, ruff, mypy, stubs)
 .env.example              settings, placeholders only (copy to .env: git-ignored)
@@ -36,7 +39,8 @@ app/logging.py            JSON log lines: request id, method, route template, st
 app/api/health.py         GET /health (no token)
 app/api/score.py          POST /score (token, JSON only, 16 KB); the feature vector when a transformer is loaded
 app/api/auth.py           X-UniVault-Service-Token, compared in constant time
-app/scoring/baseline.py   baseline-0 rules (placeholder)
+app/scoring/iforest.py    iforest-v1: the verified model's score, the manifest's threshold, approximate reasons
+app/scoring/baseline.py   baseline-0 rules (placeholder, only without a model)
 pipeline/                 the dataset (python -m pipeline.run; docs/ai/dataset-v1.md, Decisions 073, 074):
   config/dataset-v1.yaml    every parameter (seed, period, organisations, scenarios, splits, validation)
   config/dataset-v2.yaml    the same in contract 1.2 columns (dataset v2)
@@ -53,10 +57,19 @@ features/                 feature set v1 (python -m features.build; docs/ai/feat
   serving.py                a validated request (any contract version) -> the same raw columns -> the vector
   data.py, build.py         the dataset reader; the CLI (matrices, params, manifest)
   report.py                 feature-report.md + charts (matplotlib; offline only)
+model/                    the Isolation Forest (python -m model.train; docs/ai/model-iforest-v1.md, Decisions 077-080):
+  config/iforest-v1.yaml    random_state, grid, selection (pr_auc), fpr_target 0.01, threshold rule, output
+  core.py                   THE score (round(clip(-score_samples, 0, 1), 4)) and the approximate reasons
+  metrics.py                PR-AUC, ROC-AUC, the threshold sweep and rule, per-scenario recall (numpy)
+  data.py                   hash-checked inputs; REFUSES X_test / y_test / test.csv
+  train.py, report.py       the grid search, threshold, baseline-0 comparison; training-report.md, charts, model-card.md
+  loader.py                 load_model(): inside models/, SHA-256 BEFORE joblib.load, sklearn major, feature names
+  latency.py                /score p50 / p95 over N in-process calls
+models/iforest-v1/        model.joblib, model-manifest.json, training-report.md, model-card.md, latency.md, charts/
 data/dataset-v1/          the generated dataset (committed while its CSVs are ≤ 20 MB)
 data/dataset-v2/          dataset v2 (contract 1.2 columns)
 data/features-v1/         X_*.csv, y_*.csv, feature_names.json, transformer-params.json, manifest.json, feature-report.md
-tests/                    pytest (coverage ≥ 90 % of app, pipeline and features, enforced)
+tests/                    pytest (coverage ≥ 90 % of app, pipeline, features and model, enforced)
 ```
 
 ## Set-up (Windows PowerShell)
@@ -82,6 +95,11 @@ flask --app wsgi run --port 5001                              # development serv
 waitress-serve --host 127.0.0.1 --port 5001 wsgi:app          # production server: ALWAYS pass --host 127.0.0.1
 python serve.py                                               # waitress with AI_SERVICE_HOST / AI_SERVICE_PORT
 ```
+
+At start-up the service loads the model of `AI_MODEL_DIR` (default `models/iforest-v1`, used when its manifest exists; `none` =
+baseline-0). Every check of `model.loader.load_model()` must pass (folder inside `models/`, SHA-256 of `model.joblib` = the
+manifest's, scikit-learn major version, feature names, transformer params), or the service **does not start** and says which
+check failed. The log line `model loaded` carries `model_version`, `model_sha256` and `threshold`.
 
 `waitress-serve` listens on **all interfaces (0.0.0.0) unless `--host` is given**; `python serve.py` cannot (the config
 refuses a non-loopback host). Without a valid `AI_SERVICE_TOKEN` the service does not start.
@@ -125,13 +143,26 @@ curl -s -X POST http://127.0.0.1:5001/score -H "Content-Type: application/json" 
 
 ```powershell
 ruff check .                     # lint (also: ruff format --check .)
-mypy                             # strict type check (app, pipeline, features, tests, wsgi.py, serve.py)
+mypy                             # strict type check (app, pipeline, features, model, tests, wsgi.py, serve.py)
 pytest                           # tests + coverage (fails below 90 %); HTML report: pytest --cov-report=html
 ```
 
 From the repository root, without activating the venv: `npm run ai:test`, `npm run ai:lint`, `npm run ai:typecheck`
 (they run the venv's Python; create the venv first). The pipeline tests (`tests/test_pipeline_*.py`) run a small config
 (10 days, 7 verifiers) and take about a minute.
+
+## Model (PowerShell, venv active)
+
+```powershell
+python -m model.train --config model/config/iforest-v1.yaml        # ~45 s: 54 fits, threshold, models/iforest-v1/ (deterministic)
+python -m model.latency --calls 1000 --out models/iforest-v1/latency.md
+Get-FileHash models\iforest-v1\model.joblib -Algorithm SHA256     # = "model_sha256" in model-manifest.json
+```
+
+A second training run gives the same `model_sha256` and `validation_scores_sha256` (only `trained_at` differs). Training reads
+X_train, X_validation, y_validation and dataset v2's validation.csv only; the test split is refused by name. The model is
+committed while `model.joblib` is ≤ 20 MB (it is about 0.6 MB); above that `model.train` writes `models/iforest-v1/.gitignore` and
+the command above regenerates it.
 
 ## Dataset (PowerShell)
 

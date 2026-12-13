@@ -3,7 +3,7 @@
 **Status:** 1.2 (Sat 12 Dec 2026, Sprint 4; 1.0 and 1.1 of 9 Dec still accepted) · **Decisions:** 068 (stateless scorer, features
 computed by the backend), 069 (advisory, fail open), 070 (service authentication, privacy), 071 (credential activity counts), 072
 (unrecognised client), 075 (organisation context inputs) · **Dataset:** [dataset-v1.md](../../ai/dataset-v1.md) (v2: §10) ·
-**Features:** [features-v1.md](../../ai/features-v1.md) · **Design:** [ai-service-design.md](../../ai/ai-service-design.md) ·
+**Features:** [features-v1.md](../../ai/features-v1.md) · **Model:** [model-iforest-v1.md](../../ai/model-iforest-v1.md) · **Design:** [ai-service-design.md](../../ai/ai-service-design.md) ·
 **Service:** [`ai-service/`](../../../ai-service/README.md)
 
 The contract between the Node backend (the only client) and the Python anomaly service. **The JSON Schemas in this folder are the
@@ -161,20 +161,28 @@ The point-in-time rule of the training data (every window includes the event its
 }
 ```
 
-- `score`: 0–1, 4 decimals. `is_anomaly` is **exactly** `score >= threshold`. `threshold` = `AI_SERVICE_ANOMALY_THRESHOLD` (default 0.7).
-- `reasons`: at most 5, largest first; `feature` is a request field name; `contribution` is that feature's share of the evidence
-  (the shares sum to 1 up to rounding); empty when nothing contributed.
-- `model_version` names the scorer (`baseline-0` now; the trained model gets its own).
+- `score`: 0–1, 4 decimals. `is_anomaly` is **exactly** `score >= threshold`. `threshold`: with `iforest-v1` the model manifest's
+  (0.6421: the lowest score with FPR ≤ 1 % on normal validation events, Decision 078); with `baseline-0`
+  `AI_SERVICE_ANOMALY_THRESHOLD` (default 0.7).
+- `reasons`: at most 5, largest first; `feature` is a request field name; `contribution` is that field's share of the evidence
+  (the shares sum to 1 up to rounding); empty when nothing contributed. What "evidence" means depends on the model:
+  - `baseline-0`: the summed weight of the rules that fired on that field.
+  - `iforest-v1`: **approximate**. The largest robust z-score `|x − median| / IQR` (train medians) among the field's features, for
+    fields at least one IQR from the median. Missing-value flags and the known credential families are never reasons. It says what is
+    unusual about the event, not why the forest scored it ([model-iforest-v1.md §2.8](../../ai/model-iforest-v1.md)).
+- `model_version` names the scorer: `iforest-v1` (the Isolation Forest, Decisions 077–080, loaded from `AI_MODEL_DIR`) or `baseline-0`
+  (placeholder rules, development only, when no model is configured). A new model gets a new value; the contract does not change.
 - `contract_version` **echoes the request's** (`"1.0"`, `"1.1"` or `"1.2"`).
 - **Advisory** (Decision 069): the backend never changes a cryptographic outcome because of it.
 
 ## 4. `GET /health` (200)
 
 ```json
-{ "status": "ok", "service": "univault-ai", "service_version": "0.3.0", "model_version": "baseline-0", "contract_version": "1.2" }
+{ "status": "ok", "service": "univault-ai", "service_version": "0.4.0", "model_version": "iforest-v1", "contract_version": "1.2" }
 ```
 
-`contract_version` here is the newest version the service implements.
+`contract_version` here is the newest version the service implements; `model_version` is the scorer that answers `/score`
+(`iforest-v1`, or `baseline-0` when no model is configured). Service 0.4.0 (13 Dec 2026) added the model; the contract is unchanged.
 
 ## 5. Errors
 

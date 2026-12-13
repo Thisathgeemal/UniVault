@@ -16,7 +16,7 @@ def test_health_is_200_without_a_token_and_matches_the_schema(client: FlaskClien
     assert body == {
         "status": "ok",
         "service": "univault-ai",
-        "service_version": "0.3.0",
+        "service_version": "0.4.0",
         "model_version": "baseline-0",
         "contract_version": "1.2",
     }

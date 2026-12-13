@@ -1,7 +1,7 @@
 # AI anomaly service: design
 
-**Sprint:** 4 (Wed 9 Dec 2026) · **Requirement:** FR-VER-04 (analyse each verification event for anomalous behaviour) · **Decisions:**
-068, 069, 070, 075, 076 · **Contract:** [docs/api/ai-service/README.md](../api/ai-service/README.md) · **Security:**
+**Sprint:** 4 (Wed 9 Dec 2026; model 13 Dec) · **Requirement:** FR-VER-04 (analyse each verification event for anomalous behaviour) · **Decisions:**
+068, 069, 070, 075, 076, 077–080 · **Model:** [model-iforest-v1.md](model-iforest-v1.md) · **Contract:** [docs/api/ai-service/README.md](../api/ai-service/README.md) · **Security:**
 [docs/security/ai-service.md](../security/ai-service.md) · **Data:** [docs/analytics/verification-events.md](../analytics/verification-events.md)
 
 This task builds the service skeleton, its REST contract and a baseline scorer. **Not in it:** the backend integration (calling the
@@ -91,7 +91,13 @@ The event's own fields (from one `verification_events` row) and recent-history c
 
 `Scorer` protocol (`app/scoring/__init__.py`): `model_version` + `score(request, features) -> ScoreResult(score, reasons)`; `features`
 is the request's feature set v1 vector when a transformer is loaded, else None (`baseline-0` ignores it). `create_app()` takes
-any scorer; the trained model will be another implementation loaded at start-up.
+any scorer; without one, `load_scorer()` picks it at start-up (Decision 080).
+
+**`iforest-v1` (the scorer in use, `app/scoring/iforest.py`, [model-iforest-v1.md](model-iforest-v1.md)):** an Isolation Forest fitted
+on normal events, loaded from `AI_MODEL_DIR` by `model.loader.load_model()` (SHA-256 before `joblib.load`, Decision 079). Score =
+`round(clip(−score_samples(x), 0, 1), 4)`; threshold from the model manifest (0.6421, FPR ≤ 1 % on validation, Decision 078); reasons
+are approximate robust z-scores reported as request fields. Without a model the service uses the placeholder below and logs a
+warning.
 
 **`baseline-0` (placeholder, `app/scoring/baseline.py`)**: transparent weighted rules, no training, deterministic.
 
@@ -150,9 +156,9 @@ test/ai-service-contract.test.ts`.
 
 ## 8. Limitations and next steps
 
-- **baseline-0 is a placeholder** (19 rules since 1.1); the Isolation Forest (trained on dataset v1's train split, normal rows only,
-  evaluated per `anomaly_type` on validation / test) replaces it behind the same contract with its own `model_version` and a
-  recalibrated threshold.
+- **iforest-v1 replaced baseline-0** (13 Dec) behind the same contract: trained on feature set v1 (dataset v2), normal rows only, tuned
+  on validation; the test split is untouched. On validation it does not beat the hand-written rules overall (PR-AUC 0.768 vs 0.791), and
+  burst / multi-verifier recall is 0 because of feature set v1's learned caps ([model-iforest-v1.md §6, §8](model-iforest-v1.md)).
 - **Feature set v1 limits** ([features-v1.md §9](features-v1.md)): the 24 h failure ratio cannot be smoothed (no counts in the
   contract), and the learned cap of `credential_distinct_verifiers_1h` is 1 (normal-only train), which hides
   `credential_multi_verifier`.

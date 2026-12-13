@@ -20,6 +20,8 @@ class Services:
     scorer: Scorer
     # The fitted feature transformer (from config.feature_params), or None
     transformer: FeatureTransformer | None = None
+    # The decision threshold: the model manifest's (iforest-v1) or AI_SERVICE_ANOMALY_THRESHOLD
+    threshold: float = 0.7
 
 
 def services() -> Services:

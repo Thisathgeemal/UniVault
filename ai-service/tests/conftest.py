@@ -177,3 +177,37 @@ def small_v2_features(small_v2_dataset: Path, tmp_path_factory: pytest.TempPathF
     out = tmp_path_factory.mktemp("small-features") / "features"
     assert main(["--dataset", str(small_v2_dataset), "--out", str(out)]) == 0
     return out
+
+
+# --- the iforest model (docs/ai/model-iforest-v1.md) ----------------------------------------------
+
+
+def small_model_config(features: Path, dataset: Path, out: Path) -> dict[str, Any]:
+    """iforest-v1.yaml shrunk for tests: 2 x 2 x 1 x 2 = 8 small forests on the small features."""
+    import yaml
+
+    path = Path(__file__).resolve().parents[1] / "model" / "config" / "iforest-v1.yaml"
+    data: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["inputs"] = {"features_dir": str(features), "dataset_dir": str(dataset)}
+    data["grid"] = {
+        "n_estimators": [10, 20],
+        "max_samples": [16, 32],
+        "max_features": [1.0],
+        "contamination": ["auto", 0.01],
+    }
+    data["output"] = {"dir": str(out), "compress": 3, "commit_limit_mb": 20}
+    return data
+
+
+@pytest.fixture(scope="session")
+def small_model_dir(
+    small_v2_features: Path, small_v2_dataset: Path, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """A model trained by `python -m model.train` on the small features (<tmp>/models/...)."""
+    from model.train import main
+
+    base = tmp_path_factory.mktemp("small-model")
+    out = base / "models" / "iforest-small"
+    config = write_config(base, small_model_config(small_v2_features, small_v2_dataset, out))
+    assert main(["--config", str(config), "--quiet"]) == 0
+    return out

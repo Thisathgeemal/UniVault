@@ -94,10 +94,46 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
   the sprint plan's wording, marked (verify) in features-v1.md §2.1.)
 - **Evidence:** [s4-features-guide.md](evidence/s4-features-guide.md) (to be taken); `ai-service/data/features-v1/`.
 
+### Sun 13 Dec (Isolation Forest iforest-v1)
+
+- **Done:** **Decisions 077–080.** [model-iforest-v1.md](../ai/model-iforest-v1.md)
+  - **Step 0.** X_train 16 697 × 24 (normal only), X_validation 6 966 × 24 (4 886 normal, 2 080 anomalies in 7 scenarios). X_test was
+    not read. scikit-learn and joblib were not installed and are now pinned (1.10.0, 1.6.0). Before this change, `/score` always used
+    `baseline-0` and ignored the feature vector.
+  - **`ai-service/model/`.** `python -m model.train --config model/config/iforest-v1.yaml` runs a 54-point grid, fitted on normal rows
+    only (bootstrap off, n_jobs 1). Selection is by PR-AUC on validation, with ties going to the smaller model. The threshold is the
+    lowest score with FPR ≤ 1 %. The score is s(x) = `-score_samples`, computed by ONE function. `contamination` only moves
+    `offset_`, and its two values gave identical scores.
+  - **Guard on the test split.** `model/data.py` refuses any X_test / y_test path. One test records every file opened during training,
+    and a static scan checks the code.
+  - **Loading.** `models/iforest-v1/` holds model.joblib (574 KB, committed) plus the manifest, training report, model card and
+    charts. `load_model()` checks SHA-256 before `joblib.load`, then the sklearn major version, the feature names and the
+    transformer-params hash.
+  - **Service 0.4.0.** `AI_MODEL_DIR` (default `models/iforest-v1`). A configured model that fails verification stops the service from
+    starting. With no model configured, the service uses `baseline-0` and logs a WARNING. `/score` returns the manifest threshold,
+    `model_version` iforest-v1 and robust-z reasons (at most 5, request field names).
+- **Results (validation):**
+  - Chosen settings: 100 trees, 512 samples, 0.6 features. PR-AUC 0.7677, ROC-AUC 0.8688.
+  - Threshold 0.6421: recall 0.198, precision 0.895, FPR 0.0098.
+  - Recall per scenario: device 0.44, stale 0.45, failures 0.24, fetch 0.16, odd hour 0.12, burst 0, multi-verifier 0.
+  - `baseline-0` on the same rows: PR-AUC 0.7907, recall at the same FPR rule 0.173.
+  - Latency of `/score` in process (1 000 calls): p50 4.5 ms, p95 12.0 ms.
+- **Finding:** the learned caps of feature set v1 (train p99.5) saturate the burst features. 91.6 % of burst rows sit at the train
+  maximum of `log_org_sessions_1h`. The cap of 1 on distinct verifiers hides `credential_multi_verifier` in the same way. TODO:
+  feature set v2 with fixed caps, then iforest-v2.
+- **Found and fixed:**
+  - Reasons were dominated by `_missing` flags and the credential type. These are now excluded.
+  - Float-noise standard deviations on constant columns rounded to scale 0. Fixed with `SCALE_EPSILON`.
+  - When no threshold met the FPR target, training raised an error. It now uses max + 0.0001, documented and tested.
+- **Next:** feature set v2 (fixed caps), iforest-v2; backend integration; contract 1.3 (24 h counts); screenshots.
+- **Blockers:** None.
+- **Evidence:** [s4-model-guide.md](evidence/s4-model-guide.md) (to be taken); `ai-service/models/iforest-v1/`.
+
 ## Backlog
 
 - Backend integration of the AI service (Decision 069 behaviour, storage, portal flag); contract 1.1 context SQL.
-- Isolation Forest training and evaluation (precision / recall per `anomaly_type`), model loading, threshold calibration.
+- Feature set v2 with fixed caps (burst and multi-verifier saturate under v1's learned caps), then iforest-v2.
+- Signed model manifest (today: SHA-256 in a manifest from the same repository).
 - Shared test vector: the same windowed counts from the backend's SQL and the training code.
 
 ## Testing evidence
@@ -117,6 +153,10 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 | 12 Dec | Dataset v2 and feature set v1, two independent runs (export of 12 Dec, 2 real rows) | identical file hashes (dataset manifest differs in `generated_at` only); features-v1 byte-identical                                   |
 | 12 Dec | waitress on 127.0.0.1:5001, contract 1.2 examples                                   | health 0.3.0 / 1.2, transformer loaded; burst 0.8808 (anomaly), first session and normal 0.018                                        |
 | 12 Dec | `db:seed` on a fresh database, `check:secrets`                                      | OK, OK                                                                                                                                |
+| 13 Dec | ai-service with model (ruff, format, mypy, pytest + coverage)                       | clean, clean, clean (63 files), 623 passed + 1 xfail (burst limitation), 99.28 %; model/ 99–100 %                                     |
+| 13 Dec | `model.train`, two runs                                                             | identical output files; manifest differs in `trained_at` only; model sha256 70d51747…85fa                                             |
+| 13 Dec | waitress on 127.0.0.1:5001 with `AI_MODEL_DIR`                                      | model verified at start; health 0.4.0 / iforest-v1; normal 0.5094, burst 0.5178 (not flagged), edge-max 0.7359 (flagged)              |
+| 13 Dec | Backend AI contract test, `check:secrets`                                           | 93 passed, OK                                                                                                                         |
 
 ## Sprint review (Sun 13 Dec)
 

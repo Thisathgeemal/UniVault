@@ -388,6 +388,11 @@ that separates the synthetic data may only mirror how the generator was written
 
 - **24 h failure counts:** they are not in the contract (section 3.2). Contract 1.3 should add them.
 - **The `credential_multi_verifier` cap:** see section 8.
+- **Learned caps hide volume anomalies (found by the model, 13 Dec):** the p99.5 caps of normal-only
+  train (`org_sessions_1h` 9, `org_wrong_nonce_1h` 1, `org_status_stale_1h` 1) put 91.6 % of burst
+  rows exactly on the train maximum, where about 1 % of normal rows also sit, so iforest-v1 cannot
+  isolate a burst (recall 0; [model-iforest-v1.md §8](model-iforest-v1.md)). **TODO feature set v2:**
+  fixed domain caps instead of train percentiles.
 - **Real rows before event schema 4** have no distinct count; there were 2 such rows in the export
   of 12 Dec. Their flag is set, and the dataset validation checks them as the 1.1 requests they were
   (fact `real_rows_before_distinct_count`).

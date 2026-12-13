@@ -3,7 +3,7 @@
 
 [project]
 name = "univault-ai-service"
-version = "0.3.0"
+version = "0.4.0"
 description = "UniVault anomaly scoring service for verification events (advisory; contract docs/api/ai-service)"
 requires-python = ">=3.12"
 readme = "README.md"
@@ -24,9 +24,10 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 # Markdown templates of the dataset reports (tables are one line each)
 "pipeline/report.py" = ["E501"]
 "features/report.py" = ["E501"]
+"model/report.py" = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["app", "pipeline", "features", "conftest"]
+known-first-party = ["app", "pipeline", "features", "model", "conftest"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -37,18 +38,18 @@ line-ending = "lf"
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["app", "pipeline", "features", "tests", "wsgi.py", "serve.py"]
+files = ["app", "pipeline", "features", "model", "tests", "wsgi.py", "serve.py"]
 
 [[tool.mypy.overrides]]
-module = ["waitress", "waitress.*", "jsonschema", "jsonschema.*"]
+module = ["waitress", "waitress.*", "jsonschema", "jsonschema.*", "sklearn", "sklearn.*", "joblib", "joblib.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-ra --strict-markers --cov=app --cov=pipeline --cov=features --cov-report=term-missing --cov-fail-under=90"
+addopts = "-ra --strict-markers --cov=app --cov=pipeline --cov=features --cov=model --cov-report=term-missing --cov-fail-under=90"
 filterwarnings = ["error"]
 
 [tool.coverage.run]
 branch = true
-source = ["app", "pipeline", "features"]
+source = ["app", "pipeline", "features", "model"]

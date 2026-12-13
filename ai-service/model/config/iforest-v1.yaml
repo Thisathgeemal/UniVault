@@ -1,0 +1,41 @@
+# iforest-v1: every training parameter (python -m model.train --config model/config/iforest-v1.yaml).
+# Design: docs/ai/model-iforest-v1.md; Decisions 077-080. Paths are relative to ai-service/.
+model_version: iforest-v1
+random_state: 20261213
+
+inputs:
+  # feature set v1 matrices: X_train (normal only), X_validation, y_validation (+ the manifest's hashes)
+  features_dir: data/features-v1
+  # dataset v2: only validation.csv is read (baseline-0 scores the raw requests for the comparison)
+  dataset_dir: data/dataset-v2
+  # the test split (X_test, y_test, test.csv) is NEVER read by training: model/data.py refuses it
+
+# Isolation Forest grid (3 x 3 x 3 x 2 = 54 fits). Fixed for every fit: bootstrap false (sub-samples drawn
+# without replacement) and n_jobs 1 (one thread: identical results on every run).
+grid:
+  n_estimators: [100, 200, 300]
+  max_samples: [128, 256, 512]
+  max_features: [0.6, 0.8, 1.0]
+  # contamination only sets sklearn's offset_ (predict / decision_function). UniVault never calls
+  # predict(): it flags with the tuned threshold on the [0, 1] score, so both values give identical scores.
+  contamination: ["auto", 0.01]
+
+selection:
+  # PR-AUC (average precision) on validation: anomalies are about 30 % of validation but rare in production;
+  # PR-AUC rewards ranking anomalies above the normal rows where precision matters (docs/ai/model-iforest-v1.md §6)
+  metric: pr_auc
+  # results within this distance of the best PR-AUC count as a tie; ties -> the smaller model
+  # (n_estimators x max_samples, then n_estimators, max_samples, max_features, contamination "auto" first)
+  tie_tolerance: 0.001
+
+threshold:
+  # at most 1 % of normal validation events flagged (FR-VER-04: advisory flags must not swamp the verifier)
+  fpr_target: 0.01
+  # the lowest score threshold whose FPR on the normal validation rows is <= fpr_target
+  rule: lowest_threshold_with_fpr_at_most_target
+
+output:
+  dir: models/iforest-v1
+  # joblib zlib level (deterministic); the file is committed while <= commit_limit_mb
+  compress: 3
+  commit_limit_mb: 20

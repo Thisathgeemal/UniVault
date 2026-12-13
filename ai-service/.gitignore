@@ -11,6 +11,7 @@ __pycache__/
 coverage.xml
 htmlcov/
 .env
-models/
 *.joblib
 *.pkl
+# the trained model IS committed while <= 20 MB (model.train writes models/<v>/.gitignore above that)
+!models/*/model.joblib

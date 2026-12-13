@@ -37,8 +37,8 @@ def score() -> Response:
     result = svc.scorer.score(payload, features)
     body = ScoreResponse(
         score=result.score,
-        is_anomaly=result.score >= svc.config.threshold,
-        threshold=svc.config.threshold,
+        is_anomaly=result.score >= svc.threshold,
+        threshold=svc.threshold,
         model_version=svc.scorer.model_version,
         reasons=list(result.reasons),
         request_id=request_id(),

@@ -199,10 +199,14 @@ wallet/           React Native, Expo SDK 58 + Expo Router (Decision 022; docs/fr
   src/fixtures/     also the synthetic SD-JWT for Diagnostics (npm run fixture:diagnostics; no keys)
   assets/           placeholder icon/splash (npm run art:placeholder), fonts/NotoSansSinhala-OFL.txt
   test/             Jest + React Native Testing Library
-ai-service/       Python 3.12+ Flask anomaly scorer (Decisions 068-076; ai-service/README.md, docs/ai/ai-service-design.md): stateless, 127.0.0.1:5001,
+ai-service/       Python 3.12+ Flask anomaly scorer (Decisions 068-080; ai-service/README.md, docs/ai/ai-service-design.md): stateless, 127.0.0.1:5001,
                   shared token; create_app(config, scorer) (app/__init__.py), config.py (env only, refuses to start without AI_SERVICE_TOKEN unless testing),
                   schemas.py (pydantic mirror of the contract), errors.py (the backend's error shape), logging.py (JSON lines, never payloads),
-                  api/ (health, score, auth), scoring/baseline.py (baseline-0: PLACEHOLDER rules until the Isolation Forest); tests/ (pytest, coverage >= 90 % of app, pipeline AND features)
+                  api/ (health, score, auth), scoring/iforest.py (iforest-v1: THE scorer when AI_MODEL_DIR holds a model), scoring/baseline.py (baseline-0: placeholder rules, only without a model);
+                  tests/ (pytest, coverage >= 90 % of app, pipeline, features AND model)
+  model/            the Isolation Forest iforest-v1 (Decisions 077-080; docs/ai/model-iforest-v1.md): python -m model.train --config model/config/iforest-v1.yaml; core.py (THE score = round(clip(-score_samples, 0, 1), 4),
+                    approximate reasons), metrics.py (PR-AUC, ROC-AUC, sweep, THE threshold rule), data.py (hash-checked inputs; REFUSES the test split), train.py, report.py, loader.py (load_model: SHA-256 BEFORE joblib.load), latency.py
+  models/iforest-v1/ model.joblib (committed while <= 20 MB) + model-manifest.json (sha256, threshold, metrics, versions) + training-report.md, model-card.md, latency.md, charts
   pipeline/         THE dataset (Decisions 073, 074; docs/ai/dataset-v1.md): python -m pipeline.run; config/dataset-v1.yaml (every parameter), export_real (the export file, never the DB),
                     synthesize (normal traffic + anomaly episodes, PCG64), features_context (point in time), combine (privacy, PII scan, CSV), validate, split, report, run (CLI, manifest)
   features/         feature set v1 (Decision 076; docs/ai/features-v1.md): python -m features.build; registry.py (THE 24 features, fixed order), transformer.py (FeatureTransformer: fit on train only, transform,
@@ -249,6 +253,7 @@ cleanly.)
 - `micro-rsa-dsa-dh` 0.4.0 (crypto-core: RS256 VERIFICATION only, Decision 030); `@noble/hashes` 2.4.0 (crypto-core); `@noble/curves` 2.4.0 (root dev dependency,
   used by the SD-JWT spike; wallet and crypto-core dependency for ES256, Decisions 007 and 027)
 - `ws` 8.23.1 (backend: the WebSocket channel; `@types/ws` 8.18.2)
+- ai-service (Python, `requirements*.txt`): flask 3.1.3, pydantic 2.14.4, waitress 3.0.2, numpy 2.5.5, **scikit-learn 1.10.0, joblib 1.6.0** (Decision 079: a sklearn major upgrade = retrain), pandas 3.1.2 / matplotlib 3.11.2 / pyyaml 6.0.4 offline only
 - `fast-check` 4.11.0 (crypto-core AND backend **devDependency only**, Decision 065: the property tests of `createPresentation()` and `verifyPresentation()` (round trip, tamper fuzz); fixed seed 20261206, `FC_SEED` overrides)
 - `@meeco/sd-jwt` 1.3.2 (wallet AND backend **devDependency only**, Decision 049: the independent implementation of `wallet/test/presentation-interop.test.ts`, `backend/test/presentation-interop.test.ts` and `scripts/evidence/s3-decode-presentation.mjs`; never import it from `src/` or `app/`. Not `@sd-jwt/core` for this: crypto-core ships it)
 - Express 5.3, zod 4, pino 10, Drizzle ORM 0.45, PGlite 0.5, jose 6, ajv 8.20,
@@ -383,7 +388,9 @@ npm run ai:dataset -- --real ../backend/analytics-out/dataset-input/events.csv  
 cd ai-service; .\.venv\Scripts\python.exe -m pipeline.run --config pipeline/config/dataset-v2.yaml --real ../backend/analytics-out/dataset-input/events.csv   # dataset v2 (contract 1.2) → data/dataset-v2/
 cd ai-service; .\.venv\Scripts\python.exe -m features.build --dataset data/dataset-v2 --out data/features-v1   # feature set v1: matrices, transformer-params.json, feature-report.md (deterministic)
 cd ai-service; python -m venv .venv; .\.venv\Scripts\Activate.ps1; python -m pip install -r requirements-dev.txt   # once, PowerShell (py -3.13 -m venv also works)
-cd ai-service && waitress-serve --host 127.0.0.1 --port 5001 wsgi:app   # ALWAYS --host (its default is 0.0.0.0); or python serve.py; dev: flask --app wsgi run --port 5001
+cd ai-service; .\.venv\Scripts\python.exe -m model.train --config model/config/iforest-v1.yaml   # iforest-v1: 54-point grid, threshold (FPR <= 1 % on validation), models/iforest-v1/ (~45 s, deterministic)
+cd ai-service; .\.venv\Scripts\python.exe -m model.latency --calls 1000 --out models/iforest-v1/latency.md   # /score p50 / p95 with the model (in-process)
+cd ai-service && waitress-serve --host 127.0.0.1 --port 5001 wsgi:app   # serves iforest-v1 (AI_MODEL_DIR, default models/iforest-v1; verified at start-up or no start); ALWAYS --host (its default is 0.0.0.0); or python serve.py; dev: flask --app wsgi run --port 5001
 cd backend && npx vitest run test/ai-service-contract.test.ts   # the AI contract's JSON Schemas + shared examples + backend codes (no HTTP)
 npm run lint && npm run format:check && npm run check:secrets   # from repo root, before every commit
 powershell -ExecutionPolicy Bypass -File scripts/evidence/s1-revocation.ps1   # revoke/reissue evidence
@@ -532,7 +539,7 @@ of `D:/...`. See Sprint 1, Issue 6.
     only when `VERIFICATION_SERVER_TIMING` (default on outside production, off in production: a timing could hint at a failed check, Decision 049). Wallet: ONLY `src/perf/perf-log.ts` (inline `!__DEV__` gate in every function; marks in `pending-request.ts` and the request screen; Diagnostics → Performance log, export by the share sheet).
     Portal: `src/verify/perf-log.ts` behind `import.meta.env.DEV` (memory only, Copy timings button). Benchmark output only under `perf-results/` (git-ignored); never disable a rate limit for it (`perf:e2e` paces itself).
   - Next task: see sprint-3.md (Sprint 3 remaining work). The wallet shares (§31); `scripts/evidence/s3-present.mjs` acts as a wallet for evidence without a phone.
-- **AI service (Decisions 068-076, `docs/ai/ai-service-design.md`, `docs/security/ai-service.md`, dataset `docs/ai/dataset-v1.md`, features `docs/ai/features-v1.md`):** contract **1.2** (the service accepts `"1.0"`, `"1.1"` and `"1.2"`; a field of a minor version is required in that version and later and refused in older ones:
+- **AI service (Decisions 068-080, `docs/ai/ai-service-design.md`, `docs/security/ai-service.md`, dataset `docs/ai/dataset-v1.md`, features `docs/ai/features-v1.md`, model `docs/ai/model-iforest-v1.md`):** contract **1.2** (the service accepts `"1.0"`, `"1.1"` and `"1.2"`; a field of a minor version is required in that version and later and refused in older ones:
   `VERSION_FIELDS` in `app/schemas.py`, `allOf`/`if` in the schema; the response echoes the request's version). A STATELESS Python scorer; the BACKEND computes every feature (it never reads the database), the
   service validates and scores. **The JSON Schemas in `docs/api/ai-service/` are THE contract** (`contract_version` in every request and response; additive = minor, breaking = major; never rename `score` / `is_anomaly`):
   change a schema first, then `docs/api/ai-service/examples/` (`<schema>.<valid|invalid>.<case>.json`, one defect per invalid file; a new invalid request example needs its path in `INVALID_PATHS`, `tests/test_score_api.py`), then `app/schemas.py`
@@ -548,6 +555,10 @@ of `D:/...`. See Sprint 1, Issue 6.
   **Feature set v1 (Decision 076, `docs/ai/features-v1.md`):** ONE `FeatureTransformer` (`features/transformer.py`) builds the training matrices AND the `/score` vector (`serving.request_features()`), from ONE JSON params file
   (`AI_SERVICE_FEATURE_PARAMS`, default `data/features-v1/transformer-params.json`; never pickle). Fit on TRAIN only (medians, caps p99.5 ≥ 1, categories); a field an older request lacks is `ABSENT` (missing: median + flag), never a null.
   A feature change (list, order, meaning) = a new feature set version; `test_features_serving.py` proves a dataset row and its request give identical vectors. A new contract field the model needs goes into dataset vN + the registry together.
+  **Model iforest-v1 (Decisions 077-080, `docs/ai/model-iforest-v1.md`):** trained on NORMAL rows only; training and tuning NEVER read the test split (`model/data.py` guard + a test that records every opened file); score = the paper's s(x)
+  = `-score_samples` in [0, 1], 4 decimals, ONE function (`model/core.py`) for training and /score; threshold = the lowest score with FPR <= 0.01 on validation (manifest; `AI_SERVICE_ANOMALY_THRESHOLD` = baseline-0 only); contamination
+  only moves sklearn's offset_ (never call predict()). joblib = pickle = code: load ONLY via `model.loader.load_model()` (inside `ai-service/models/`, SHA-256 = manifest BEFORE joblib.load, sklearn major, feature names, transformer params hash);
+  a configured model that fails = no start; no model = baseline-0 + WARNING. A retrained model = a new `model_version` + its folder; reasons are approximate (robust z, request field names). scikit-learn and joblib are runtime dependencies.
 - **Organisation isolation (critical):** the organisation comes from `req.auth` / `req.verifier`
   (`requireAuth`), **never from the request body**.
   - Another issuer's record must look like `404`, not `403`.
@@ -1378,6 +1389,10 @@ secrets or personal data may appear in responses or logs.
   | 074 | Episode-based, time-aware dataset splits                                                          | Accepted |
   | 075 | Contract 1.2: the organisation's distinct credentials and seconds since its last session          | Accepted |
   | 076 | Feature set v1 with one shared transformer, JSON params and numpy in the service                  | Accepted |
+  | 077 | The anomaly model is trained on normal events only                                                | Accepted |
+  | 078 | The decision threshold is the lowest score with FPR at most 1 % on validation                     | Accepted |
+  | 079 | The model is saved with joblib and loaded only after SHA-256 verification                         | Accepted |
+  | 080 | Start-up: a configured model or no start; baseline-0 only without a model                         | Accepted |
 
 - **Evidence screenshots:** `docs/dev-log/evidence/s<sprint>-<YYYY-MM-DD>-<feature>-<what>.png`.
 - **Commits:** include the Jira key, e.g. `SCRUM-XX: <summary>`.
@@ -1716,3 +1731,7 @@ replaces }`.
   `credential_activity` hashes, `org_seconds_since_last_session`; `orgContextOf()`), contract 1.2 (two context fields, 83 examples, service 0.3.0), `pipeline/config/dataset-v2.yaml` → `data/dataset-v2/` (31 097 rows),
   `ai-service/features/` (registry of 24 features, `FeatureTransformer` with JSON params fitted on train only, `serving.py`, `python -m features.build` → `data/features-v1/` with report and charts); `/score` passes the
   vector to the scorer. ai-service 491 tests (99.04 %), backend 2142 tests (95.06 / 92.92 / 96.79 / 95.16 %). Evidence guide `docs/dev-log/evidence/s4-features-guide.md`; screenshots not taken.
+- **Isolation Forest iforest-v1** (13 Dec, Sprint 4, Decisions 077-080, `docs/ai/model-iforest-v1.md`): `ai-service/model/` (54-point grid on feature set v1, PR-AUC selection, threshold = lowest score with FPR <= 1 % on validation,
+  baseline-0 compared on the same rows, test split never read), `models/iforest-v1/` (model.joblib 0.59 MB committed, manifest with SHA-256, training report + charts, model card), `load_model()` (SHA-256 before joblib.load),
+  `/score` serves it (`AI_MODEL_DIR`; threshold 0.6421; reasons = robust z as request fields), service 0.4.0, scikit-learn 1.10.0 + joblib 1.6.0 pinned. Validation: PR-AUC 0.768, recall 0.198 at FPR 0.0098 (baseline-0 0.791 / 0.173);
+  burst and multi-verifier recall 0 (feature set v1's learned caps: TODO feature set v2). p50 4.5 ms / p95 12 ms. Evidence guide `docs/dev-log/evidence/s4-model-guide.md`; screenshots not taken.

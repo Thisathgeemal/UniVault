@@ -91,6 +91,10 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [074](#decision-074-episode-based-time-aware-dataset-splits)                                                                                                        | Episode-based, time-aware dataset splits                                                                                                          | Wed 9 Dec 2026  | S4                       | Accepted                 | FR-VER-04                                                     |
 | [075](#decision-075-contract-12-the-organisations-distinct-credentials-and-seconds-since-its-last-session)                                                          | Contract 1.2: the organisation's distinct credentials and seconds since its last session                                                          | Sat 12 Dec 2026 | S4                       | Accepted                 | FR-VER-04                                                     |
 | [076](#decision-076-feature-set-v1-with-one-shared-transformer-json-params-and-numpy-in-the-service)                                                                | Feature set v1 with one shared transformer, JSON params and numpy in the service                                                                  | Sat 12 Dec 2026 | S4                       | Accepted                 | FR-VER-04                                                     |
+| [077](#decision-077-the-anomaly-model-is-trained-on-normal-events-only)                                                                                             | The anomaly model is trained on normal events only (unsupervised Isolation Forest)                                                                | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-VER-04                                                     |
+| [078](#decision-078-the-decision-threshold-is-the-lowest-score-with-fpr-at-most-1--on-validation)                                                                   | The decision threshold is the lowest score with FPR at most 1 % on validation                                                                     | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-VER-04                                                     |
+| [079](#decision-079-the-model-is-saved-with-joblib-and-loaded-only-after-sha-256-verification)                                                                      | The model is saved with joblib and loaded only after SHA-256 verification                                                                         | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-VER-04                                                     |
+| [080](#decision-080-start-up-a-configured-model-or-no-start-baseline-0-only-without-a-model)                                                                        | Start-up: a configured model or no start; baseline-0 only without a model                                                                         | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-VER-04                                                     |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -4844,3 +4848,166 @@ The Isolation Forest needs numeric, bounded, comparable features, and training a
 - Train is normal-only, so a learned cap can erase a rare signal. `credential_distinct_verifiers_1h` has cap 1, which hides
   `credential_multi_verifier`; this is a TODO for feature set v2 (a fixed cap).
 - The 24 h failure ratio is clipped, not smoothed (the contract has no 24 h counts; TODO for contract 1.3).
+
+## Decision 077: The anomaly model is trained on normal events only
+
+- **Date:** Sun 13 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (13 Dec 2026)
+- **Requirements:** FR-VER-04
+- **Related:** Decisions 069, 073, 074, 076; [model-iforest-v1.md](../ai/model-iforest-v1.md)
+- **Evidence:** `ai-service/model/data.py`, `ai-service/tests/test_model_train.py`, `ai-service/models/iforest-v1/`
+
+### Context
+
+The dataset has labelled synthetic anomalies, but real abuse will not look like the generator's seven patterns, and real labels will
+not exist for a long time. X_train of feature set v1 is already normal-only (Decision 074's default).
+
+### Options
+
+1. A supervised classifier on the labelled synthetic anomalies. Rejected: it would learn the generator, not abuse, and would be blind to
+   anything new.
+2. **An unsupervised Isolation Forest fitted on normal events only; labels used only on validation, to choose hyperparameters and the
+   threshold.**
+3. One-Class SVM, LOF or an autoencoder (comparison-notes.md §2.35). Not chosen: slower, harder to tune, or with more to justify and
+   serve, for no evidence of better results on 24 tabular features.
+
+### Decision
+
+- `IsolationForest` (scikit-learn 1.10.0) with `bootstrap=False`, `n_jobs=1` and a fixed `random_state`, fitted on X_train. Training
+  refuses a features manifest whose train split holds any anomaly type.
+- Grid of 54 points (n_estimators, max_samples, max_features, contamination), selected by PR-AUC on validation; ties within 0.001 go to
+  the smaller model.
+- The score is the paper's s(x) = `-score_samples`, clipped to [0, 1] and rounded to 4 decimals (`model/core.py`).
+- The test split is never read: `model/data.py` refuses files named like `X_test*`, `y_test*` and `test.csv`, and a test records every
+  file a training run opens.
+
+### Reason
+
+- Anomaly detection must not depend on having seen the attack. Normal traffic is plentiful; labelled abuse is not.
+- An Isolation Forest is fast to train and score (p95 about 12 ms per request) and needs no scaling.
+
+### Consequences
+
+- Validation labels still shape the model (selection and threshold), so validation results are optimistic; the test split is kept for
+  one final evaluation.
+- Feature set v1's caps are learned on normal-only train, which hides volume anomalies (burst recall 0). A fixed-cap feature set v2 is
+  the TODO ([model-iforest-v1.md §8](../ai/model-iforest-v1.md)).
+
+## Decision 078: The decision threshold is the lowest score with FPR at most 1 % on validation
+
+- **Date:** Sun 13 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (13 Dec 2026)
+- **Requirements:** FR-VER-04
+- **Related:** Decisions 069, 077; MPR §3.7.5; [model-iforest-v1.md §2.5–2.7](../ai/model-iforest-v1.md)
+- **Evidence:** `ai-service/model/metrics.py`, `ai-service/tests/test_model_metrics.py`, `ai-service/models/iforest-v1/training-report.md`
+
+### Context
+
+`is_anomaly` needs a threshold. scikit-learn's `contamination` produces one internally (`offset_`, used by `predict()`), but it is a
+guess at the share of anomalies in training data that, here, contains none. `AI_SERVICE_ANOMALY_THRESHOLD` (0.7) was set for
+baseline-0's rules.
+
+### Options
+
+1. `contamination` + `predict()`. Rejected: it hides the operating point, and it does not change the scores at all.
+2. Maximise F1 on validation. Rejected: it depends on the anomaly share of validation (about 30 %, far above production) and accepts
+   whatever false-positive rate that gives.
+3. **A false-positive budget: the lowest threshold whose FPR on normal validation events is at most `fpr_target` (0.01).**
+
+### Decision
+
+- The rule above, on the rounded contract scores of the selected model; if no score qualifies, the threshold sits above every score.
+- The threshold is written to `model-manifest.json` and returned by `/score`; `AI_SERVICE_ANOMALY_THRESHOLD` applies to baseline-0 only.
+- The training report shows the whole sweep and the same rule at FPR 0.001 to 0.1.
+
+### Reason
+
+- FPR is measured on normal events only, so it carries over to production; precision does not.
+- Every flag costs verifier attention, and frequent wrong flags get ignored (MPR §3.7.5). The budget makes that cost explicit.
+
+### Consequences
+
+- iforest-v1: threshold 0.6421, FPR 0.0098, recall 0.198 on validation. Recall is low at this budget; the sweep shows recall 0.52 at FPR 0.05
+  if the verifiers accept more reviews.
+- `contamination` stays in the grid only to show that it does not matter.
+
+## Decision 079: The model is saved with joblib and loaded only after SHA-256 verification
+
+- **Date:** Sun 13 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (13 Dec 2026)
+- **Requirements:** FR-VER-04, NFR-01
+- **Related:** Decisions 070, 076; [docs/security/ai-service.md §7](../security/ai-service.md)
+- **Evidence:** `ai-service/model/loader.py`, `ai-service/tests/test_model_loader.py`, `ai-service/tests/test_model_serving.py`
+
+### Context
+
+A fitted forest must be saved and loaded by the service. joblib (pickle) files execute code when loaded. Decision 076 kept the feature
+params as JSON for that reason, but a forest of 100 trees cannot reasonably be written as reviewable JSON.
+
+### Options
+
+1. ONNX (skl2onnx + onnxruntime) or skops. Rejected for now: two more dependencies and a converter for one model; worth revisiting for
+   a deployment beyond one host.
+2. Re-implement the trees as JSON arrays. Rejected: own scoring code would have to match sklearn's exactly.
+3. **joblib, with a manifest holding the SHA-256, verified before `joblib.load`, plus version and feature checks.**
+
+### Decision
+
+- `model.joblib` = `joblib.dump` of the fitted estimator only (zlib level 3; deterministic).
+- `load_model()`: the folder inside `ai-service/models/`; the manifest complete; **SHA-256 = manifest**; sklearn major equal (minor:
+  warning); feature names and transformer params hash equal; then `joblib.load` of the verified bytes from memory; an
+  `IsolationForest` with 24 inputs. Any failure stops the start.
+- `model.joblib` is committed while at most 20 MB (it is 0.59 MB); above that `model.train` writes a `.gitignore` and the model is
+  regenerated with the documented command. The root and `ai-service/.gitignore` re-include `ai-service/models/*/model.joblib`.
+
+### Reason
+
+- The hash makes any change to the file visible and refused. Reading the bytes once removes the time-of-check / time-of-use gap.
+- Version and feature checks catch the silent failures: a different sklearn's trees, or a model scoring the wrong columns.
+
+### Consequences
+
+- The hash does not authenticate the manifest's author: the model folder must be writable only by the operator, and models come only
+  from this repository's training command. A signed manifest is a TODO.
+- A scikit-learn major upgrade means retraining.
+
+## Decision 080: Start-up: a configured model or no start; baseline-0 only without a model
+
+- **Date:** Sun 13 Dec 2026
+- **Sprint:** S4
+- **Status:** Accepted (13 Dec 2026)
+- **Requirements:** FR-VER-04
+- **Related:** Decisions 069, 070, 079
+- **Evidence:** `ai-service/app/__init__.py` (`load_scorer`), `ai-service/app/config.py` (`AI_MODEL_DIR`), `ai-service/tests/test_model_serving.py`
+
+### Context
+
+The service must never answer with a model that failed verification, and it should not quietly fall back to placeholder rules.
+
+### Options
+
+1. Fall back to baseline-0 when the model fails to load. Rejected: a tampered or broken model would go unnoticed behind plausible
+   scores.
+2. **Load at start-up; a configured model that fails any check stops the start; no configured model = baseline-0 with a warning.**
+
+### Decision
+
+- `AI_MODEL_DIR`: unset = `models/iforest-v1` if it holds a manifest (the committed model), else no model; `none` = no model; a path
+  (relative to `ai-service/`) must hold `model-manifest.json` or the config is invalid.
+- A model needs the feature params (`AI_SERVICE_FEATURE_PARAMS`). Any `load_model()` failure → `ConfigError` naming `AI_MODEL_DIR`
+  and the check, and the service does not start.
+- No model → `baseline-0` and a WARNING log line ("development only"). `/health` always reports the `model_version` in use.
+
+### Reason
+
+- Fail closed at start-up, where an operator sees it. Verification still works without the service (Decision 069: `anomaly_check =
+unavailable`).
+- A visible `model_version` in `/health` and in every response makes the active scorer unambiguous.
+
+### Consequences
+
+- Production deployments must ship the model folder with the service. The checklist in docs/security/ai-service.md §6 checks
+  `/health` for `iforest-v1`.

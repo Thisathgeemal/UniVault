@@ -82,6 +82,8 @@ htmlcov/
 *.joblib
 *.pkl
 *.pickle
+# except the trained AI model, committed while <= 20 MB and verified by SHA-256 before loading (Decision 079)
+!ai-service/models/*/model.joblib
 
 # ------------------------------------------
 # Logs and temporary files

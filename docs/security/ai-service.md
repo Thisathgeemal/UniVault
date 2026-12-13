@@ -1,6 +1,6 @@
 # AI service: service-to-service authentication, localhost binding, privacy
 
-**Sprint:** 4 (Wed 9 Dec 2026) · **Decisions:** 069, 070 · **Design:** [ai-service-design.md](../ai/ai-service-design.md) · **Contract:**
+**Sprint:** 4 (Wed 9 Dec 2026; model file 13 Dec) · **Decisions:** 069, 070, 079 · **Design:** [ai-service-design.md](../ai/ai-service-design.md) · **Contract:**
 [docs/api/ai-service/README.md](../api/ai-service/README.md)
 
 ## 1. Threat model (short)
@@ -18,6 +18,8 @@ or "anomalous" result), the availability of verification (a slow or dead service
 | A score overrides cryptography / an attacker suppresses a verification by breaking the service | Advisory only; fail open with `anomaly_check = unavailable` (Decision 069)                                           |
 | Personal data in the service or its logs                                                       | Codes, counts and times only; unknown fields refused; bodies, headers, tokens never logged (§5)                      |
 | Information in errors                                                                          | Fixed messages, field paths only, no stack trace, unknown paths not echoed                                           |
+| A tampered or swapped model file (a pickle: loading it runs code)                              | SHA-256 against the manifest BEFORE `joblib.load`, folder inside `models/` only, refuse to start (§7)                |
+| A model trained on other features or another sklearn major                                     | feature_names, transformer params hash and sklearn major checked at start-up (§7)                                    |
 
 ## 2. Localhost binding
 
@@ -65,3 +67,42 @@ backend, and a decision on mTLS (a new decision then).
 2. Started with `python serve.py` or `waitress-serve --host 127.0.0.1 …`; `netstat -ano | findstr :5001` shows `127.0.0.1:5001` only.
 3. `GET /health` answers; `POST /score` without the token is 401.
 4. `npm run check:secrets` passes.
+5. `GET /health` says `"model_version": "iforest-v1"` (not `baseline-0`); the start-up log has `model loaded` with the `model_sha256`
+   of `ai-service/models/iforest-v1/model-manifest.json`; the model folder is writable only by the operator.
+
+## 7. The model file: joblib / pickle risk and hash verification (Decision 079)
+
+**The risk.** `model.joblib` is a pickle. Unpickling can run arbitrary code (`__reduce__` names any callable and its arguments), so
+**loading a model file is executing it**. A swapped, tampered or downloaded file would be remote code execution in the service, with the
+service's access to its token and the loopback port. scikit-learn has no data-only format for a fitted forest. ONNX or skops would
+add a dependency and a converter for one model, and the trees cannot be exported as reviewable JSON as cheaply as the feature params
+(which are JSON, Decision 076).
+
+**The controls** (`ai-service/model/loader.py`, `load_model()`; all BEFORE `joblib.load`):
+
+| #   | Check                                                                                                                                                                                                  | Failure                |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------- |
+| 1   | The folder resolves **inside `ai-service/models/`** (`AI_MODEL_DIR`: operator configuration only, never a request value); the file name is always `model.joblib` (the manifest cannot point elsewhere) | refuse to start        |
+| 2   | `model-manifest.json` complete and well-typed: version, threshold in (0, 1), reason stats for every feature                                                                                            | refuse to start        |
+| 3   | **SHA-256 of the file's bytes = the manifest's `model_sha256`** (`hmac.compare_digest`)                                                                                                                | refuse to start        |
+| 4   | scikit-learn major version = the training one (minor differs: WARNING log; pickled trees depend on sklearn's internals)                                                                                | refuse to start / warn |
+| 5   | `feature_names` = the transformer's (feature set v1), and SHA-256 of the transformer params file = the training one                                                                                    | refuse to start        |
+| 6   | `joblib.load` reads **the same bytes that were hashed**, from memory (no second read: nothing can swap the file in between); the object must be an `IsolationForest` with 24 inputs                    | refuse to start        |
+
+A failure is a `ConfigError` naming `AI_MODEL_DIR` and the check, never file contents, and the service does not start (fail closed at
+start-up). Verifications still complete without the service (Decision 069).
+
+**What the hash does and does not prove.** It proves the file is the one the manifest describes: no accidental corruption, no
+partial copy, no swapped file next to an old manifest. It does **not** prove who wrote the manifest. Anyone who can write the folder
+can replace both. So:
+
+- the model folder must be writable only by the operator account that deploys the service (the same trust as the service's code);
+- models come only from `python -m model.train` in this repository; **never load a model from the internet, an e-mail or a user**;
+- the committed `model.joblib` and its manifest are reviewed together in a pull request (the hash in the diff is the evidence), and
+  `git log` shows who changed them;
+- a signature on the manifest (for example with the platform key) would bind it to an identity. That is a TODO for a deployment
+  outside one host.
+
+**Tests:** `tests/test_model_loader.py`: a flipped byte is refused and `joblib.load` is never called; a replaced file with a matching
+hash must still be an `IsolationForest` with 24 inputs; wrong feature names, other transformer params, bad manifests, a folder outside
+`models/`, and the version rules. `tests/test_model_serving.py`: a tampered copy stops `create_app()`.
