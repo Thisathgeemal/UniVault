@@ -11,6 +11,7 @@ import { listPortalStaff } from '../services/organisation-staff.service.js';
 import { EVENTS_MAX_LIMIT, listOrganisationEvents } from '../services/verification-events-api.js';
 import { VERIFICATION_EVENT_OUTCOMES, VERIFICATION_EVENT_TYPES } from '../db/schema.js';
 import {
+  HISTORY_ANOMALY_LABELS,
   HISTORY_MAX_LIMIT,
   HISTORY_RESULTS,
   type HistoryResult,
@@ -122,6 +123,8 @@ export const sessionHistoryQuery = z.strictObject({
     .transform((value) => value.toLowerCase())
     .optional(),
   createdBy: z.uuid().optional(),
+  /** The activity check label (Decision 088): one of normal | suspicious | not_scored. */
+  anomaly: z.enum(HISTORY_ANOMALY_LABELS).optional(),
   limit: z.coerce.number().int().min(1).max(HISTORY_MAX_LIMIT).optional(),
   cursor: z.string().min(1).max(200).optional(),
 });
@@ -157,7 +160,8 @@ export const eventsQuery = z.strictObject({
  *   PATCH /templates/:id  verifier_admin      { enabled }
  *   POST  /sessions           any verifier role   { templateId } → a verification session with its QR code (Decision 041)
  *   GET   /sessions?status=active|recent          not final / final in the last 24 h (at most 50; Decision 042)
- *   GET   /sessions/history                       final sessions, filters, cursor (Decision 045); rate limited per user
+ *   GET   /sessions/history                       final sessions, filters, cursor (Decision 045); rate limited per user;
+ *                                                 each item has the activity check label only (?anomaly=, Decision 088)
  *   GET   /sessions/:id/events                    the session's status changes (reason codes only)
  *   GET   /sessions/:id       any verifier role   the session for the QR page
  *   Scope (Decision 045): verifier_admin = the whole organisation, verifier_officer = the sessions they started; any
@@ -352,6 +356,7 @@ export function verifierRouter(deps: {
         ...(query.templateId ? { templateId: query.templateId } : {}),
         ...(query.reference ? { reference: query.reference } : {}),
         ...(query.createdBy ? { createdBy: query.createdBy } : {}),
+        ...(query.anomaly ? { anomaly: query.anomaly } : {}),
         ...(query.limit ? { limit: query.limit } : {}),
         ...(query.cursor ? { cursor: query.cursor } : {}),
       });

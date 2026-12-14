@@ -262,7 +262,8 @@ The result of a checked presentation, for a session that is `verified` or `rejec
   claims are decided before it exists. `status`: `scored` | `not_scored`. Scored: `label` `normal` | `suspicious` (= `score >= threshold`), `score` 0–1 (4 decimals), `threshold` and `modelVersion` of the AI service, `contractVersion` of the request,
   `reasons` = up to 5 request field names that contributed most (names only, approximate; Decision 078), `notScoredReason` `null`. Not Scored: `label`, `score`, `threshold`, `modelVersion`, `contractVersion` `null`, `reasons` `[]`, `notScoredReason`
   `timeout` | `unavailable` | `unauthorized` | `invalid_request` | `invalid_response` | `server_error` | `circuit_open` | `disabled` | `error` (integration.md §3). `latencyMs`: the backend's wall time of the attempt (0 for `circuit_open`, `null` when nothing was
-  attempted); `scoredAt`: when it ended. `anomaly` is `null` for results recorded before migration 0028. **Only this endpoint returns it** (not the lists, history, events, a session or its status; tested).
+  attempted); `scoredAt`: when it ended. `anomaly` is `null` for results recorded before migration 0028. **Only this endpoint returns the score and the reasons** (not the lists, history, events, a session or its status; tested). The history has the
+  label only (§3.2, Decision 088).
 
 - **`status` (Decision 061, migration 0023): the credential status AT THE TIME OF VERIFICATION**, as the revocation check saw it ([presentation-verification.md](../verification/presentation-verification.md) §3.4.1). `result`: `active` | `revoked` | `superseded` |
   `expired` | `unknown` | `unavailable` | `stale`; `source`: `live` | `cached` | `signed_list`, or `null` when no lookup answered (a failed or timed-out lookup, or a `jti` that is no id); `checkedAt`: ISO time or `null` (with `source`); `ageSeconds`: whole seconds,
@@ -301,6 +302,7 @@ Final sessions (`verified`, `rejected`, `declined`, `expired`, `cancelled`) in t
 | `templateId` | One template                                                                                                                                              |
 | `reference`  | The start of the short reference (the id's first characters, as the portal shows them): 4 to 8 hexadecimal characters, any case                           |
 | `createdBy`  | A staff id: **administrators only** (an officer's is ignored: they see their own anyway)                                                                  |
+| `anomaly`    | One of `suspicious`, `normal`, `not_scored` (Decision 088): only results with that activity check label (`not_scored` = attempted without a score)        |
 | `limit`      | 1–100, default 25                                                                                                                                         |
 | `cursor`     | `nextCursor` of the page before                                                                                                                           |
 
@@ -324,7 +326,8 @@ Any other parameter or value: `400 VALIDATION_ERROR`.
       "createdBy": {
         "id": "6a0f…",
         "displayName": "Lanka Talent Bridge Recruitment (Demo) Officer"
-      }
+      },
+      "anomalyLabel": "normal"
     }
   ],
   "nextCursor": "eyJ2IjoxLCJjIjoi…",
@@ -334,6 +337,8 @@ Any other parameter or value: `400 VALIDATION_ERROR`.
 
 - **`credentialType`:** the presented `vct` from `verification_results` (set only when signature and integrity held: `credentialTypeSource: "presented"`); otherwise the template's first credential type (`"requested"`): a declined, expired or cancelled session, or a
   presentation whose signature failed. `null` only for a template that no longer exists.
+- **`anomalyLabel`** (Decision 088): the advisory activity check of the session's result, **the label only**: `normal` | `suspicious` (scored) | `not_scored` (attempted, no score), or `null` (no result: declined, expired, cancelled; or a result
+  from before migration 0028). Never the score, threshold, model, reasons or Not Scored reason: those are the result endpoint's (§3.1). The `anomaly` filter combines with the others and with the cursor; the scope rule is unchanged.
 - **`createdBy.id`:** a staff id of the organisation, for the administrator's `createdBy` filter (an officer only ever sees their own). The one staff id in a staff answer.
 - **Cursor:** base64url (no padding) of `{"v":1,"c":"<completedAt ISO>","i":"<id>"}`: the keyset `(completed_at, id) < (c, i)`. Opaque for clients. Not signed and not secret (the scope applies to every page anyway), but read strictly: valid JSON, exactly those
   members, a UUID, a time, and **only its own canonical form**, so an edited cursor is `400 INVALID_CURSOR`. `nextCursor` is `null` after the last page (a full last page gives no empty page after it). Equal `completedAt`: the id decides, so no row is lost or repeated.

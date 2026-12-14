@@ -102,6 +102,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [085](#decision-085-lost-device-recovery-is-issuer-assisted-with-four-eyes-approval)                                                                                | Lost-device recovery is issuer-assisted, with four-eyes approval                                                                                        | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-WAL-04                                                     |
 | [086](#decision-086-a-recovered-devices-holder-keys-are-deactivated-and-refused-everywhere)                                                                         | A recovered device's holder keys are deactivated and refused everywhere                                                                                 | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-WAL-04, FR-VER-02                                          |
 | [087](#decision-087-the-reason-device_lost-is-told-to-the-key-holder-and-the-issuer-only)                                                                           | The reason `device_lost` is told to the key holder and the issuer only                                                                                  | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-WAL-04, NFR-08                                             |
+| [088](#decision-088-an-anomaly-is-an-advisory-amber-activity-check-below-the-outcome-holder-reasons-stay-generic)                                                   | An anomaly is an advisory amber activity check below the outcome; holder reasons stay generic                                                           | Mon 14 Dec 2026 | S5                       | Accepted                 | FR-VER-04, NFR-02, NFR-08                                     |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -5390,3 +5391,71 @@ verifier, it says something about the holder that the verifier has no need to kn
 ### Consequences
 
 - An old phone learns the reason on its next sync while online; offline it shows "Revoked" after its next status pull.
+
+## Decision 088: An anomaly is an advisory amber activity check below the outcome; holder reasons stay generic
+
+- **Date:** Mon 14 Dec 2026
+- **Sprint:** S5
+- **Status:** Accepted (14 Dec 2026)
+- **Requirements:** FR-VER-04, NFR-02 (Sinhala), NFR-08 (privacy)
+- **Related:** Decisions 024, 039, 049, 063, 069, 071, 082, 083
+- **Evidence:** `verifier-portal/src/anomaly/` (`ActivityCheck.tsx`, `activity-check.ts`, `anomaly-reason-texts.ts`),
+  `verifier-portal/test/activity-check.test.tsx`, `verifier-portal/test/anomaly-reason-texts.test.ts`, `verifier-portal/e2e/activity-check.spec.ts`,
+  `backend/src/services/verification-history.ts`, `backend/test/verification-history.test.ts`, docs/ai/integration.md §10,
+  `docs/dev-log/evidence/s4-risk-badges-guide.md`
+
+### Context
+
+The backend stores an advisory anomaly result with every checked presentation (Decisions 082, 083), returned only by the result
+endpoint. Verifier staff need to see it to act on it, but three things can go wrong in the presentation: (1) a red "anomaly" next to
+an accepted result reads as a rejection, and staff may refuse a valid holder because of a statistical guess (Decision 069 says the
+score never decides); (2) a score shown as "81 %" reads as a probability of fraud, which it is not; (3) the reasons name request
+fields, and some of them are about the HOLDER, not the verifier: how often the same credential was shown in the last hour, to how many
+verifier organisations (Decision 071), from which network (Decision 063). Said in words ("shown to 3 other verifiers in the last
+hour"), they would tell one verifier what the holder did elsewhere. The design system so far said "anomalies use the revoked colours".
+
+### Options
+
+1. A badge in the result banner, revoked colours, the score as a percentage, every reason with its field. Rejected: (1)–(3).
+2. No anomaly in the verifier portal (export only). Rejected: the point of scoring verifications synchronously is that a person sees a
+   flagged one while it matters.
+3. **An "Activity check" card below the outcome and the checks; amber for unusual; the score with its threshold, two decimals;
+   verifier-side reasons in specific words, holder-side reasons as one generic sentence; the history with the label only.**
+
+### Decision
+
+- **Place:** a separate card after the banner and the checks, before the shared details; never in or above the banner. The banner's
+  heading keeps the focus. The outcome, the checks and the details are computed without reading the anomaly (a property test renders
+  them byte-identical for every payload shape).
+- **Colours:** Normal neutral; **Unusual = amber**, the expired colours, as the other advisory warning (an unverified verifier,
+  Decision 039); Not scored and Not checked grey. **Red (revoked) is reserved for a rejected verification**, errors and destructive
+  actions. This replaces the design system's "anomalies use the revoked colours".
+- **Words:** "Normal activity"; "Unusual activity — review recommended"; "Activity check unavailable" + the reason in words + "The
+  verification result above is unaffected."; "Not checked — activity checks were not enabled at the time." for older results.
+- **Score:** "Score 0.81 · flagged above 0.64": two decimals and the threshold, never a percentage; the model in small text; "What is
+  this?" says it is a statistical signal that can be wrong, does not affect validity, higher = more unusual, not a probability.
+- **Reasons, privacy rule:** fields of the verification and of the verifier's own organisation get specific sentences without a
+  number. Holder-related fields (`credential_verifications_1h`, `credential_distinct_verifiers_1h`, any other `credential_*` count,
+  `network_hint_sessions_1h`, `device_unrecognised`, `device_platform`) get ONE generic sentence, "Unusual usage pattern for this
+  credential", never a count or a value; unknown names a generic sentence. One shared module chooses the words; a test fails when a
+  feature of feature set v1 or a request field has none.
+- **History:** `GET /verifier/sessions/history` items carry `anomalyLabel` (`normal` | `suspicious` | `not_scored` | `null`) and the list
+  takes `?anomaly=`; the label only (no score, threshold, model or reasons); scope unchanged. The portal shows an Activity badge column
+  and an Activity filter (All / Suspicious / Normal / Not checked) in the URL; the history detail shows the card compactly (label only,
+  looked up through the history list, so no claim is loaded there).
+
+### Reason
+
+- Amber says "look again", red says "failed": using red for an advisory signal would turn a statistical guess into a de facto
+  rejection, which Decision 069 forbids.
+- Two decimals and a threshold show a score on a scale without inviting a probability reading; a percentage would.
+- The generic holder sentence still tells staff to look carefully, without turning the platform's cross-verifier counts (kept only as
+  keyed day hashes, Decision 071) into information one verifier can read about a person.
+
+### Consequences
+
+- Verifier staff see every checked verification's activity check; the history can be filtered to the suspicious ones.
+- Staff cannot tell from the portal WHY a holder-related reason fired; a platform investigation (the export) can.
+- A new request field or feature needs words in both languages (test), and a holder-side one must be added to the holder list.
+- The seed history carries five synthetic activity checks (every state) for the demo and the e2e test.
+- Sinhala texts of the card need native-speaker review (verifier-portal.md §7).

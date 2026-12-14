@@ -355,11 +355,11 @@ cd issuer-portal && npm run test:e2e        # Playwright (19 tests), Chromium; o
                                             # (first time: npx playwright install chromium)
 cd portal-core && npm run build | typecheck | test | test:coverage   # shared portal foundation (66 tests; thresholds 98 / 94 / 98 / 99)
 cd verifier-portal && npm run dev           # http://localhost:5174
-cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 268 tests (99 / 99 / 99 / 99); 23 e2e on :4101 and :5181
+cd verifier-portal && npm test | test:coverage | typecheck | lint | build | preview | test:e2e   # 385 tests (99 / 99 / 99 / 99); 26 e2e on :4101 and :5181
 cd verifier-portal && npm run test:e2e -- e2e/employment-verification.spec.ts   # only E2E-EMP-01 / 03 / 06: portal + programmatic wallet, no phone (about 1.5 min; requests live 30 s there)
 cd verifier-portal && npm run test:e2e -- e2e/kyc-age-verification.spec.ts   # only E2E-KYC-02 (+06) / 03 / 05, E2E-AGE-01 / 02 / 03: KYC credentials of Bank A, dates of birth relative to today (about 1.7 min)
 cd issuer-portal && npm run test:e2e:delivery   # only: portal click → test wallet told and pulls (Decision 036)
-cd backend && npm test                      # backend tests (2023; rebuilds crypto-core and claims-validation first)
+cd backend && npm test                      # backend tests (2287 + 3 skipped; rebuilds crypto-core and claims-validation first)
 cd backend && npm run test:fast             # only the fast (parallel) project; test:heavy = only the heavy one
 cd backend && npm run test:coverage         # fails below thresholds: 90 / 86 / 93 / 90 (stmts/branches/funcs/lines)
 cd backend && npm run typecheck             # tsc --noEmit (also rebuilds crypto-core first)
@@ -524,8 +524,11 @@ of `D:/...`. See Sprint 1, Issue 6.
     Confirmations in `ConfirmDialog`, never `window.confirm`. Reason words ONLY from `reasonText()` (`src/verify/reason-texts.ts`; unknown codes: generic): a new backend code fails `test/reason-texts.test.ts` until it has en + si words.
   - **Portal result page (verifier-portal.md §6.6):** `/sessions/:id/result` from View result (verified / rejected); Back = `state.from`; What failed first, five checks with sub-checks, shared details with "Not shared (optional)"; Accepted only via `isAccepted()`
     (outcome AND five passed checks); claims only in its query (`gcTime: 0`), never in storage, URL or console.
+  - **Activity check (Decision 088, verifier-portal.md §6.6.1):** the anomaly is read ONLY by `src/anomaly/activity-check.ts` (`activityCheckOf()`, any shape; malformed = unavailable) and shown ONLY by `src/anomaly/ActivityCheck.tsx`, after the checks, never in or above the
+    banner; never read by the outcome, checks or details (property test). Unusual = amber (expired colours), never red; score `formatScore()` (two decimals + threshold, never "%"). Reason words ONLY through `anomaly-reason-texts.ts`: holder-related fields
+    (`credential_*` counts, `network_hint_sessions_1h`, `device_*`) = ONE generic sentence, never a number; a new request field or feature needs words in both languages (test). The history API carries the LABEL only (`anomalyLabel`, `?anomaly=`).
   - **Portal history (verifier-portal.md §6.5):** filters ONLY in the URL query (`filtersFrom()` / `filtersToParams()`; day bounds sent with the offset by `dayBound()`); pages by Load more (`useInfiniteQuery`, `nextCursor`); the scope is the backend's (never filter by role in
-    the portal; only hide the Started by column and filter for officers). No claim in history; its data never in localStorage / sessionStorage. Result words and colours only through `ResultBadge` (`STATE_PRESENTATION`).
+    the portal; only hide the Started by column and filter for officers). No claim in history; its data never in localStorage / sessionStorage. Result words and colours only through `ResultBadge` (`STATE_PRESENTATION`); the Activity column and filter (`activity` in the URL) through `ActivityBadge`.
   - **Wallet (mobile-wallet.md §30):** links only through `parseRequestLink()`, requests only through `loadVerificationRequest()`; it contacts its own platform only; a query it does not support is refused as a whole (never shown in part). The request (nonce, state, addresses) lives ONLY in
     `pending-request.ts`: never in route params, storage, the vault, logs or on screen; cleared on lock, on leaving, by Decline. Decline = `declineRequest()`: forget at once, then `sendDecline()` (`error=access_denied` + `state`, form-encoded, to the attested response_uri) in the background; never blocks leaving. Matching = `useVaultMatches()`
     (names of claims only). Time left from the fetch, never from the phone's clock; expired `REQUEST_EXPIRY_MARGIN_MS` (5 s) early, and then NOTHING is sent (Decline only forgets). Back / another tab / lock without a choice send nothing.
@@ -936,7 +939,9 @@ Details (Decision 024):
   `src/credentials/status.ts`. Valid → valid / circle-check; expired → expired / clock; revoked →
   revoked / ban; pending (Awaiting wallet) → pending / hourglass; superseded (Replaced) → pending /
   swap; wallet "Not checked yet" → expired / offline; "Checking…" → pending / refresh. Errors,
-  failed verifications and anomalies use the revoked colours. "Valid" (වලංගුයි), never "Active".
+  failed verifications and destructive actions use the revoked colours (red = rejected, never advice);
+  an advisory warning uses the expired colours (amber): an unverified verifier (Decision 039) and an
+  unusual activity check (Decision 088). "Valid" (වලංගුයි), never "Active".
   A status icon never sits directly on navy: always in its `status-*-bg` badge (radius-sm).
 - **Portals:** light only; portal-ui `AppShell` = navy top bar (UniVault + role tag:
   `header.roleTag = { label, icon }`) and navy 240 px sidebar (active item: brand-hover fill,
@@ -1432,6 +1437,7 @@ secrets or personal data may appear in responses or logs.
   | 085 | Lost-device recovery is issuer-assisted, with four-eyes approval                                  | Accepted |
   | 086 | A recovered device's holder keys are deactivated and refused everywhere                         | Accepted |
   | 087 | The reason `device_lost` is told to the key holder and the issuer only                            | Accepted |
+  | 088 | An anomaly is an advisory amber activity check below the outcome; holder reasons stay generic      | Accepted |
 
 - **Evidence screenshots:** `docs/dev-log/evidence/s<sprint>-<YYYY-MM-DD>-<feature>-<what>.png`.
 - **Commits:** include the Jira key, e.g. `SCRUM-XX: <summary>`.
@@ -1786,3 +1792,8 @@ replaces }`.
   refresh, cancel, lazy expiry, completed on redemption). A deactivated key is refused at issuance, on the status channel (`subscribed.deactivated`) and in a presentation (`holder_key_deactivated`, sub-check
   `holder_key_active`, only when the status is not final: verifiers of a revoked credential see `credential_revoked`). Wallet: "Deactivated — this device was reported lost" (EN + SI), never shared. SEC-RECOVERY-01.
   Demo 11 / 11 steps OK. Backend 2273 tests, 93.17 % branches. TODO: issuer-portal recovery screens, self-service (future work), screenshots (`docs/dev-log/evidence/s4-device-recovery-guide.md`), Sinhala review.
+- **AI risk badges in the verifier portal** (14 Dec, Sprint 4 carry-over, Decision 088, `docs/frontend/verifier-portal.md` §6.6.1, `docs/ai/integration.md` §10): result page "Activity check" card below the banner and the checks (Normal neutral, Unusual amber,
+  Not scored grey with the reason, Not checked for older results; "Score 0.81 · flagged above 0.64", model, "What is this?"), reasons from ONE module `src/anomaly/anomaly-reason-texts.ts` (holder-related fields one generic sentence, no numbers; every feature of
+  feature set v1 and every request field has EN + SI words, tested); history `anomalyLabel` + `?anomaly=` (label only, scope unchanged), Activity badge column and filter (`?activity=` in the URL), compact card on the history detail; five synthetic activity checks in the
+  seed history; outcome-independence property test; `e2e/activity-check.spec.ts`. Backend 2287 tests (95.11 / 93.2 / 95.84 / 95.31), portal 385 (99.65 / 99.34 / 99.29 / 99.87), 26 e2e. Evidence guide `docs/dev-log/evidence/s4-risk-badges-guide.md`; screenshots not
+  taken; Sinhala not reviewed.

@@ -13,17 +13,28 @@ import { count, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedDatabase } from '../src/db/seed.js';
-import { seededChecks, seededStatus } from '../src/db/seed-verification-history.js';
+import {
+  SEED_ANOMALY_THRESHOLD,
+  seededAnomaly,
+  seededChecks,
+  seededStatus,
+} from '../src/db/seed-verification-history.js';
 import {
   organisationStaff,
   verificationDisclosures,
+  verificationEvents,
   verificationResults,
   verificationSessionEvents,
   verificationSessions,
   type VerificationSessionState,
 } from '../src/db/schema.js';
 import { hashBase64Url } from '../src/services/dpop-proof.js';
-import { decodeCursor, encodeCursor } from '../src/services/verification-history.js';
+import { verifyEventChains } from '../src/services/verification-events.js';
+import {
+  anomalyLabelOf,
+  decodeCursor,
+  encodeCursor,
+} from '../src/services/verification-history.js';
 import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
 import { freshDatabase } from './db/helpers.js';
 
@@ -89,7 +100,31 @@ interface Finished {
   presented?: string | null;
   reason?: string;
   id?: string;
+  /** The result's anomaly fields (migration 0028); none: a result from before scoring. */
+  anomaly?: 'normal' | 'suspicious' | 'not_scored';
 }
+/** The anomaly columns of a stored result (the CHECK of migration 0028 holds for each). */
+const anomalyColumns = (kind: Finished['anomaly'], at: Date) =>
+  kind === undefined
+    ? {}
+    : kind === 'not_scored'
+      ? {
+          anomalyStatus: 'not_scored' as const,
+          anomalyNotScoredReason: 'timeout' as const,
+          anomalyLatencyMs: 301,
+          anomalyScoredAt: at,
+        }
+      : {
+          anomalyStatus: 'scored' as const,
+          anomalyLabel: kind,
+          anomalyScore: kind === 'suspicious' ? 0.8123 : 0.2134,
+          anomalyThreshold: 0.6421,
+          anomalyModelVersion: 'iforest-v1',
+          anomalyContractVersion: '1.2',
+          anomalyReasons: kind === 'suspicious' ? ['org_sessions_1h'] : [],
+          anomalyLatencyMs: 7,
+          anomalyScoredAt: at,
+        };
 /** A final session as the lifecycle leaves it (the CHECKs of migration 0018), with its history and result. */
 async function finished(options: Finished): Promise<string> {
   const { completedAt, state = 'verified', by = STAFF.agencyOfficer } = options;
@@ -151,6 +186,7 @@ async function finished(options: Finished): Promise<string> {
       verifiedAt: completedAt,
       retentionExpiresAt: state === 'verified' ? new Date(completedAt.getTime() + 3600_000) : null,
       ...seededStatus(state === 'verified' ? null : reason, undefined, completedAt),
+      ...anomalyColumns(options.anomaly, completedAt),
     });
   }
   return id;
@@ -205,7 +241,7 @@ describe('the scope rule (Decision 045)', () => {
     expect(idsOf(await history(STAFF.shopAdmin, window))).toEqual([shops]);
   });
 
-  it('events and every endpoint of one session: someone else’s is the same 404 as an unknown one', async () => {
+  it('events and every endpoint of one session: someone elseâ€™s is the same 404 as an unknown one', async () => {
     const as = async (email: string, path: string) =>
       request(t.app)
         .get(`/api/v1/verifier/sessions/${path}`)
@@ -236,7 +272,7 @@ describe('the scope rule (Decision 045)', () => {
     expect((await as(STAFF.agencyOfficer, `${mine}/events`)).status).toBe(200);
   });
 
-  it('no login, or the issuer portal’s token: 401', async () => {
+  it('no login, or the issuer portalâ€™s token: 401', async () => {
     expect((await request(t.app).get('/api/v1/verifier/sessions/history')).status).toBe(401);
     const issuer = await request(t.app)
       .get('/api/v1/verifier/sessions/history')
@@ -272,6 +308,8 @@ describe('GET /verifier/sessions/history: items', () => {
           createdAt: new Date(d.at('09:00').getTime() - 60_000).toISOString(),
           completedAt: d.at('09:00').toISOString(),
           createdBy: { id: staffIds[STAFF.agencyAdmin], displayName: expect.any(String) },
+          // a result from before scoring (migration 0028): no activity check
+          anomalyLabel: null,
         },
       ],
       nextCursor: null,
@@ -403,7 +441,7 @@ describe('filters', () => {
     ).toEqual([]);
   });
 
-  it('createdBy: an administrator narrows to one person; an officer’s is ignored (always their own)', async () => {
+  it('createdBy: an administrator narrows to one person; an officerâ€™s is ignored (always their own)', async () => {
     expect(
       idsOf(
         await history(STAFF.agencyAdmin, { ...window, createdBy: staffIds[STAFF.agencyAdmin]! }),
@@ -695,6 +733,27 @@ describe('the synthetic seed history (seed-data/verification-history.json)', () 
         expect(r.firstFailureCode).toBe(session.outcomeReasonCode);
       }
       expect((await db.select({ n: count() }).from(verificationDisclosures))[0]!.n).toBe(0);
+      // five synthetic activity checks (Decision 088): every state; each with its anomaly_scored event after the
+      // verified / rejected one; the chain still verifies
+      const labels = results
+        .filter((r) => r.anomalyStatus !== null)
+        .map((r) => anomalyLabelOf(r.anomalyStatus, r.anomalyLabel))
+        .sort();
+      expect(labels).toEqual(['normal', 'normal', 'not_scored', 'suspicious', 'suspicious']);
+      const scored = await db
+        .select()
+        .from(verificationEvents)
+        .where(eq(verificationEvents.eventType, 'anomaly_scored'));
+      expect(scored).toHaveLength(5);
+      for (const event of scored) {
+        const [of] = await db
+          .select()
+          .from(verificationEvents)
+          .where(eq(verificationEvents.id, event.scoredEventId!));
+        expect(['verified', 'rejected']).toContain(of!.eventType);
+        expect(event.chainSeq).toBe(of!.chainSeq + 1);
+      }
+      for (const report of await verifyEventChains(db)) expect(report).toMatchObject({ ok: true });
       // the history of each ends in its state
       for (const s of sessions) {
         const events = await db
@@ -711,6 +770,171 @@ describe('the synthetic seed history (seed-data/verification-history.json)', () 
 
   it('seededChecks(): an unknown reason is a mistake of the data', () => {
     expect(() => seededChecks('no_such_reason')).toThrow(/no check/);
+  });
+
+  it('seededAnomaly(): a label that does not match the score is a mistake of the data; Not Scored reasons', () => {
+    const at = new Date(NOW);
+    expect(() => seededAnomaly({ label: 'normal', score: 0.9 }, at)).toThrow(/does not match/);
+    expect(() => seededAnomaly({ label: 'suspicious', score: 0.1 }, at)).toThrow(/does not match/);
+    expect(seededAnomaly({ label: 'suspicious', score: 0.7 }, at)).toMatchObject({
+      status: 'scored',
+      label: 'suspicious',
+      threshold: SEED_ANOMALY_THRESHOLD,
+      reasons: [],
+    });
+    for (const [reason, latency] of [
+      ['timeout', 301],
+      ['unavailable', 3],
+      ['circuit_open', 0],
+    ] as const)
+      expect(seededAnomaly({ not_scored: reason }, at)).toMatchObject({
+        status: 'not_scored',
+        label: null,
+        notScoredReason: reason,
+        latencyMs: latency,
+      });
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('the activity check label and filter (Decision 088)', () => {
+  const d = day('2026-11-20');
+  const ids: Record<string, string> = {};
+  beforeAll(async () => {
+    ids.normal = await finished({
+      completedAt: d.at('09:00'),
+      presented: EMPLOYMENT_VCT,
+      anomaly: 'normal',
+    });
+    ids.suspicious = await finished({
+      completedAt: d.at('09:10'),
+      presented: EMPLOYMENT_VCT,
+      anomaly: 'suspicious',
+    });
+    ids.rejectedSuspicious = await finished({
+      completedAt: d.at('09:20'),
+      state: 'rejected',
+      presented: EMPLOYMENT_VCT,
+      anomaly: 'suspicious',
+    });
+    ids.notScored = await finished({
+      completedAt: d.at('09:30'),
+      presented: EMPLOYMENT_VCT,
+      anomaly: 'not_scored',
+    });
+    ids.before = await finished({ completedAt: d.at('09:40'), presented: EMPLOYMENT_VCT });
+    ids.declined = await finished({ completedAt: d.at('09:50'), state: 'declined' });
+    // the admin's own, suspicious: never in the officer's history, whatever the filter
+    ids.admins = await finished({
+      completedAt: d.at('10:00'),
+      by: STAFF.agencyAdmin,
+      presented: EMPLOYMENT_VCT,
+      anomaly: 'suspicious',
+    });
+  });
+  const labels = (res: request.Response) =>
+    Object.fromEntries(
+      (res.body.items as { id: string; anomalyLabel: string | null }[]).map((i) => [
+        i.id,
+        i.anomalyLabel,
+      ]),
+    );
+
+  it('each item: the label of its result only; null without a result or from before scoring', async () => {
+    const res = await history(STAFF.agencyAdmin, { from: d.from, to: d.to });
+    expect(res.status).toBe(200);
+    expect(labels(res)).toEqual({
+      [ids.normal!]: 'normal',
+      [ids.suspicious!]: 'suspicious',
+      [ids.rejectedSuspicious!]: 'suspicious',
+      [ids.notScored!]: 'not_scored',
+      [ids.before!]: null,
+      [ids.declined!]: null,
+      [ids.admins!]: 'suspicious',
+    });
+    // the label only: never the score, threshold, model, reasons or why it was not scored
+    const body = JSON.stringify(res.body);
+    for (const leak of [
+      'anomalyScore',
+      '"score"',
+      'threshold',
+      'iforest',
+      '0.8123',
+      '0.6421',
+      'reasons',
+      'org_sessions_1h',
+      'timeout',
+      'latency',
+    ])
+      expect(body).not.toContain(leak);
+  });
+
+  it.each([
+    ['suspicious', ['rejectedSuspicious', 'suspicious', 'admins']],
+    ['normal', ['normal']],
+    ['not_scored', ['notScored']],
+  ])('?anomaly=%s: only those (admin: the organisation)', async (anomaly, expected) => {
+    const res = await history(STAFF.agencyAdmin, { from: d.from, to: d.to, anomaly });
+    expect(res.status).toBe(200);
+    expect(new Set(idsOf(res))).toEqual(new Set(expected.map((key) => ids[key])));
+  });
+
+  it('an officer: their own sessions only, with or without the filter (scope unchanged)', async () => {
+    const all = await history(STAFF.agencyOfficer, { from: d.from, to: d.to });
+    expect(idsOf(all)).not.toContain(ids.admins);
+    expect(idsOf(all)).toHaveLength(6);
+    const suspicious = await history(STAFF.agencyOfficer, {
+      from: d.from,
+      to: d.to,
+      anomaly: 'suspicious',
+    });
+    expect(new Set(idsOf(suspicious))).toEqual(new Set([ids.suspicious, ids.rejectedSuspicious]));
+    // another organisation sees nothing of these
+    const shop = await history(STAFF.shopAdmin, { from: d.from, to: d.to, anomaly: 'suspicious' });
+    expect(idsOf(shop)).toEqual([]);
+  });
+
+  it('combines with the other filters and pages with the cursor', async () => {
+    const rejected = await history(STAFF.agencyOfficer, {
+      from: d.from,
+      to: d.to,
+      anomaly: 'suspicious',
+      result: 'rejected',
+    });
+    expect(idsOf(rejected)).toEqual([ids.rejectedSuspicious]);
+    const first = await history(STAFF.agencyAdmin, {
+      from: d.from,
+      to: d.to,
+      anomaly: 'suspicious',
+      limit: 2,
+    });
+    expect(idsOf(first)).toEqual([ids.admins, ids.rejectedSuspicious]);
+    const second = await history(STAFF.agencyAdmin, {
+      from: d.from,
+      to: d.to,
+      anomaly: 'suspicious',
+      limit: 2,
+      cursor: first.body.nextCursor,
+    });
+    expect([idsOf(second), second.body.nextCursor]).toEqual([[ids.suspicious], null]);
+  });
+
+  it.each(['', 'unknown', 'Suspicious', 'normal,suspicious', 'null', 'missing'])(
+    '?anomaly=%s: 400',
+    async (anomaly) => {
+      const res = await history(STAFF.agencyAdmin, { anomaly });
+      expect([res.status, res.body.error.code]).toEqual([400, 'VALIDATION_ERROR']);
+    },
+  );
+
+  it('anomalyLabelOf(): the stored status and label to the history label', () => {
+    expect(anomalyLabelOf(null, null)).toBeNull();
+    expect(anomalyLabelOf('scored', 'normal')).toBe('normal');
+    expect(anomalyLabelOf('scored', 'suspicious')).toBe('suspicious');
+    expect(anomalyLabelOf('not_scored', null)).toBe('not_scored');
+    // anything the CHECK would refuse is no label
+    expect(anomalyLabelOf('scored', null)).toBeNull();
+    expect(anomalyLabelOf('scored', 'other')).toBeNull();
   });
 });
 

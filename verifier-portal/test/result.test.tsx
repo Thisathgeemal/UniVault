@@ -342,6 +342,7 @@ describe('accessibility and Sinhala', () => {
       text.rejected,
       text.whatFailed,
       text.checks.heading,
+      en.activity.heading, // the activity check (Decision 088): after the checks
       text.attributes.heading,
     ]);
     for (const id of CHECK_IDS) {

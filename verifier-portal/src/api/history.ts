@@ -1,7 +1,8 @@
 /**
  * The history of finished verifications and the steps of one (backend, docs/api/verification-sessions-api.md §3.2–§3.3,
  * Decision 045). The backend applies the scope: an administrator gets the organisation's sessions, an officer their own.
- * Nothing in these answers is a claim; nothing of them is ever stored outside the query cache (memory).
+ * Nothing in these answers is a claim; nothing of them is ever stored outside the query cache (memory). Each item has the
+ * advisory activity check LABEL only (Decision 088): no score, no reasons.
  */
 import { PORTAL_TIME_ZONE, type ApiClient } from '@univault/portal-core';
 import { z } from 'zod';
@@ -15,6 +16,10 @@ export const HISTORY_RESULTS = [
   'cancelled',
 ] as const;
 export type HistoryResult = (typeof HISTORY_RESULTS)[number];
+
+/** The activity check of an item (Decision 088): its label only; null = no result, or one from before scoring. */
+export const HISTORY_ANOMALY_LABELS = ['suspicious', 'normal', 'not_scored'] as const;
+export type HistoryAnomalyLabel = (typeof HISTORY_ANOMALY_LABELS)[number];
 
 const templateText = z.object({ en: z.string(), si: z.string() });
 const itemSchema = z.object({
@@ -30,6 +35,8 @@ const itemSchema = z.object({
   createdAt: z.string(),
   completedAt: z.string(),
   createdBy: z.object({ id: z.string(), displayName: z.string() }),
+  // an older backend has no label: as a result from before scoring
+  anomalyLabel: z.enum(HISTORY_ANOMALY_LABELS).nullable().default(null),
 });
 export type HistoryItem = z.infer<typeof itemSchema>;
 const pageSchema = z.object({
@@ -58,6 +65,8 @@ export interface HistoryFilters {
   reference: string;
   /** A staff id (administrators only), or empty. */
   createdBy: string;
+  /** The activity check label (Decision 088), or empty for all. */
+  activity: HistoryAnomalyLabel | '';
 }
 export const NO_FILTERS: HistoryFilters = {
   from: '',
@@ -66,6 +75,7 @@ export const NO_FILTERS: HistoryFilters = {
   templateId: '',
   reference: '',
   createdBy: '',
+  activity: '',
 };
 
 export const HISTORY_PAGE_SIZE = 25;
@@ -98,6 +108,7 @@ export function filtersFrom(params: URLSearchParams): HistoryFilters {
     return DAY.test(value) ? value : '';
   };
   const reference = params.get('reference') ?? '';
+  const activity = params.get('activity') ?? '';
   return {
     from: day('from'),
     to: day('to'),
@@ -107,6 +118,9 @@ export function filtersFrom(params: URLSearchParams): HistoryFilters {
     templateId: params.get('template') ?? '',
     reference: REFERENCE.test(reference) ? reference : '',
     createdBy: params.get('createdBy') ?? '',
+    activity: (HISTORY_ANOMALY_LABELS as readonly string[]).includes(activity)
+      ? (activity as HistoryAnomalyLabel)
+      : '',
   };
 }
 
@@ -120,6 +134,7 @@ export function filtersToParams(filters: HistoryFilters): URLSearchParams {
   if (filters.templateId) params.set('template', filters.templateId);
   if (filters.reference) params.set('reference', filters.reference);
   if (filters.createdBy) params.set('createdBy', filters.createdBy);
+  if (filters.activity) params.set('activity', filters.activity);
   return params;
 }
 
@@ -138,6 +153,7 @@ export function historyQuery(
   if (filters.templateId) query.set('templateId', filters.templateId);
   if (filters.reference) query.set('reference', filters.reference.toLowerCase());
   if (isAdmin && filters.createdBy) query.set('createdBy', filters.createdBy);
+  if (filters.activity) query.set('anomaly', filters.activity);
   query.set('limit', String(HISTORY_PAGE_SIZE));
   if (cursor) query.set('cursor', cursor);
   return query.toString();
@@ -155,6 +171,23 @@ export async function fetchHistory(
     { signal: options.signal },
   );
   return pageSchema.parse(body);
+}
+
+/**
+ * One finished session's history item (its activity check label, for the history detail): the history filtered by the
+ * session's reference (its first 8 characters), then by id. null when it is not there (not final, or not visible).
+ */
+export async function fetchHistoryItem(
+  api: ApiClient,
+  id: string,
+  signal: AbortSignal,
+): Promise<HistoryItem | null> {
+  const page = await fetchHistory(
+    api,
+    { ...NO_FILTERS, reference: id.slice(0, 8).toLowerCase() },
+    { isAdmin: false, cursor: null, signal },
+  );
+  return page.items.find((item) => item.id === id) ?? null;
 }
 
 export async function fetchSessionEvents(

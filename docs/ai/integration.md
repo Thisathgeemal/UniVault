@@ -148,7 +148,10 @@ cd backend; npx vitest run test/ai-features-parity.test.ts   # Node side
 - `verification_results.anomaly_*` (synchronous scores) and `verification_events` rows of type `anomaly_scored` (every score),
   migration 0028; see `docs/database/database-design.md` and `docs/analytics/verification-events.md`.
 - `GET /verifier/sessions/:id/result` returns `anomaly` (`docs/api/verification-sessions-api.md`). No score in the session, status,
-  list, history or events answers (a test checks them).
+  list or events answers (a test checks them).
+- `GET /verifier/sessions/history` (Decision 088): each item has `anomalyLabel` (`normal` | `suspicious` | `not_scored`, or `null` without
+  a result or for a result from before migration 0028) and the list takes `?anomaly=normal|suspicious|not_scored`. The **label only**: no
+  score, threshold, model, reasons or Not Scored reason (a test checks it). The scope rule is unchanged (an officer: their own sessions).
 - The export carries `event`, `scored_event` and the `anomaly_*` columns (pseudonymised event ids).
 - `GET /api/v1/health`: `ai: { status: "ok" | "degraded" | "disabled", modelVersion, circuit }`. `ok` = the last probe answered and
   the circuit is closed. The AI never changes the HTTP status of `/health`.
@@ -176,5 +179,30 @@ host (the token travels in a header). See `docs/security/ai-service.md`.
 
 - The breaker and the queue are in-process: several backend instances each have their own; a restart loses queued background scores
   (they are not recorded as `queue_full`).
-- Background scores are not shown to staff anywhere yet (export only); the verifier portal does not show the result's anomaly yet.
+- Background scores are not shown to staff anywhere yet (export only). The verifier portal shows the result's anomaly (§10).
+- The reasons are approximate (model-iforest-v1.md §2.8) and the portal shows them as field-level sentences only.
 - The synchronous call holds the organisation's chain lock up to the timeout.
+
+## 10. How results are presented (verifier portal, Decision 088)
+
+The verifier portal shows the synchronous score of a verification as an **activity check**
+([verifier-portal.md](../frontend/verifier-portal.md) §6.6.1):
+
+| Stored                             | Result page card                                                                                        | History badge / filter    |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `scored`, `normal`                 | Neutral, "Normal activity", "Score 0.21 · flagged above 0.64", model                                    | Normal / Normal           |
+| `scored`, `suspicious`             | **Amber**, "Unusual activity — review recommended", score line, model, reasons in words                 | Unusual / Suspicious      |
+| `not_scored` + reason              | Grey, "Activity check unavailable", the reason in words, "The verification result above is unaffected." | Not checked / Not checked |
+| no anomaly (before migration 0028) | Grey, "Not checked — activity checks were not enabled at the time."                                     | a dash / –                |
+
+- **Below the outcome**, never in or above the banner; red stays the colour of a rejection. The score has two decimals with the threshold and
+  is never a percentage (it is not a probability). "What is this?" explains that it is a statistical, advisory signal that can be wrong.
+- **Privacy rule for holder-related reasons (Decision 088).** The service names request fields. Fields about the verifier's own
+  organisation or this verification (`org_*`, time, template, timings) get specific sentences without numbers. Fields about the **holder**
+  (`credential_verifications_1h`, `credential_distinct_verifiers_1h`, any other credential-level count, `network_hint_sessions_1h`,
+  `device_unrecognised`, `device_platform`) are shown as ONE generic sentence, "Unusual usage pattern for this credential": a verifier never
+  learns, even as a hint, how often or to how many others the holder showed the credential, and never a count or a value (Decisions 063, 071).
+  The backend stores and returns field names only; the rule is applied where the words are chosen (`src/anomaly/anomaly-reason-texts.ts`),
+  and a test fails when a feature of feature set v1 or a request field has no words.
+- **Advisory in the UI too:** the card is parsed on its own (`activityCheckOf()`): a malformed payload is "unavailable", and a property test
+  shows the banner, the checks and the shared details unchanged for any payload.

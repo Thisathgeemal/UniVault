@@ -4,6 +4,9 @@
  * checked presentation (verified or rejected) opens /sessions/:id/result; its Back returns here with the history's
  * filters. No claim is shown or loaded here. A session the user may not see (another
  * organisation's, or a colleague's for an officer) is "not found", as an unknown one.
+ * For a checked presentation, the activity check (Decision 088) as a compact card: its LABEL only, from the history list
+ * (fetchHistoryItem); the score and the reasons are on the result page. Advisory: nothing waits for it, and if it cannot be
+ * loaded the card is simply not shown.
  */
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, formatColomboDateTime, PageHeader, QueryProblem } from '@univault/portal-core';
@@ -17,7 +20,13 @@ import {
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useParams } from 'react-router';
-import { fetchSessionEvents, zoneOffset, type SessionEvent } from '../api/history.js';
+import { ActivityCheckCompact } from '../anomaly/ActivityCheck.js';
+import {
+  fetchHistoryItem,
+  fetchSessionEvents,
+  zoneOffset,
+  type SessionEvent,
+} from '../api/history.js';
 import {
   fetchSessionStatus,
   isTerminal,
@@ -117,6 +126,15 @@ function Detail({
   language: string;
 }) {
   const { t } = useTranslation();
+  const { api } = useAuth();
+  const checked = status.state === 'verified' || status.state === 'rejected';
+  // the activity check label (advisory): only for a checked presentation; an error or no item = no card
+  const activity = useQuery({
+    queryKey: ['verifier', 'sessions', 'history', 'activity', status.id],
+    queryFn: ({ signal }) => fetchHistoryItem(api, status.id, signal),
+    enabled: checked,
+    retry: false,
+  });
   const when = (iso: string) =>
     t('history.dateTime', {
       time: formatColomboDateTime(iso, language),
@@ -124,7 +142,6 @@ function Detail({
     });
   const reference = shortReference(status.id);
   const templateName = status.templateName?.[language === 'si' ? 'si' : 'en'];
-  const checked = status.state === 'verified' || status.state === 'rejected';
   return (
     <>
       <PageHeader
@@ -160,6 +177,9 @@ function Detail({
             </dl>
           </CardContent>
         </Card>
+        {checked && activity.data ? (
+          <ActivityCheckCompact label={activity.data.anomalyLabel} />
+        ) : null}
         <section aria-labelledby="history-timeline" className="flex flex-col gap-3">
           <h2 id="history-timeline" className="text-h3 font-semibold">
             {t('history.detail.timeline')}

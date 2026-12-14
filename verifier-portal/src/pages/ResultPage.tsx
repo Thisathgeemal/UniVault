@@ -8,6 +8,9 @@
  * - Reasons in words only through reason-texts.ts (the same words as the live screen and the history).
  * - Claims live in this page's memory: the query is dropped when the page goes (gcTime 0); never logged or stored.
  * - Back returns to the page "View result" was opened from (the history keeps its filters); else the live screen.
+ * - The activity check (Decision 088) is a card BELOW the banner and the checks: advisory only. Nothing of the banner,
+ *   the checks or the shared details reads `result.anomaly` (test/activity-check.test.tsx proves the page is the same for
+ *   any anomaly payload).
  */
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, formatColomboDateTime, PageHeader, QueryProblem } from '@univault/portal-core';
@@ -22,6 +25,8 @@ import { BadgeCheck, CircleCheck, CircleMinus, CircleX, type LucideIcon } from '
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useParams } from 'react-router';
+import { activityCheckOf } from '../anomaly/activity-check.js';
+import { ActivityCheckCard } from '../anomaly/ActivityCheck.js';
 import { zoneOffset } from '../api/history.js';
 import {
   fetchResult,
@@ -249,6 +254,8 @@ function Result({
             ))}
           </ol>
         </section>
+
+        <ActivityCheckCard check={activityCheckOf(result.anomaly)} />
 
         <section aria-labelledby="result-attributes" className="flex flex-col gap-3">
           <h2 id="result-attributes" className="text-h3 font-semibold">

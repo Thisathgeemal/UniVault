@@ -268,6 +268,7 @@ export function historyItem(changes: Partial<HistoryItem> & { by?: Staff } = {})
     createdAt: '2026-12-01T04:29:14.000Z',
     completedAt: '2026-12-01T04:30:00.000Z',
     createdBy: { id: by.id, displayName: by.displayName },
+    anomalyLabel: null,
     ...rest,
   };
   historyItems.push(item);
@@ -599,13 +600,15 @@ export const server = setupServer(
     const results = query.get('result')?.split(',');
     const reference = query.get('reference');
     const template = query.get('templateId');
+    const anomaly = query.get('anomaly');
     const createdBy = staff.role === 'verifier_admin' ? query.get('createdBy') : staff.id;
     const visible = historyItems.filter(
       (item) =>
         (!createdBy || item.createdBy.id === createdBy) &&
         (!results || results.includes(item.result)) &&
         (!reference || item.reference.startsWith(reference)) &&
-        (!template || item.templateId === template),
+        (!template || item.templateId === template) &&
+        (!anomaly || item.anomalyLabel === anomaly),
     );
     const start = Number(query.get('cursor') ?? 0);
     const limit = Number(query.get('limit') ?? HISTORY_LIMIT);

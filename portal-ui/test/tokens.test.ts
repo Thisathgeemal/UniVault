@@ -179,6 +179,8 @@ describe('no hex colour outside tokens.ts and the generated theme.css', () => {
     'issuer-portal/src/pages/credentials/CredentialsPage.tsx': ['expired'],
     // a verifier that UniVault has not verified (a warning: the expired colours, Decision 039)
     'verifier-portal/src/profile/IdentityPreview.tsx': ['expired'],
+    // an unusual activity check: an advisory warning in amber, never the rejected red (Decision 088)
+    'verifier-portal/src/anomaly/ActivityCheck.tsx': ['expired'],
     // errors, invalid fields and destructive actions (the revoked colours)
     'portal-ui/src/Toast.tsx': ['revoked'],
     'portal-ui/src/ErrorSummary.tsx': ['revoked'],

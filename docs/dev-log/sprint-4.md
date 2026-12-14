@@ -225,9 +225,34 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 - **Blockers:** None.
 - **Evidence:** [s4-device-recovery-guide.md](evidence/s4-device-recovery-guide.md) (10 screenshots, to be taken).
 
+### Mon 14 Dec (carry-over: AI risk badges in the verifier portal)
+
+- **Done:** **Decision 088 (an anomaly is an advisory amber activity check below the outcome; holder reasons stay generic).**
+  [verifier-portal.md](../frontend/verifier-portal.md) §6.6.1, [integration.md](../ai/integration.md) §10
+  - **Step 0.** The result API already returned `anomaly` (`status`, `label`, `score`, `threshold`, `modelVersion`, `contractVersion`,
+    `reasons` (request field names), `notScoredReason`, `latencyMs`, `scoredAt`; `null` before migration 0028): camelCase in one object,
+    not flat `anomaly_*` columns. The history list exposed nothing of it (a test said so). The result page was banner → What failed
+    (rejected) → checks → shared details → Back. iforest-v1's reasons are request fields (a feature reported as its `sources[0]`, missing
+    flags and the known credential families never); baseline-0 can name any request field.
+  - **Backend.** History items carry `anomalyLabel` (`normal` | `suspicious` | `not_scored` | `null`), `?anomaly=` filters (one value,
+    combines with the others and the cursor); label only, scope unchanged; tests for each label, the filter, an officer's scope, other
+    organisations, paging, 400s, no score leak. The seed history has five synthetic activity checks (and their `anomaly_scored` events).
+  - **Portal.** `src/anomaly/`: `activityCheckOf()` (any payload; malformed → unavailable), `ActivityCheckCard` (four states, score
+    "0.81 · flagged above 0.64", model, reasons, "What is this?"), `ActivityCheckCompact` (history detail, label only, looked up by
+    reference so no claim is loaded), `ActivityBadge` (history column); `anomaly-reason-texts.ts` (25 verifier-side fields, the holder
+    list and the generic words); the Activity filter in the URL (`activity`). EN + SI.
+  - **Tests.** Property test: banner, What failed, checks and shared details byte-identical for 8 anomaly payloads × accepted / rejected.
+    Reason coverage reads `docs/ai/features-v1.md`, `ai-service/features/registry.py` and the score request schema.
+    `e2e/activity-check.spec.ts` (3) on the seeded states (the e2e backend runs without the AI service: scoring disabled).
+- **Found and fixed:** the design system said "anomalies use the revoked colours": replaced by amber for the advisory signal (Decision
+  088). `aria-label` on a plain `span` / `p` is prohibited in ARIA 1.2: the badge's context is an sr-only "Activity check:" instead.
+- **Next:** screenshots; Sinhala review of the `activity` section.
+- **Blockers:** None.
+- **Evidence:** [s4-risk-badges-guide.md](evidence/s4-risk-badges-guide.md) (9 screenshots, to be taken).
+
 ## Backlog
 
-- ~~Backend integration of the AI service~~ (done 13 Dec, Decisions 082–084); still open: the portal flag on the result page, a shared breaker
+- ~~Backend integration of the AI service~~ (done 13 Dec, Decisions 082–084; the portal flag done 14 Dec, Decision 088); still open: a shared breaker
   and queue across backend instances (both in-process today), scores of background events in an API (export only today).
 - Feature set v2 with fixed caps (burst and multi-verifier saturate under v1's learned caps), then iforest-v2.
 - Signed model manifest (today: SHA-256 in a manifest from the same repository).
@@ -237,7 +262,7 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 - Issuer-portal screens for recovery cases (open, approve, refresh, cancel; API only today); holder self-service recovery stays
   future work (device-recovery.md §8).
 - Sinhala review: wallet `status.deactivated` / `detail.status.deactivated`, verifier portal `reasons.holder_binding.holder_key_deactivated`
-  and `result.checks.sub.holder_key_active`, issuer portal `*.reasons.device_lost`.
+  and `result.checks.sub.holder_key_active`, issuer portal `*.reasons.device_lost`; verifier portal `activity.*` (Decision 088).
 
 ## Testing evidence
 
@@ -278,6 +303,9 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 | 13 Dec | Recovery: issuer portal tests; ai-service contract parity                           | 529 passed; 95 passed                                                                                                                 |
 | 13 Dec | `evidence:device-recovery` (throwaway backend :4300, fresh seed)                    | 11 / 11 steps OK; audit 7 events; case completed                                                                                      |
 | 13 Dec | Recovery: `db:seed` on a fresh database, `check:secrets`, git status                | OK, OK; no .env, keys, data key, exports, .venv, coverage or bundles; not committed                                                   |
+| 14 Dec | Backend (lint, typecheck, changed files, `npm test`, `test:coverage`)               | clean, clean, 163 passed (6 files), 2287 passed + 3 skipped (66 files); 95.11 / 93.2 / 95.84 / 95.31 %                                |
+| 14 Dec | Verifier portal (lint, typecheck, `test:coverage`, all e2e)                         | clean, clean, 385 passed; 99.65 / 99.34 / 99.29 / 99.87 % (`src/anomaly` 100 %); 26 e2e passed                                        |
+| 14 Dec | portal-ui (status colour allow-list), `check:secrets`                               | 102 passed, OK                                                                                                                        |
 
 ## Sprint review (Sun 13 Dec)
 

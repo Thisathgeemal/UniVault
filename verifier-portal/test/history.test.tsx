@@ -135,6 +135,7 @@ describe('the list', () => {
       text.columns.template,
       text.columns.credential,
       text.columns.result,
+      en.activity.column, // Decision 088
     ]);
   });
 

@@ -3,7 +3,8 @@
  * (administrators: the organisation; officers: their own). Every filter lives in the URL query (Back and a reload keep
  * them); day bounds are sent as instants with the portal's offset. Pages come by "Load more" (the cursor of the page
  * before): the natural fit for a keyset cursor, without a stack of cursors for "Previous". The data is in the query cache
- * (memory) only, never in localStorage or sessionStorage. No claim is in any answer.
+ * (memory) only, never in localStorage or sessionStorage. No claim is in any answer. The Activity column and filter show the
+ * advisory activity check label (Decision 088; ?activity= in the URL, `anomaly` to the backend).
  */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
@@ -34,6 +35,7 @@ import {
   filtersFrom,
   filtersToParams,
   hasFilters,
+  HISTORY_ANOMALY_LABELS,
   HISTORY_QUERY_ROOT,
   HISTORY_RESULTS,
   NO_FILTERS,
@@ -47,6 +49,7 @@ import {
   TEMPLATES_QUERY_KEY,
   type RequestTemplate,
 } from '../api/templates.js';
+import { ActivityBadge } from '../anomaly/ActivityCheck.js';
 import { ResultBadge } from '../history/ResultBadge.js';
 import { useAuth } from '../portal.js';
 import { historyPath } from '../verify/session-states.js';
@@ -132,6 +135,11 @@ export function HistoryPage() {
       id: 'result',
       header: t('history.columns.result'),
       cell: (item) => <ResultBadge state={item.state} result={item.result} />,
+    },
+    {
+      id: 'activity',
+      header: t('activity.column'),
+      cell: (item) => <ActivityBadge label={item.anomalyLabel} />,
     },
     ...(isAdmin
       ? [
@@ -233,6 +241,10 @@ export function HistoryPage() {
                       <ResultBadge state={item.state} result={item.result} />
                     </span>
                     <span className="text-body-sm">{templateOf(item)}</span>
+                    <span className="flex items-center gap-2 text-body-sm">
+                      <span className="text-text-muted">{t('activity.column')}:</span>
+                      <ActivityBadge label={item.anomalyLabel} />
+                    </span>
                     <span className="text-body-sm text-text-muted">{typeOf(item)}</span>
                     <span className="text-body-sm text-text-muted">{dateOf(item)}</span>
                     {isAdmin ? (
@@ -321,6 +333,23 @@ function Filters({
               {templates.map((template) => (
                 <option key={template.id} value={template.id}>
                   {template.name[language]}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={`${id}-activity`}>{t('activity.filter.label')}</Label>
+            <Select
+              id={`${id}-activity`}
+              value={filters.activity}
+              onChange={(event) =>
+                onChange({ activity: event.target.value as HistoryFilters['activity'] })
+              }
+            >
+              <option value="">{t('activity.filter.all')}</option>
+              {HISTORY_ANOMALY_LABELS.map((label) => (
+                <option key={label} value={label}>
+                  {t(`activity.filter.${label}`)}
                 </option>
               ))}
             </Select>

@@ -63,6 +63,10 @@ Each record:
 `verification_results` row whose checks satisfy the database's CHECK (accepted only with all five passed). **No holder, no claim, no credential, no `verification_disclosures` row** (as after the 24-hour retention). The sessions have fixed ids: running
 `npm run db:seed` again adds nothing and keeps their dates. Seeded only when this file is in the data folder (the test fixtures have none).
 
+**Synthetic activity checks (Decision 088):** five checked sessions carry an `anomaly` (the result's anomaly fields and an `anomaly_scored` event right after the verified / rejected one, as the backend writes them; threshold 0.6421 and model `iforest-v1`), so that the verifier portal's
+activity check card and history filter show every state: `…001` accepted, suspicious 0.7342 (`hour_of_day`, `org_failure_rate_24h`; admin); `…029` accepted, suspicious 0.8123 (`org_sessions_1h` and two holder fields); `…030` accepted, normal 0.3012; `…002` rejected,
+normal 0.2876; `…027` accepted, Not Scored `timeout`. The others have none (as results from before scoring). A label that disagrees with its score is refused by the seed.
+
 ## Templates (enabled per id)
 
 `verifiers.json` lists template **ids**; `db:seed` enables them (`organisation_templates`), and new requests use the newest version of each. So Bank A (`bank-a`) uses `kyc-verification` **v2** (nationality optional, Decision 047) with no change to the file;

@@ -4,6 +4,11 @@
  * and, for checked presentations, a result whose checks satisfy migration 0019's CHECK (accepted only when all five
  * passed). No disclosures (as after the retention period), no holder, no claim, no token.
  *
+ * Some checked sessions carry a SYNTHETIC activity check (`anomaly`, Decision 088): the result's anomaly fields (migration
+ * 0028) and the anomaly_scored event right after the verified / rejected one, as the backend writes them (Decision 083), so
+ * that the portal's activity check card and history filter have every state to show. The others have none (as results from
+ * before scoring).
+ *
  * Idempotent: the sessions have fixed ids; a session that exists is left as it is (its dates included).
  */
 import { randomBytes } from 'node:crypto';
@@ -14,12 +19,14 @@ import {
   type VerificationTemplate,
 } from '@univault/claims-validation/templates';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { anomalyEvent } from '../services/anomaly-scoring.js';
 import { hashBase64Url } from '../services/dpop-proof.js';
 import { CHECK_IDS, SUB_CHECKS, type CheckId } from '../services/presentation-verification.js';
 import {
   failedReasonCodes,
   OUTCOME_OF,
   recordEvent,
+  type AnomalyFields,
   type EventInput,
 } from '../services/verification-events.js';
 import type { Db } from './client.js';
@@ -50,6 +57,47 @@ export interface SeedHistorySession {
   reached?: 'pending' | 'request_retrieved';
   /** accepted / rejected: the issuer of the presented credential. */
   issuer?: string;
+  /** accepted / rejected: a synthetic activity check (Decision 088); none = a result from before scoring. */
+  anomaly?: SeedAnomaly;
+}
+/** A seeded score of iforest-v1 (its threshold), or a Not Scored reason. */
+export type SeedAnomaly =
+  | { label: 'normal' | 'suspicious'; score: number; reasons?: string[] }
+  | { not_scored: 'timeout' | 'unavailable' | 'circuit_open' };
+
+/** iforest-v1's threshold (models/iforest-v1/manifest.json, Decision 078). */
+export const SEED_ANOMALY_THRESHOLD = 0.6421;
+
+/** The anomaly fields of a seeded activity check (the CHECK of migration 0028: label = score >= threshold). */
+export function seededAnomaly(anomaly: SeedAnomaly, at: Date): AnomalyFields {
+  if ('not_scored' in anomaly)
+    return {
+      status: 'not_scored',
+      label: null,
+      score: null,
+      threshold: null,
+      modelVersion: null,
+      contractVersion: null,
+      reasons: null,
+      notScoredReason: anomaly.not_scored,
+      latencyMs:
+        anomaly.not_scored === 'timeout' ? 301 : anomaly.not_scored === 'circuit_open' ? 0 : 3,
+      scoredAt: at,
+    };
+  if (anomaly.score >= SEED_ANOMALY_THRESHOLD !== (anomaly.label === 'suspicious'))
+    throw new Error(`seed: the label ${anomaly.label} does not match the score ${anomaly.score}`);
+  return {
+    status: 'scored',
+    label: anomaly.label,
+    score: anomaly.score,
+    threshold: SEED_ANOMALY_THRESHOLD,
+    modelVersion: 'iforest-v1',
+    contractVersion: '1.2',
+    reasons: anomaly.reasons ?? [],
+    notScoredReason: null,
+    latencyMs: 8,
+    scoredAt: at,
+  };
 }
 export interface SeedHistoryFile {
   _synthetic: true;
@@ -198,6 +246,8 @@ export async function seedVerificationHistory(
   // the verification events of the new sessions (Decision 062), written oldest first after the loop, so that each
   // organisation's chain follows the time line
   const events: EventInput[] = [];
+  // the activity checks of the new sessions, written right after their verified / rejected event
+  const anomalies = new Map<string, AnomalyFields>();
   for (const session of file.sessions) {
     const template = findTemplate(session.template);
     if (!template) throw new Error(`seed: unknown template ${session.template}`);
@@ -320,6 +370,10 @@ export async function seedVerificationHistory(
         : {}),
     });
 
+    if (session.anomaly && !checked)
+      throw new Error(`seed: an activity check belongs to a checked presentation (${session.id})`);
+    const anomaly = session.anomaly ? seededAnomaly(session.anomaly, completedAt) : null;
+    if (anomaly) anomalies.set(session.id, anomaly);
     if (checked) {
       const reason = session.result === 'rejected' ? session.reason! : null;
       const checks = seededChecks(reason);
@@ -337,10 +391,29 @@ export async function seedVerificationHistory(
         retentionExpiresAt:
           reason === null ? new Date(completedAt.getTime() + 24 * 3600_000) : null,
         ...seededStatus(reason, template, completedAt),
+        ...(anomaly
+          ? {
+              anomalyStatus: anomaly.status,
+              anomalyLabel: anomaly.label,
+              anomalyScore: anomaly.score,
+              anomalyThreshold: anomaly.threshold,
+              anomalyModelVersion: anomaly.modelVersion,
+              anomalyContractVersion: anomaly.contractVersion,
+              anomalyReasons: anomaly.reasons,
+              anomalyNotScoredReason: anomaly.notScoredReason,
+              anomalyLatencyMs: anomaly.latencyMs,
+              anomalyScoredAt: anomaly.scoredAt,
+            }
+          : {}),
       });
     }
   }
   events.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
-  for (const event of events) await recordEvent(tx, event);
+  for (const event of events) {
+    const recorded = await recordEvent(tx, event);
+    const anomaly = event.sessionId ? anomalies.get(event.sessionId) : undefined;
+    if (anomaly && (event.type === 'verified' || event.type === 'rejected'))
+      await recordEvent(tx, anomalyEvent(recorded, anomaly));
+  }
   return added;
 }

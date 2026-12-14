@@ -411,6 +411,112 @@ export const en = {
       other: 'The wallet ended the request without sharing.',
     },
   },
+  /**
+   * The activity check (Decision 088, docs/ai/integration.md §10): the advisory anomaly result of a verification. Amber
+   * warns, never the rejected red; the outcome above is never changed by it. Reasons: src/anomaly/anomaly-reason-texts.ts.
+   */
+  activity: {
+    heading: 'Activity check',
+    normal: {
+      title: 'Normal activity',
+      description: 'Nothing unusual was found in how this verification happened.',
+    },
+    suspicious: {
+      title: 'Unusual activity — review recommended',
+      description:
+        'This verification happened in an unusual way compared with usual activity. Review it as you usually would before relying on it.',
+    },
+    notScored: {
+      title: 'Activity check unavailable',
+      reason: 'Reason: {{reason}}',
+    },
+    notChecked: {
+      title: 'Not checked — activity checks were not enabled at the time.',
+    },
+    unaffected: 'The verification result above is unaffected.',
+    unaffectedCompact: 'The verification result is unaffected.',
+    score: 'Score {{score}} · flagged above {{threshold}}',
+    model: 'Model {{model}}',
+    compactMore: 'The score and what was unusual are on the result page.',
+    reasonsHeading: 'What was unusual',
+    notScoredReasons: {
+      timeout: 'the activity service did not answer in time',
+      unavailable: 'the activity service could not be reached',
+      unauthorized: 'the activity service refused the connection (a configuration problem)',
+      server_error: 'the activity service had an error',
+      invalid_response: 'the activity service gave an answer that could not be used',
+      invalid_request: 'the activity service could not read this verification',
+      circuit_open: 'the activity service was paused after repeated failures',
+      disabled: 'activity checks are switched off',
+      queue_full: 'too many checks were waiting',
+      error: 'an unexpected problem',
+      generic: 'an unknown problem',
+    },
+    reasons: {
+      // this verification and the verifier's own organisation: specific words, never a number
+      event_type: 'This step of the verification is unusual for your organisation',
+      template_id: 'The request template is unusual for your organisation',
+      template_version: 'The version of the request template is unusual for your organisation',
+      credential_type: 'The type of credential presented is not one usually seen',
+      hour_of_day: 'The verification happened at an unusual time of day',
+      day_of_week: 'The verification happened on an unusual day of the week',
+      outcome: 'The outcome is unusual compared with your organisation’s recent verifications',
+      reason_codes: 'The checks failed in an unusual way',
+      status_result: 'The credential status check gave an unusual answer',
+      status_age_seconds: 'The credential status information was unusually old',
+      request_fetch_count: 'The request behind the QR code was opened an unusual number of times',
+      fetch_after_create_ms: 'The QR code was scanned unusually soon or late after it was shown',
+      response_after_fetch_ms:
+        'The answer came unusually soon or late after the request was opened',
+      verification_duration_ms: 'Checking the presentation took an unusual time',
+      org_sessions_1h: 'Your organisation started unusually many verifications in the last hour',
+      org_failures_1h:
+        'Unusually many of your organisation’s verifications failed in the last hour',
+      org_refusals_1h: 'Unusually many answers to your organisation were refused in the last hour',
+      org_failure_rate_24h:
+        'Your organisation’s share of failed verifications in the last 24 hours is unusual',
+      org_wrong_nonce_1h:
+        'Unusually many answers to your organisation in the last hour reused an old request',
+      org_status_stale_1h:
+        'Unusually many of your organisation’s verifications in the last hour had out-of-date status information',
+      org_fetch_limit_exceeded_1h:
+        'Your organisation’s requests were opened too often unusually many times in the last hour',
+      org_distinct_network_hints_1h:
+        'Your organisation’s verifications in the last hour came from an unusual number of networks',
+      org_unrecognised_device_1h:
+        'Unusually many answers to your organisation in the last hour came from apps that are not a released UniVault wallet',
+      org_distinct_credentials_1h:
+        'Your organisation checked unusually many different credentials in the last hour',
+      org_seconds_since_last_session:
+        'The time since your organisation’s previous verification is unusual',
+      // the holder and their credential (Decision 088): one generic sentence, never a count or a value
+      holder: 'Unusual usage pattern for this credential',
+      generic: 'Another unusual pattern',
+    },
+    explainer: {
+      summary: 'What is this?',
+      what: 'The activity check is a statistical signal from UniVault’s anomaly model. It compares how this verification happened (time, volume, failures and similar signs) with usual activity.',
+      advisory:
+        'It is advice for a person to look at. It can be wrong, and it never changes whether the credential is valid or the result above.',
+      score:
+        'The score runs from 0 to 1: higher means more unusual. It is not a probability or a percentage. A verification scoring at or above the threshold is flagged for review.',
+    },
+    badges: {
+      normal: 'Normal',
+      suspicious: 'Unusual',
+      not_scored: 'Not checked',
+      prefix: 'Activity check: ',
+      noneLabel: 'Activity check: none',
+    },
+    filter: {
+      label: 'Activity',
+      all: 'All',
+      suspicious: 'Suspicious',
+      normal: 'Normal',
+      not_scored: 'Not checked',
+    },
+    column: 'Activity',
+  },
   sessions: {
     description:
       'Verifications of your organisation that are in progress, and those that ended in the last 24 hours.',

@@ -1,6 +1,6 @@
 {
   "_synthetic": true,
-  "notice": "Fictional verification history for the UniVault prototype (Decision 045). Hand-written, not generated: no holder, no claim, no disclosure. See README.md.",
+  "notice": "Fictional verification history for the UniVault prototype (Decision 045). Hand-written, not generated: no holder, no claim, no disclosure. Five checked sessions carry a synthetic activity check (anomaly, Decision 088). See README.md.",
   "organisation_key": "agency-a",
   "sessions": [
     {
@@ -10,7 +10,12 @@
       "template": "employment-verification",
       "created_by": "admin",
       "result": "accepted",
-      "issuer": "employer-a"
+      "issuer": "employer-a",
+      "anomaly": {
+        "label": "suspicious",
+        "score": 0.7342,
+        "reasons": ["hour_of_day", "org_failure_rate_24h"]
+      }
     },
     {
       "id": "5eed4157-0000-4000-8000-000000000002",
@@ -20,7 +25,8 @@
       "created_by": "officer",
       "result": "rejected",
       "reason": "credential_revoked",
-      "issuer": "employer-a"
+      "issuer": "employer-a",
+      "anomaly": { "label": "normal", "score": 0.2876 }
     },
     {
       "id": "5eed4157-0000-4000-8000-000000000003",
@@ -252,7 +258,8 @@
       "template": "age-verification",
       "created_by": "officer",
       "result": "accepted",
-      "issuer": "bank-a"
+      "issuer": "bank-a",
+      "anomaly": { "not_scored": "timeout" }
     },
     {
       "id": "5eed4157-0000-4000-8000-000000000028",
@@ -270,7 +277,16 @@
       "template": "employment-verification",
       "created_by": "officer",
       "result": "accepted",
-      "issuer": "employer-a"
+      "issuer": "employer-a",
+      "anomaly": {
+        "label": "suspicious",
+        "score": 0.8123,
+        "reasons": [
+          "org_sessions_1h",
+          "credential_distinct_verifiers_1h",
+          "credential_verifications_1h"
+        ]
+      }
     },
     {
       "id": "5eed4157-0000-4000-8000-000000000030",
@@ -279,7 +295,8 @@
       "template": "employment-verification",
       "created_by": "officer",
       "result": "accepted",
-      "issuer": "employer-a"
+      "issuer": "employer-a",
+      "anomaly": { "label": "normal", "score": 0.3012 }
     }
   ]
 }

@@ -65,6 +65,12 @@ const resultSchema = z.object({
     })
     .nullable()
     .default(null),
+  /**
+   * The advisory activity check (Decision 088, docs/ai/integration.md §7): read by src/anomaly/activity-check.ts ONLY, in
+   * any shape (a malformed one is shown as unavailable), and never by the outcome, the checks or the shared details. null
+   * or absent: a result from before scoring.
+   */
+  anomaly: z.unknown().default(null),
 });
 export type VerificationResult = z.infer<typeof resultSchema>;
 export type ResultCheck = z.infer<typeof check>;
