@@ -11,6 +11,7 @@ import type { DashboardService } from '../services/dashboard.service.js';
 import type { HoldersService } from '../services/holders.service.js';
 import type { IssuerKeysService } from '../services/issuer-keys.service.js';
 import type { RecoveryCasesService } from '../services/recovery-cases.service.js';
+import type { RecoveryRequestsService } from '../services/recovery-requests.service.js';
 import type { AnomalyScoring } from '../services/anomaly-scoring.js';
 import type { VerificationResultsService } from '../services/verification-results.service.js';
 import type { VerificationSessionsService } from '../services/verification-sessions.service.js';
@@ -30,6 +31,7 @@ import { recoveryCasesRouter } from './recovery-cases.routes.js';
 import { staffRouter } from './staff.routes.js';
 import { statusRouter } from './status.routes.js';
 import { verifierRouter } from './verifier.routes.js';
+import { walletRecoveryRouter } from './wallet-recovery.routes.js';
 
 export interface ApiRouterDeps {
   version: string;
@@ -42,6 +44,7 @@ export interface ApiRouterDeps {
   credentials?: CredentialsService;
   credentialOffers?: CredentialOffersService;
   recoveryCases?: RecoveryCasesService;
+  recoveryRequests?: RecoveryRequestsService;
   credentialStatus?: CredentialStatusService;
   dashboard?: DashboardService;
   verifierProfiles?: VerifierProfileService;
@@ -55,6 +58,8 @@ export interface ApiRouterDeps {
   statusRateLimit: { max: number; windowMinutes: number };
   /** /recovery-cases per staff member (Decision 085). */
   recoveryRateLimit: { max: number; windowMinutes: number };
+  /** /wallet/recovery-requests per IP address (Decision 091). */
+  recoveryRequestRateLimit: { max: number; windowMinutes: number };
   now: () => Date;
   notificationStats: NotificationStats;
   /** For /health's ai block. */
@@ -98,6 +103,13 @@ export function apiRouter(deps: ApiRouterDeps): Router {
       auth: issuer,
       rateLimit: deps.recoveryRateLimit,
       ...(deps.recoveryCases ? { cases: deps.recoveryCases } : {}),
+    }),
+  );
+  router.use(
+    '/wallet/recovery-requests',
+    walletRecoveryRouter({
+      rateLimit: deps.recoveryRequestRateLimit,
+      ...(deps.recoveryRequests ? { requests: deps.recoveryRequests } : {}),
     }),
   );
   if (deps.devSimulateRedemption && deps.credentials) {

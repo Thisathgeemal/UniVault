@@ -23,10 +23,11 @@ import { endReceiving } from '../src/offers/receive-flow';
 import { resetAuthActivity } from '../src/security/auth-activity';
 import { resetDevScreenCaptureBlock } from '../src/security/screen-capture';
 import { resetReduceMotionCache } from '../src/theme/reduce-motion';
-import { closeVault } from '../src/vault/vault';
+import { closeVault, dropDeferredActivityForTests } from '../src/vault/vault';
 import { blockNetwork, isNoNetworkTest, takeNetworkAttempts } from './no-network';
 import { seedCompletedSetup } from './setup-state';
 import { clearPlatformKeysCache } from '../src/verifier/verifier-identity';
+import { resetRecoveryForTests } from '../src/recovery/recovery';
 import { resetPerfLogForTests } from '../src/perf/perf-log';
 import { deleteVaultDirectory } from './vault-helpers';
 
@@ -264,6 +265,7 @@ let unblockNetwork: () => void = () => undefined;
 beforeEach(async () => {
   // every test fetches the platform keys anew (verifier-identity.ts caches them for an hour)
   clearPlatformKeysCache();
+  resetRecoveryForTests();
   // the NFR-07 performance log's memory (running measurement, cold count, remembered switch)
   resetPerfLogForTests();
   unexpected = [];
@@ -281,6 +283,13 @@ beforeEach(async () => {
   resetAuthActivity();
   resetDevScreenCaptureBlock();
   closeVault();
+  // required here, not imported: an import would load share.ts (and crypto-core) before a test file's jest.mock()
+  // of crypto-core applies (test/share-signer.test.ts)
+  jest
+    .requireActual<typeof import('../src/verifier/pending-request')>(
+      '../src/verifier/pending-request',
+    )
+    .resetPendingRequestForTests();
   clearPendingOffer();
   endReceiving();
   jest.requireMock<{ mockSet: (text: string) => void }>('expo-clipboard').mockSet('');
@@ -293,6 +302,8 @@ beforeEach(async () => {
   jest.spyOn(appInfo, 'statusSyncEnabled').mockReturnValue(false);
   await AsyncStorage.clear();
   await seedCompletedSetup();
+  // last: a history write of the previous test that the lock above turned into a deferred entry is dropped too
+  dropDeferredActivityForTests();
 });
 
 afterEach(() => {

@@ -18,6 +18,7 @@ export const en = {
     holders: 'Holders',
     credentials: 'Credentials',
     issuerKeys: 'Issuer keys',
+    recoveryCases: 'Recovery cases',
   },
   issuerTypes: {
     employer: 'Employer',
@@ -835,6 +836,167 @@ export const en = {
       warning:
         'Development builds only. This JSON contains the one-time pre-authorised code: never share it or paste it into a bug report.',
       label: 'Decoded credential_offer',
+    },
+  },
+  recovery: {
+    title: 'Recovery cases',
+    description:
+      'A holder lost their phone: check who they are, then replace their credentials. The old phone’s keys are switched off.',
+    openAction: 'Open case',
+    unknownStaff: 'Former staff member',
+    statuses: {
+      opened: 'Waiting for approval',
+      approved: 'Approved',
+      completed: 'Completed',
+      cancelled: 'Cancelled',
+      expired: 'Expired',
+    },
+    methods: {
+      in_person_id_document: 'In person, with an ID document',
+      existing_hr_record: 'Existing HR record',
+      bank_kyc_callback: 'Bank KYC call-back',
+      other: 'Other',
+    },
+    requestStatuses: {
+      open: 'open',
+      fulfilled: 'finished',
+      cancelled: 'cancelled',
+      expired: 'expired',
+    },
+    list: {
+      caption: 'Recovery cases',
+      filterLabel: 'Filter by status',
+      all: 'All',
+      none: 'No recovery cases yet',
+      noneWithStatus: 'No recovery cases with this status',
+      noneHint: 'Open a case when a holder tells you they lost the phone with their credentials.',
+      columns: {
+        opened: 'Opened',
+        status: 'Status',
+        method: 'Identity check',
+        credentials: 'Credentials',
+        openedBy: 'Opened by',
+        expires: 'Expires',
+      },
+    },
+    open: {
+      title: 'Open a recovery case',
+      description:
+        'Choose the holder’s credentials and record how you checked who they are. Another administrator approves the case.',
+      credentialsTitle: 'Credentials to replace',
+      searchLabel: 'Search issued credentials',
+      searchPlaceholder: 'Holder name or reference',
+      searchClear: 'Clear search',
+      searchHint: 'Search for the holder to list their valid credentials.',
+      searching: 'Searching…',
+      noMatch: 'No valid credential matches this search.',
+      selected_one: '{{count}} credential selected',
+      selected_other: '{{count}} credentials selected',
+      identityTitle: 'Identity check',
+      methodLabel: 'How you checked who they are',
+      methodPlaceholder: 'Choose a method',
+      referenceLabel: 'Your reference',
+      referenceHint:
+        'Your own ticket or file number, e.g. DESK-2026-0042. No personal data: no name, ID number, phone number or e-mail.',
+      codeLabel: 'Recovery request code (optional)',
+      codeHint:
+        'The RQ-XXXX-XXXX code on the holder’s new phone. Their wallet then receives the new credentials by itself.',
+      submit: 'Open case',
+      opening: 'Opening…',
+      cancel: 'Back to recovery cases',
+      errors: {
+        title: 'Please fix the following',
+        credentials: 'Choose at least one credential.',
+        method: 'Choose how you checked the holder’s identity.',
+        reference: {
+          length: 'The reference must be {{min}}–{{max}} characters.',
+          email: 'The reference must not be an e-mail address.',
+          number: 'The reference must not contain an NIC or phone number.',
+          characters:
+            'Use only letters, digits, spaces and . _ / # - (start with a letter or digit).',
+        },
+        code: {
+          format: 'Enter the code as it is shown on the phone: RQ-XXXX-XXXX.',
+          check: 'This code has a typing mistake. Check each character with the holder.',
+        },
+      },
+      server: {
+        RECOVERY_REQUEST_NOT_FOUND:
+          'No open recovery request has this code. It may have expired or been cancelled: ask the holder for the code on their phone now.',
+        CREDENTIAL_IN_RECOVERY_CASE:
+          'One of these credentials is already in an open recovery case.',
+        CREDENTIAL_NOT_RECOVERABLE:
+          'Only a credential that was delivered to a wallet can be recovered.',
+        CREDENTIAL_ALREADY_REVOKED: 'One of these credentials is already revoked.',
+        CREDENTIAL_SUPERSEDED: 'One of these credentials has been replaced.',
+        CREDENTIAL_EXPIRED: 'One of these credentials has expired: renew it instead.',
+        CREDENTIAL_NOT_FOUND: 'One of these credentials could not be found.',
+        VALIDATION_ERROR: 'Some details were not accepted. Check the form and try again.',
+      },
+    },
+    detail: {
+      title: 'Recovery case',
+      description: 'Case {{id}}',
+      notFound: 'This recovery case was not found.',
+      back: 'Back to recovery cases',
+      summaryTitle: 'Case',
+      status: 'Status',
+      method: 'Identity check',
+      reference: 'Reference',
+      opened: 'Opened',
+      approvedLabel: 'Approved',
+      cancelledLabel: 'Cancelled',
+      expires: 'Expires if not approved',
+      byAt: '{{name}}, {{at}}',
+      request: 'Holder’s recovery request',
+      requestLinked: 'RQ code ending {{hint}} ({{status}})',
+      requestNone: 'None: give the holder the QR codes in person',
+      credentialsTitle: 'Credentials',
+      collected: 'Collected by the new wallet {{at}}',
+      noReplacement: 'Replaced when the case is approved',
+      offerStatus: {
+        active: 'Offer ready until {{at}}',
+        expired: 'Offer expired unused',
+        invalidated: 'Offer no longer valid',
+        redeemed: 'Collected',
+      },
+      refreshOffer: 'Make a new offer',
+      offersTitle: 'Offers for the new wallet',
+      offersOnce:
+        'Shown once only: let the holder scan them now. They cannot be shown again after you leave this page.',
+      offersDelivered:
+        'They are also delivered to the holder’s recovery request, so their new phone can collect them itself.',
+      offerExpires: 'Valid until {{at}}',
+      qrLabel: 'Offer QR code of the new {{type}}',
+      approve: 'Approve',
+      approveAdminOnly: 'Only administrators can approve recovery cases.',
+      approveFourEyes:
+        'You opened this case, so another administrator must approve it (four-eyes rule).',
+      approveTitle: 'Approve this recovery case?',
+      approveMessage_one:
+        'The old phone’s key is switched off at once, the old credential is revoked and a replacement is made. This cannot be undone.',
+      approveMessage_other:
+        'The old phone’s keys are switched off at once, the {{count}} old credentials are revoked and replacements are made. This cannot be undone.',
+      approveConfirm: 'Approve and switch off',
+      approved: 'Recovery case approved',
+      cancel: 'Cancel case',
+      cancelTitle: 'Cancel this recovery case?',
+      cancelMessage:
+        'Nothing is changed for the holder’s credentials. A new case can be opened later.',
+      cancelConfirm: 'Cancel case',
+      cancelled: 'Recovery case cancelled',
+      keep: 'Go back',
+      errors: {
+        SELF_APPROVAL_FORBIDDEN:
+          'You opened this case, so you cannot approve it. Another administrator must approve it (four-eyes rule).',
+        RECOVERY_CASE_EXPIRED: 'This case expired before it was approved. Open a new case.',
+        RECOVERY_CASE_NOT_OPEN:
+          'This case is no longer open: it was approved or cancelled meanwhile.',
+        REPLACEMENT_ALREADY_REDEEMED: 'The new wallet already collected this credential.',
+        OFFER_STILL_ACTIVE:
+          'The current offer can still be used: a new one can be made after it expired.',
+        FORBIDDEN: 'Only administrators can do this.',
+      },
     },
   },
   credentialTypes: {

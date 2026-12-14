@@ -32,6 +32,11 @@ export const PREFERENCE_KEYS = {
    */
   perfLogEnabled: 'univault.perfLogEnabled',
   perfLog: 'univault.perfLog',
+  /**
+   * "Restoring after losing a phone?" was chosen in onboarding (`true`, absent = no; Decision 091): after security
+   * setup the tabs open the recovery screen once and remove it. Nothing about the request itself (that is in the vault).
+   */
+  recoveryIntent: 'univault.recoveryIntent',
 } as const;
 
 /**
@@ -46,6 +51,7 @@ export const SETUP_PROGRESS_KEYS = [
   // not setup progress, but nothing of a wallet's use survives a reset (Decision 067)
   PREFERENCE_KEYS.perfLogEnabled,
   PREFERENCE_KEYS.perfLog,
+  PREFERENCE_KEYS.recoveryIntent,
 ] as const;
 
 /** Stored value of a true flag (a missing key is false). */
@@ -229,4 +235,29 @@ export function loadInstallationId(): Promise<string | null> {
 /** Rejects if storage failed. */
 export function saveInstallationId(id: string): Promise<void> {
   return AsyncStorage.setItem(PREFERENCE_KEYS.installationId, id);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recovery intent (Decision 091)
+
+/** Remembers that the holder came to restore credentials from a lost phone. False if storage failed. */
+export async function saveRecoveryIntent(): Promise<boolean> {
+  try {
+    await AsyncStorage.setItem(PREFERENCE_KEYS.recoveryIntent, FLAG_TRUE);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Reads AND removes the intent (it opens the recovery screen once). Never throws. */
+export async function takeRecoveryIntent(): Promise<boolean> {
+  try {
+    const value = await AsyncStorage.getItem(PREFERENCE_KEYS.recoveryIntent);
+    if (value === null) return false;
+    await AsyncStorage.removeItem(PREFERENCE_KEYS.recoveryIntent);
+    return value === FLAG_TRUE;
+  } catch {
+    return false;
+  }
 }

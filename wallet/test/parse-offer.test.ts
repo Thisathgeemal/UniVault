@@ -493,6 +493,8 @@ describe('secrets and untrusted text', () => {
     expect(matching(/parseOffer\(/).sort()).toEqual([
       'src/offers/parse-offer.ts',
       'src/offers/use-offer-reader.ts',
+      // an offer from the platform's answer to a signed recovery poll (Decision 091): the same classifier and parser
+      'src/recovery/recovery.ts',
     ]);
     // every scanned or pasted string goes through THE classifier first (the reader); the two adapters use it too
     expect(matching(/classifyScannedCode\(/).sort()).toEqual([

@@ -12,14 +12,17 @@ import {
 import * as appInfo from '../src/config/app-info';
 import { mintAuthProof } from '../src/security/auth-proof';
 import { getPublicJwk } from '../src/security/keys';
-import { VaultRecordUnreadable } from '../src/vault/errors';
-import { parseIndex, serializeIndex, type ShareRecord } from '../src/vault/record';
+import { badgeOf } from '../src/history/presentation';
+import { formatTime } from '../src/lib/format';
 import * as vault from '../src/vault/vault';
 import type { CredentialQuery } from '../src/verifier/dcql';
 import { parseRequestLink } from '../src/verifier/parse-request';
 import {
   clearPendingRequest,
+  declineRequest,
   getPendingRequest,
+  noteShareStarted,
+  noteShareStopped,
   sharePendingRequest,
   startRequest,
 } from '../src/verifier/pending-request';
@@ -431,14 +434,15 @@ describe('sharePendingRequest() and the share history', () => {
     });
     expect(getPendingRequest()).toBeNull();
     expect(world.posted).toHaveLength(1);
-    const [entry] = await vault.shares();
+    const [entry] = await vault.activity();
     expect(entry).toMatchObject({
-      verifierName: 'Lanka Talent Bridge (Demo)',
-      credentialTypes: ['EmploymentCredential'],
-      claimNames: ['full_name', 'employee_id', 'designation'],
-      result: 'shared',
+      kind: 'shared',
+      outcome: 'delivered_unknown',
+      verifier: { displayName: 'Lanka Talent Bridge (Demo)' },
+      credentials: [{ type: 'EmploymentCredential', vaultId: id }],
+      sharedClaimNames: ['full_name', 'employee_id', 'designation'],
     });
-    const kept = JSON.stringify(await vault.shares());
+    const kept = JSON.stringify(await vault.activity());
     for (const value of Object.values(CLAIMS)) expect(kept).not.toContain(value);
     expect(kept).not.toContain(NONCE);
     // a second tap has nothing to send
@@ -447,12 +451,12 @@ describe('sharePendingRequest() and the share history', () => {
   });
 
   it.each([
-    ['{"univault_outcome":"accepted"}', 'accepted'],
-    ['{"univault_outcome":"rejected"}', 'rejected'],
-    ['{}', 'shared'],
+    ['{"univault_outcome":"accepted"}', 'accepted', 'accepted'],
+    ['{"univault_outcome":"rejected"}', 'rejected', 'not_accepted'],
+    ['{}', 'shared', 'delivered_unknown'],
   ] as const)(
-    'the verifier answers %s: outcome and history result %s (claim names kept for each)',
-    async (text, expected) => {
+    'the verifier answers %s: outcome %s, history outcome %s (claim names kept for each)',
+    async (text, expected, kept) => {
       const id = await storedCredential();
       await readyRequest();
       world.answers[RESPONSE_URI] = { text };
@@ -460,10 +464,11 @@ describe('sharePendingRequest() and the share history', () => {
         { queryId: 'employment-verification', credentialId: id },
       ]);
       expect(outcomeOf(summary)).toBe(expected);
-      const [entry] = await vault.shares();
+      const [entry] = await vault.activity();
       expect(entry).toMatchObject({
-        result: expected,
-        claimNames: ['full_name', 'employee_id', 'designation'],
+        kind: 'shared',
+        outcome: kept,
+        sharedClaimNames: ['full_name', 'employee_id', 'designation'],
       });
     },
   );
@@ -478,7 +483,11 @@ describe('sharePendingRequest() and the share history', () => {
     );
     expect(outcomeOf(summary)).toBe('not-sent');
     expect(world.posted).toHaveLength(0);
-    expect((await vault.shares())[0]).toMatchObject({ result: 'failed' });
+    expect((await vault.activity())[0]).toMatchObject({
+      kind: 'not_sent',
+      notSentReason: 'network',
+      sharedClaimNames: [],
+    });
   });
 
   it('a credential that is gone (deleted): nothing built or sent, no history, the request is back for another choice; one that does not answer: mismatch, nothing built, failed', async () => {
@@ -490,7 +499,7 @@ describe('sharePendingRequest() and the share history', () => {
       ]),
     ).toEqual({ gone: ['gone'] });
     expect(getPendingRequest()).toMatchObject({ phase: 'ready' });
-    expect(await vault.shares()).toEqual([]);
+    expect(await vault.activity()).toEqual([]);
     const partial = await vault.put(await credential({ full_name: 'Zyx Only Name' }));
     await readyRequest();
     expect(
@@ -501,8 +510,12 @@ describe('sharePendingRequest() and the share history', () => {
       ),
     ).toBe('mismatch');
     expect(world.posted).toHaveLength(0);
-    const entries = await vault.shares();
-    expect(entries.map((e) => [e.result, e.claimNames])).toEqual([['failed', []]]);
+    // the first request was left (a new scan): its stopped Share is recorded as not sent, credential invalid
+    const entries = await vault.activity();
+    expect(entries.map((e) => [e.kind, e.notSentReason, e.sharedClaimNames])).toEqual([
+      ['not_sent', 'credential_invalid', []],
+      ['not_sent', 'credential_invalid', []],
+    ]);
   });
 
   it('optional claims: the presentation has exactly the required and the chosen disclosures; the history their names', async () => {
@@ -535,11 +548,19 @@ describe('sharePendingRequest() and the share history', () => {
     // never department, which nobody asked for
     expect(outcomeOf(await share(['department']))).toBe('shared');
     expect(disclosed()).toEqual(['full_name', 'employee_id']);
-    expect((await vault.shares()).map((entry) => entry.claimNames)).toEqual([
+    const entries = await vault.activity();
+    expect(entries.map((entry) => entry.sharedClaimNames)).toEqual([
       ['full_name', 'employee_id'],
       ['full_name', 'employee_id', 'designation', 'work_location'],
       ['full_name', 'employee_id', 'work_location'],
       ['full_name', 'employee_id'],
+    ]);
+    // the optional claims asked for and not shared: their NAMES, as withheld
+    expect(entries.map((entry) => entry.withheldOptionalClaimNames)).toEqual([
+      ['designation', 'work_location'],
+      [],
+      ['designation'],
+      ['designation', 'work_location'],
     ]);
   });
 
@@ -551,7 +572,9 @@ describe('sharePendingRequest() and the share history', () => {
     await readyRequest();
     world.answers[RESPONSE_URI] = { status: 500, text: '{}' };
     await sharePendingRequest(proof(), [{ queryId: 'employment-verification', credentialId: id }]);
-    expect((await vault.shares()).map((e) => e.result)).toEqual(['unknown', 'failed']);
+    const entries = await vault.activity();
+    expect(entries.map(badgeOf)).toEqual(['unconfirmed', 'not_sent']);
+    expect(entries[1]).toMatchObject({ notSentReason: 'request_expired' });
   });
 
   it.each([
@@ -569,7 +592,7 @@ describe('sharePendingRequest() and the share history', () => {
         await sharePendingRequest(used, [{ queryId: 'employment-verification', credentialId: id }]),
       ).toEqual({ gone: [id] });
       expect(world.posted).toHaveLength(0);
-      expect(await vault.shares()).toEqual([]);
+      expect(await vault.activity()).toEqual([]);
       expect(getPendingRequest()).toMatchObject({ phase: 'ready' });
       // the proof is used up: the same one cannot share now
       expect(
@@ -587,7 +610,12 @@ describe('sharePendingRequest() and the share history', () => {
       ),
     ).toBe('not-sent');
     expect(world.posted).toHaveLength(0);
-    expect((await vault.shares())[0]).toMatchObject({ result: 'failed', claimNames: [] });
+    expect((await vault.activity())[0]).toMatchObject({
+      kind: 'not_sent',
+      notSentReason: 'other',
+      sharedClaimNames: [],
+      credentials: [{ type: 'EmploymentCredential', issuerName: null, vaultId: null }],
+    });
   });
 
   it('expired by the time it is read: gone as well', async () => {
@@ -623,7 +651,7 @@ describe('sharePendingRequest() and the share history', () => {
     expect(world.posted).toHaveLength(0);
   });
 
-  it('locked while sending: the outcome is still returned, the entry is lost', async () => {
+  it('locked while sending: the outcome is still returned; the entry (app locked) waits in memory and is written after the unlock', async () => {
     const id = await storedCredential();
     await readyRequest();
     world.answers[RESPONSE_URI] = { text: '{}' };
@@ -632,60 +660,117 @@ describe('sharePendingRequest() and the share history', () => {
     ]);
     vault.closeVault();
     expect(outcomeOf(await sharing)).toBe('not-sent'); // the vault was locked before the credential was read
-  });
-
-  it('recordShare() refuses anything that is not a claim name', async () => {
+    expect(vault.deferredActivityCount()).toBe(1);
     vault.openVault();
-    await expect(
-      vault.recordShare({
-        verifierName: 'V',
-        verifierNameSi: null,
-        at: new Date(NOW).toISOString(),
-        credentialTypes: ['EmploymentCredential'],
-        claimNames: ['Zyx Share Person'],
-        result: 'shared',
-      }),
-    ).rejects.toThrow(TypeError);
-    expect(await vault.shares()).toEqual([]);
+    await vault.onUnlocked();
+    expect(vault.deferredActivityCount()).toBe(0);
+    expect(await vault.activity()).toEqual([
+      expect.objectContaining({ kind: 'not_sent', notSentReason: 'app_locked' }),
+    ]);
   });
 });
 
 // ---------------------------------------------------------------------------
-describe('the index keeps shares (record.ts)', () => {
-  const SHARE = {
-    id: 'a'.repeat(32),
-    verifierName: 'V',
-    verifierNameSi: null,
-    at: '2026-12-03T05:00:00.000Z',
-    credentialTypes: ['EmploymentCredential'],
-    claimNames: ['full_name'],
-    result: 'shared',
-  };
-  const index = (shares?: unknown) =>
-    JSON.stringify({
-      v: 1,
-      indexVersion: 1,
-      entries: [],
-      ...(shares === undefined ? {} : { shares }),
-    });
+describe('the verification history: attempts that did not share (Decision 090)', () => {
+  let world: RequestWorld;
+  async function readyRequest(changes?: ConstructorParameters<typeof RequestWorld>[0]) {
+    process.env.EXPO_PUBLIC_API_BASE_URL = `${PLATFORM}/api/v1`;
+    world = new RequestWorld(changes);
+    globalThis.fetch = world.fetch;
+    const parsed = parseRequestLink(link(), { allowPrivateHttp: true });
+    if (!parsed.ok) throw new Error(parsed.reason);
+    startRequest(parsed.link);
+    for (let i = 0; i < 200 && getPendingRequest()?.phase !== 'ready'; i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
 
-  it('round trip; an index from before shares has none; only the known members are kept', () => {
-    const text = serializeIndex(1, [], [], [SHARE as ShareRecord]);
-    expect(parseIndex(text).shares).toEqual([SHARE]);
-    expect(parseIndex(index()).shares).toEqual([]);
-    expect(serializeIndex(1, [])).not.toContain('shares');
-    expect(parseIndex(index([{ ...SHARE, extra: 'value' }])).shares[0]).toEqual(SHARE);
+  it('without a request shown, noting a Share does nothing; only looking at one records nothing', async () => {
+    vault.openVault();
+    noteShareStarted();
+    noteShareStopped('auth_cancelled');
+    await readyRequest();
+    clearPendingRequest('lock'); // looked at, no Share, no Decline
+    expect(await declineRequest()).toBe(false); // nothing shown any more
+    await settled();
+    expect(await vault.activity()).toEqual([]);
   });
 
-  it.each<[string, unknown]>([
-    ['not a list', {}],
-    ['a value instead of a claim name', [{ ...SHARE, claimNames: ['Zyx Share Person'] }]],
-    ['an unknown result', [{ ...SHARE, result: 'maybe' }]],
-    ['no credential type', [{ ...SHARE, credentialTypes: [] }]],
-    ['an unknown credential type', [{ ...SHARE, credentialTypes: ['Passport'] }]],
-    ['a Sinhala name that is no text', [{ ...SHARE, verifierNameSi: 3 }]],
-    ['no time', [{ ...SHARE, at: 'soon' }]],
-  ])('damaged (%s): unreadable, never half understood', (_label, shares) => {
-    expect(() => parseIndex(index(shares))).toThrow(VaultRecordUnreadable);
+  it('two stopped Shares: the last reason and the credentials noted first are kept; leaving after a tap with no answer: cancelled', async () => {
+    vault.openVault();
+    await readyRequest();
+    const chosen = [
+      { type: 'EmploymentCredential' as const, issuerName: 'Zyx Works', vaultId: null },
+    ];
+    noteShareStarted(chosen);
+    noteShareStopped('auth_cancelled');
+    noteShareStarted();
+    noteShareStopped('auth_failed');
+    clearPendingRequest();
+    await settled();
+    expect((await vault.activity())[0]).toMatchObject({
+      notSentReason: 'auth_failed',
+      credentials: chosen,
+    });
+    await readyRequest();
+    noteShareStarted();
+    clearPendingRequest('left');
+    await settled();
+    expect((await vault.activity())[0]).toMatchObject({
+      notSentReason: 'auth_cancelled',
+      credentials: [{ type: 'EmploymentCredential', issuerName: null, vaultId: null }],
+    });
+  });
+
+  it('a new scan records the stopped Share of the request before it', async () => {
+    vault.openVault();
+    await readyRequest();
+    noteShareStopped('request_expired');
+    await readyRequest();
+    await settled();
+    expect((await vault.activity()).map((e) => e.notSentReason)).toEqual(['request_expired']);
+  });
+
+  it('the snapshot leaves out what the deny-list refuses (an e-mail as the legal name), and says unverified', async () => {
+    vault.openVault();
+    await readyRequest({
+      attestation: {
+        legal_name: 'contact@zyx.example',
+        verification_status: 'unverified',
+        display_name_si: null,
+      },
+    });
+    expect(getPendingRequest()?.phase).toBe('ready');
+    await declineRequest({ tellVerifier: false });
+    await settled();
+    expect(world.posted).toEqual([]);
+    expect((await vault.activity())[0]!.verifier).toMatchObject({
+      displayName: 'Lanka Talent Bridge (Demo)',
+      displayNameSi: null,
+      legalName: null,
+      domain: 'lanka-talent-bridge.example',
+      verifiedStatus: 'unverified',
+    });
+  });
+
+  it('an entry the vault refuses loses the entry, never the flow', async () => {
+    vault.openVault();
+    await readyRequest();
+    jest.spyOn(vault, 'recordActivity').mockRejectedValueOnce(new TypeError('refused'));
+    await expect(declineRequest({ tellVerifier: false })).resolves.toBe(false);
+    await settled();
+    expect(await vault.activity()).toEqual([]);
+  });
+});
+
+describe('formatTime', () => {
+  it('the time of day in Sri Lanka; never throws', () => {
+    expect(formatTime('2026-11-30T06:30:00Z', 'en')).toBe('12:00');
+    expect(formatTime('2026-11-30T06:30:00Z', 'si')).toMatch(/12/);
+    expect(formatTime('soon', 'en')).toBe('soon');
+    jest.spyOn(Intl, 'DateTimeFormat').mockImplementation(() => {
+      throw new RangeError('no data');
+    });
+    expect(formatTime('2026-11-30T06:30:00Z', 'en')).toBe('06:30 UTC');
   });
 });

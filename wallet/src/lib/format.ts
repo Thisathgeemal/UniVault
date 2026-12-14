@@ -38,3 +38,19 @@ export function formatDate(iso: string, language: string): string {
     return date.toISOString().slice(0, 10);
   }
 }
+
+/** The time of day only (24 h), in Sri Lanka time. */
+export function formatTime(iso: string, language: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat(language === 'si' ? 'si-LK' : 'en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: TIME_ZONE,
+    }).format(date);
+  } catch {
+    return `${date.toISOString().slice(11, 16)} UTC`;
+  }
+}

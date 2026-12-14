@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
+import { readRecoveryCode } from '@univault/claims-validation';
 import { z } from 'zod';
 import type { AuthMiddleware } from '../auth/middleware.js';
 import { AppError } from '../lib/errors.js';
@@ -30,6 +31,24 @@ export const openCaseBody = z.strictObject({
       const problem = referenceProblem(reference);
       if (problem) ctx.addIssue({ code: 'custom', message: problem });
     }),
+  // A wallet's recovery request (Decision 091): format and check character here (400), the request itself in the
+  // service (unknown, closed or expired: the same 404)
+  recoveryRequestCode: z
+    .string()
+    .max(40)
+    .transform((value, ctx) => {
+      const read = readRecoveryCode(value);
+      if (read.ok) return read.code;
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          read.problem === 'check'
+            ? 'is not a valid recovery request code (check the characters)'
+            : 'must look like RQ-XXXX-XXXX',
+      });
+      return z.NEVER;
+    })
+    .optional(),
 });
 
 export const listCasesQuery = z.object({
@@ -97,6 +116,7 @@ export function recoveryCasesRouter(deps: RecoveryCasesRouterDeps): Router {
         issuerId: req.auth!.issuer.id,
         staffId: req.auth!.id,
         credentialIds: recoveryCase.credentials.map((c) => c.credentialId),
+        recoveryRequestLinked: recoveryCase.recoveryRequest !== null,
         action: 'recovery_case_open',
       },
       'Recovery case opened',

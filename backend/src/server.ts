@@ -22,6 +22,7 @@ import { createAnomalyScoring } from './services/anomaly-scoring.js';
 import { purgeVerificationEvents } from './services/verification-events.js';
 import { purgeCredentialActivity } from './services/credential-activity.js';
 import { purgeExpiredDisclosures } from './services/verification-results.service.js';
+import { purgeRecoveryRequests } from './services/recovery-requests.service.js';
 
 function readConfig(): AppConfig {
   try {
@@ -63,6 +64,9 @@ logger.info(`Database connected (${database.driver})`);
   const activity = await purgeCredentialActivity(database.db, new Date()).catch(() => null);
   if (activity)
     logger.info({ purged: activity }, 'Credential activity older than 24 hours deleted');
+  // and recovery requests past their time (Decision 091)
+  const requests = await purgeRecoveryRequests(database.db, new Date()).catch(() => null);
+  if (requests) logger.info({ expired: requests }, 'Recovery requests past their time expired');
 }
 
 // Issuer signing keys: load and check every active key before accepting requests (Decision 014).

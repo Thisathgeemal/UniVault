@@ -1,6 +1,6 @@
 # Recovery cases API (lost device)
 
-**Sprint:** S4 (13 Dec 2026) · **Requirements:** FR-WAL-04, NFR-08 · **Decisions:** 085, 086, 087
+**Sprint:** S4 (13 Dec 2026; recovery requests 14 Dec) · **Requirements:** FR-WAL-04, NFR-08 · **Decisions:** 085, 086, 087, 091
 **Code:** `backend/src/routes/recovery-cases.routes.ts`, `backend/src/services/recovery-cases.service.ts` · **Migration:**
 `0029_device_recovery.sql` · **Tests:** `backend/test/recovery-cases.test.ts` · **Design:** [device-recovery.md](../security/device-recovery.md)
 · **Evidence:** `npm run evidence:device-recovery`
@@ -57,7 +57,8 @@ sequenceDiagram
 {
   "credentialIds": ["5d0c…"],
   "identityCheckMethod": "in_person_id_document",
-  "identityCheckReference": "HR-DESK 2026/118"
+  "identityCheckReference": "HR-DESK 2026/118",
+  "recoveryRequestCode": "RQ-7K3M-9QX2"
 }
 ```
 
@@ -67,6 +68,12 @@ sequenceDiagram
 - `identityCheckReference`: the issuer's OWN short reference, trimmed: 3–48 characters; letters, digits, space and `. _ / # -`,
   starting with a letter or digit; no `@`, no run of 9 or more digits (separators ignored: an NIC or a phone number), no old-format
   NIC (`123456789V`). The database repeats the length, `@`, digits and NIC rules.
+- `recoveryRequestCode` (optional, Decision 091): the code on the holder's NEW phone ([recovery-requests-api.md](recovery-requests-api.md)).
+  Read leniently (lowercase, spaces, without `RQ-`, I/L → 1, O → 0), then checked: a wrong format → 400 "must look like RQ-XXXX-XXXX",
+  a wrong check character → 400 "is not a valid recovery request code (check the characters)"; a request that is unknown, closed or
+  expired → **404 `RECOVERY_REQUEST_NOT_FOUND`** (one answer for all three) and no case is created. On approval (and refresh) the
+  offers are ALSO attached to that request, sealed; staff still get them once. The rule for the reference is `recoveryReferenceProblem()`
+  of `@univault/claims-validation` (the portal's form uses the same function).
 - No other member (strict body).
 
 A case (no personal data, never an offer code):
@@ -95,9 +102,13 @@ A case (no personal data, never an offer code):
       "offer": null,
       "redeemedAt": null
     }
-  ]
+  ],
+  "recoveryRequest": { "codeHint": "RQ-····-9QX2", "status": "open" }
 }
 ```
+
+`recoveryRequest` is `null` without a linked request; otherwise the code's LAST group only and the request's status (`open`,
+`fulfilled`, `cancelled`, `expired`).
 
 After approval each credential has `replacementCredentialId` and `offer: { offerId, status, expiresAt }` (status as in
 [credential-offers-api.md](credential-offers-api.md): `active`, `redeemed`, `expired`, `invalidated`).
@@ -166,6 +177,7 @@ Body `{ "error": { "code", "message", "requestId", "details"? } }`.
 | 401    | `UNAUTHENTICATED` (and others of the auth middleware)                                                     | No token, an invalid one, or a verifier-portal token                                         |
 | 403    | `FORBIDDEN`                                                                                               | Not an issuer role; an officer approving or refreshing; an officer cancelling another's case |
 | 403    | `SELF_APPROVAL_FORBIDDEN`                                                                                 | The administrator opened the case (recorded as `approval_refused`)                           |
+| 404    | `RECOVERY_REQUEST_NOT_FOUND`                                                                              | Open with a `recoveryRequestCode` of no open request (unknown, closed, expired: one answer)  |
 | 404    | `RECOVERY_CASE_NOT_FOUND`                                                                                 | No such case, or another organisation's                                                      |
 | 404    | `CREDENTIAL_NOT_FOUND`                                                                                    | A credential that does not exist or is another organisation's; not in this case (refresh)    |
 | 409    | `CREDENTIAL_ALREADY_REVOKED`, `CREDENTIAL_SUPERSEDED`, `CREDENTIAL_NOT_RECOVERABLE`, `CREDENTIAL_EXPIRED` | The credential cannot be recovered (`details.credentialId`)                                  |

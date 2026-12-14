@@ -12,7 +12,8 @@ import { ROUTES } from '../../../src/navigation/routes';
 import { useAppearance } from '../../../src/theme/appearance';
 
 /**
- * Settings tab root: Language and Appearance (each with its current value), Security, About and
+ * Settings tab root: Language and Appearance (each with its current value), Security, History, Recover credentials
+ * from a lost phone (Decision 091), About and
  * (development builds) dev tools.
  */
 export default function SettingsScreen() {
@@ -47,6 +48,20 @@ export default function SettingsScreen() {
             title={t('settings.security')}
             subtitle={t('settings.securityHint')}
             onPress={() => router.push(ROUTES.security)}
+          />
+          <ListItem
+            testID="settings-history"
+            icon="time-outline"
+            title={t('settings.history')}
+            subtitle={t('settings.historyHint')}
+            onPress={() => router.push(ROUTES.historySettings)}
+          />
+          <ListItem
+            testID="settings-recovery"
+            icon="phone-portrait-outline"
+            title={t('settings.recovery')}
+            subtitle={t('settings.recoveryHint')}
+            onPress={() => router.push(ROUTES.recovery)}
           />
         </Card>
       </Section>

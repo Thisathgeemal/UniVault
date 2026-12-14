@@ -32,6 +32,11 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
+import {
+  RECOVERY_REFERENCE_MAX_LENGTH,
+  RECOVERY_REFERENCE_MIN_LENGTH,
+  recoveryReferenceProblem,
+} from '@univault/claims-validation';
 import type { StaffProfile } from '../auth/auth-service.js';
 import type { Db } from '../db/client.js';
 import {
@@ -58,6 +63,10 @@ import {
   type CredentialsService,
   type Executor,
 } from './credentials.service.js';
+import type {
+  RecoveryRequestsService,
+  RecoveryRequestStatus,
+} from './recovery-requests.service.js';
 
 export type RecoveryCaseStatus = (typeof RECOVERY_CASE_STATUSES)[number];
 export type IdentityCheckMethod = (typeof IDENTITY_CHECK_METHODS)[number];
@@ -66,29 +75,25 @@ export { IDENTITY_CHECK_METHODS, RECOVERY_CASE_STATUSES, RECOVERY_EVENT_TYPES };
 
 /** Credentials in one case (one holder rarely has more than two: one per issuer type and organisation). */
 export const MAX_CASE_CREDENTIALS = 20;
-export const REFERENCE_MIN_LENGTH = 3;
-export const REFERENCE_MAX_LENGTH = 48;
-/** Letters, digits, space and . _ / # - only; it must start with a letter or a digit. */
-const REFERENCE_CHARACTERS = /^[A-Za-z0-9][A-Za-z0-9 ._/#-]*$/;
-/** 9 or more digits, separators between them ignored: an NIC (9 or 12 digits) or a phone number. */
-const LONG_NUMBER = /([0-9][ ./-]?){9,}/;
-/** The old NIC format: 9 digits and V or X. */
-const OLD_NIC = /[0-9]{9}[vx]/i;
+export const REFERENCE_MIN_LENGTH = RECOVERY_REFERENCE_MIN_LENGTH;
+export const REFERENCE_MAX_LENGTH = RECOVERY_REFERENCE_MAX_LENGTH;
+
+const REFERENCE_MESSAGES = {
+  length: `must be ${REFERENCE_MIN_LENGTH}–${REFERENCE_MAX_LENGTH} characters`,
+  email: 'must not be an e-mail address',
+  number: 'must not contain an NIC or phone number (9 or more digits)',
+  characters: 'may contain only letters, digits, spaces and . _ / # -',
+} as const;
 
 /**
  * Why a reference is refused (null = acceptable). It must be the issuer's OWN short reference (a desk ticket, a file
- * number), never personal data: no e-mail address, no NIC, no phone number. The database repeats the last three rules
+ * number), never personal data: no e-mail address, no NIC, no phone number. THE rule is `recoveryReferenceProblem()`
+ * of @univault/claims-validation (the issuer portal's form uses it too); the database repeats the last three rules
  * (migration 0029).
  */
 export function referenceProblem(reference: string): string | null {
-  if (reference.length < REFERENCE_MIN_LENGTH || reference.length > REFERENCE_MAX_LENGTH)
-    return `must be ${REFERENCE_MIN_LENGTH}–${REFERENCE_MAX_LENGTH} characters`;
-  if (reference.includes('@')) return 'must not be an e-mail address';
-  if (OLD_NIC.test(reference) || LONG_NUMBER.test(reference))
-    return 'must not contain an NIC or phone number (9 or more digits)';
-  if (!REFERENCE_CHARACTERS.test(reference))
-    return 'may contain only letters, digits, spaces and . _ / # -';
-  return null;
+  const problem = recoveryReferenceProblem(reference);
+  return problem ? REFERENCE_MESSAGES[problem] : null;
 }
 
 export interface RecoveryCaseCredentialView {
@@ -123,6 +128,8 @@ export interface RecoveryCaseView {
   expiredAt: string | null;
   version: number;
   credentials: RecoveryCaseCredentialView[];
+  /** The wallet's recovery request linked to the case (Decision 091): the code's last group only; null if none. */
+  recoveryRequest: { codeHint: string; status: RecoveryRequestStatus } | null;
 }
 
 /** A list row: no reference, no credential ids (open the case for them). */
@@ -159,6 +166,8 @@ export interface OpenCaseInput {
   credentialIds: string[];
   identityCheckMethod: IdentityCheckMethod;
   identityCheckReference: string;
+  /** A recovery request's public code (canonical RQ-XXXX-XXXX, Decision 091): its offers also go to that wallet. */
+  recoveryRequestCode?: string | undefined;
 }
 
 export interface ListCasesQuery {
@@ -198,6 +207,8 @@ export interface RecoveryCasesServiceOptions {
   offers: CredentialOffersService;
   /** RECOVERY_CASE_TTL_HOURS: how long an unapproved case stays open (default 168 = 7 days). */
   ttlHours: number;
+  /** The recovery request mailbox (Decision 091); without it a code is refused (404). */
+  requests?: RecoveryRequestsService;
   now?: () => Date;
 }
 
@@ -309,7 +320,7 @@ export function createRecoveryCasesService(
     const staffIds = [row.openedBy, row.approvedBy, row.cancelledBy].filter(
       (id): id is string => id !== null,
     );
-    const [staffRows, items] = await Promise.all([
+    const [staffRows, items, recoveryRequest] = await Promise.all([
       executor
         .select({ id: organisationStaff.id, displayName: organisationStaff.displayName })
         .from(organisationStaff)
@@ -336,6 +347,7 @@ export function createRecoveryCasesService(
         )
         .where(eq(recoveryCaseCredentials.caseId, row.id))
         .orderBy(asc(recoveryCaseCredentials.credentialId)),
+      options.requests?.linkedRequest(executor, row.id) ?? Promise.resolve(null),
     ]);
     const staffById = new Map(staffRows.map((s) => [s.id, s]));
     const ref = (id: string | null) => (id ? (staffById.get(id) ?? null) : null);
@@ -376,6 +388,7 @@ export function createRecoveryCasesService(
             : null,
         redeemedAt: iso(item.redeemedAt),
       })),
+      recoveryRequest,
     };
   };
 
@@ -496,6 +509,16 @@ export function createRecoveryCasesService(
           credentialIds: ids,
           at,
         });
+        if (input.recoveryRequestCode !== undefined) {
+          if (!options.requests)
+            throw new AppError(404, 'RECOVERY_REQUEST_NOT_FOUND', 'Recovery request not found');
+          await options.requests.linkWithin(tx, input.recoveryRequestCode, {
+            caseId: created!.id,
+            orgId: staff.issuer.id,
+            staffId: staff.id,
+            at,
+          });
+        }
         return created!.id;
       });
       return getCase(staff, caseId);
@@ -604,6 +627,7 @@ export function createRecoveryCasesService(
           'A recovery case must be approved by another administrator than the one who opened it',
         );
 
+      const mailboxKey = (await options.requests?.mailboxKey()) ?? null; // before the transaction (PGlite)
       const result = await db.transaction(async (tx) => {
         const found = await loadCase(tx, staff, caseId);
         /* v8 ignore next -- changed between the two transactions (another approval or a cancel won) */
@@ -663,6 +687,8 @@ export function createRecoveryCasesService(
           eventType: 'offers_created',
           credentialIds: recovered.map((r) => r.replacementId),
         });
+        // the same offers, encrypted, for the wallet's request linked to the case (Decision 091)
+        await options.requests?.attachWithin(tx, found.id, found.orgId, created, at, mailboxKey);
         return { recovered, created, orgId: found.orgId };
       });
       // committed: wallets subscribed to the old credentials pull their status (revoked)
@@ -676,6 +702,7 @@ export function createRecoveryCasesService(
     },
 
     async refreshOffer(staff, caseId, credentialId) {
+      const mailboxKey = (await options.requests?.mailboxKey()) ?? null; // before the transaction (PGlite)
       const offer = await withCases(staff, async (tx, at) => {
         const found = await loadCase(tx, staff, caseId);
         if (found.status !== 'approved') throw caseNotOpen(found.status);
@@ -754,7 +781,16 @@ export function createRecoveryCasesService(
           credentialIds: [item.replacementCredentialId!],
           at,
         });
-        return toOffer(credentialId.toLowerCase(), created);
+        const refreshed = toOffer(credentialId.toLowerCase(), created);
+        await options.requests?.attachWithin(
+          tx,
+          found.id,
+          found.orgId,
+          [refreshed],
+          at,
+          mailboxKey,
+        );
+        return refreshed;
       });
       return { recoveryCase: await getCase(staff, caseId), offer };
     },

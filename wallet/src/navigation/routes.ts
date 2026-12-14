@@ -26,6 +26,10 @@ export const ROUTES = {
   appearance: '/settings/appearance',
   security: '/settings/security',
   lockDelay: '/settings/lock-delay',
+  /** Settings → History: retention and Clear all (Decision 090). */
+  historySettings: '/settings/history',
+  /** Recover credentials from a lost phone (Decision 091). */
+  recovery: '/settings/recovery',
   about: '/settings/about',
   diagnostics: '/settings/diagnostics',
   uiKit: '/settings/ui-kit',
@@ -40,6 +44,8 @@ export const ROUTES = {
   onboardingSecurity: '/onboarding/security',
   onboardingPrivacy: '/onboarding/privacy',
   onboardingPrivacyDetails: '/onboarding/privacy-details',
+  /** "Restoring after losing a phone?": what happens, then set-up first (Decision 091). */
+  onboardingRecovery: '/onboarding/recovery',
   setupSecurity: '/setup/security',
   setupBiometrics: '/setup/biometrics',
 } as const;
@@ -71,6 +77,8 @@ export const ROUTE_FILES: readonly { file: string; pattern: string | null }[] = 
   { file: '(tabs)/settings/appearance.tsx', pattern: ROUTES.appearance },
   { file: '(tabs)/settings/security.tsx', pattern: ROUTES.security },
   { file: '(tabs)/settings/lock-delay.tsx', pattern: ROUTES.lockDelay },
+  { file: '(tabs)/settings/history.tsx', pattern: ROUTES.historySettings },
+  { file: '(tabs)/settings/recovery.tsx', pattern: ROUTES.recovery },
   { file: '(tabs)/settings/about.tsx', pattern: ROUTES.about },
   { file: '(tabs)/settings/diagnostics.tsx', pattern: ROUTES.diagnostics },
   { file: '(tabs)/settings/ui-kit.tsx', pattern: ROUTES.uiKit },
@@ -83,6 +91,7 @@ export const ROUTE_FILES: readonly { file: string; pattern: string | null }[] = 
   { file: 'onboarding/security.tsx', pattern: ROUTES.onboardingSecurity },
   { file: 'onboarding/privacy.tsx', pattern: ROUTES.onboardingPrivacy },
   { file: 'onboarding/privacy-details.tsx', pattern: ROUTES.onboardingPrivacyDetails },
+  { file: 'onboarding/recovery.tsx', pattern: ROUTES.onboardingRecovery },
   { file: 'setup/_layout.tsx', pattern: null },
   { file: 'setup/security.tsx', pattern: ROUTES.setupSecurity },
   { file: 'setup/biometrics.tsx', pattern: ROUTES.setupBiometrics },

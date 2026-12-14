@@ -73,7 +73,13 @@ function normalised(uri: string): string | null {
 export async function verifyDpopProof(
   /** The DPoP header; Node joins repeated ones with ", ", which is no compact JWS (1, 2). */
   proof: string | undefined,
-  expected: { uri: string; now: Date; accessToken?: string },
+  expected: {
+    uri: string;
+    now: Date;
+    accessToken?: string;
+    /** The request's method (default POST: the issuance endpoints; GET for a recovery request's poll, Decision 091). */
+    method?: 'GET' | 'POST';
+  },
 ): Promise<CheckedDpopProof> {
   const refuse = (description: string) => new DpopProofError(description);
   if (!proof) throw refuse('A DPoP proof is required');
@@ -115,7 +121,8 @@ export async function verifyDpopProof(
   if (!claims.success) throw refuse('The DPoP proof must have jti, htm, htu and iat'); // 3
   const { jti, htm, htu, iat, ath, nonce } = claims.data;
 
-  if (htm !== 'POST') throw refuse('The DPoP proof htm does not match the request'); // 8
+  if (htm !== (expected.method ?? 'POST'))
+    throw refuse('The DPoP proof htm does not match the request'); // 8
   const uri = normalised(htu);
   if (uri === null || uri !== normalised(expected.uri)) {
     throw refuse('The DPoP proof htu does not match the request'); // 9

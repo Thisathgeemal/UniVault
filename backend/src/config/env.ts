@@ -127,6 +127,10 @@ const envSchema = z
     RECOVERY_CASE_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
     RECOVERY_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
     RECOVERY_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().min(1).default(1),
+    // The recovery request mailbox of a new phone (Decision 091): lifetime and per-IP limit of the wallet endpoints
+    RECOVERY_REQUEST_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
+    RECOVERY_REQUEST_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
+    RECOVERY_REQUEST_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().min(1).default(1),
     // How long the disclosed claims of an accepted verification are kept (hours; then deleted lazily, Decision 043)
     VERIFICATION_RESULT_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),
     // How often the disclosed claims past their retention are deleted by the timer (minutes; Decision 054)

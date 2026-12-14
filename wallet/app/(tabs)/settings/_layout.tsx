@@ -15,6 +15,8 @@ export default function SettingsStack() {
         { name: 'appearance', title: t('settings.appearance') },
         { name: 'security', title: t('security.title') },
         { name: 'lock-delay', title: t('lockDelay.title') },
+        { name: 'history', title: t('historySettings.title') },
+        { name: 'recovery', title: t('recovery.title') },
         { name: 'about', title: t('about.title') },
         { name: 'diagnostics', title: t('diagnostics.title') },
         { name: 'ui-kit', title: t('uiKit.title') },

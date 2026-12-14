@@ -282,6 +282,60 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 - **Blockers:** None.
 - **Evidence:** [s4-flagged-guide.md](evidence/s4-flagged-guide.md) (11 screenshots, to be taken).
 
+### Mon 14 Dec (wallet verification history v2: every attempt, verifier snapshot, holder controls, retention)
+
+- **Done:** **Decision 090 (wallet history records names only, a verifier snapshot and every attempt, with a holder-chosen
+  retention).** [mobile-wallet.md](../frontend/mobile-wallet.md) §31.4, [wallet-history.md](../security/wallet-history.md).
+  - **Step 0.** History v1 (`ShareRecord`: verifier name, time, credential types, claim names, result) lived in the encrypted vault
+    index (`shares`, at most 200; vault key in the secure store). Only share attempts were recorded; Decline, a cancelled or failed
+    confirmation and leaving were not; a lock while sending lost the entry. "Names only" was a regex on claim names in `recordShare()`.
+  - **Entry v2** (`src/history/entry.ts`): kind, outcome, not-sent reason, verifier snapshot (names, legal name, domain, verified
+    status), template id / version, credential type and issuer, shared and withheld optional claim names, session reference. The vault
+    enforces an allow-list and a deny-list (tokens, JWTs, keys, e-mail, NIC, phone numbers); the index parser too. v1 entries migrate on
+    read ("Not recorded" for what v1 did not keep).
+  - **Attempt points** (`pending-request.ts`, request screen): Decline, cancelled / failed confirmation, expired request, credential no
+    longer usable, no connection, lock (`app_locked`), the share and its outcome. A lock defers the entry to the next unlock.
+  - **Screens.** History list (search, result and credential chips, days, badges, empty and no-match states), detail (snapshot,
+    purpose, issuer, time +05:30, shared / not shared, explanation, reason, View credential, Delete entry), Settings → History
+    (retention 3 / 6 / **12 months default** / keep forever, Clear all with an in-app dialog; purge at every unlock). EN + SI.
+  - **Tests.** `history-record.test.ts`, `history-vault.test.ts`, `history-ui.test.tsx` (new), the attempt points in
+    `verification-request-ui.test.tsx` and `share.test.ts`. Wallet suite and coverage in the evidence guide.
+- **Found and fixed:** `test/setup.ts` imported `pending-request` at module load, which bound the real crypto-core before a test file's
+  `jest.mock` of `createPresentation` applied: it is now required lazily in `beforeEach`. Spying on and restoring the secure-store mock
+  broke the global store (same rule as AsyncStorage): only `mockRejectedValueOnce`.
+- **Next:** screenshots; Sinhala review of `history.*` and `historySettings.*`; a session reference in the request object (backend).
+- **Blockers:** None.
+- **Evidence:** [s4-wallet-history-guide.md](evidence/s4-wallet-history-guide.md) (12 screenshots, to be taken).
+
+### Mon 14 Dec (wallet lost-device recovery, recovery request mailbox, portal recovery cases; FR-WAL-04 holder side)
+
+- **Done:** **Decision 091 (pseudonymous recovery requests deliver recovery offers to the new phone),** migration **0031**.
+  [device-recovery.md](../security/device-recovery.md) §10, [recovery-requests-api.md](../api/recovery-requests-api.md),
+  [mobile-wallet.md](../frontend/mobile-wallet.md) §33, [issuer-portal.md](../frontend/issuer-portal.md) §15.
+  - **Step 0.** Approval returned the offers once to staff (hashes stored, 300 s, refresh by an admin after expiry); the wallet redeemed
+    offers only through the receive screen's single session; the portal had no recovery UI; proof of possession existed as the
+    issuance DPoP verifier (POST only) with the `issuance_dpop_proofs` replay table.
+  - **Backend.** `recovery_requests` (code RQ-XXXX-XXXX with a Luhn mod 32 check character, public JWK, 7 days, no identity data),
+    `recovery_case_requests`, `recovery_request_offers` (sealed with the data key `recovery-mailbox`), `recovery_request_events`
+    (append-only). `POST /wallet/recovery-requests`, signed `GET /:id` and `POST /:id/cancel` (DPoP-style proof, replay-protected,
+    401 / identical 404), per-IP rate limit; `recoveryRequestCode` on `POST /recovery-cases`; approval and refresh attach the sealed
+    offers; a poll mints a fresh offer when the attached one expired; expiry by the purge scheduler. `verifyDpopProof()` takes the
+    method; `createOfferWithin()` an `OfferCreator`. The code and the reference rule are shared in `@univault/claims-validation`.
+  - **Wallet.** Onboarding "Restoring after losing a phone?" and Settings → "Recover credentials from a lost phone": explanation, PIN,
+    code (large, spoken per character, Copy, QR), waiting list with pull to refresh and a check on open, Restore with ONE PIN through
+    the normal receive path (a new key per credential), per-credential failure + Try again, confirmation with the old key's switch-off
+    time, Cancel, expired state, History `kind: recovery`. Request key purpose `recovery`, deleted when the request ends.
+  - **Portal.** Recovery cases (menu for officers and admins): list + status filter, Open case (credential search, method, reference
+    without personal data, the code checked by its check character), case page (four-eyes explained, approve / cancel dialogs, offers
+    once with the note that the request receives them, refresh).
+  - **Tests.** Backend `recovery-requests.test.ts` (28); wallet `lost-phone-recovery.test.ts` (19) and `lost-phone-recovery-ui.test.tsx`
+    (11); portal `recovery-cases.test.tsx` (13); claims-validation `recovery-code.test.ts` (23). Suite totals in the evidence guide.
+- **Found and fixed:** the expiry of a request inside the poll's transaction was rolled back by the 404 it caused: expiry now runs in
+  its own transaction first. A PowerShell `Set-Content` re-encoded a UTF-8 test file (mojibake): files are written with UTF-8 tools only.
+- **Next:** screenshots on a real phone; Sinhala review of `recovery.*` (wallet and portal); an e2e spec for the portal page.
+- **Blockers:** None.
+- **Evidence:** [s4-wallet-recovery-guide.md](evidence/s4-wallet-recovery-guide.md) (12 screenshots, to be taken).
+
 ## Backlog
 
 - ~~Backend integration of the AI service~~ (done 13 Dec, Decisions 082–084; the portal flag done 14 Dec, Decision 088); still open: a shared breaker
@@ -290,12 +344,15 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 - Signed model manifest (today: SHA-256 in a manifest from the same repository).
 - A real labelled sample to estimate the real-data FPR (not estimable from the test split: no real rows); staff reviews (Decision 089)
   now collect labels, the estimate itself is not computed yet (integration.md §11).
+- Wallet history: the 8-character session reference in the signed request object, so History can show it (Decision 090).
 - Event-level labels vs org-level context: decide whether flags near an episode count as false positives.
 - ~~Shared test vector~~: done as the golden fixtures (Decision 084).
-- Issuer-portal screens for recovery cases (open, approve, refresh, cancel; API only today); holder self-service recovery stays
-  future work (device-recovery.md §8).
+- ~~Issuer-portal screens for recovery cases~~ (done 14 Dec, Decision 091); holder self-service recovery with a recovery secret stays
+  future work (device-recovery.md §8). An issuer-portal e2e spec for the recovery page.
 - Sinhala review: wallet `status.deactivated` / `detail.status.deactivated`, verifier portal `reasons.holder_binding.holder_key_deactivated`
-  and `result.checks.sub.holder_key_active`, issuer portal `*.reasons.device_lost`; verifier portal `activity.*` (Decision 088), `flagged.*` and `nav.flaggedActivity` (Decision 089).
+  and `result.checks.sub.holder_key_active`, issuer portal `*.reasons.device_lost`; verifier portal `activity.*` (Decision 088), `flagged.*` and `nav.flaggedActivity` (Decision 089); wallet `history.*` and `historySettings.*` (Decision 090, mobile-wallet.md §31.4); wallet `recovery.*`, `settings.recovery*`,
+  `onboarding.welcome.restoring`, `onboarding.recovery.*`, `history.kinds.recovery`, `history.badges.restored`,
+  `history.detail.organisationTitle`, `history.detail.explain.restored` and issuer portal `nav.recoveryCases`, `recovery.*` (Decision 091).
 
 ## Testing evidence
 
@@ -342,6 +399,7 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 | 14 Dec | Flagged activity: backend (lint, typecheck, `npm test`, `test:coverage`)                                       | clean, clean, 2317 passed + 3 skipped (67 files); 95.19 / 93.22 / 95.93 / 95.41 %; flagged-events.ts 98.83 % statements               |
 | 14 Dec | Flagged activity: verifier portal (lint, typecheck, `test:coverage`, all e2e)                                  | clean, clean, 412 passed; 99.71 / 99.43 / 99.41 / 99.89 %; 29 e2e passed                                                              |
 | 14 Dec | Flagged activity: portal-ui, portal-core (`test:coverage`)                                                     | 104 passed; 68 passed, 98.65 / 94.77 / 98.33 / 99.47 %                                                                                |
+| 14 Dec | Wallet history v2: wallet (lint, typecheck, `test:coverage`); backend `wallet-verifier.test.ts`                | clean, clean, 2656 passed (61 files); 99.42 / 97.59 / 99.33 / 99.94 %; changed files ≥ 94.4 % branches; 15 passed                     |
 | 14 Dec | Flagged activity: `db:seed` on a fresh database (twice), `analytics:verify-chain`, `check:secrets`, git status | OK, idempotent; 1 chain OK (133 events); OK; no .env, keys, data key, exports, .venv, coverage or bundles; not committed              |
 
 ## Sprint review (Sun 13 Dec)

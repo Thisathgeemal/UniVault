@@ -761,6 +761,76 @@ export const recoveryCaseEvents = pgTable('recovery_case_events', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
 });
 
+/** Migration 0031 (Decision 091): the recovery request mailbox of a NEW phone. No identity data. */
+export const RECOVERY_REQUEST_STATUSES = ['open', 'fulfilled', 'cancelled', 'expired'] as const;
+export const RECOVERY_REQUEST_EVENT_TYPES = [
+  'request_created',
+  'request_linked',
+  'offers_attached',
+  'offers_collected',
+  'request_cancelled',
+  'request_fulfilled',
+  'request_expired',
+] as const;
+
+/** A pseudonymous recovery request: a public code, the request key's public JWK and times. */
+export const recoveryRequests = pgTable('recovery_requests', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  publicCode: text('public_code').notNull().unique(),
+  requestPublicJwk: jsonb('request_public_jwk').$type<Record<string, unknown>>().notNull(),
+  requestJkt: text('request_jkt').notNull().unique(),
+  status: text('status', { enum: RECOVERY_REQUEST_STATUSES }).notNull().default('open'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  lastPolledAt: timestamp('last_polled_at', { withTimezone: true }),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+});
+export type RecoveryRequest = typeof recoveryRequests.$inferSelect;
+
+/** A case linked to a request: at most one request per case. */
+export const recoveryCaseRequests = pgTable('recovery_case_requests', {
+  caseId: uuid('case_id')
+    .primaryKey()
+    .references(() => recoveryCases.id),
+  requestId: uuid('request_id')
+    .notNull()
+    .references(() => recoveryRequests.id),
+  linkedAt: timestamp('linked_at', { withTimezone: true }).notNull(),
+});
+
+/** The offer attached to a request for one credential of a linked case: its QR content ENCRYPTED (data key). */
+export const recoveryRequestOffers = pgTable(
+  'recovery_request_offers',
+  {
+    caseId: uuid('case_id').notNull(),
+    credentialId: uuid('credential_id').notNull(),
+    requestId: uuid('request_id')
+      .notNull()
+      .references(() => recoveryRequests.id, { onDelete: 'cascade' }),
+    offerId: uuid('offer_id')
+      .notNull()
+      .references(() => credentialOffers.id, { onDelete: 'cascade' }),
+    sealedOffer: text('sealed_offer').notNull(),
+    attachedAt: timestamp('attached_at', { withTimezone: true }).notNull(),
+    collectedAt: timestamp('collected_at', { withTimezone: true }),
+  },
+  (table) => [primaryKey({ columns: [table.caseId, table.credentialId] })],
+);
+
+/** THE audit of recovery requests (append-only): types, ids and counts, never a code, key or offer. */
+export const recoveryRequestEvents = pgTable('recovery_request_events', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  requestId: uuid('request_id')
+    .notNull()
+    .references(() => recoveryRequests.id),
+  eventType: text('event_type', { enum: RECOVERY_REQUEST_EVENT_TYPES }).notNull(),
+  caseId: uuid('case_id').references(() => recoveryCases.id),
+  orgId: text('org_id').references(() => organisations.id),
+  staffId: uuid('staff_id').references(() => organisationStaff.id),
+  itemCount: integer('item_count'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+});
+
 /** Migration 0030 (Decision 089): the review of a flagged event: a decision and a category, never free text. */
 export const FLAGGED_REVIEW_DECISIONS = ['legitimate', 'concern'] as const;
 export type FlaggedReviewDecision = (typeof FLAGGED_REVIEW_DECISIONS)[number];

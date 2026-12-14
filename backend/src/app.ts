@@ -45,6 +45,10 @@ import { createIssuerKeysService } from './services/issuer-keys.service.js';
 import { createOpenId4VciMetadataService } from './services/openid4vci-metadata.service.js';
 import { createOpenId4VciService } from './services/openid4vci.service.js';
 import { createRecoveryCasesService } from './services/recovery-cases.service.js';
+import {
+  createRecoveryRequestsService,
+  RECOVERY_MAILBOX_DATA_KEY,
+} from './services/recovery-requests.service.js';
 import { createRequestObjectSigner } from './services/request-object.js';
 import { createStatusResponseService } from './services/status-response.js';
 import { createTemplatesService } from './services/templates.service.js';
@@ -314,6 +318,18 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
         now,
       })
     : undefined;
+  // The recovery request mailbox of a new phone (Decision 091): offers attached encrypted with a data key
+  const recoveryRequests =
+    deps.database && credentialOffers
+      ? createRecoveryRequestsService(deps.database.db, {
+          offers: credentialOffers,
+          publicBaseUrl: config.PUBLIC_BASE_URL,
+          ttlHours: config.RECOVERY_REQUEST_TTL_HOURS,
+          now,
+          ...(keyStore ? { dataKey: () => keyStore.getDataKey(RECOVERY_MAILBOX_DATA_KEY) } : {}),
+          onWarning: (message, errorClass) => logger.warn({ errorClass }, message),
+        })
+      : undefined;
   // Lost-device recovery (Decisions 085-087): its approval revokes, deactivates and offers in one transaction
   const recoveryCases =
     deps.database && credentials && credentialOffers
@@ -322,6 +338,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
           offers: credentialOffers,
           ttlHours: config.RECOVERY_CASE_TTL_HOURS,
           now,
+          ...(recoveryRequests ? { requests: recoveryRequests } : {}),
         })
       : undefined;
   // DEV ONLY (remove in Sprint 2 with wallet redemption): one warning when the app is built,
@@ -409,6 +426,7 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       ...(credentials ? { credentials } : {}),
       ...(credentialOffers ? { credentialOffers } : {}),
       ...(recoveryCases ? { recoveryCases } : {}),
+      ...(recoveryRequests ? { recoveryRequests } : {}),
       ...(credentialStatus ? { credentialStatus } : {}),
       ...(dashboard ? { dashboard } : {}),
       publicBaseUrl: config.PUBLIC_BASE_URL,
@@ -424,6 +442,10 @@ export function createApp(config: AppConfig, logger: Logger, deps: AppDependenci
       recoveryRateLimit: {
         max: config.RECOVERY_RATE_LIMIT_MAX,
         windowMinutes: config.RECOVERY_RATE_LIMIT_WINDOW_MINUTES,
+      },
+      recoveryRequestRateLimit: {
+        max: config.RECOVERY_REQUEST_RATE_LIMIT_MAX,
+        windowMinutes: config.RECOVERY_REQUEST_RATE_LIMIT_WINDOW_MINUTES,
       },
       devSimulateRedemption,
       verifierStatusRateLimitMax: config.VERIFIER_STATUS_RATE_LIMIT_MAX,

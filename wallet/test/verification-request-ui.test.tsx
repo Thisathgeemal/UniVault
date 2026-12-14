@@ -29,6 +29,7 @@ import {
   clearPendingRequest,
   declineRequest,
   getPendingRequest,
+  resetPendingRequestForTests,
   retryRequest,
   startRequest,
   subscribePendingRequest,
@@ -86,7 +87,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('en');
 });
 afterEach(async () => {
-  clearPendingRequest();
+  resetPendingRequestForTests(); // forgets without a history entry (test/setup.ts drops what is left)
   globalThis.fetch = realFetch;
   delete process.env.EXPO_PUBLIC_API_BASE_URL;
   jest.restoreAllMocks();
@@ -94,6 +95,18 @@ afterEach(async () => {
 });
 
 const user = () => userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+/** The history entries the flow wrote (Decision 090), once its background write is done. */
+async function recorded(count = 1) {
+  let entries: Awaited<ReturnType<typeof vault.activity>> = [];
+  for (let i = 0; i < 100; i += 1) {
+    await act(async () => {
+      entries = await vault.activity();
+    });
+    if (entries.length >= count) return entries;
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
+  }
+  throw new Error(`expected ${count} history entries, found ${entries.length}`);
+}
 const setAppState = (state: AppStateStatus) =>
   act(async () => listeners.forEach((listener) => listener(state)));
 const detect = () =>
@@ -612,6 +625,19 @@ describe('Continue, Decline, expiry', () => {
       body: `error=access_denied&state=${STATE}`,
     });
     expect(world.posted[0]!.body).not.toContain(NONCE);
+    // the History (Decision 090): declined by you, with the verifier as shown, the type asked for, nothing shared
+    const [entry] = await recorded();
+    expect(entry).toMatchObject({
+      kind: 'declined',
+      outcome: null,
+      notSentReason: null,
+      verifier: { displayName: NAME, verifiedStatus: 'verified' },
+      template: { id: 'employment-verification', version: 1 },
+      credentials: [{ type: 'EmploymentCredential', issuerName: null, vaultId: null }],
+      sharedClaimNames: [],
+    });
+    expect(JSON.stringify(entry)).not.toContain(NONCE);
+    expect(JSON.stringify(entry)).not.toContain(STATE);
   });
 
   it('Decline without a connection: the holder leaves all the same', async () => {
@@ -643,6 +669,7 @@ describe('Continue, Decline, expiry', () => {
     expect(await screen.findByText(en.request.declined)).toBeOnTheScreen();
     expect(send).not.toHaveBeenCalled();
     expect(world.posted).toEqual([]);
+    expect((await recorded())[0]).toMatchObject({ kind: 'declined' }); // recorded all the same
   });
 
   it('expired a few seconds before its end (the answer needs time to arrive)', async () => {
@@ -669,6 +696,8 @@ describe('Continue, Decline, expiry', () => {
     expect(getPendingRequest()).toBeNull();
     expect(send).not.toHaveBeenCalled();
     expect(world.posted).toEqual([]);
+    jest.restoreAllMocks();
+    expect((await recorded())[0]).toMatchObject({ kind: 'declined' });
   });
 });
 
@@ -723,6 +752,57 @@ describe('consent and Share', () => {
     expect(screen.getByTestId('share-auth-cancelled')).toHaveTextContent(en.share.authCancelled);
     expect(world.posted).toHaveLength(0);
     expect(getPendingRequest()?.phase).toBe('ready');
+    expect(await vault.activity()).toEqual([]); // nothing yet: the holder may try again
+  });
+
+  it('cancelled, then left: ONE "not sent" entry (you cancelled the confirmation) with the credential chosen', async () => {
+    const id = await stored();
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    await u.press(screen.getByTestId('pin-prompt-cancel'));
+    await screen.findByTestId('share-auth-cancelled');
+    await u.press(screen.getByTestId('tab-history'));
+    const [entry] = await recorded();
+    expect(entry).toMatchObject({
+      kind: 'not_sent',
+      notSentReason: 'auth_cancelled',
+      credentials: [{ type: 'EmploymentCredential', vaultId: id }],
+      sharedClaimNames: [],
+    });
+    const row = within(await screen.findByTestId(`history-${entry!.id}`, {}, SLOW));
+    expect(row.getByText(en.history.badges.not_sent)).toBeOnTheScreen();
+    expect(world.posted).toHaveLength(0);
+  });
+
+  it('cancelled, then shared: ONE entry, the share', async () => {
+    await stored();
+    world.answers[RESPONSE_URI] = { text: '{"univault_outcome":"accepted"}' };
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    await u.press(screen.getByTestId('pin-prompt-cancel'));
+    await screen.findByTestId('share-auth-cancelled');
+    await u.press(screen.getByTestId('share-confirm'));
+    await enterPin(u);
+    expect(await screen.findByTestId('share-accepted', {}, SLOW)).toBeOnTheScreen();
+    const entries = await recorded();
+    expect(entries.map((e) => [e.kind, e.outcome])).toEqual([['shared', 'accepted']]);
+  });
+
+  it('cancelled, then declined: ONE entry, declined', async () => {
+    await stored();
+    const u = user();
+    await toConsent(u);
+    await u.press(screen.getByTestId('share-confirm'));
+    await screen.findByTestId('pin-prompt');
+    await u.press(screen.getByTestId('pin-prompt-cancel'));
+    await screen.findByTestId('share-auth-cancelled');
+    await u.press(screen.getByTestId('share-decline'));
+    const entries = await recorded();
+    expect(entries.map((e) => e.kind)).toEqual(['declined']);
   });
 
   it('Share: only the requested disclosures and a KB-JWT for this verifier and request, form-encoded; "Shared with …"; the history keeps names only', async () => {
@@ -758,12 +838,13 @@ describe('consent and Share', () => {
     ).toBe(true);
     // the history: verifier, type, claim names; never a value
     vault.openVault();
-    const [entry] = await vault.shares();
+    const [entry] = await vault.activity();
     expect(entry).toMatchObject({
-      verifierName: NAME,
-      credentialTypes: ['EmploymentCredential'],
-      claimNames: ['full_name', 'employee_id', 'designation'],
-      result: 'shared',
+      kind: 'shared',
+      outcome: 'delivered_unknown',
+      verifier: { displayName: NAME },
+      credentials: [{ type: 'EmploymentCredential' }],
+      sharedClaimNames: ['full_name', 'employee_id', 'designation'],
     });
     expect(JSON.stringify(entry)).not.toContain(CLAIMS.full_name);
     await u.press(screen.getByTestId('share-done'));
@@ -1139,6 +1220,14 @@ describe('authorisation of every share (Decision 048)', () => {
     expect(screen.queryByTestId('share-sending')).toBeNull();
     expect(screen.queryByTestId('share-shared')).toBeNull();
     expect(world.posted).toHaveLength(0);
+    // the History (Decision 090): app locked, kept in memory while locked, written after the unlock
+    expect(vault.deferredActivityCount()).toBe(1);
+    vault.openVault();
+    await vault.onUnlocked();
+    expect((await vault.activity())[0]).toMatchObject({
+      kind: 'not_sent',
+      notSentReason: 'app_locked',
+    });
   });
 
   it('the request expires while the holder authenticates: back on the consent, "ended while you were confirming", nothing sent', async () => {
@@ -1154,6 +1243,8 @@ describe('authorisation of every share (Decision 048)', () => {
     );
     expect(screen.queryByTestId('share-sending')).toBeNull();
     expect(world.posted).toHaveLength(0);
+    await act(async () => clearPendingRequest()); // leaving
+    expect((await recorded())[0]).toMatchObject({ notSentReason: 'request_expired' });
   });
 
   it('a proof refused when the share begins (too late): nothing read, built or sent; back on the consent with the message', async () => {
@@ -1167,6 +1258,8 @@ describe('authorisation of every share (Decision 048)', () => {
     expect(screen.getByTestId('share-consent')).toBeOnTheScreen();
     expect(getPendingRequest()?.phase).toBe('ready');
     expect(world.posted).toHaveLength(0);
+    await act(async () => clearPendingRequest());
+    expect((await recorded())[0]).toMatchObject({ notSentReason: 'request_expired' });
   });
 
   it('no PIN to check against: nothing sent, said so', async () => {
@@ -1179,6 +1272,10 @@ describe('authorisation of every share (Decision 048)', () => {
       en.share.authNoPin,
     );
     expect(world.posted).toHaveLength(0);
+    await act(async () => clearPendingRequest('lock')); // a lock after the refusal: its reason, not app_locked
+    vault.openVault();
+    await vault.onUnlocked();
+    expect((await recorded())[0]).toMatchObject({ notSentReason: 'auth_failed' });
   });
 
   it('in Sinhala: the prompt names the verifier by its Sinhala name', async () => {
@@ -1299,7 +1396,7 @@ describe('a credential that becomes invalid while the consent is open (device bu
     expect(getPendingRequest()?.phase).toBe('ready');
     expect(screen.getByTestId(`share-option-${second}`)).toBeOnTheScreen();
     vault.openVault();
-    expect(await vault.shares()).toEqual([]);
+    expect(await vault.activity()).toEqual([]);
   });
 
   it('revoked after the authorisation, just before signing (the re-check): nothing sent, back on the consent with the notice', async () => {
@@ -1435,7 +1532,10 @@ describe('the verifier’s outcome (Decision 049)', () => {
       screen.getByText(`Only the details you saw were shared, and ${NAME} accepted them.`),
     ).toBeOnTheScreen();
     await u.press(screen.getByTestId('tab-history'));
-    expect(await screen.findByText(`Accepted by ${NAME}`, {}, SLOW)).toBeOnTheScreen();
+    const [entry] = await recorded();
+    const row = within(await screen.findByTestId(`history-${entry!.id}`, {}, SLOW));
+    expect(row.getByText(NAME)).toBeOnTheScreen();
+    expect(row.getByText(en.history.badges.accepted)).toBeOnTheScreen();
   });
 
   it('rejected: "Not accepted by <verifier>" and whom to contact; no reason; History "Not accepted"', async () => {
@@ -1446,8 +1546,11 @@ describe('the verifier’s outcome (Decision 049)', () => {
     expect(screen.queryByTestId('share-shared')).toBeNull();
     await u.press(screen.getByText(en.share.done));
     await u.press(screen.getByTestId('tab-history'));
-    expect(await screen.findByText(`Not accepted by ${NAME}`, {}, SLOW)).toBeOnTheScreen();
-    expect((await vault.shares())[0]?.result).toBe('rejected');
+    const [entry] = await recorded();
+    const row = within(await screen.findByTestId(`history-${entry!.id}`, {}, SLOW));
+    expect(row.getByText(en.history.badges.not_accepted)).toBeOnTheScreen();
+    expect(row.getByText(NAME)).toBeOnTheScreen();
+    expect((await vault.activity())[0]?.outcome).toBe('not_accepted');
   });
 
   it.each(['{}', '{"univault_outcome":"pending"}', 'not json'])(
@@ -1673,7 +1776,11 @@ describe('choosing optional claims (Decision 047, mobile-wallet.md §31.1)', () 
     expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
     expect(disclosed()).toEqual(['full_name', 'employee_id']);
     vault.openVault();
-    expect((await vault.shares())[0]!.claimNames).toEqual(['full_name', 'employee_id']);
+    expect((await vault.activity())[0]!.sharedClaimNames).toEqual(['full_name', 'employee_id']);
+    expect((await vault.activity())[0]!.withheldOptionalClaimNames).toEqual([
+      'designation',
+      'work_location',
+    ]);
   });
 
   it('Share with the optional claim on: it is disclosed too, and named in the history', async () => {
@@ -1687,7 +1794,7 @@ describe('choosing optional claims (Decision 047, mobile-wallet.md §31.1)', () 
     expect(await screen.findByTestId('share-shared', {}, SLOW)).toBeOnTheScreen();
     expect(disclosed()).toEqual(['full_name', 'employee_id', 'designation']);
     vault.openVault();
-    expect((await vault.shares())[0]!.claimNames).toEqual([
+    expect((await vault.activity())[0]!.sharedClaimNames).toEqual([
       'full_name',
       'employee_id',
       'designation',

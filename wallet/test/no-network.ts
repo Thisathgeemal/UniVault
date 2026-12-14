@@ -6,7 +6,7 @@
  */
 import { basename } from 'node:path';
 
-/** Unlock (PIN and biometric), list, detail, photo, and what is drawn around them. */
+/** Unlock (PIN and biometric), list, detail, photo, the History (Decision 090), and what is drawn around them. */
 export const NO_NETWORK_TESTS: readonly string[] = [
   'app-lock.test.tsx',
   'biometrics.test.tsx',
@@ -14,6 +14,9 @@ export const NO_NETWORK_TESTS: readonly string[] = [
   'credential-detail.test.tsx',
   'credential-list.test.tsx',
   'credential-sections.test.ts',
+  'history-record.test.ts',
+  'history-ui.test.tsx',
+  'history-vault.test.ts',
   'navigation.test.tsx',
   'offline.test.tsx',
   'onboarding.test.tsx',

@@ -120,6 +120,15 @@ export interface OfferForRedemption {
   failedAttempts: number;
 }
 
+/**
+ * Who an offer is made for: a staff member, or (a recovery request's poll, Decision 091) the administrator who approved
+ * the recovery case, on whose approval the offer rests. Only the id and the organisation are used.
+ */
+export interface OfferCreator {
+  id: string;
+  issuer: { id: string };
+}
+
 export interface CredentialOffersService {
   createOffer(staff: StaffProfile, credentialId: string): Promise<CreatedOffer>;
   /**
@@ -128,7 +137,7 @@ export interface CredentialOffersService {
    */
   createOfferWithin(
     tx: OfferExecutor,
-    staff: StaffProfile,
+    staff: OfferCreator,
     credentialId: string,
     createdAt: Date,
   ): Promise<CreatedOffer>;
@@ -236,7 +245,7 @@ export function createCredentialOffersService(
   /** THE creation of an offer (the credential row locked FOR UPDATE by `tx`): createOffer() and createOfferWithin(). */
   const createOfferWithin = async (
     tx: OfferExecutor,
-    staff: StaffProfile,
+    staff: OfferCreator,
     credentialId: string,
     createdAt: Date,
   ): Promise<CreatedOffer> => {

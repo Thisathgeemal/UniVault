@@ -130,7 +130,14 @@ describe('network hint (Decision 063)', () => {
     const other = createNetworkHinter(async () => ({ key: createSecretKey(randomBytes(32)) }));
     const a = await hinter()('198.51.100.20', T0);
     expect(await other('198.51.100.20', T0)).not.toBe(a);
-    expect(a).not.toContain('198');
+    // The hint is 32 hex characters only (so never the dotted address or its /24), never the
+    // address bytes in hex (198.51.100.20 = c6 33 64 14), and never an unkeyed hash of the
+    // address or its prefix. Deterministic checks: a random hint may contain "198" by chance.
+    expect(a).toMatch(/^[0-9a-f]{32}$/);
+    expect(a).not.toContain('c6336414');
+    for (const text of ['198.51.100.20', '198.51.100', '4:198.51.100']) {
+      expect(a).not.toBe(createHash('sha256').update(text).digest('hex').slice(0, 32));
+    }
   });
 
   it('no address, or no key: null, never an error', async () => {

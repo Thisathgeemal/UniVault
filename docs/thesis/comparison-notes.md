@@ -131,11 +131,11 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 
 ### 2.11 Device loss and recovery
 
-- **UniVault:** keys are "this device only" and never in backups, so credentials can be opened on this phone only. Android builds exclude the whole wallet from backups and device transfers. Damaged or missing key data leads to a full reset, never to a new PIN over existing data. (Decisions 025, 027, 028) **A lost phone is recovered by each issuer (FR-WAL-04, Decisions 085–087, 13 Dec 2026):** the issuer checks the holder by its own process, an officer opens a recovery case, a different administrator approves it (four eyes); the approval revokes the old credentials (`device_lost`), deactivates the old holder keys (refused at issuance, by verification as `holder_key_deactivated` and by the live channel) and offers replacements with the same claims, which the new phone collects with new keys. Verifiers see only "revoked"; the old phone learns "this device was reported lost". ([device-recovery.md](../security/device-recovery.md))
-- **Others:** some wallets offer cloud backup of credentials (verify examples); platform wallets tie IDs to the device and require re-provisioning (verify). The EUDI wallet ARF discusses re-issuance to a new wallet instance after loss, with the PID provider re-checking the user (verify); account-based wallets restore from the provider's cloud (verify). Four-eyes approval for re-issuance is not described in the public material we found (verify).
+- **UniVault:** keys are "this device only" and never in backups, so credentials can be opened on this phone only. Android builds exclude the whole wallet from backups and device transfers. Damaged or missing key data leads to a full reset, never to a new PIN over existing data. (Decisions 025, 027, 028) **A lost phone is recovered by each issuer (FR-WAL-04, Decisions 085–087, 13 Dec 2026):** the issuer checks the holder by its own process, an officer opens a recovery case, a different administrator approves it (four eyes); the approval revokes the old credentials (`device_lost`), deactivates the old holder keys (refused at issuance, by verification as `holder_key_deactivated` and by the live channel) and offers replacements with the same claims, which the new phone collects with new keys. Verifiers see only "revoked"; the old phone learns "this device was reported lost". ([device-recovery.md](../security/device-recovery.md)) **The new phone starts the recovery itself (Decision 091, 14 Dec 2026):** it makes a new key and a short request code (`RQ-XXXX-XXXX`, with a check character) and shows it with a QR code; staff type the code into the case, and at approval the replacement offers go into a mailbox only that key can read (every poll is signed with it, DPoP-style, no account). The holder restores with one PIN and sees the date the old phone's key was switched off. Codes expire, are never logged in full and are rate limited. (device-recovery.md §10)
+- **Others:** some wallets offer cloud backup of credentials (verify examples); platform wallets tie IDs to the device and require re-provisioning (verify). The EUDI wallet ARF discusses re-issuance to a new wallet instance after loss, with the PID provider re-checking the user (verify); account-based wallets restore from the provider's cloud (verify). Four-eyes approval for re-issuance is not described in the public material we found (verify). A holder-started request bound to a key on the new phone, with no account, is not described either (verify).
 - **UniVault is stronger:** no key and no readable credential leaves the phone.
 - **UniVault is stronger (recovery):** a thief with the old phone is refused even where a status is stale (key deactivation), no single staff member can move an identity to a new phone, and the audit holds no personal data.
-- **UniVault is weaker:** recovery depends on each issuer separately (one recovery per issuer) and on staff; no backup option and no self-service recovery yet (a recovery-code design is future work, device-recovery.md §8). On iPhone, device backups may contain the encrypted vault files (unreadable without the key); excluding them needs a native module (future work).
+- **UniVault is weaker:** recovery depends on each issuer separately (one recovery per issuer) and on staff; no backup option and no self-service recovery (the request code still needs staff and an identity check at each issuer; one request per issuer); a person who sees the code on the screen could pass it to staff, but the offers stay readable only with the new phone's key (device-recovery.md §10.4). On iPhone, device backups may contain the encrypted vault files (unreadable without the key); excluding them needs a native module (future work).
 
 ### 2.12 Local fit: Sri Lanka, two languages, plain language
 
@@ -444,6 +444,27 @@ disclosures, kbJwt?)`: the caller picks the disclosures and makes the KB-JWT); t
 - **Strengths:** no change to the hash-chained events (reviews are a separate append-only table, no FK so the 180-day purge still works); the database enforces the category/decision pairs and append-only; tests check scope, pagination, permissions and that no network hint or credential activity count leaks; the page works without the AI service on seeded data.
 - **Limitations:** reviewed flags are not a random sample, so a real-world FPR from them is biased and only a lower bound; false negatives stay invisible (normal scores are never reviewed); no workflow beyond the review (assignment, escalation, notifications); the categories were chosen without input from real verifier staff; Sinhala texts need native-speaker review.
 - **Others (verify):** human-in-the-loop / analyst feedback in anomaly detection, e.g. active learning with analyst labels such as Veeramachaneni et al., "AI²" (2016) (verify before citing); alert triage in SIEM tools usually offers dispositions such as "true positive / false positive / benign" (verify).
+
+### 2.40 Holder activity log: every attempt, names only, on the phone
+
+- **What we do:** the wallet records every verification attempt (shared, declined by the holder, not sent with a fixed reason such as
+  cancelled confirmation, expired request, no connection or app locked), with a snapshot of the verifier as shown then (name, legal
+  name, domain, verified by UniVault or not), the purpose as a template id / version, the credential type and issuer, and the NAMES of
+  the claims shared and of the optional claims withheld (Decision 090, [mobile-wallet.md](../frontend/mobile-wallet.md) §31.4,
+  [wallet-history.md](../security/wallet-history.md)). The holder can search and filter, delete one entry, clear all, and choose
+  retention (3 / 6 / 12 months, default 12; keep forever off by default). Stored only in the encrypted vault index on the phone.
+- **Why:** transparency for the holder (PDPA: the data subject should know who processed which data) without building a second copy of
+  the credential; a declined or failed request is as informative as a successful one (an unexpected request is a warning sign).
+- **Strengths:** the vault refuses anything but allow-listed members, with a deny-list for tokens, keys, e-mail, NIC and phone numbers;
+  withheld optional claims make selective disclosure visible afterwards; a lock mid-attempt defers the entry instead of losing it;
+  older entries migrate and say "Not recorded" for what was not kept; works offline.
+- **Limitations:** no session reference yet (the wallet does not know the verifier's session id); deferred entries are lost if the
+  app process ends while locked; the deny-list cannot recognise letter-only values (the allow-list is the real control); the holder can
+  delete the log, so it is not an audit trail; not tested on a phone; Sinhala texts need review.
+- **Others (verify):** the EU Digital Identity Wallet Architecture and Reference Framework lists a transaction log / dashboard of
+  presentations for the holder (verify the exact requirement and its retention); some wallets (e.g. the EUDI reference wallet app,
+  Microsoft Authenticator's verified ID activity) show a history of presentations (verify what they keep and whether declines are
+  logged).
 
 ---
 

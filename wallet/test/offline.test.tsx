@@ -667,12 +667,13 @@ describe('no-network audit', () => {
     expect(using(/new WebSocket/)).toEqual(['src/status/live-channel.ts']);
   });
 
-  it('and only the receive flow, the status client and the developer screen use them', () => {
+  it('and only the receive flow, the status client, the recovery mailbox and the developer screen use them', () => {
     expect(using(/from '[^']*safe-fetch'/)).toEqual([
       'src/offers/dpop.ts',
       'src/offers/issuer-metadata.ts',
       'src/offers/parse-offer.ts',
       'src/offers/receive-flow.ts',
+      'src/recovery/mailbox.ts', // the signed recovery request mailbox (Decision 091)
       'src/scan/classify.ts', // checkUrl() only: the classifier's URL rules
       'src/status/status-client.ts',
       'src/verifier/share.ts', // the answer to a request (sharing)

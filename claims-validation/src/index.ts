@@ -236,3 +236,20 @@ export {
   nameScripts,
   type NameScript,
 } from './names.js';
+
+// The public code of a recovery request (Decision 091): see recovery-code.ts
+export {
+  formatRecoveryCode,
+  readRecoveryCode,
+  RECOVERY_CODE_ALPHABET,
+  RECOVERY_CODE_DATA_LENGTH,
+  RECOVERY_CODE_PATTERN,
+  recoveryCheckCharacter,
+  recoveryCodeFrom,
+  recoveryCodeHint,
+  recoveryReferenceProblem,
+  RECOVERY_REFERENCE_MAX_LENGTH,
+  RECOVERY_REFERENCE_MIN_LENGTH,
+  type RecoveryReferenceProblem,
+  type RecoveryCodeProblem,
+} from './recovery-code.js';

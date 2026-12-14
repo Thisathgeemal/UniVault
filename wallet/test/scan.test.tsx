@@ -635,7 +635,7 @@ describe('clipboard', () => {
     expect(await screen.findByText(en.scan.problem['too-large'])).toBeOnTheScreen();
   });
 
-  it('only src/offers/clipboard.ts uses it; only the paste screen reads, only the detail screen and About copy', () => {
+  it('only src/offers/clipboard.ts uses it; only the paste screen reads, only the detail screen, About and the recovery code copy', () => {
     const root = join(__dirname, '..');
     const files = ['src', 'app'].flatMap((dir) =>
       readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })
@@ -649,12 +649,15 @@ describe('clipboard', () => {
       'app/(tabs)/credentials/[id].tsx',
       'app/(tabs)/scan/paste.tsx',
       'app/(tabs)/settings/about.tsx',
+      // the public recovery request code (Decision 091): never an offer
+      'app/(tabs)/settings/recovery.tsx',
     ]);
     const call = (name: string) => using(new RegExp(`import \\{[^}]*${name}[^}]*\\}`));
     expect(call('readClipboardOnPaste')).toEqual(['app/(tabs)/scan/paste.tsx']);
     expect(call('copyText').sort()).toEqual([
       'app/(tabs)/credentials/[id].tsx',
       'app/(tabs)/settings/about.tsx',
+      'app/(tabs)/settings/recovery.tsx',
     ]);
   });
 });

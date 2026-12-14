@@ -39,6 +39,10 @@ export default function OnboardingLayout() {
         name="privacy-details"
         options={{ headerShown: true, title: t('onboarding.privacyDetails.title') }}
       />
+      <Stack.Screen
+        name="recovery"
+        options={{ headerShown: true, title: t('onboarding.recovery.title') }}
+      />
     </Stack>
   );
 }

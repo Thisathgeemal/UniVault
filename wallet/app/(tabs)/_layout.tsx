@@ -13,7 +13,8 @@
  * (src/onboarding/gate.ts); any URL into them before that (app start, deep link, typed URL) is
  * redirected to onboarding or to security setup.
  *
- * StatusSync keeps the credentials' statuses up to date while the wallet is open (src/status).
+ * StatusSync keeps the credentials' statuses up to date while the wallet is open (src/status); RecoveryCheck checks a
+ * lost-phone recovery request once whenever the wallet opens (src/recovery, Decision 091).
  */
 import { Redirect } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
@@ -21,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon } from '../../src/components';
 import { TAB_ROUTES } from '../../src/navigation/tabs';
 import { useGateRedirect } from '../../src/onboarding/SetupProvider';
+import { RecoveryCheck } from '../../src/recovery/RecoveryCheck';
 import { StatusSync } from '../../src/status/StatusSync';
 import { MIN_TOUCH_TARGET } from '../../src/theme';
 import { useTheme } from '../../src/theme/use-theme';
@@ -33,6 +35,7 @@ export default function TabsLayout() {
   return (
     <>
       <StatusSync />
+      <RecoveryCheck />
       <Tabs
         backBehavior="firstRoute"
         screenOptions={{

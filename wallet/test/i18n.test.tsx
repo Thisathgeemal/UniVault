@@ -67,7 +67,8 @@ describe('translations', () => {
       'about.environment.expoGo', // the app's name
       'history.changeSubtitle',
       'history.entrySubtitle', // only placeholders and a separator
-      'history.shares.subtitle',
+      'history.row.subtitle',
+      'history.detail.time', // the time and the offset
       'uiKit.disclosureVerifier', // an invented organisation name
       'diagnostics.pinParams', // KDF parameter names and numbers
     ]);

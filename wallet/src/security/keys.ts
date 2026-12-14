@@ -61,7 +61,11 @@ export const MAX_INDEX_PAGES = 16;
 /** Random input for one private key (FIPS 186-5 A.2.1: 384 bits for P-256). */
 const SEED_BYTES = 48;
 
-export type HolderKeyPurpose = 'installation' | 'credential';
+/**
+ * installation: identifies this installation (setup, once); credential: one per received credential; recovery: the key
+ * of a recovery request (Decision 091), deleted when the request ends.
+ */
+export type HolderKeyPurpose = 'installation' | 'credential' | 'recovery';
 
 export interface HolderPublicJwk {
   kty: 'EC';
@@ -165,7 +169,7 @@ function parseEntry(value: unknown): Entry {
   const rebuilt = toPublicJwk(x, y); // throws unless x and y are base64url strings
   const valid =
     rebuilt.kid === kid &&
-    (purpose === 'installation' || purpose === 'credential') &&
+    (purpose === 'installation' || purpose === 'credential' || purpose === 'recovery') &&
     (state === 'pending' || state === 'active') &&
     !Number.isNaN(Date.parse(createdAt as string));
   if (!valid) throw new Error('entry');

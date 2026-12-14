@@ -1447,7 +1447,7 @@ sequenceDiagram
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/verifier/share.ts`                    | `claimsToShare()` (every required claim + ONLY the optional ones the holder turned on, checked to be one claim set; disclosures only), `buildPresentation()` (crypto-core), `vpTokenOf()`, `sendPresentation()` |
 | `src/verifier/pending-request.ts`          | `sharePendingRequest()`: takes the request out of memory at once, builds and sends, records the history; never throws                                                                                           |
-| `src/vault/vault.ts`, `record.ts`          | `recordShare()` / `shares()`: `ShareRecord` in the encrypted index (`shares`, at most 200): verifier names, time, credential types, **claim names**, result                                                     |
+| `src/vault/vault.ts`, `record.ts`          | `recordActivity()` / `activity()` (Decision 090, §31.4): history v2 in the encrypted index (`activity`, at most 500): every attempt, verifier snapshot, **claim names**                                         |
 | `app/(tabs)/scan/request.tsx`              | Consent (`Consent`, `SharedClaims`), sending, `Outcome`                                                                                                                                                         |
 | `app/(tabs)/history/index.tsx`, `[id].tsx` | Sharings in the History tab and their page                                                                                                                                                                      |
 
@@ -1482,8 +1482,8 @@ sequenceDiagram
 
 **The verifier's outcome (Decision 049, amending 043):** the backend's 200 answer says `accepted` or `rejected` in the UniVault extension parameter `univault_outcome`, never why. `holderOutcomeOf()` reads it strictly: only those two exact strings count, anything else is "delivered, outcome unknown" (`shared`). The rejected screen points to the verifier; which check failed is only for the verifier's staff.
 
-- **History** (History tab): "Accepted by …" / "Not accepted by …" / "Shared with …" (delivered, outcome unknown) / "Not shared with …" / "Maybe shared with …", the credential type and time; the page lists the **names of the claims actually shared** (an optional claim left off is not in it; none after a failure before sending) and says that values are never kept. A lock during sending loses the entry (the outcome is still shown).
-- **Never logged, stored or shown:** the `vp_token`, presentation, disclosures, KB-JWT, nonce, state, claim values (the dev-only Details show reason codes of request checks only). `recordShare()` refuses anything that is not a claim name. Tests search logs,
+- **History** (History tab; since 14 Dec 2026 history v2, §31.4, Decision 090): every attempt (shared, declined, not sent with its reason) with a snapshot of the verifier, the purpose, the credential and issuer, the **names of the claims actually shared** and of the optional ones left out; never values. A lock during an attempt defers the entry to the next unlock.
+- **Never logged, stored or shown:** the `vp_token`, presentation, disclosures, KB-JWT, nonce, state, claim values (the dev-only Details show reason codes of request checks only). `vault.recordActivity()` refuses anything outside the history allow-list (§31.4). Tests search logs,
   storage, vault files and the screen.
 - **Tested end to end** against the real backend: `backend/test/wallet-verifier.test.ts` builds the presentation with this code and the backend's `verifyPresentationForSession()` accepts it (and refuses a second answer).
 - **Sinhala strings for review** (marked in `si.ts`, new on 2 Dec 2026): the whole `share` section, `history.shares.*`, `request.noMatch` (changed).
@@ -1493,7 +1493,7 @@ sequenceDiagram
   `history.shares.results.rejected`, `history.shares.results.shared` (changed).
 - **Sinhala strings for review** (new on 3 Dec 2026, Issue 6): `share.noLongerValid`, `request.crashTitle`, `request.crashMessage`.
 - **Known limitations:**
-  - **A lock while sending loses that attempt's History entry.** The vault closes on every lock, so `recordShare()` cannot write; the outcome is still shown on the screen, and the verifier's side is unaffected (it has its own result).
+  - ~~A lock while sending loses that attempt's History entry~~ (until 14 Dec 2026): the entry is now kept in memory and written at the next unlock; lost only if the app process ends before it (§31.4).
   - **The holder learns accepted or not, never why** (Decision 049; until 3 Dec 2026 the wallet was told nothing, Decision 043). A reason per check would help only someone probing forged presentations; the holder asks the verifier. A verifier that is not
     UniVault (no `univault_outcome`) leaves the wallet at "Shared with …", which means delivered, not accepted. History entries written before 3 Dec 2026 are all `shared`.
   - Not run on a phone yet.
@@ -1586,7 +1586,7 @@ protection is the key manager's gate, not encryption.
 | `vp_token`                 | `share.ts` `vpTokenOf()`                                                                                                                                                            |
 | Send                       | `share.ts` `sendPresentation()` (`safeFetch()`, one more try only without an answer)                                                                                                |
 | Read the outcome           | `share.ts` `holderOutcomeOf()` (strict)                                                                                                                                             |
-| Orchestration, history, UI | `pending-request.ts` `sharePendingRequest()`, vault `recordShare()`, `request.tsx` `OutcomeState`                                                                                   |
+| Orchestration, history, UI | `pending-request.ts` `sharePendingRequest()`, vault `recordActivity()`, `request.tsx` `OutcomeState`                                                                                |
 | Backend                    | `verifications.routes.ts` POST → `receiveResponse()` → `verifyPresentationForSession()` → `recordResult()`; `responseBody()` builds `univault_outcome`                              |
 
 - **Screens:** accepted, "Accepted by <verifier>" (a success state, "Only the details you saw were shared, and <verifier> accepted them."); rejected, "Not accepted by <verifier>" with "Contact the verifier if you think this is wrong." (an error state, no reason);
@@ -1597,6 +1597,77 @@ protection is the key manager's gate, not encryption.
   disclosures, KB signature and `sd_hash`; `aud` and `nonce` read from its `decodeSDJWT()`, as the library does not check them) and refuses the same 13 forgeries as UniVault's own verifier. **No disagreement found.** `@sd-jwt/core` was not used: crypto-core
   ships it, so it is not independent. Decoded view: `npm run evidence:decode-presentation` from the repository root (synthetic keys and claims).
 - Evidence guide: [s3-presentation-guide.md](../dev-log/evidence/s3-presentation-guide.md). Not run on a phone yet; Sinhala not reviewed.
+
+### 31.4 Verification history v2 (14 Dec 2026, Decision 090)
+
+History records **every verification attempt**, not only shares, so the holder can see who asked for what, when, and what happened.
+Threat model and storage: [docs/security/wallet-history.md](../security/wallet-history.md).
+
+**The entry** (`src/history/entry.ts`, `HistoryEntry` v2): id, `createdAt`, `kind` (`shared` | `declined` | `not_sent`), `outcome`
+(`accepted` | `not_accepted` | `delivered_unknown` | null), `notSentReason` (`auth_cancelled` | `auth_failed` | `network` |
+`request_expired` | `credential_invalid` | `app_locked` | `other` | null), the **verifier snapshot** (display name en / si, legal name,
+domain, `verified` | `unverified` | `unknown`, as shown on the request screen at that time, never refreshed), `template` (id, version:
+the purpose in the wallet's own words, Decision 046), `credentials` (type, issuer name, vault id), `sharedClaimNames`,
+`withheldOptionalClaimNames`, `sessionReference` (null today: the wallet does not know the backend's session id) and `migratedFrom`.
+
+**Privacy rationale: names only.** A holder needs to know THAT a detail was shared, not to keep a second copy of it. The vault is the
+gate: `vault.recordActivity()` accepts only the allow-listed members, each with its rule, plus a deny-list of patterns (tokens, JWTs,
+keys, e-mail, NIC, phone numbers); anything else throws and nothing is written. The index parser applies the same rules. History lives in
+the encrypted vault index, on this phone only (never sent, never in a backup).
+
+**Where attempts are recorded** (`src/verifier/pending-request.ts`):
+
+| Moment                                                            | Entry                                                                     |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Decline (also of an expired request: then nothing is sent)        | `declined`                                                                |
+| Share → confirmation cancelled, then Decline / leave / lock       | `not_sent` `auth_cancelled` (lock while the prompt is open: `app_locked`) |
+| Confirmation locked out or no PIN                                 | `not_sent` `auth_failed`                                                  |
+| Request expired at confirmation or proof refused                  | `not_sent` `request_expired`                                              |
+| Chosen credential no longer usable, claims not a claim set        | `not_sent` `credential_invalid`                                           |
+| No connection before sending                                      | `not_sent` `network`                                                      |
+| Vault locked while signing                                        | `not_sent` `app_locked`                                                   |
+| Sent: verifier said accepted / rejected / nothing clear / unknown | `shared` with `accepted` / `not_accepted` / `delivered_unknown` / null    |
+
+Leaving the request without pressing Share or Decline is not an attempt and is not recorded. A share attempt that was cancelled and then
+completed records only the share. **Lock mid-attempt:** an entry that cannot be written because the vault is locked is kept in memory
+(names only) and written by `vault.onUnlocked()` at the next unlock, before the purge; it is lost only if the app process ends first.
+
+**Migration of v1 entries** (written 2–14 Dec 2026 as `shares`): read and converted by `parseIndex()`; accepted → shared / accepted,
+rejected → shared / not_accepted, shared → shared / delivered_unknown, unknown → shared / null, failed → not_sent with no reason. Legal
+name, domain, purpose, issuer and withheld names were not kept: the detail page says **"Not recorded"**. The verified status is
+`unknown`. The next save writes v2 (`activity`) only.
+
+**List** (`app/(tabs)/history/index.tsx`): search by verifier name (en, si, legal name), result chips (All, Accepted, Not accepted,
+Delivered, Not confirmed, Declined by you, Not sent), credential chips when more than one type is in History; grouped by day (Today, Yesterday,
+date; days in +05:30); each row = verifier name, verified mark, credential type and time, a result badge with icon and word (badge tones
+only: accepted valid, not accepted revoked, delivered / unconfirmed pending, declined / not sent expired). The credential status changes
+follow as their own card. Empty state, "No matching entries" state with "Clear search and filters", "Your history stays on this phone…" and a link to the
+settings.
+
+**Detail** (`app/(tabs)/history/[id].tsx`): verifier (legal name, domain, verified or not, as at the time), purpose, credential and
+issuer, time with "(+05:30)", **Shared** and **Not shared (optional)** lists (shared entries only), an explanation of the result and, for
+not sent, the reason, the reference (when known), **View credential** (the credential's CURRENT contents; hidden when it was deleted)
+and **Delete entry** (in-app confirm dialog).
+
+**Settings → History** (`app/(tabs)/settings/history.tsx`, `ROUTES.historySettings`): keep for 3, 6 or **12 months (default)** or keep
+forever (off by default); a change purges at once. **Clear all history** (in-app `ConfirmDialog`, never a system alert) removes every
+entry and the credential status changes. Old entries are purged at every unlock.
+
+**Offline:** list, detail and settings make no request (`test/no-network.ts`). **Accessibility:** rows read "name, Verified by
+UniVault, type at time, result"; chips are a radio group with a tick on the selected one; touch targets ≥ 44 pt; 360 dp layout uses
+wrapping chips and `minHeight` (not automatically tested at that width).
+
+**Tests:** `history-record.test.ts` (validators, deny-list, migration, retention, presentation helpers), `history-vault.test.ts` (the
+vault gate, decrypted `index.json` holds names only, deferral and flush, purge, delete, clear, migration from a real v1 index),
+`history-ui.test.tsx` (list, filters, search, detail of every kind, View credential, delete, settings, Sinhala, offline),
+`verification-request-ui.test.tsx` (the entry of every attempt point), `share.test.ts` (shares and failures).
+
+- **Sinhala strings for review** (new on 14 Dec 2026, Decision 090; marked in `si.ts`): `history.emptyMessage` (changed),
+  `history.statusChangesTitle`, `history.today`, `history.yesterday`, `history.onThisPhone`, `history.settingsLink`, `history.search.*`,
+  `history.filters.*`, `history.badges.*`, `history.row.*`, `history.detail.*`, the whole `historySettings` section, `settings.history`,
+  `settings.historyHint`. The `history.shares.*` keys of 2–3 Dec are gone.
+- **Known limitations:** no session reference (backend change needed); deferred entries lost if the app is killed while locked;
+  retention applies only when the wallet is unlocked; 360 dp checked by layout rules, not by a test; not run on a phone yet.
 
 ## 32. Performance log for NFR-07 (development builds only, 8 Dec 2026, Decision 067)
 
@@ -1624,3 +1695,44 @@ protection is the key manager's gate, not encryption.
   dev-only exception of the storage rule (§9, Decision 023 / 067); both are removed by a wallet reset
   (`SETUP_PROGRESS_KEYS`). Measuring itself is memory only. Every function starts with an inline `!__DEV__` gate, and none
   throws: a failure loses an entry, never a share.
+
+## 33. Recovering credentials from a lost phone (14 Dec 2026, Decision 091)
+
+FR-WAL-04, holder side. Design and threat model: [device-recovery.md §10](../security/device-recovery.md#10-the-holders-side-the-recovery-request-decision-091);
+API: [recovery-requests-api.md](../api/recovery-requests-api.md).
+
+- **Entry points:** onboarding Welcome → "Restoring after losing a phone?" (`ROUTES.onboardingRecovery`, `app/onboarding/recovery.tsx`:
+  set up this wallet first; saves the preference `univault.recoveryIntent`, which `RecoveryCheck` turns into ONE visit of the recovery
+  screen after setup and removes), and Settings → "Recover credentials from a lost phone" (`ROUTES.recovery`,
+  `app/(tabs)/settings/recovery.tsx`).
+- **Screens (one route, states from `src/recovery/recovery.ts`):** (1) explanation (four numbered steps, the privacy line);
+  (2) `authenticate()` with THIS wallet's PIN / biometric ("Create a recovery code"); (3) the code in h2 with letter spacing, spoken
+  character by character (`spokenCode()`), Copy (`copyText()`: the public code only), a QR code (`RecoveryQr`: qrcode 1.5.4, dark on
+  light in both themes, label without the value), "Give this code to each organisation", the expiry date; (4) "Your organisations":
+  one row per credential (issuer name, type, a neutral badge: Waiting for approval / Ready to restore / Restoring… / Not restored /
+  Restored / Cancelled by the organisation / Case expired), pull to refresh, "Last checked …", offline "Could not check …" with the
+  last known list; (5) "Restore N credentials" → ONE `authenticate()` → `restoreRecovered()`; a failure shows its reason
+  (`recovery.failures.*`) and "Try again"; (6) per restored credential "Employment credential (Serendib Trading) restored. Your old
+  phone's key was switched off on 14 Dec 2026, 10:42." + View credential; Finish (all restored) or Cancel recovery request (confirm
+  dialog); an ended request (fulfilled, cancelled, expired) says so and offers a new code.
+- **State (`src/recovery/`):** `record.ts` (THE record: allow-list `isRecoveryRecord()`, `readPollAnswer()` for the untrusted answer:
+  offers only if they look like credential offers, ≤ 4 KB, ≤ 50 items), `mailbox.ts` (THE client: `safeFetch()` to
+  `EXPO_PUBLIC_API_BASE_URL` only; the proof `{ typ: dpop+jwt, jwk } { jti, htm, htu, iat }` by `keys.signJwt()`), `recovery.ts` (the
+  orchestrator, a `useSyncExternalStore` store), `RecoveryCheck.tsx` (in the tabs layout: one check when the wallet becomes unlocked,
+  active and online), `use-recovery.ts`, `RecoveryQr.tsx`.
+- **Keys:** `createKey('recovery')` (a holder key purpose of its own: never a credential or an issuance proof); deleted at once when
+  the create fails, and whenever the request ends (fulfilled, cancelled, expired, 404). Restored credentials get their OWN new
+  `credential` keys through `redeemOffer()` (`receive-flow.ts`: the normal steps, outside the receive screen's session).
+- **Storage:** the record in the vault's encrypted index (`VaultIndex.recovery`, `vault.recoveryRequest()` / `saveRecoveryRequest()`,
+  refused with a TypeError outside the allow-list); offers ONLY in memory, dropped by `dropRecoveryOffers()` on every lock
+  (`PendingOfferLock`). AsyncStorage holds only `univault.recoveryIntent` (`true`), removed by a wallet reset.
+- **Checks:** no timer and no background loop: on opening the screen, pull to refresh, and the app becoming active
+  (`RecoveryCheck`); after a failure a pause of 30 s doubling to 15 min (`FIRST_BACKOFF_MS`, `MAX_BACKOFF_MS`; pull to refresh
+  ignores it).
+- **History:** `kind: 'recovery'` (Decision 090 entry v2): the issuer as the organisation (name, host), the credential type and
+  issuer; no outcome, template, claims or reason. Badge "Restored" (valid set, `refresh-circle`); the detail shows "Organisation"
+  and no purpose.
+- **Never** logged or stored: the code in full (it is on screen only), the request key, a proof, an offer or its code.
+- **Tests:** `test/lost-phone-recovery.test.ts` (key, proof contents, items, multi-issuer restore through the normal path, partial
+  failure + retry, lock, cancel, expiry, offline + backoff, history, logs), `test/lost-phone-recovery-ui.test.tsx` (entry points,
+  PIN, code, QR, Copy, restore with one PIN, confirmation text, Try again, offline, cancel, expired, history).

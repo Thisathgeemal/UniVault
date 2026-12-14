@@ -71,6 +71,8 @@ const TAB_ROUTES: readonly (readonly [string, string, 'root' | 'detail'])[] = [
   [ROUTES.appearance, 'appearance-screen', 'detail'],
   [ROUTES.security, 'security-screen', 'detail'],
   [ROUTES.lockDelay, 'lock-delay-screen', 'detail'],
+  [ROUTES.historySettings, 'history-settings-screen', 'detail'],
+  [ROUTES.recovery, 'recovery-screen', 'detail'],
   [ROUTES.about, 'about-screen', 'detail'],
   [ROUTES.diagnostics, 'diagnostics-screen', 'detail'],
   [ROUTES.uiKit, 'ui-kit-screen', 'detail'],

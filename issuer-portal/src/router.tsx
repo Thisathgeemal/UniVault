@@ -11,6 +11,8 @@
  *     /credentials/:id      one credential; the success page after issuing (?issued=1)
  *     /credentials/:id/offer  the wallet offer (QR code) for a pending credential
  *     /credentials/:id/reissue  reissue / renew a credential (preview, then confirm)
+ *     /recovery-cases/new   open a lost-device recovery case (the Recovery cases route's roles)
+ *     /recovery-cases/:id   one recovery case: approve (admin, four-eyes), cancel, offers once
  *     *                     404
  */
 import type { ReactNode } from 'react';
@@ -36,6 +38,9 @@ import { HolderDetailPage } from './pages/holders/HolderDetailPage.js';
 import { HolderEditPage } from './pages/holders/HolderEditPage.js';
 import { HolderRegisterPage } from './pages/holders/HolderRegisterPage.js';
 import { HoldersListPage } from './pages/holders/HoldersListPage.js';
+import { OpenRecoveryCasePage } from './pages/recovery/OpenRecoveryCasePage.js';
+import { RecoveryCasePage } from './pages/recovery/RecoveryCasePage.js';
+import { RecoveryCasesPage } from './pages/recovery/RecoveryCasesPage.js';
 import { PORTAL } from './portal.js';
 import { APP_ROUTES } from './routes/app-routes.js';
 
@@ -44,12 +49,14 @@ export const PAGES: Record<string, ReactNode> = {
   dashboard: <DashboardPage />,
   holders: <HoldersListPage />,
   credentials: <CredentialsPage />,
+  'recovery-cases': <RecoveryCasesPage />,
   'issuer-keys': <IssuerKeysPage />,
   staff: <StaffPage />,
 };
 
 const HOLDERS = APP_ROUTES.find((route) => route.id === 'holders')!;
 const CREDENTIALS = APP_ROUTES.find((route) => route.id === 'credentials')!;
+const RECOVERY = APP_ROUTES.find((route) => route.id === 'recovery-cases')!;
 
 export function createRoutes(): RouteObject[] {
   return [
@@ -125,6 +132,24 @@ export function createRoutes(): RouteObject[] {
               element: (
                 <RequireRole roles={CREDENTIALS.roles}>
                   <ReissueCredentialPage />
+                </RequireRole>
+              ),
+              errorElement: <RouteErrorPage />,
+            },
+            {
+              path: '/recovery-cases/new',
+              element: (
+                <RequireRole roles={RECOVERY.roles}>
+                  <OpenRecoveryCasePage />
+                </RequireRole>
+              ),
+              errorElement: <RouteErrorPage />,
+            },
+            {
+              path: '/recovery-cases/:caseId',
+              element: (
+                <RequireRole roles={RECOVERY.roles}>
+                  <RecoveryCasePage />
                 </RequireRole>
               ),
               errorElement: <RouteErrorPage />,

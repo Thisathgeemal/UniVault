@@ -1009,4 +1009,32 @@ Open issues and backlog items of Sprints 1 and 2 that affect the portal:
 | 17  | `frame-ancestors` and other headers at the host                                           | **Left:** part of the deployment (issuer-portal.md §6)                                                                         |
 | 18  | Jira field list                                                                           | **Left:** outside the repository                                                                                               |
 
-**Sinhala strings for review, 13 Dec 2026 (Decision 087, lost-device recovery):** `dashboard.activity.reasons.device_lost` and `credentials.reasons.device_lost` (marked `// needs native-speaker review` in `si.ts`). The portal has no recovery screens yet: cases are opened and approved through the API ([recovery-cases-api.md](../api/recovery-cases-api.md)).
+**Sinhala strings for review, 13 Dec 2026 (Decision 087, lost-device recovery):** `dashboard.activity.reasons.device_lost` and `credentials.reasons.device_lost` (marked `// needs native-speaker review` in `si.ts`). The recovery screens followed on 14 Dec (§15).
+
+## 15. Recovery cases (14 Dec 2026, Decisions 085–087, 091)
+
+A minimal staff page for lost-device recovery ([recovery-cases-api.md](../api/recovery-cases-api.md),
+[device-recovery.md](../security/device-recovery.md)). Menu **Recovery cases** (`LifeBuoy`), officers and administrators
+(`APP_ROUTES` id `recovery-cases`).
+
+- **List** (`/recovery-cases`, `src/pages/recovery/RecoveryCasesPage.tsx`): newest first; status filter (`FilterTabs`, `?status=` in
+  the URL): All, Waiting for approval, Approved, Completed, Cancelled, Expired; columns Opened (link), Status (outline badge: a case's
+  state is not a credential status, so no status colours), Identity check, Credentials, Opened by, Expires. "Open case" is the
+  page's one primary action.
+- **Open case** (`/recovery-cases/new`, `OpenRecoveryCasePage.tsx`): search the issued credentials (`GET /credentials`, valid only,
+  by name or reference) and tick them; the identity check method (fixed list); the reference with the hint "no personal data",
+  checked by `recoveryReferenceProblem()` of `@univault/claims-validation` (the backend's rule: length, no e-mail, no NIC or phone
+  number, allowed characters); optionally the holder's recovery request code, read and checked by `readRecoveryCode()` (format and
+  check character: a typo is caught before sending; sent canonical). `ErrorSummary` + field errors; the server's refusals in words
+  (`recovery.open.server.*`: an unknown / closed / expired request is ONE message).
+- **Case** (`/recovery-cases/:caseId`, `RecoveryCasePage.tsx`): status, method, reference, who opened / approved and when, the linked
+  request (`RQ-····-XXXX` and its status), the credentials (old → replacement, offer state). **Approve** is for administrators who did
+  not open the case: officers see it disabled with "Only administrators can approve recovery cases.", the opener with the four-eyes
+  sentence (`aria-describedby`); the server's 403 `SELF_APPROVAL_FORBIDDEN` is explained the same way. Approve and Cancel go through
+  `ConfirmDialog`. After approval the offers are shown ONCE as QR codes (state of the page only: `approveRecoveryCase()` /
+  `refreshRecoveryOffer()` are called directly, never through a query or mutation cache; tested), with the note that they are also
+  delivered to the linked request. **Make a new offer** (admin) for an offer that ended unused.
+- **Tests:** `test/recovery-cases.test.tsx` (menu for both roles, list + filter, form validation incl. the check character and an NIC
+  in the reference, the canonical code in the request, the 404 in words, four-eyes for officer / opener, the server's 403, approval
+  with the offers once and never in storage or the cache, refresh, cancel, not found).
+- **Sinhala:** `nav.recoveryCases` and the whole `recovery.*` block are marked `// needs native-speaker review (Decision 091)`.

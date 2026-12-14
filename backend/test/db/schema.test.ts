@@ -61,6 +61,7 @@ describe('migrations', () => {
       '0028_anomaly_results.sql',
       '0029_device_recovery.sql',
       '0030_flagged_event_reviews.sql',
+      '0031_recovery_requests.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -88,7 +89,11 @@ describe('migrations', () => {
       'platform_keys',
       'recovery_case_credentials',
       'recovery_case_events',
+      'recovery_case_requests',
       'recovery_cases',
+      'recovery_request_events',
+      'recovery_request_offers',
+      'recovery_requests',
       'schema_migrations',
       'verification_disclosures',
       'verification_event_chains',
@@ -139,6 +144,7 @@ describe('migrations', () => {
         '0028_anomaly_results.sql',
         '0029_device_recovery.sql',
         '0030_flagged_event_reviews.sql',
+        '0031_recovery_requests.sql',
       ],
     });
   });
@@ -1058,6 +1064,10 @@ describe('Drizzle definitions match the SQL migration', () => {
     schema.verificationResultViews,
     schema.platformKeys,
     schema.flaggedEventReviews,
+    schema.recoveryRequests,
+    schema.recoveryCaseRequests,
+    schema.recoveryRequestOffers,
+    schema.recoveryRequestEvents,
     schema.issuerKeys,
     schema.organisationStaff,
     schema.holders,

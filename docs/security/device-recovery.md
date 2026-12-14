@@ -3,10 +3,14 @@
 **Sprint:** S4 (13 Dec 2026) · **Requirement:** FR-WAL-04 · **Decisions:** [085](../dev-log/decisions.md#decision-085-lost-device-recovery-is-issuer-assisted-with-four-eyes-approval)
 (issuer-assisted, four eyes), [086](../dev-log/decisions.md#decision-086-a-recovered-devices-holder-keys-are-deactivated-and-refused-everywhere)
 (key deactivation), [087](../dev-log/decisions.md#decision-087-the-reason-device_lost-is-told-to-the-key-holder-and-the-issuer-only)
-(who learns the reason) · **API:** [recovery-cases-api.md](../api/recovery-cases-api.md) · **Schema:** migration 0029,
-[database-design.md](../database/database-design.md) · **Tests:** `backend/test/recovery-cases.test.ts`, SEC-RECOVERY-01
+(who learns the reason), [091](../dev-log/decisions.md#decision-091-pseudonymous-recovery-requests-deliver-recovery-offers-to-the-new-phone)
+(the holder's recovery request, §10) · **API:** [recovery-cases-api.md](../api/recovery-cases-api.md),
+[recovery-requests-api.md](../api/recovery-requests-api.md) · **Schema:** migrations 0029, 0031,
+[database-design.md](../database/database-design.md) · **Tests:** `backend/test/recovery-cases.test.ts`, `backend/test/recovery-requests.test.ts`,
+`wallet/test/lost-phone-recovery*.test.ts*`, `issuer-portal/test/recovery-cases.test.tsx`, SEC-RECOVERY-01
 ([security-test-plan.md](../testing/security-test-plan.md)) · **Evidence:** `npm run evidence:device-recovery`,
-[s4-device-recovery-guide.md](../dev-log/evidence/s4-device-recovery-guide.md)
+[s4-device-recovery-guide.md](../dev-log/evidence/s4-device-recovery-guide.md),
+[s4-wallet-recovery-guide.md](../dev-log/evidence/s4-wallet-recovery-guide.md) (real phone)
 
 ## 1. The problem
 
@@ -132,3 +136,87 @@ needs its own abuse controls. The issuer-assisted path covers FR-WAL-04 for the 
 | `RECOVERY_RATE_LIMIT_MAX`            | 30      | Requests to `/recovery-cases` per staff member … |
 | `RECOVERY_RATE_LIMIT_WINDOW_MINUTES` | 1       | … per this window (429 `RATE_LIMITED`)           |
 | `CREDENTIAL_OFFER_TTL_SECONDS`       | 300     | A replacement's offer lifetime (then refresh)    |
+
+## 10. The holder's side: the recovery request (Decision 091)
+
+Until 14 Dec the holder's new phone had to scan the QR codes staff showed once at approval. The **recovery request** lets the new
+phone collect its replacements itself, from every issuer, without an account and without telling the platform who the holder is.
+
+### 10.1 The holder flow (wallet, mobile-wallet.md §33)
+
+```text
+ new phone                         platform (mailbox)                     issuer staff (portal)
+ 1 explanation
+ 2 PIN / biometric of THIS wallet
+ 3 new ES256 request key ─────────▶ POST /wallet/recovery-requests
+   (secure store, purpose recovery)   { request_public_jwk } → id, RQ-7K3M-9QX2, expires (7 days)
+   code shown large + QR ─────────────────── holder reads it out / shows it ─▶ Open case + recoveryRequestCode
+                                                                              (format + check character, must be open)
+ 4 signed poll  ──────────────────▶ GET  /wallet/recovery-requests/:id      admin ≠ opener: Approve
+   (pull to refresh, on open)         DPoP-style proof of the request key   → offers attached to the request
+                                      → items per issuer (opened, approved,    (sealed) AND shown once to staff
+                                        offer, replaced.deactivated_at)
+ 5 ONE PIN, then per credential: the NORMAL receive (new holder key, DPoP token, proof, verify, vault)
+ 6 "Employment credential (Serendib Trading) restored. Your old phone's key was switched off on 14 Dec 2026, 10:42."
+   Finish / Cancel ───────────────▶ POST /wallet/recovery-requests/:id/cancel → fulfilled | cancelled; request key deleted
+```
+
+- The request key is a holder key of purpose `recovery` (`keys.ts`): it signs only mailbox proofs, never a credential, a DPoP proof
+  of issuance or a presentation, and is deleted when the request is fulfilled, cancelled or expired.
+- The request (id, code, expiry, status, per item: issuer NAME, credential type, case status, restored, deactivation time, the vault
+  id of the restored copy) is kept in the vault's encrypted index (`recovery`, strict allow-list); offers live ONLY in memory and are
+  dropped on every lock.
+- No background loop: one signed poll when the screen opens, on pull to refresh, and when the app becomes active; after a failure a
+  pause of 30 s doubling to 15 min (pull to refresh ignores it). Offline, the last known state stays with "could not check".
+- Restore = `redeemOffer()`: the same steps as scanning an offer, one credential after the other, each with its OWN new key; one
+  failure does not stop the others; "Try again" polls (the platform mints a fresh offer) and repeats only the failed ones.
+- History: one entry per restored credential, `kind: recovery`, the issuer's name and the credential type only.
+
+### 10.2 The mailbox (backend, migration 0031)
+
+| Table                     | Holds                                                                                                                                                   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recovery_requests`       | random id, `public_code` (unique), the request's PUBLIC JWK and its thumbprint, status, created / expires (7 days) / last polled / closed. Nothing else |
+| `recovery_case_requests`  | case → request (a case links at most one request; a request may link cases at several issuers)                                                          |
+| `recovery_request_offers` | per case credential: the CURRENT offer, sealed (AES-256-GCM, data key `recovery-mailbox`, AAD = request + credential), collected time                   |
+| `recovery_request_events` | append-only audit: request_created, request_linked, offers_attached, offers_collected, request_cancelled, request_fulfilled, request_expired            |
+
+- **The code** `RQ-XXXX-XXXX`: 7 random Crockford base32 characters + a Luhn mod 32 check character (`@univault/claims-validation`
+  `readRecoveryCode()`, shared by the backend and the portal: a mistyped character is refused before any lookup). It identifies a
+  request; it is NOT a secret and never releases anything by itself. Logs carry the request id and `RQ-····-XXXX` at most.
+- **Linking**: `POST /issuer/recovery-cases { …, recoveryRequestCode }`. A malformed code or a wrong check character → 400; an
+  unknown, closed or expired request → the same 404 `RECOVERY_REQUEST_NOT_FOUND`, and no case is created.
+- **Attaching**: approval (and refresh) seal each new offer to the request in the SAME transaction; staff still get the QR codes once.
+- **Collecting**: a poll returns, per linked case credential, the attached offer while it is usable, otherwise (expired) a NEW offer
+  minted for the approving administrator (the old one is invalidated `replaced`, so only one code is ever usable).
+- **Closing**: the holder cancels (→ `fulfilled` if any case completed, else `cancelled`), or it expires (lazily on access and by the
+  purge scheduler, which also deletes the sealed offers).
+
+### 10.3 Proof of possession
+
+Every poll and cancel carries a header `DPoP: <JWS>` signed by the request key: `typ` `dpop+jwt`, `alg` ES256, the public `jwk`
+(must be the registered one: thumbprint), and `htm`, `htu` (the exact URL, `PUBLIC_BASE_URL` + `/api/v1/wallet/recovery-requests/:id`),
+`iat` (± 60 s) and a fresh `jti`. It is checked by the same `verifyDpopProof()` as issuance (method `GET` or `POST`) and the `jti` is
+recorded in `issuance_dpop_proofs` (a replay → 401). Without a valid proof: 401; an unknown or expired id: the same 404 as a wrong
+key. **The wallet's `EXPO_PUBLIC_API_BASE_URL` must equal the backend's `PUBLIC_BASE_URL` + `/api/v1`, or every proof fails `htu`.**
+
+### 10.4 Threat model of the request
+
+| Threat                                                               | Stopped by                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Code shoulder-surfed** (someone sees RQ-… on the screen)           | The code only lets STAFF link a case to the request; offers are released only to a poll signed by the request key, which never leaves the new phone. An attacker with the code but not the phone gets 401 / 404. Linking a case to a wrong request still needs staff, an identity check and four eyes.                                                                                    |
+| **Attacker creates their own request** and gets it linked            | The same as a social engineer today (§2): staff check identity before opening, a second administrator approves. The request adds no authority: it only carries what the approved case already allows.                                                                                                                                                                                     |
+| **Stolen NEW phone** (with an open request)                          | The wallet's PIN / biometric is asked before a request is made AND once before restoring; offers are memory-only and dropped on lock; the restored credentials are bound to new keys in that phone's secure hardware as usual. The holder can report the new phone lost: a new case.                                                                                                      |
+| **Old phone still in a thief's hands**                               | Unchanged (§2, §4): approval deactivates the old keys; the thief cannot poll a request whose key they do not have.                                                                                                                                                                                                                                                                        |
+| **Rogue staff member** links a case to their own request             | Opening needs an identity check record; approval needs another administrator; every link is audited (`request_linked` with the staff id and the case). Collusion of two is possible and recorded, as for QR codes shown in person.                                                                                                                                                        |
+| **Typo in the code**                                                 | The check character catches every single-character mistake and most swaps; a valid-looking wrong code hits another open request with negligible probability (35 random bits) and still needs that request's key to collect anything.                                                                                                                                                      |
+| **Multi-issuer correlation** (the platform learns "employer + bank") | The platform operates the mailbox and sees which organisations link to one request: a pseudonymous link (no name, no identity data) that lasts until the request is closed or expires (7 days); the audit keeps ids and counts only. Issuers do not see each other's cases or the request's other links. Accepted for the prototype; the alternative (QR in person only) stays available. |
+| **Replay of a poll**                                                 | `jti` stored (`issuance_dpop_proofs`), `iat` ± 60 s, `htu` exact: a captured proof works once, for that URL only.                                                                                                                                                                                                                                                                         |
+| **Enumeration / flooding**                                           | Per-IP rate limits on the wallet endpoints (`RECOVERY_REQUEST_RATE_LIMIT_*`); ids are random UUIDs; unknown and expired look identical; requests expire after 7 days and are purged.                                                                                                                                                                                                      |
+| **Offer at rest on the server**                                      | Sealed with the key store's data key; deleted when the request closes; only hashes of the code are stored elsewhere (Decision 021).                                                                                                                                                                                                                                                       |
+
+| Variable                                     | Default | Meaning                                                 |
+| -------------------------------------------- | ------- | ------------------------------------------------------- |
+| `RECOVERY_REQUEST_TTL_HOURS`                 | 168     | A request expires after this (1–720)                    |
+| `RECOVERY_REQUEST_RATE_LIMIT_MAX`            | 30      | Wallet requests to `/wallet/recovery-requests` per IP … |
+| `RECOVERY_REQUEST_RATE_LIMIT_WINDOW_MINUTES` | 1       | … per this window (429 `RATE_LIMITED`)                  |

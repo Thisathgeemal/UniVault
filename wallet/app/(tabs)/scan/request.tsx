@@ -52,6 +52,7 @@ import { displayStatus, isPastExpiry, USABLE_STATUSES } from '../../../src/crede
 import { isLanguage } from '../../../src/i18n';
 import { useNoNetwork } from '../../../src/lib/connectivity';
 import { useNow } from '../../../src/lib/use-now';
+import type { CredentialSnapshot, NotSentReason } from '../../../src/history/entry';
 import { ROUTES } from '../../../src/navigation/routes';
 import { endAuthProof, type AuthProof } from '../../../src/security/auth-proof';
 import { useAuthenticateForShare, type ShareAuthFailure } from '../../../src/security/share-auth';
@@ -64,6 +65,8 @@ import {
   declineRequest,
   REQUEST_EXPIRY_MARGIN_MS,
   getPendingRequest,
+  noteShareStarted,
+  noteShareStopped,
   retryRequest,
   sharePendingRequest,
   subscribePendingRequest,
@@ -100,7 +103,7 @@ export default function VerificationRequestScreen() {
   const [returned, setReturned] = useState<Returned | null>(null);
   const backToScanner = () => router.dismissTo(ROUTES.scan);
 
-  useFocusEffect(useCallback(() => clearPendingRequest, [])); // left
+  useFocusEffect(useCallback(() => () => clearPendingRequest('left'), [])); // left
 
   const share: OnShare = async (choices, offline, proof, biometricsInvalidated) => {
     setSharing({ step: 'sending' });
@@ -277,9 +280,9 @@ function Ready({
   const answerable = matches !== null && queries.every((query) => usableFor(query).length > 0);
 
   const decline = () => {
-    // expired: the verifier's session is over, so nothing is sent (it is only forgotten)
-    if (expired) clearPendingRequest();
-    else void declineRequest(); // forgets it now; the verifier is told in the background
+    // forgets it now and records it in the History (Decision 090); the verifier is told in the background, unless it
+    // expired: the verifier's session is over, so nothing is sent
+    void declineRequest({ tellVerifier: !expired });
     toast.show({ message: t('request.declined') });
     onLeave();
   };
@@ -537,15 +540,32 @@ function Consent({
     0,
   );
 
+  /** The chosen credentials as the History records them if this Share does not go through (Decision 090). */
+  const snapshot = (): CredentialSnapshot[] | undefined =>
+    choices?.map(({ queryId, credentialId }) => {
+      // every choice is one of the usable matches (`choices` is null otherwise)
+      const { summary } = (usable[queryId] ?? []).find(
+        ({ id }) => id === credentialId,
+      ) as VaultMatch;
+      return {
+        type: summary.credentialType,
+        issuerName: summary.issuerName,
+        vaultId: credentialId,
+      };
+    });
+
   const share = async () => {
     setBusy(true);
     setRefused(null);
+    const chosenThen = snapshot();
+    noteShareStarted(chosenThen);
     perfMark('shareTapped'); // NFR-07 P2: the holder's authorisation (human time)
     const result = await authenticateForShare(request, { details: sharing });
     if (result.ok) perfMark('authorised');
     setBusy(false);
     if (!result.ok) {
       setRefused(result.reason); // nothing is built or sent
+      noteShareStopped(NOT_SENT[result.reason], chosenThen);
       return;
     }
     const { choices: now, mounted } = latest.current;
@@ -553,6 +573,7 @@ function Consent({
       // a chosen credential became unusable while the holder was confirming (the notice says so), or the consent
       // is gone: nothing is built or sent
       endAuthProof(result.proof);
+      noteShareStopped('credential_invalid', chosenThen);
       return;
     }
     await onShare(now, offline, result.proof, result.biometricsInvalidated);
@@ -649,6 +670,14 @@ function Consent({
     </>
   );
 }
+
+/** The History's reason when the authorisation did not give a proof (Decision 090). */
+const NOT_SENT = {
+  cancelled: 'auth_cancelled',
+  'locked-out': 'auth_failed',
+  expired: 'request_expired',
+  'no-pin': 'auth_failed',
+} as const satisfies Record<ShareAuthFailure, NotSentReason>;
 
 /** What the consent says when the authorisation did not give a proof. */
 const REFUSED = {

@@ -26,6 +26,7 @@ import {
   saveOnboardingCompleted,
   SETUP_PROGRESS_KEYS,
   saveLockDelayPreference,
+  saveRecoveryIntent,
 } from '../src/lib/preferences';
 import { ROUTES } from '../src/navigation/routes';
 import {
@@ -194,6 +195,8 @@ const ALLOWED_VALUES: Record<string, (value: string) => boolean> = {
   // development builds only (Decision 067): the switch, and durations that parsePerfLog() accepts
   'univault.perfLogEnabled': (v) => v === 'true',
   'univault.perfLog': (v) => parsePerfLog(v) !== null,
+  // Decision 091: "Restoring after losing a phone?" chosen in onboarding
+  'univault.recoveryIntent': (v) => v === 'true',
 };
 
 describe('storage rule: preferences only', () => {
@@ -207,6 +210,7 @@ describe('storage rule: preferences only', () => {
     await AsyncStorage.removeItem(PREFERENCE_KEYS.installationId);
     expect(await ensureInstallation()).toBe(true);
     expect(await savePerfLogEnabled(true)).toBe(true);
+    expect(await saveRecoveryIntent()).toBe(true);
     perfStart();
     perfMark('ready');
     await perfFinish({
@@ -221,7 +225,7 @@ describe('storage rule: preferences only', () => {
       ...(multiSet.mock.calls as [[string, string][]][]).flatMap(([pairs]) => pairs),
     ];
     // (the official mock's setItem goes through multiSet, so a write can appear in both lists)
-    expect(new Set(writes.map(([key]) => key)).size).toBe(8);
+    expect(new Set(writes.map(([key]) => key)).size).toBe(9);
     for (const [key, value] of writes) {
       expect([key, ALLOWED_VALUES[key]?.(value) ?? 'not a preference key']).toEqual([key, true]);
     }

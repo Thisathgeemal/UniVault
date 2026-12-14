@@ -5,6 +5,7 @@
  *   acceptOffer()          → key → token → nonce → proof → credential → verify → vault → 'success'
  *   endReceiving()         Decline, or the screen was left
  *   abortReceiving()       the wallet was locked
+ *   redeemOffer(offer)     the same steps for ONE offer without the screen's state: a recovery's restore (Decision 091)
  *
  * - The offer's code, the access token, the nonces and the proofs are in memory only, in one session,
  *   and are dropped when it ends (success, error, decline, lock). The state for the screen holds none of
@@ -204,9 +205,13 @@ async function add(current: Session, plan: IssuerPlan): Promise<void> {
 }
 
 /** Runs the protocol. Rejects with Stop; the new key is gone then. */
-async function receive(current: Session, plan: IssuerPlan): Promise<ReceivedCredential> {
+async function receive(
+  current: Session,
+  plan: IssuerPlan,
+  running: () => boolean = () => session === current,
+): Promise<ReceivedCredential> {
   const assertRunning = () => {
-    if (session !== current) throw new Stop('interrupted');
+    if (!running()) throw new Stop('interrupted');
   };
   const options = optionsOf(current);
   let kid: string | null = null;
@@ -243,6 +248,38 @@ async function receive(current: Session, plan: IssuerPlan): Promise<ReceivedCred
     return { ...verified, vaultId, type: plan.type };
   } finally {
     if (kid !== null) await deleteKey(kid).catch(() => undefined); // else at a later start
+  }
+}
+
+export type RedeemResult =
+  | { ok: true; received: ReceivedCredential; plan: IssuerPlan }
+  | { ok: false; reason: ReceiveProblem };
+
+/**
+ * Receives ONE offer with the normal steps (metadata, a NEW key, DPoP token, nonce, proof, credential, verification,
+ * vault), outside the receive screen's state: a recovery's restore of several credentials (Decision 091). The caller
+ * asked the holder first (authenticate()). `signal` stops it (a lock, leaving): the key is deleted then. Never throws.
+ */
+export async function redeemOffer(
+  offer: CredentialOffer,
+  signal: AbortSignal,
+): Promise<RedeemResult> {
+  const own: Session = { offer, plan: null, controller: new AbortController() };
+  const stop = () => own.controller.abort();
+  if (signal.aborted) stop();
+  signal.addEventListener('abort', stop);
+  try {
+    const loaded = await loadIssuerPlan(offer, optionsOf(own));
+    if (own.controller.signal.aborted) return { ok: false, reason: 'interrupted' };
+    if (!loaded.ok) return { ok: false, reason: loaded.reason };
+    own.plan = loaded.plan;
+    const received = await receive(own, loaded.plan, () => !own.controller.signal.aborted);
+    return { ok: true, received, plan: loaded.plan };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Stop ? error.reason : 'failed' };
+  } finally {
+    own.offer = null;
+    signal.removeEventListener('abort', stop);
   }
 }
 

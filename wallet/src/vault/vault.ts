@@ -19,6 +19,7 @@
  * - A holder key is deleted only for a credential the holder removed. A file that is simply missing
  *   is listed as missing, nothing more.
  */
+import { isRecoveryRecord, recordOf, type RecoveryRecord } from '../recovery/record';
 import { base64UrlToBytes, bytesToBase64Url, sha256Hasher } from '@univault/crypto-core';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import type { AESEncryptionKey } from 'expo-crypto';
@@ -47,19 +48,28 @@ import {
   writeVaultFile,
 } from './files';
 import {
-  isClaimName,
+  checkNewEntry,
+  DEFAULT_RETENTION,
+  entryOf as historyEntryOf,
+  isKept,
+  isRetention,
+  MAX_ENTRIES,
+  retentionCutoff,
+  type HistoryEntry,
+  type HistoryRetention,
+  type NewHistoryEntry,
+} from '../history/entry';
+import {
   isComplete,
   MAX_HISTORY,
-  MAX_SHARES,
   nextStatus,
   parseIndex,
   parseRecord,
   serializeIndex,
-  shareOf,
   summaryOf,
+  type IndexContent,
   type IndexEntry,
   type NewVaultRecord,
-  type ShareRecord,
   type StatusCache,
   type StatusChange,
   type StoredSummary,
@@ -219,25 +229,51 @@ async function loadIndex(key: AESEncryptionKey): Promise<VaultIndex> {
   } catch {
     // damaged: rebuilt
   }
-  if (index === null) return { indexVersion: counter, entries: [], history: [], shares: [] };
+  if (index === null) {
+    return {
+      indexVersion: counter,
+      entries: [],
+      history: [],
+      activity: [],
+      retention: DEFAULT_RETENTION,
+      recovery: null,
+    };
+  }
   if (index.indexVersion < counter || index.indexVersion > counter + 1) throw new VaultRolledBack();
   if (index.indexVersion !== counter) await writeCounter(index.indexVersion);
   return index;
 }
 
-/** Saves the entries as the next version: the file first, then the counter. */
+/**
+ * Saves the next version: the entries, and of the history, activity and retention what `changes` gives (else the
+ * previous ones). The file first, then the counter.
+ */
 async function saveIndex(
   key: AESEncryptionKey,
   previous: VaultIndex,
   entries: readonly IndexEntry[],
-  history: readonly StatusChange[] = previous.history,
-  shares: readonly ShareRecord[] = previous.shares,
+  changes: IndexContent = {},
 ): Promise<VaultIndex> {
   const indexVersion = previous.indexVersion + 1;
-  const content = await seal(key, INDEX_ID, serializeIndex(indexVersion, entries, history, shares));
+  const history = changes.history ?? previous.history;
+  const activity = changes.activity ?? previous.activity;
+  const retention = changes.retention ?? previous.retention;
+  const recovery = changes.recovery === undefined ? previous.recovery : changes.recovery;
+  const content = await seal(
+    key,
+    INDEX_ID,
+    serializeIndex(indexVersion, entries, { history, activity, retention, recovery }),
+  );
   await writeVaultFile(INDEX_ID, content, { replace: true });
   await writeCounter(indexVersion);
-  return { indexVersion, entries: [...entries], history: [...history], shares: [...shares] };
+  return {
+    indexVersion,
+    entries: [...entries],
+    history: [...history],
+    activity: [...activity],
+    retention,
+    recovery,
+  };
 }
 
 const entryOf = (
@@ -394,7 +430,7 @@ export async function remove(id: string): Promise<void> {
     // its history stays, but nothing about it is news any more
     const history = index.history.map((c) => (c.credential === id ? { ...c, seen: true } : c));
     const deleting: IndexEntry = { ...entry, state: 'deleting' };
-    const marked = await saveIndex(key, index, [...others, deleting], history);
+    const marked = await saveIndex(key, index, [...others, deleting], { history });
     if (!(await finishDeletion(entry))) throw new VaultStoreError();
     await saveIndex(key, marked, others);
   });
@@ -495,7 +531,9 @@ export async function applyStatuses(
     });
     if (!saved) return found;
     assertOpen();
-    await saveIndex(key, index, entries, [...index.history, ...found].slice(-MAX_HISTORY));
+    await saveIndex(key, index, entries, {
+      history: [...index.history, ...found].slice(-MAX_HISTORY),
+    });
     for (const { id, summary } of entries) {
       const cached = cache.get(id);
       if (cached) cache.set(id, { ...cached, status: summary.status });
@@ -515,37 +553,207 @@ export function history(): Promise<StatusChange[]> {
   });
 }
 
-/** What the holder shared (or tried to), newest first. */
-export function shares(): Promise<ShareRecord[]> {
+// ---------------------------------------------------------------------------------------------
+// The verification history (Decision 090, src/history/entry.ts)
+
+/**
+ * Entries written while the vault was locked (a lock in the middle of an attempt): kept IN MEMORY ONLY, never on disk
+ * unencrypted, and written by onUnlocked() (VaultLockBridge, after the next unlock). They hold what an entry holds
+ * (names, never a value). Lost if the app is stopped before the next unlock; dropped by wipe().
+ */
+let deferred: HistoryEntry[] = [];
+
+/** The verification history, newest first. */
+export function activity(): Promise<HistoryEntry[]> {
   return whileOpen(async () => {
     const key = await readKey();
-    return key ? [...(await loadIndex(key)).shares].reverse() : [];
+    return key ? [...(await loadIndex(key)).activity].reverse().map(historyEntryOf) : [];
   });
 }
 
-/**
- * Adds a sharing to the history (claim NAMES only: a record with anything else is refused as a programming error).
- * Needs the vault open; a lock first loses the entry (VaultLockedError).
- */
-export async function recordShare(entry: Omit<ShareRecord, 'id'>): Promise<ShareRecord> {
-  if (!entry.claimNames.every(isClaimName)) throw new TypeError('claim names only');
-  const record = shareOf({ ...entry, id: bytesToHex(secureRandomBytes(16)) });
+/** Adds entries (and those deferred) in ONE save, oldest dropped beyond MAX_ENTRIES. */
+async function appendActivity(entries: readonly HistoryEntry[]): Promise<void> {
   await whileOpen(
     async () => {
       const key = await requireOrCreateKey();
       const index = await loadIndex(key);
-      await saveIndex(
-        key,
-        index,
-        index.entries,
-        index.history,
-        [...index.shares, record].slice(-MAX_SHARES),
-      );
+      const cutoff = retentionCutoff(index.retention, Date.now());
+      const kept = entries.filter((entry) => isKept(entry.createdAt, cutoff));
+      if (kept.length === 0) return;
+      const all = [...index.activity, ...kept]
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+        .slice(-MAX_ENTRIES);
+      await saveIndex(key, index, index.entries, { activity: all });
     },
     { committed: true },
   );
   changed('statuses');
-  return record;
+}
+
+/**
+ * Adds one entry to the verification history. The vault refuses (TypeError, nothing written) a member that is not on
+ * the allow-list and any text on the deny-list (src/history/entry.ts checkNewEntry()): claim NAMES only, never a value,
+ * token, nonce, key, e-mail address, NIC or phone number. While the vault is locked the entry waits in memory and is
+ * written after the next unlock (onUnlocked()); `deferred: true` says so.
+ */
+export async function recordActivity(
+  input: NewHistoryEntry,
+  { now = Date.now }: { now?: () => number } = {},
+): Promise<{ entry: HistoryEntry; deferred: boolean }> {
+  const problem = checkNewEntry(input);
+  if (problem) throw new TypeError(`history entry refused: ${problem}`); // a fixed word, never the value
+  const entry = historyEntryOf({
+    ...input,
+    v: 2,
+    id: bytesToHex(secureRandomBytes(16)),
+    createdAt: input.createdAt ?? new Date(now()).toISOString(),
+    migratedFrom: null,
+  });
+  if (!unlocked) {
+    deferred.push(entry);
+    return { entry, deferred: true };
+  }
+  const waiting = deferred;
+  deferred = [];
+  try {
+    await appendActivity([...waiting, entry]);
+  } catch (error) {
+    if (!(error instanceof VaultLockedError)) {
+      deferred = [...waiting, ...deferred];
+      throw error;
+    }
+    deferred = [...waiting, entry, ...deferred]; // locked meanwhile: after the next unlock
+    return { entry, deferred: true };
+  }
+  return { entry, deferred: false };
+}
+
+/** How many entries wait for the next unlock (tests). */
+export const deferredActivityCount = (): number => deferred.length;
+
+/** TESTS ONLY (test/setup.ts): no entry of an earlier test waits for an unlock. */
+export function dropDeferredActivityForTests(): void {
+  deferred = [];
+}
+
+/** Deletes one entry of the verification history; false if there is none with this id. */
+export async function deleteActivity(id: string): Promise<boolean> {
+  const removed = await whileOpen(async () => {
+    const key = await readKey();
+    if (!key) return false;
+    const index = await loadIndex(key);
+    const activity = index.activity.filter((entry) => entry.id !== id);
+    if (activity.length === index.activity.length) return false;
+    await saveIndex(key, index, index.entries, { activity });
+    return true;
+  });
+  if (removed) changed('statuses');
+  return removed;
+}
+
+/** Clear all (Settings → History): every verification entry and every status change of the History tab. */
+export async function clearHistory(): Promise<void> {
+  deferred = [];
+  await whileOpen(async () => {
+    const key = await readKey();
+    if (!key) return;
+    const index = await loadIndex(key);
+    if (index.activity.length === 0 && index.history.length === 0) return;
+    await saveIndex(key, index, index.entries, { activity: [], history: [] });
+  });
+  changed('statuses');
+}
+
+/** The recovery request of this phone (Decision 091); null if none. Never an offer. */
+export function recoveryRequest(): Promise<RecoveryRecord | null> {
+  return whileOpen(async () => {
+    const key = await readKey();
+    return key ? (await loadIndex(key)).recovery : null;
+  });
+}
+
+/** Saves (or with null removes) the recovery request; refuses (TypeError) anything but a valid record. */
+export async function saveRecoveryRequest(record: RecoveryRecord | null): Promise<void> {
+  if (record !== null && !isRecoveryRecord(record)) throw new TypeError('recovery record refused');
+  await whileOpen(async () => {
+    const key = await requireOrCreateKey();
+    const index = await loadIndex(key);
+    await saveIndex(key, index, index.entries, {
+      recovery: record === null ? null : recordOf(record),
+    });
+  });
+  changed('statuses');
+}
+
+/** How long the History keeps entries (default 12 months). */
+export function historyRetention(): Promise<HistoryRetention> {
+  return whileOpen(async () => {
+    const key = await readKey();
+    return key ? (await loadIndex(key)).retention : DEFAULT_RETENTION;
+  });
+}
+
+/** Changes how long the History keeps entries, and deletes at once what is now too old. */
+export async function setHistoryRetention(
+  retention: HistoryRetention,
+  now: number = Date.now(),
+): Promise<void> {
+  if (!isRetention(retention)) throw new TypeError('unknown retention');
+  await whileOpen(async () => {
+    const key = await requireOrCreateKey();
+    const index = await loadIndex(key);
+    await saveIndex(key, index, index.entries, { retention, ...expired(index, retention, now) });
+  });
+  changed('statuses');
+}
+
+/** The history and activity without what is older than the retention allows (both lists, always). */
+function expired(index: VaultIndex, retention: HistoryRetention, now: number) {
+  const cutoff = retentionCutoff(retention, now);
+  return {
+    activity: index.activity.filter((entry) => isKept(entry.createdAt, cutoff)),
+    history: index.history.filter((change) => isKept(change.at, cutoff)),
+  };
+}
+
+/**
+ * The retention purge: deletes verification entries and status changes older than the retention allows. Runs after
+ * every unlock (onUnlocked(), so also at app start). Returns how many were deleted; nothing is written if none.
+ */
+export async function purgeHistory(now: number = Date.now()): Promise<number> {
+  const removed = await whileOpen(async () => {
+    const key = await readKey();
+    if (!key) return 0;
+    const index = await loadIndex(key);
+    const kept = expired(index, index.retention, now);
+    const count =
+      index.activity.length - kept.activity.length + index.history.length - kept.history.length;
+    if (count > 0) await saveIndex(key, index, index.entries, kept);
+    return count;
+  });
+  if (removed > 0) changed('statuses');
+  return removed;
+}
+
+/**
+ * After every unlock (VaultLockBridge): writes the entries deferred by a lock, then the retention purge. Never rejects
+ * (a failure is tried again at the next unlock; deferred entries stay in memory).
+ */
+export async function onUnlocked(now: () => number = Date.now): Promise<void> {
+  try {
+    if (deferred.length > 0) {
+      const waiting = deferred;
+      deferred = [];
+      try {
+        await appendActivity(waiting);
+      } catch {
+        deferred = [...waiting, ...deferred];
+      }
+    }
+    await purgeHistory(now());
+  } catch {
+    // locked again, or the vault cannot be read: next time
+  }
 }
 
 /** The holder was told about these changes: they are no news any more. */
@@ -556,12 +764,9 @@ export async function markSeen(ids: readonly string[]): Promise<void> {
     const index = await loadIndex(key);
     const unseen = index.history.some((change) => ids.includes(change.id) && !change.seen);
     if (!unseen) return false;
-    await saveIndex(
-      key,
-      index,
-      index.entries,
-      index.history.map((c) => (ids.includes(c.id) ? { ...c, seen: true } : c)),
-    );
+    await saveIndex(key, index, index.entries, {
+      history: index.history.map((c) => (ids.includes(c.id) ? { ...c, seen: true } : c)),
+    });
     return true;
   });
   if (news) changed('statuses');
@@ -584,6 +789,7 @@ function changed(change: VaultChange): void {
 /** Deletes every vault file, the vault key, the version counter and the cache. Works while locked. */
 export function wipe(): Promise<void> {
   cache.clear();
+  deferred = [];
   return exclusive(async () => {
     try {
       await deleteAllVaultFiles();

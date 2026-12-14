@@ -5,13 +5,31 @@
  * Decline also tells the verifier (`access_denied`, OpenID4VP 1.0 §8.5) in the background: see declineRequest().
  * Share (sharePendingRequest(), with the AuthProof of authenticateForShare()) takes the request out of here at once,
  * builds the presentation in memory, sends it and drops it.
+ *
+ * THE VERIFICATION HISTORY (Decision 090): every request the holder ACTED on gets one entry (src/history/entry.ts),
+ * written here at the point where the attempt ends:
+ *   shared     sharePendingRequest() once it was sent (accepted / not accepted / delivered / unconfirmed)
+ *   declined   declineRequest() (Decline on the review or on the consent)
+ *   not_sent   sharePendingRequest() when nothing left the phone (network, credential invalid, app locked, other, or
+ *              a 4xx at once = request expired); or, when the holder leaves / locks after a Share that did not go
+ *              through (noteShareStopped(): authorisation cancelled or failed, request expired, credential no longer
+ *              valid), the last such reason; a lock while the authorisation is still open = app_locked
+ * A request only looked at (Back, another tab or a lock before any Share or Decline) gets no entry. Several tries on
+ * one request make ONE entry: the last outcome.
  */
 import { decodeSdJwt } from '@univault/crypto-core';
 import { displayStatus, USABLE_STATUSES } from '../credentials/status';
 import { perfAbandon, perfFinish, perfMark, perfStart } from '../perf/perf-log';
-import type { CredentialTypeKey } from '../credentials/types';
 import { checkAuthProof, endAuthProof, type AuthProof } from '../security/auth-proof';
+import {
+  isSafeText,
+  type CredentialSnapshot,
+  type NewHistoryEntry,
+  type NotSentReason,
+} from '../history/entry';
+import { VaultLockedError } from '../vault/errors';
 import * as vault from '../vault/vault';
+import { optionalClaims } from './dcql';
 import type { RequestLink } from './parse-request';
 import {
   buildPresentation,
@@ -42,6 +60,16 @@ export type PendingRequest =
 export const REQUEST_EXPIRY_MARGIN_MS = 5_000;
 
 let pending: PendingRequest | null = null;
+/**
+ * The holder's Share on the shown request did not go through yet (Decision 090): `open` = an authorisation is on screen
+ * (a lock now = app_locked), `reason` = why the last Share stopped (recorded if the holder leaves or locks), with the
+ * credentials chosen then. Reset with the request.
+ */
+let attempt: {
+  open: boolean;
+  reason: NotSentReason | null;
+  credentials: CredentialSnapshot[] | null;
+} | null = null;
 let link: RequestLink | null = null;
 let running: AbortController | null = null;
 /** Counts every replacement or clearing of the request, so a share can tell whether it may put its request back. */
@@ -57,6 +85,8 @@ function set(next: PendingRequest | null): void {
 /** Fetches and checks the request of a scanned code; a running one is dropped. */
 export function startRequest(next: RequestLink): void {
   perfStart(); // NFR-07 P1 starts (dev builds, memory only; Decision 067)
+  recordAbandoned('left');
+  attempt = null;
   epoch += 1;
   running?.abort();
   const controller = new AbortController();
@@ -78,6 +108,8 @@ export function startRequest(next: RequestLink): void {
  * the request screen says so, with the failed check for development builds. Nothing is fetched.
  */
 export function showNotConfigured(): void {
+  recordAbandoned('left');
+  attempt = null;
   epoch += 1;
   running?.abort();
   running = null;
@@ -92,12 +124,132 @@ export function retryRequest(): void {
 
 export const getPendingRequest = (): PendingRequest | null => pending;
 
-export function clearPendingRequest(): void {
+/**
+ * Forgets the request (leaving its screen, a lock: `cause` 'lock', a new scan). A Share that did not go through is
+ * recorded first as not sent (Decision 090): with the reason it stopped for, or app_locked for a lock while the
+ * authorisation was open.
+ */
+export function clearPendingRequest(cause: 'left' | 'lock' = 'left'): void {
+  recordAbandoned(cause);
+  forget();
+}
+
+/** TESTS ONLY (test/setup.ts): forgets the request of an earlier test WITHOUT recording anything. */
+export function resetPendingRequestForTests(): void {
+  forget();
+}
+
+function forget(): void {
   epoch += 1;
+  attempt = null;
   running?.abort();
   running = null;
   link = null;
   set(null);
+}
+
+/** The history entry of a Share that did not go through, when the request is forgotten. Never throws. */
+function recordAbandoned(cause: 'left' | 'lock'): void {
+  const request = pending?.phase === 'ready' ? pending.request : null;
+  const stopped = attempt;
+  attempt = null;
+  if (!request || !stopped) return;
+  const reason = cause === 'lock' && stopped.open ? 'app_locked' : stopped.reason;
+  // Share tapped, then the screen left before the authorisation answered: as if it had been cancelled
+  void record(request, {
+    kind: 'not_sent',
+    notSentReason: reason ?? 'auth_cancelled',
+    credentials: stopped.credentials ?? requestedCredentials(request),
+  });
+}
+
+/** Share was tapped on the consent: the holder's authorisation is on screen. */
+export function noteShareStarted(credentials?: readonly CredentialSnapshot[]): void {
+  if (pending?.phase !== 'ready') return;
+  attempt = {
+    open: true,
+    reason: attempt?.reason ?? null,
+    credentials: credentials ? [...credentials] : (attempt?.credentials ?? null),
+  };
+}
+
+/**
+ * Share stopped before anything was built (the authorisation was cancelled or failed, the request expired, a chosen
+ * credential became invalid): nothing is recorded yet (the holder may try again); leaving or locking records it.
+ */
+export function noteShareStopped(
+  reason: NotSentReason,
+  credentials?: readonly CredentialSnapshot[],
+): void {
+  if (pending?.phase !== 'ready') return;
+  attempt = {
+    open: false,
+    reason,
+    credentials: credentials ? [...credentials] : (attempt?.credentials ?? null),
+  };
+}
+
+/**
+ * The verifier as the platform vouched for it now: the history's snapshot. Optional texts that fail the deny-list are
+ * left out.
+ */
+function verifierOf(request: VerificationRequest): NewHistoryEntry['verifier'] {
+  const { identity } = request;
+  const optional = (text: string | null, digits = true) =>
+    text !== null && isSafeText(text, { digits }) ? text : null;
+  return {
+    displayName: identity.displayName,
+    displayNameSi: optional(identity.displayNameSi),
+    legalName: optional(identity.legalName),
+    domain: optional(identity.host, false),
+    verifiedStatus: identity.isVerified ? 'verified' : 'unverified',
+  };
+}
+
+/** The types asked for (the first of each query), when no credential was chosen. */
+const requestedCredentials = (request: VerificationRequest): CredentialSnapshot[] =>
+  request.queries.flatMap((query) =>
+    query.types.slice(0, 1).map((type) => ({ type, issuerName: null, vaultId: null })),
+  );
+
+type EntryParts = Pick<NewHistoryEntry, 'kind' | 'notSentReason' | 'credentials'> &
+  Partial<Pick<NewHistoryEntry, 'outcome' | 'sharedClaimNames' | 'withheldOptionalClaimNames'>>;
+
+/**
+ * Writes one history entry for the request (deferred by the vault while it is locked). Never throws: a refused entry
+ * (the deny-list, a programming error) or a vault failure loses the entry, never the holder's flow.
+ */
+async function record(
+  request: VerificationRequest,
+  entry: EntryParts,
+  now: () => number = Date.now,
+): Promise<void> {
+  try {
+    await vault.recordActivity(
+      {
+        kind: entry.kind,
+        outcome: entry.outcome ?? null,
+        notSentReason: entry.notSentReason,
+        verifier: verifierOf(request),
+        template: request.purpose
+          ? { id: request.purpose.templateId, version: request.purpose.version }
+          : null,
+        // an issuer name the deny-list would refuse is left out, not the whole entry
+        credentials: entry.credentials.map(({ type, issuerName, vaultId }) => ({
+          type,
+          issuerName: issuerName !== null && isSafeText(issuerName) ? issuerName : null,
+          vaultId,
+        })),
+        sharedClaimNames: entry.sharedClaimNames ?? [],
+        withheldOptionalClaimNames: entry.withheldOptionalClaimNames ?? [],
+        // the verifier portal's reference is the session id's start: the wallet only knows the request's handle
+        sessionReference: null,
+      },
+      { now },
+    );
+  } catch {
+    // refused or not writable: the entry is lost (nothing of it is logged)
+  }
 }
 
 /**
@@ -105,11 +257,22 @@ export function clearPendingRequest(): void {
  * request's state in the background. A failure of the network changes nothing for the holder (the verifier's session
  * then expires). Without a request that was shown, nothing is sent. Resolves when the attempt is over (for tests).
  */
-export function declineRequest(): Promise<boolean> {
+export function declineRequest({
+  tellVerifier = true,
+}: {
+  /** false once the request expired: nothing is sent, it is only forgotten (and recorded). */
+  tellVerifier?: boolean;
+} = {}): Promise<boolean> {
   const declined = pending?.phase === 'ready' ? pending.request : null;
   perfAbandon();
-  clearPendingRequest();
+  forget(); // a Share that stopped before is superseded by the Decline
   if (!declined) return Promise.resolve(false);
+  void record(declined, {
+    kind: 'declined',
+    notSentReason: null,
+    credentials: requestedCredentials(declined),
+  });
+  if (!tellVerifier) return Promise.resolve(false);
   const { responseUri, state } = declined;
   return sendDecline({ responseUri, state });
 }
@@ -144,16 +307,16 @@ export interface ShareSummary {
   verifierNameSi: string | null;
 }
 
-/** The share record's result for an outcome. */
-const RESULTS = {
+/** The history entry's outcome of a share that was sent (null: no answer came, it may not have arrived). */
+const SENT = {
   accepted: 'accepted',
-  rejected: 'rejected',
-  shared: 'shared',
-  refused: 'failed',
-  'not-sent': 'failed',
-  mismatch: 'failed',
-  unknown: 'unknown',
+  rejected: 'not_accepted',
+  shared: 'delivered_unknown',
+  unknown: null,
 } as const;
+
+const wasSent = (outcome: ShareResult): outcome is keyof typeof SENT =>
+  Object.hasOwn(SENT, outcome);
 
 class Mismatch extends Error {}
 
@@ -184,15 +347,19 @@ export async function sharePendingRequest(
   const request = pending?.phase === 'ready' ? pending.request : null;
   if (!request || checkAuthProof(proof, request.nonce, now()) !== null) {
     endAuthProof(proof);
+    // too late (the proof expired, or was for another request): recorded if the holder leaves now
+    if (request) noteShareStopped('request_expired');
     return null;
   }
-  clearPendingRequest();
+  forget();
   const cleared = epoch;
   const { identity } = request;
-  const types: CredentialTypeKey[] = [];
+  const used: CredentialSnapshot[] = [];
   const names: string[] = [];
+  const withheld: string[] = [];
   let outcome: ShareResult;
   let gone: readonly string[] | null = null;
+  let notSent: NotSentReason = 'other';
   try {
     // 1. what each query gets, all checked before anything is signed
     const planned = [];
@@ -216,15 +383,16 @@ export async function sharePendingRequest(
         new Set(choice.optional ?? []),
       );
       if (!claimNames) throw new Mismatch();
-      planned.push({ query, record, claimNames });
+      planned.push({ query, record, claimNames, vaultId: choice.credentialId });
     }
     if (missing.length > 0) throw new Gone(missing);
     // 2. built, then sent
     const presentations = new Map<string, string>();
     perfMark('buildStart'); // NFR-07 P3
-    for (const { query, record, claimNames } of planned) {
-      types.push(record.credentialType);
+    for (const { query, record, claimNames, vaultId } of planned) {
+      used.push({ type: record.credentialType, issuerName: record.issuer.name, vaultId });
       names.push(...claimNames);
+      withheld.push(...optionalClaims(query).filter((name) => !claimNames.includes(name)));
       presentations.set(
         query.id,
         await buildPresentation({
@@ -239,8 +407,10 @@ export async function sharePendingRequest(
       );
     }
     perfMark('buildEnd');
-    if (offline) outcome = 'not-sent';
-    else {
+    if (offline) {
+      outcome = 'not-sent';
+      notSent = 'network';
+    } else {
       perfMark('postStart'); // NFR-07 P4: the POST until the verifier's answer is read
       outcome = await sendPresentation(request, vpTokenOf(presentations));
       perfMark('postEnd');
@@ -253,32 +423,47 @@ export async function sharePendingRequest(
     }
     // a key, the vault or crypto-core refused: nothing left the phone (no message: it could quote)
     outcome = error instanceof Mismatch ? 'mismatch' : 'not-sent';
+    if (error instanceof Mismatch) notSent = 'credential_invalid';
+    else if (error instanceof VaultLockedError) notSent = 'app_locked';
     names.length = 0; // nothing was shared
+    withheld.length = 0;
   } finally {
     endAuthProof(proof); // single use: nothing left of it for another share
     for (const choice of choices) vault.forget(choice.credentialId);
   }
-  if (gone) return { gone };
+  if (gone) {
+    // the consent asks for another choice; leaving now records it (Decision 090)
+    if (epoch === cleared) noteShareStopped('credential_invalid');
+    return { gone };
+  }
   // NFR-07 (dev builds, only if the log is on): durations, the template and the type, never anything of the request
   void perfFinish({
     outcome,
     templateId: request.purpose?.templateId ?? null,
     templateVersion: request.purpose?.version ?? null,
-    credentialType: types[0] ?? null,
+    credentialType: used[0]?.type ?? null,
   });
-  try {
-    await vault.recordShare({
-      verifierName: identity.displayName,
-      verifierNameSi: identity.displayNameSi,
-      at: new Date(now()).toISOString(),
-      credentialTypes:
-        types.length > 0 ? types : request.queries.flatMap((q) => q.types.slice(0, 1)),
-      claimNames: [...new Set(names)],
-      result: RESULTS[outcome],
-    });
-  } catch {
-    // locked meanwhile: the entry is lost, the outcome is still shown
-  }
+  // a lock meanwhile: the vault keeps the entry in memory and writes it after the next unlock
+  const credentials = used.length > 0 ? used : requestedCredentials(request);
+  await record(
+    request,
+    wasSent(outcome)
+      ? {
+          kind: 'shared',
+          outcome: SENT[outcome],
+          notSentReason: null,
+          credentials,
+          sharedClaimNames: [...new Set(names)],
+          withheldOptionalClaimNames: [...new Set(withheld)],
+        }
+      : {
+          kind: 'not_sent',
+          // refused at once (4xx): expired, cancelled or already answered
+          notSentReason: outcome === 'refused' ? 'request_expired' : notSent,
+          credentials,
+        },
+    now,
+  );
   return { outcome, verifierName: identity.displayName, verifierNameSi: identity.displayNameSi };
 }
 

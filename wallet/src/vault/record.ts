@@ -2,9 +2,20 @@
  * What the vault stores (plaintext payloads, only ever inside the ciphertext) and their strict
  * parsers: anything unexpected makes the record unreadable instead of half-understood.
  */
+import { isRecoveryRecord, recordOf, type RecoveryRecord } from '../recovery/record';
 import { MAX_STORED_LABELS, type StoredClaimLabel } from '../credentials/claim-labels';
 import { BACKEND_STATUSES, type BackendStatus } from '../credentials/status';
 import { CREDENTIAL_TYPES, type CredentialTypeKey } from '../credentials/types';
+import {
+  DEFAULT_RETENTION,
+  entryOf,
+  isHistoryEntry,
+  isRetention,
+  isV1Entry,
+  migrateV1,
+  type HistoryEntry,
+  type HistoryRetention,
+} from '../history/entry';
 import { VaultRecordUnreadable } from './errors';
 
 /**
@@ -114,48 +125,18 @@ export interface StatusChange {
 /** The oldest are dropped. */
 export const MAX_HISTORY = 200;
 
-/**
- * How a sharing ended, as the wallet knows it (src/verifier/share.ts): `accepted` / `rejected` = delivered and the
- * verifier said so (Decision 049); `shared` = delivered, outcome unknown (the name entries had before Decision 049, kept
- * so that older indexes stay readable); `unknown` = it may have arrived.
- */
-export type ShareResult = 'accepted' | 'rejected' | 'shared' | 'failed' | 'unknown';
-export const SHARE_RESULTS: readonly ShareResult[] = [
-  'accepted',
-  'rejected',
-  'shared',
-  'failed',
-  'unknown',
-];
-
-/**
- * A credential shared with (or an attempt to share with) a verifier: an entry of the History tab. The NAMES of the
- * claims only, never a value, a token or a nonce. Kept in the encrypted index, on this phone only.
- */
-export interface ShareRecord {
-  /** 16 random bytes in hex. */
-  id: string;
-  /** The verifier's names, as the platform vouched for them when it was shared. */
-  verifierName: string;
-  verifierNameSi: string | null;
-  /** ISO 8601, the phone's clock. */
-  at: string;
-  credentialTypes: CredentialTypeKey[];
-  claimNames: string[];
-  result: ShareResult;
-}
-
-export const MAX_SHARES = 200;
-const MAX_SHARED_CLAIMS = 50;
-
 export interface VaultIndex {
   /** Grows by one with every save; compared with the counter in the secure store. */
   indexVersion: number;
   entries: IndexEntry[];
   /** Oldest first. */
   history: StatusChange[];
-  /** Oldest first. */
-  shares: ShareRecord[];
+  /** The verification history (Decision 090, src/history/entry.ts), oldest first. */
+  activity: HistoryEntry[];
+  /** How long the History keeps entries (absent in the index = the default, 12 months). */
+  retention: HistoryRetention;
+  /** The recovery request of this phone (Decision 091, src/recovery/record.ts); null if none. Never an offer. */
+  recovery: RecoveryRecord | null;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -259,36 +240,6 @@ const isChange = (value: unknown): value is StatusChange =>
   isInstant(value.at) &&
   typeof value.seen === 'boolean';
 
-const CLAIM_NAME = /^[A-Za-z0-9_]{1,100}$/;
-
-const isShare = (value: unknown): value is ShareRecord =>
-  isObject(value) &&
-  isText(value.id) &&
-  isText(value.verifierName) &&
-  (value.verifierNameSi === null || isText(value.verifierNameSi)) &&
-  isInstant(value.at) &&
-  Array.isArray(value.credentialTypes) &&
-  value.credentialTypes.length > 0 &&
-  value.credentialTypes.every(isType) &&
-  Array.isArray(value.claimNames) &&
-  value.claimNames.length <= MAX_SHARED_CLAIMS &&
-  value.claimNames.every((name) => typeof name === 'string' && CLAIM_NAME.test(name)) &&
-  (SHARE_RESULTS as readonly unknown[]).includes(value.result);
-
-/** The known members only. */
-export const shareOf = (value: ShareRecord): ShareRecord => ({
-  id: value.id,
-  verifierName: value.verifierName,
-  verifierNameSi: value.verifierNameSi,
-  at: value.at,
-  credentialTypes: [...value.credentialTypes],
-  claimNames: [...value.claimNames],
-  result: value.result,
-});
-
-/** Whether a name may be kept in a share record (a claim's name, nothing that could be a value). */
-export const isClaimName = (name: string): boolean => CLAIM_NAME.test(name);
-
 function isEntry(value: unknown): value is IndexEntry {
   return (
     isObject(value) &&
@@ -329,28 +280,52 @@ export function parseIndex(text: string): VaultIndex {
   if (!value.entries.every(isEntry)) throw new VaultRecordUnreadable();
   const history = value.history ?? []; // none before 30 Nov 2026
   if (!Array.isArray(history) || !history.every(isChange)) throw new VaultRecordUnreadable();
-  const shares = value.shares ?? []; // none before 2 Dec 2026
-  if (!Array.isArray(shares) || !shares.every(isShare)) throw new VaultRecordUnreadable();
+  // version 1 of the verification history (2 Dec – 14 Dec 2026): migrated here, written back as `activity` only
+  const shares = value.shares ?? [];
+  if (!Array.isArray(shares) || !shares.every(isV1Entry)) throw new VaultRecordUnreadable();
+  const activity = value.activity ?? [];
+  if (!Array.isArray(activity) || !activity.every(isHistoryEntry))
+    throw new VaultRecordUnreadable();
+  const retention = value.retention ?? DEFAULT_RETENTION;
+  if (!isRetention(retention)) throw new VaultRecordUnreadable();
+  const recovery = value.recovery ?? null; // none before 14 Dec 2026
+  if (recovery !== null && !isRecoveryRecord(recovery)) throw new VaultRecordUnreadable();
   return {
     indexVersion: value.indexVersion,
     entries: value.entries,
     history,
-    shares: shares.map(shareOf),
+    activity: [...shares.map(migrateV1), ...activity.map(entryOf)],
+    retention,
+    recovery: recovery === null ? null : recordOf(recovery),
   };
+}
+
+export interface IndexContent {
+  history?: readonly StatusChange[];
+  activity?: readonly HistoryEntry[];
+  retention?: HistoryRetention;
+  /** null removes it. */
+  recovery?: RecoveryRecord | null;
 }
 
 export const serializeIndex = (
   indexVersion: number,
   entries: readonly IndexEntry[],
-  history: readonly StatusChange[] = [],
-  shares: readonly ShareRecord[] = [],
+  {
+    history = [],
+    activity = [],
+    retention = DEFAULT_RETENTION,
+    recovery = null,
+  }: IndexContent = {},
 ): string =>
   JSON.stringify({
     v: 1,
     indexVersion,
     entries,
     ...(history.length > 0 ? { history } : {}),
-    ...(shares.length > 0 ? { shares } : {}),
+    ...(activity.length > 0 ? { activity } : {}),
+    ...(retention !== DEFAULT_RETENTION ? { retention } : {}),
+    ...(recovery !== null ? { recovery } : {}),
   });
 
 /**

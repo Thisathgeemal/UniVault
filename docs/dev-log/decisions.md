@@ -104,6 +104,8 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [087](#decision-087-the-reason-device_lost-is-told-to-the-key-holder-and-the-issuer-only)                                                                           | The reason `device_lost` is told to the key holder and the issuer only                                                                                  | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-WAL-04, NFR-08                                             |
 | [088](#decision-088-an-anomaly-is-an-advisory-amber-activity-check-below-the-outcome-holder-reasons-stay-generic)                                                   | An anomaly is an advisory amber activity check below the outcome; holder reasons stay generic                                                           | Mon 14 Dec 2026 | S5                       | Accepted                 | FR-VER-04, NFR-02, NFR-08                                     |
 | [089](#decision-089-flagged-activity-is-an-event-level-review-list-with-fixed-review-decisions-and-categories)                                                      | Flagged activity is an event-level review list with fixed review decisions and categories                                                               | Mon 14 Dec 2026 | S5                       | Accepted                 | FR-VER-04, NFR-02, NFR-08                                     |
+| [090](#decision-090-wallet-history-records-names-only-a-verifier-snapshot-and-every-attempt-with-a-holder-chosen-retention)                                         | Wallet history records names only, a verifier snapshot and every attempt, with a holder-chosen retention                                                | Mon 14 Dec 2026 | S5                       | Accepted                 | FR-WAL-03, NFR-08                                             |
+| [091](#decision-091-pseudonymous-recovery-requests-deliver-recovery-offers-to-the-new-phone)                                                                        | Pseudonymous recovery requests deliver recovery offers to the new phone                                                                                 | Mon 14 Dec 2026 | S5                       | Accepted                 | FR-WAL-04, NFR-08                                             |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -5537,3 +5539,148 @@ was, which needs the score in the list.
 - The seed history adds a late-evening burst of new sessions, a refused late submission and four reviews so the page is demonstrable
   without the AI service.
 - Sinhala texts of the page need native-speaker review (verifier-portal.md §7).
+
+## Decision 090: Wallet history records names only, a verifier snapshot and every attempt, with a holder-chosen retention
+
+- **Date:** Mon 14 Dec 2026
+- **Sprint:** S5
+- **Status:** Accepted (14 Dec 2026)
+- **Requirements:** FR-WAL-03 (holder control), NFR-02 (Sinhala), NFR-08 (privacy)
+- **Related:** Decisions 028, 041, 046, 047, 048, 049
+- **Evidence:** `wallet/src/history/entry.ts`, `wallet/src/vault/vault.ts`, `wallet/src/verifier/pending-request.ts`,
+  `wallet/app/(tabs)/history/`, `wallet/app/(tabs)/settings/history.tsx`, `wallet/test/history-record.test.ts`,
+  `wallet/test/history-vault.test.ts`, `wallet/test/history-ui.test.tsx`, docs/frontend/mobile-wallet.md §31.4,
+  docs/security/wallet-history.md, `docs/dev-log/evidence/s4-wallet-history-guide.md`
+
+### Context
+
+Until now the wallet's History kept a v1 `ShareRecord` (verifier name, time, credential types, claim names, a result) in the encrypted
+vault index, written only when a share was attempted. A Decline, a cancelled or failed confirmation, an expired request or leaving the
+screen left no trace, so the holder could not see that an organisation had asked at all. The entry did not say which optional details
+were left out, who the verifier was beyond a name (verified or not, legal name, website), or why the request was made. A lock during
+sending lost the entry. There was no way to delete an entry or to limit how long History is kept.
+
+Options considered:
+
+1. Keep v1 and add a few fields.
+2. **A versioned entry (v2) for every attempt, with a verifier snapshot, the template id / version as the purpose, the names of shared
+   AND withheld optional claims, an allow-list and deny-list enforced by the vault, holder controls and a retention setting.**
+3. Store the request object or the presentation so the holder can see exactly what was sent.
+
+### Decision
+
+Option 2.
+
+- **Entry v2** (`wallet/src/history/entry.ts`): `id`, `createdAt`, `kind` (`shared` | `declined` | `not_sent`), `outcome` (`accepted` |
+  `not_accepted` | `delivered_unknown` | null), `notSentReason` (`auth_cancelled` | `auth_failed` | `network` | `request_expired` |
+  `credential_invalid` | `app_locked` | `other` | null), `verifier` {displayName, displayNameSi, legalName, domain, verifiedStatus
+  `verified` | `unverified` | `unknown`} as shown at the time (a snapshot, never refreshed), `template` {id, version} (the purpose is
+  shown in the wallet's own words, Decision 046), `credentials` [{type, issuerName, vaultId}], `sharedClaimNames`,
+  `withheldOptionalClaimNames`, `sessionReference` (8 lowercase hex or null), `migratedFrom` (1 | null).
+- **Names only, enforced by the vault.** `vault.recordActivity()` refuses (TypeError, nothing written) any entry with a member outside
+  the allow-list or a value that fails its rule (claim names snake case ≤ 64, texts ≤ 200, hosts, hex ids) or matches the deny-list
+  (JWT / dotted tokens, PEM or JWK key material, e-mail addresses, NIC numbers, nine or more digits, long mixed letter-and-digit tokens).
+  The index parser reads the same rules, so a tampered index cannot inject anything else.
+- **Every attempt is recorded where it ends** (`pending-request.ts`): Decline (`declined`), cancelled or failed confirmation, expired
+  request, a credential that is no longer usable, no connection, a lock during the request (`app_locked`) and leaving the request
+  screen after a failed try (`not_sent` with the reason); a share with its verifier outcome. Leaving without ever pressing Share or
+  Decline is not an attempt and is not recorded.
+- **Lock mid-attempt:** an entry that cannot be written because the vault is locked is kept in memory (`deferred`, names only) and
+  written at the next unlock (`onUnlocked()`, before the purge). Lost only if the app process ends before an unlock.
+- **v1 entries migrate** when the index is read: accepted → shared / accepted, rejected → shared / not_accepted, shared → shared /
+  delivered_unknown, unknown → shared / null, failed → not_sent / reason null; verified status `unknown`, the rest null; shown as
+  "Not recorded". The index is written back as v2 only (`activity`), never `shares` again.
+- **Holder controls:** delete one entry (confirm dialog), Clear all (confirm dialog; also the credential status changes), retention 3 /
+  6 / 12 months or keep forever, **12 months by default**, purged at every unlock and when the setting changes. View credential opens
+  the credential's CURRENT contents, only while it is still in the vault.
+- **Device-only:** History is in the encrypted vault index (vault key in the secure store, Decision 028), never sent anywhere, never
+  in a backup (Android backup off).
+
+### Reason
+
+- Transparency for every attempt, not only successful ones, is what a holder needs to notice an unexpected request.
+- A snapshot is what the holder saw and agreed to; re-reading the verifier's metadata later could change the past.
+- Withheld optional names make selective disclosure visible after the fact (Decision 047).
+- Names only (option 3 rejected): the request and presentation hold nonces, the holder's binding and the values themselves; keeping them
+  would turn History into a copy of the credential and a linkable record.
+- A default retention keeps the record useful without growing forever (PDPA storage limitation); 12 months covers a typical
+  employment or KYC cycle.
+
+### Consequences
+
+- `vault.recordShare()` and `ShareRecord` are gone; `vault.recordActivity()` is the only writer, `vault.activity()` the reader.
+- The 8-character session reference is not known to the wallet (it has only the request handle): `sessionReference` stays null until
+  the backend gives the wallet a reference in the request object. The detail page shows it when present.
+- The deny-list is a safety net, not a proof: a pure-letter token without digits is not caught (docs/security/wallet-history.md §4).
+- Sinhala texts of `history.*` and `historySettings.*` need native-speaker review.
+
+## Decision 091: Pseudonymous recovery requests deliver recovery offers to the new phone
+
+- **Date:** Mon 14 Dec 2026
+- **Sprint:** S5
+- **Status:** Accepted (14 Dec 2026)
+- **Requirements:** FR-WAL-04 (lost-device recovery), NFR-02 (Sinhala), NFR-08 (privacy)
+- **Related:** Decisions 021, 027, 028, 031, 050, 085, 086, 087, 090
+- **Evidence:** `backend/migrations/0031_recovery_requests.sql`, `backend/src/services/recovery-requests.service.ts`,
+  `backend/src/routes/wallet-recovery.routes.ts`, `backend/test/recovery-requests.test.ts`, `claims-validation/src/recovery-code.ts`,
+  `wallet/src/recovery/`, `wallet/app/(tabs)/settings/recovery.tsx`, `wallet/test/lost-phone-recovery*.test.ts*`,
+  `issuer-portal/src/pages/recovery/`, `issuer-portal/test/recovery-cases.test.tsx`, docs/security/device-recovery.md §10,
+  docs/api/recovery-requests-api.md, `docs/dev-log/evidence/s4-wallet-recovery-guide.md`
+
+### Context
+
+Decisions 085–087 built issuer-assisted recovery: staff open a case, another administrator approves, the old keys are switched off and
+the approval returns one offer per credential ONCE, for staff to show as a QR code. The holder must be in front of staff with the new
+phone at that moment, and repeat this at every issuer. There was no holder-side flow in the wallet and no recovery screen in the portal.
+
+### Options
+
+1. **QR in person only** (status quo): simple, nothing stored; every issuer must meet the holder at approval time.
+2. **Holder account / e-mail delivery:** offers e-mailed or held for a login. Needs identity data and an account UniVault does not have
+   (no holder accounts, by design).
+3. **Pseudonymous recovery request** (chosen): the new phone makes an ES256 request key and registers only its PUBLIC part; the
+   platform answers an id and a short public code (`RQ-XXXX-XXXX`, Crockford base32 + Luhn mod 32 check character). Staff link a case
+   to the code; approval also seals the offers into the request; the phone collects them with a DPoP-style proof of the request key.
+
+### Decision
+
+Option 3, with these rules:
+
+- **No identity data:** a request is an id, a code, a public key (+ thumbprint), times and status; links to cases; sealed offers; an
+  audit of ids and counts. The code is a label, not a secret: nothing is released without a proof by the request key.
+- **Proof of possession:** `DPoP` header (`typ` dpop+jwt, ES256, the registered `jwk`, `htm`, exact `htu`, `iat` ± 60 s, a new `jti`),
+  checked by the issuance `verifyDpopProof()` (now for GET too), replays refused through `issuance_dpop_proofs`. No proof → 401;
+  unknown, expired or another key → the same 404.
+- **Linking:** `recoveryRequestCode` on `POST /recovery-cases` (format and check character: 400; not open: 404, no case). A case links
+  at most one request; a request may link cases at several issuers.
+- **Offers:** approval and refresh attach the offer, sealed with the key store data key `recovery-mailbox` (AES-256-GCM, AAD =
+  request + credential), in the same transaction; staff still get it once. A poll returns the attached offer while usable, otherwise
+  mints a new one for the approving administrator (the old one invalidated `replaced`), so only one code is ever usable.
+- **Lifetime:** 7 days (`RECOVERY_REQUEST_TTL_HOURS`), closed by the holder (`fulfilled` / `cancelled`) or by the purge scheduler
+  (`expired`); closing deletes the sealed offers. Per-IP rate limits on the wallet endpoints.
+- **Wallet:** a holder key of purpose `recovery` (deleted when the request ends); the owner's PIN / biometric before creating a request
+  and ONCE before restoring the batch; each credential through the NORMAL receive path with its own new key; offers in memory only,
+  dropped on lock; no background polling (on open, pull to refresh, app active; backoff after failures); History `kind: recovery`
+  (names only).
+- **Portal:** Recovery cases page (list, open with the code checked in the form by the shared `readRecoveryCode()`, case page with
+  four-eyes explained, offers once with the note that the request receives them too).
+- **Shared rules:** the code and the identity check reference rule (`recoveryReferenceProblem()`) live in `@univault/claims-validation`,
+  used by the backend and the portal.
+
+### Reason
+
+- The holder can recover at several issuers without being present at each approval, with no account and no identity data.
+- A stolen code alone is useless (the key never leaves the new phone); a shoulder-surfed code still needs staff, an identity check
+  and four eyes to be linked to anything.
+- Reusing the DPoP verifier and the replay table keeps one proof format and one replay rule in the backend.
+
+### Consequences
+
+- The platform sees which organisations link cases to one request (a pseudonymous link for at most 7 days): accepted and documented
+  (device-recovery.md §10.4). Staff can still give QR codes in person for holders who prefer it.
+- `EXPO_PUBLIC_API_BASE_URL` must equal `PUBLIC_BASE_URL` + `/api/v1` (the proof's `htu`); a proxy that rewrites the host breaks the
+  poll with 401.
+- `createOfferWithin()` takes an `OfferCreator { id, issuer: { id } }` (a staff profile fits) so the mailbox can mint for the approver.
+- New key store data key `recovery-mailbox` (made on first use outside production; `keys:init` in production).
+- The wallet gets `qrcode` 1.5.4 (the portals' version, pure JS) for the code's QR; Sinhala texts of `recovery.*` (wallet and portal)
+  need native-speaker review.
