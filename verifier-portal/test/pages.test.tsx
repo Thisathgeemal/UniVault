@@ -20,6 +20,7 @@ const SHARED = [
   'New verification',
   'Active verifications',
   'Verification history',
+  'Flagged activity', // Decision 089
   'Request templates',
   'Organisation profile',
 ];
@@ -43,7 +44,11 @@ describe('menu and guards', () => {
     expect(await screen.findByRole('heading', { name: 'Not permitted' })).toBeInTheDocument();
     expect(names(await menu())).toEqual(SHARED);
     expect(location()).toBe('/staff');
-    expect(requests.map((r) => r.path)).toEqual(['/auth/me']);
+    // the menu's count of new flags (Decision 089) is the only other request
+    expect(requests.map((r) => r.path).sort()).toEqual([
+      '/auth/me',
+      '/verifier/flagged-events/summary',
+    ]);
   });
 
   it('marks one menu item only: no path is below another one', () => {

@@ -227,6 +227,9 @@ export function generateSynthetic(options: SyntheticOptions): {
       anomaly_latency_ms: null,
       anomaly_scored_at: null,
       schema_version: EVENT_SCHEMA_VERSION,
+      // Decision 089: no human reviews in synthetic data
+      review_decision: null,
+      review_category: null,
       ...fields,
       is_anomaly: anomaly !== null,
       anomaly_type: anomaly,

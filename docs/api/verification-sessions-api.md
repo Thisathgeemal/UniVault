@@ -293,7 +293,7 @@ The result of a checked presentation, for a session that is `verified` or `rejec
 
 ### 3.2 `GET /verifier/sessions/history` (Decision 045)
 
-Final sessions (`verified`, `rejected`, `declined`, `expired`, `cancelled`) in the scope above, after the organisation's lazy expiry, ordered by `completedAt` descending, then `id` descending.
+Final sessions (`verified`, `rejected`, `declined`, `expired`, `cancelled`) in the scope above, after the organisation's lazy expiry, ordered by `completedAt` descending, then `id` descending (or by the activity score with `sort=anomaly_score`, Decision 089).
 
 | Query        | Meaning                                                                                                                                                   |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -303,6 +303,7 @@ Final sessions (`verified`, `rejected`, `declined`, `expired`, `cancelled`) in t
 | `reference`  | The start of the short reference (the id's first characters, as the portal shows them): 4 to 8 hexadecimal characters, any case                           |
 | `createdBy`  | A staff id: **administrators only** (an officer's is ignored: they see their own anyway)                                                                  |
 | `anomaly`    | One of `suspicious`, `normal`, `not_scored` (Decision 088): only results with that activity check label (`not_scored` = attempted without a score)        |
+| `sort`       | `completed_at` (default) or `anomaly_score` (Decision 089): highest score first, then `id` descending; sessions without a score after all scored ones     |
 | `limit`      | 1–100, default 25                                                                                                                                         |
 | `cursor`     | `nextCursor` of the page before                                                                                                                           |
 
@@ -327,7 +328,9 @@ Any other parameter or value: `400 VALIDATION_ERROR`.
         "id": "6a0f…",
         "displayName": "Lanka Talent Bridge Recruitment (Demo) Officer"
       },
-      "anomalyLabel": "normal"
+      "anomalyLabel": "normal",
+      "anomalyScore": 0.2876,
+      "anomalyThreshold": 0.6421
     }
   ],
   "nextCursor": "eyJ2IjoxLCJjIjoi…",
@@ -338,7 +341,9 @@ Any other parameter or value: `400 VALIDATION_ERROR`.
 - **`credentialType`:** the presented `vct` from `verification_results` (set only when signature and integrity held: `credentialTypeSource: "presented"`); otherwise the template's first credential type (`"requested"`): a declined, expired or cancelled session, or a
   presentation whose signature failed. `null` only for a template that no longer exists.
 - **`anomalyLabel`** (Decision 088): the advisory activity check of the session's result, **the label only**: `normal` | `suspicious` (scored) | `not_scored` (attempted, no score), or `null` (no result: declined, expired, cancelled; or a result
-  from before migration 0028). Never the score, threshold, model, reasons or Not Scored reason: those are the result endpoint's (§3.1). The `anomaly` filter combines with the others and with the cursor; the scope rule is unchanged.
+  from before migration 0028). The `anomaly` filter combines with the others and with the cursor; the scope rule is unchanged.
+- **`anomalyScore`, `anomalyThreshold`** (Decision 089): the score (0–1, 4 decimals) of a SCORED result and the threshold it was compared with; both `null` otherwise. Numbers only: the model, the reasons and the Not Scored reason stay the result endpoint's (§3.1).
+- **`sort=anomaly_score`:** `ORDER BY score DESC NULLS LAST, id DESC`. Its cursor is base64url of `{"v":1,"k":"s","s":<score or null>,"i":"<id>"}` (the keyset: a lower score, or the same score and a lower id, or any unscored session; after an unscored one: unscored with a lower id), read as strictly as the other. A cursor of one order sent with the other is `400 INVALID_CURSOR`.
 - **`createdBy.id`:** a staff id of the organisation, for the administrator's `createdBy` filter (an officer only ever sees their own). The one staff id in a staff answer.
 - **Cursor:** base64url (no padding) of `{"v":1,"c":"<completedAt ISO>","i":"<id>"}`: the keyset `(completed_at, id) < (c, i)`. Opaque for clients. Not signed and not secret (the scope applies to every page anyway), but read strictly: valid JSON, exactly those
   members, a UUID, a time, and **only its own canonical form**, so an edited cursor is `400 INVALID_CURSOR`. `nextCursor` is `null` after the last page (a full last page gives no empty page after it). Equal `completedAt`: the id decides, so no row is lost or repeated.

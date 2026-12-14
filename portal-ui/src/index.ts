@@ -15,7 +15,9 @@ export { Header, type HeaderMenuButton, type HeaderProps, type RoleTag } from '.
 export {
   isSidebarItemActive,
   Sidebar,
+  sidebarBadgeText,
   visibleSidebarItems,
+  type SidebarBadge,
   type SidebarItem,
   type SidebarLinkProps,
   type SidebarProps,

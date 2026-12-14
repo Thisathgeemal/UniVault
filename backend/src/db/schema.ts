@@ -761,6 +761,31 @@ export const recoveryCaseEvents = pgTable('recovery_case_events', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
 });
 
+/** Migration 0030 (Decision 089): the review of a flagged event: a decision and a category, never free text. */
+export const FLAGGED_REVIEW_DECISIONS = ['legitimate', 'concern'] as const;
+export type FlaggedReviewDecision = (typeof FLAGGED_REVIEW_DECISIONS)[number];
+export const FLAGGED_REVIEW_CATEGORIES = [
+  'known_busy_period',
+  'staff_testing',
+  'system_issue',
+  'suspected_misuse',
+  'other',
+] as const;
+export type FlaggedReviewCategory = (typeof FLAGGED_REVIEW_CATEGORIES)[number];
+
+/** Append-only (trigger); the latest row of an event wins. event_id has no foreign key (events are purged). */
+export const flaggedEventReviews = pgTable('flagged_event_reviews', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  eventId: uuid('event_id').notNull(),
+  orgId: text('org_id')
+    .notNull()
+    .references(() => organisations.id),
+  staffId: uuid('staff_id').notNull(),
+  decision: text('decision', { enum: FLAGGED_REVIEW_DECISIONS }).notNull(),
+  category: text('category', { enum: FLAGGED_REVIEW_CATEGORIES }).notNull(),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }).notNull(),
+});
+
 // ---------------------------------------------------------------------------
 // Relations (for typed joins with db.query.*.findMany({ with: … }))
 // ---------------------------------------------------------------------------

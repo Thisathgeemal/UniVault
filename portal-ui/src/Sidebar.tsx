@@ -9,13 +9,27 @@ export interface SidebarItem<R extends string = string> {
   icon?: ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' }>;
   /** Roles that may see the item. Omitted = everyone signed in. */
   roles?: readonly R[];
+  /** A count next to the label (e.g. new items to look at); none or 0 = no badge. */
+  badge?: SidebarBadge;
 }
+
+/** A neutral count pill (never a status colour): the number is shown, `label` is what a screen reader hears after the item's label. */
+export interface SidebarBadge {
+  count: number;
+  /** Already translated, e.g. "3 new"; read after the item's label. */
+  label: string;
+}
+
+/** What the pill shows: the count, or "99+" above 99. */
+export const sidebarBadgeText = (count: number): string => (count > 99 ? '99+' : String(count));
 
 /** Props given to the link component, so a portal can plug in its router's <Link>. */
 export interface SidebarLinkProps {
   href: string;
   className: string;
   'aria-current'?: 'page';
+  /** Only with a badge: the label and the badge's label (the pill itself is hidden from screen readers). */
+  'aria-label'?: string;
   onClick?: () => void;
   children: ReactNode;
 }
@@ -81,11 +95,13 @@ export function Sidebar<R extends string = string>({
         {visibleSidebarItems(items, currentRole).map((item) => {
           const active = isSidebarItemActive(item.href, activePath);
           const Icon = item.icon;
+          const badge = item.badge && item.badge.count > 0 ? item.badge : null;
           return (
             <li key={item.id}>
               <Link
                 href={item.href}
                 {...(active ? { 'aria-current': 'page' as const } : {})}
+                {...(badge ? { 'aria-label': `${item.label} ${badge.label}` } : {})}
                 {...(onNavigate ? { onClick: onNavigate } : {})}
                 className={cn(
                   'flex min-h-10 items-center gap-3 rounded-md border-l-[3px] px-3 py-2 text-label transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-on-brand',
@@ -98,6 +114,15 @@ export function Sidebar<R extends string = string>({
               >
                 {Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
                 <span>{item.label}</span>
+                {badge ? (
+                  <span
+                    data-sidebar-badge={item.id}
+                    aria-hidden="true"
+                    className="ml-auto inline-flex min-w-6 items-center justify-center rounded-pill bg-role-tag-bg px-2 py-0.5 text-caption font-semibold text-on-brand"
+                  >
+                    {sidebarBadgeText(badge.count)}
+                  </span>
+                ) : null}
               </Link>
             </li>
           );

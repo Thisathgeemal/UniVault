@@ -1,6 +1,6 @@
 # UniVault Database Design (v1)
 
-**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0029` (section 8)
+**Sprint:** 1 · **Database:** PostgreSQL · **Migrations:** `backend/migrations/0001`–`0030` (section 8)
 **Requirements supported:** FR-ISS-01, FR-ISS-02, FR-ISS-03, FR-WAL-05, FR-BAK-01, NFR-08
 
 ## 1. Technology decision
@@ -402,6 +402,7 @@ reference `organisations (id)`: the organisation in its role as issuer.
 | `recovery_case_credentials`      | The credentials of a case (migration 0029)                                                                  | PK `(case_id, credential_id)`; credential of the case's organisation (composite FK); the OLD key thumbprint (43 base64url); replacement and its offer; `case_active` kept by a trigger, partial UNIQUE index: one open or approved case per credential; replacement UNIQUE                                                                                                                                                                                    |
 | `holder_key_deactivations`       | Holder keys deactivated by a recovery case (migration 0029, Decision 086)                                   | RFC 7638 thumbprint (PK), organisation, case, time, reason `device_lost`; append-only (trigger); read by issuance, verification and the live channel                                                                                                                                                                                                                                                                                                          |
 | `recovery_case_events`           | The recovery audit (migration 0029)                                                                         | Eleven event types (CHECK); staff id NULL exactly for the wallet / clock events; credential ids ≤ 50; `keys_deactivated` has a count and no ids; identity id (written order); append-only (trigger). Never the reference                                                                                                                                                                                                                                      |
+| `flagged_event_reviews`          | Staff reviews of flagged verification events (migration 0030, Decision 089). **No free text**               | `event_id` (a verification event; NO foreign key: the event purge must not be blocked), organisation, staff of the same organisation (composite FK), `decision` `legitimate`/`concern`, `category` from a fixed list that must match the decision (CHECK), `reviewed_at`; identity id = written order (the latest review counts); append-only (trigger refuses UPDATE / DELETE / TRUNCATE)                                                                    |
 | `schema_migrations`              | Applied migrations and checksums                                                                            | Created by the migration runner                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ### 3.1 Organisations, capabilities and staff (migration 0013, Decision 037)
@@ -470,6 +471,16 @@ A case belongs to one organisation and lists 1–20 of its credentials. Approval
 expiry) and an offer, and records both in `recovery_case_credentials`. The wallet's first delivery of a replacement sets `redeemed_at`;
 the last one completes the case. `recovery_case_events` is the audit (types, staff ids, credential ids, counts); the identity-check
 reference lives in `recovery_cases` only ([device-recovery.md](../security/device-recovery.md)).
+
+### 3.5 Reviews of flagged activity (migration 0030, Decision 089)
+
+The activity check flags an event by an `anomaly_scored` row (label `suspicious`) in the organisation's chain. Staff review the EVENT,
+not the score: `flagged_event_reviews.event_id` = the scored event (`session_created`, `verified`, `rejected`, `submission_refused`).
+The verification events are hash-chained and append-only, so a review cannot be a column there; it is a row of its own table, never
+in the hash chain. Several reviews of one event are kept; the one with the highest id is shown and exported. Categories per decision:
+`legitimate` → `known_busy_period`, `staff_testing`, `system_issue`, `other`; `concern` → `suspected_misuse`, `system_issue`, `other`.
+Indexes `(event_id, id DESC)` (latest review) and `(org_id, reviewed_at)`. A review whose event was purged (180 days) stays as a label
+without its event.
 
 ## 4. Credential lifecycle and status
 
@@ -649,6 +660,7 @@ never be edited; changes go in a new file.
 | `0027_org_context_counts.sql`                         | `verification_events.org_distinct_credentials_1h` (distinct `credential_activity` hashes of the organisation in the last hour: a count only) and `org_seconds_since_last_session` (seconds since the organisation's previous `session_created`; null for its first), CHECK `verification_events_org_context`; index `credential_activity_org_time`; `verification_events_schema_version` replaced to allow 1–4 (Decision 075)                                                                                                                             |
 | `0029_device_recovery.sql`                            | `organisation_staff (id, organisation_id)` UNIQUE (for composite FKs); tables `recovery_cases`, `recovery_case_credentials`, `holder_key_deactivations`, `recovery_case_events` with their CHECKs, triggers (allowed transitions, `case_active`, append-only) and the partial unique index `recovery_case_credentials_one_active`; the reason CHECKs of `credential_records` and `credential_status_events` re-added `NOT VALID` with `device_lost` (Decisions 085–087)                                                                                   |
 | `0028_anomaly_results.sql`                            | Function `anomaly_fields_valid()`; ten `anomaly_*` columns on `verification_results` (CHECK `verification_results_anomaly`: all null for older results, else a valid set) and on `verification_events` with `scored_event_id` (CHECK `verification_events_anomaly`); `anomaly_scored` added to the type CHECK, the scope CHECK lets it have no session; `schema_version` 1–5; indexes `verification_events_hint_time` (partial, the hint feature) and `verification_events_scored_event` (Decisions 082–084)                                              |
+| `0030_flagged_event_reviews.sql`                      | Append-only table `flagged_event_reviews` (decision and category CHECKs, the category matching the decision, staff of the organisation by composite FK, no FK on `event_id`), its two indexes and the append-only trigger (Decision 089)                                                                                                                                                                                                                                                                                                                  |
 
 `backend/src/db/schema.ts` (Drizzle) must match; `backend/test/db/schema.test.ts`
 checks the two agree.

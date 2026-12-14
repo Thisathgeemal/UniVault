@@ -66,7 +66,14 @@ function Broken(): never {
   throw new Error('secret internal detail');
 }
 
-function renderPortal(portal: Portal, path = '/', token?: string) {
+const useStaffBadge = () => ({ staff: { count: 4, label: '4 to look at' }, home: undefined });
+
+function renderPortal(
+  portal: Portal,
+  path = '/',
+  token?: string,
+  useSidebarBadges?: () => ReturnType<typeof useStaffBadge>,
+) {
   if (token) window.sessionStorage.setItem(key(portal), token);
   const queryClient = createQueryClient();
   queryClient.setDefaultOptions({ queries: { retry: false } });
@@ -86,7 +93,13 @@ function renderPortal(portal: Portal, path = '/', token?: string) {
             ),
           },
           {
-            element: <PortalLayout routes={ROUTES} roleTagIcon={ShieldCheck} />,
+            element: (
+              <PortalLayout
+                routes={ROUTES}
+                roleTagIcon={ShieldCheck}
+                {...(useSidebarBadges ? { useSidebarBadges } : {})}
+              />
+            ),
             children: [
               { path: '/', element: <HomePage /> },
               {
@@ -193,6 +206,13 @@ describe.each(PORTALS)('the %s portal', (portal) => {
     });
     expect(window.sessionStorage.length).toBe(0);
     expect(noCachedData(queryClient)).toBe(true);
+  });
+
+  it('menu counts from the portal’s hook, by route id; none without one', async () => {
+    renderPortal(portal, '/', issued(admin), useStaffBadge);
+    const nav = await screen.findByRole('navigation', { name: 'Main navigation' });
+    expect(within(nav).getByRole('link', { name: 'Staff 4 to look at' })).toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'Home' })).toBeInTheDocument();
   });
 
   it('a token of the other portal is no session here, although /auth/me accepts it', async () => {

@@ -2,7 +2,8 @@
  * The history of finished verifications and the steps of one (backend, docs/api/verification-sessions-api.md §3.2–§3.3,
  * Decision 045). The backend applies the scope: an administrator gets the organisation's sessions, an officer their own.
  * Nothing in these answers is a claim; nothing of them is ever stored outside the query cache (memory). Each item has the
- * advisory activity check LABEL only (Decision 088): no score, no reasons.
+ * advisory activity check LABEL (Decision 088) and, from Decision 089, its score and threshold (numbers only: no model,
+ * no reasons); the list can be ordered by the score (`sort=score` in the URL, `sort=anomaly_score` for the backend).
  */
 import { PORTAL_TIME_ZONE, type ApiClient } from '@univault/portal-core';
 import { z } from 'zod';
@@ -21,6 +22,10 @@ export type HistoryResult = (typeof HISTORY_RESULTS)[number];
 export const HISTORY_ANOMALY_LABELS = ['suspicious', 'normal', 'not_scored'] as const;
 export type HistoryAnomalyLabel = (typeof HISTORY_ANOMALY_LABELS)[number];
 
+/** The orders of the list (Decision 089): newest first (default) or highest activity score first. */
+export const HISTORY_SORTS = ['newest', 'score'] as const;
+export type HistorySort = (typeof HISTORY_SORTS)[number];
+
 const templateText = z.object({ en: z.string(), si: z.string() });
 const itemSchema = z.object({
   id: z.string(),
@@ -37,6 +42,9 @@ const itemSchema = z.object({
   createdBy: z.object({ id: z.string(), displayName: z.string() }),
   // an older backend has no label: as a result from before scoring
   anomalyLabel: z.enum(HISTORY_ANOMALY_LABELS).nullable().default(null),
+  // Decision 089: the score of a scored result and its threshold; null otherwise (and from an older backend)
+  anomalyScore: z.number().min(0).max(1).nullable().default(null),
+  anomalyThreshold: z.number().gt(0).lt(1).nullable().default(null),
 });
 export type HistoryItem = z.infer<typeof itemSchema>;
 const pageSchema = z.object({
@@ -67,6 +75,8 @@ export interface HistoryFilters {
   createdBy: string;
   /** The activity check label (Decision 088), or empty for all. */
   activity: HistoryAnomalyLabel | '';
+  /** The order (not a filter: hasFilters() leaves it out). */
+  sort: HistorySort;
 }
 export const NO_FILTERS: HistoryFilters = {
   from: '',
@@ -76,6 +86,7 @@ export const NO_FILTERS: HistoryFilters = {
   reference: '',
   createdBy: '',
   activity: '',
+  sort: 'newest',
 };
 
 export const HISTORY_PAGE_SIZE = 25;
@@ -121,6 +132,7 @@ export function filtersFrom(params: URLSearchParams): HistoryFilters {
     activity: (HISTORY_ANOMALY_LABELS as readonly string[]).includes(activity)
       ? (activity as HistoryAnomalyLabel)
       : '',
+    sort: params.get('sort') === 'score' ? 'score' : 'newest',
   };
 }
 
@@ -135,11 +147,12 @@ export function filtersToParams(filters: HistoryFilters): URLSearchParams {
   if (filters.reference) params.set('reference', filters.reference);
   if (filters.createdBy) params.set('createdBy', filters.createdBy);
   if (filters.activity) params.set('activity', filters.activity);
+  if (filters.sort === 'score') params.set('sort', 'score');
   return params;
 }
 
 export const hasFilters = (filters: HistoryFilters): boolean =>
-  filtersToParams(filters).toString() !== '';
+  filtersToParams({ ...filters, sort: 'newest' }).toString() !== '';
 
 /** The backend's query: day bounds as instants with the offset; createdBy only when the caller may use it. */
 export function historyQuery(
@@ -154,6 +167,7 @@ export function historyQuery(
   if (filters.reference) query.set('reference', filters.reference.toLowerCase());
   if (isAdmin && filters.createdBy) query.set('createdBy', filters.createdBy);
   if (filters.activity) query.set('anomaly', filters.activity);
+  if (filters.sort === 'score') query.set('sort', 'anomaly_score');
   query.set('limit', String(HISTORY_PAGE_SIZE));
   if (cursor) query.set('cursor', cursor);
   return query.toString();

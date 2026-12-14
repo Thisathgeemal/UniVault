@@ -60,6 +60,7 @@ describe('migrations', () => {
       '0027_org_context_counts.sql',
       '0028_anomaly_results.sql',
       '0029_device_recovery.sql',
+      '0030_flagged_event_reviews.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -70,6 +71,7 @@ describe('migrations', () => {
       'credential_offers',
       'credential_records',
       'credential_status_events',
+      'flagged_event_reviews',
       'holder_change_events',
       'holder_key_deactivations',
       'holders',
@@ -136,6 +138,7 @@ describe('migrations', () => {
         '0027_org_context_counts.sql',
         '0028_anomaly_results.sql',
         '0029_device_recovery.sql',
+        '0030_flagged_event_reviews.sql',
       ],
     });
   });
@@ -1054,6 +1057,7 @@ describe('Drizzle definitions match the SQL migration', () => {
     schema.verificationDisclosures,
     schema.verificationResultViews,
     schema.platformKeys,
+    schema.flaggedEventReviews,
     schema.issuerKeys,
     schema.organisationStaff,
     schema.holders,

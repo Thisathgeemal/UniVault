@@ -54,6 +54,9 @@ export interface DatasetRow {
   anomaly_latency_ms: number | null;
   anomaly_scored_at: string | null;
   schema_version: number;
+  /** Decision 089 (migration 0030): the latest human review of a flagged event, labels only; null without one. */
+  review_decision: string | null;
+  review_category: string | null;
 }
 export interface SyntheticRow extends DatasetRow {
   is_anomaly: boolean;
@@ -277,6 +280,18 @@ export const DATASET_COLUMNS: readonly {
       'The event schema version (1; 2 from migration 0025; 3 from migration 0026; 4 from migration 0027; 5 from migration 0028).',
   },
   {
+    name: 'review_decision',
+    type: 'string | null',
+    description:
+      'Decision 089: on a flagged (suspicious) event, the decision of its LATEST staff review: legitimate | concern; null without a review (and on anomaly_scored rows). A label for real-world false positive estimation and retraining; never who reviewed, never free text. Not part of the event hash chain (reviews are a separate append-only table).',
+  },
+  {
+    name: 'review_category',
+    type: 'string | null',
+    description:
+      'Decision 089: the category of that review: known_busy_period, staff_testing, system_issue or other (legitimate); suspected_misuse, system_issue or other (concern); null without a review.',
+  },
+  {
     name: 'is_anomaly',
     type: 'boolean',
     description: 'Synthetic dataset only: the row belongs to an injected anomaly.',
@@ -311,6 +326,7 @@ export function createPseudonymiser(key: Buffer = randomBytes(32)) {
 export function datasetRow(
   event: VerificationEvent,
   pseudonym: ReturnType<typeof createPseudonymiser> | null,
+  review: { decision: string; category: string } | null = null,
 ): DatasetRow {
   return {
     occurred_at: event.occurredAt.toISOString(),
@@ -352,6 +368,8 @@ export function datasetRow(
     anomaly_latency_ms: event.anomalyLatencyMs,
     anomaly_scored_at: event.anomalyScoredAt ? event.anomalyScoredAt.toISOString() : null,
     schema_version: event.schemaVersion,
+    review_decision: review?.decision ?? null,
+    review_category: review?.category ?? null,
   };
 }
 

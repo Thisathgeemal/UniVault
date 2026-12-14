@@ -15,6 +15,7 @@ import {
   isSidebarItemActive,
   PageHeader,
   Sidebar,
+  sidebarBadgeText,
   visibleSidebarItems,
   type SidebarItem,
   type SidebarLinkProps,
@@ -52,6 +53,33 @@ function shell(role: Role = 'admin', activePath = '/people', onLogout = vi.fn())
 }
 
 describe('Sidebar', () => {
+  it('a badge: a neutral count pill, its label for screen readers; none for 0 or no badge', () => {
+    render(
+      <Sidebar
+        items={[
+          { id: 'flags', href: '/flags', label: 'Flags', badge: { count: 3, label: '3 new' } },
+          { id: 'zero', href: '/zero', label: 'Zero', badge: { count: 0, label: '0 new' } },
+          { id: 'plain', href: '/plain', label: 'Plain' },
+        ]}
+        activePath="/"
+        label="Nav"
+      />,
+    );
+    const link = screen.getByRole('link', { name: 'Flags 3 new' });
+    const pill = link.querySelector('[data-sidebar-badge="flags"]')!;
+    expect(pill).toHaveAttribute('aria-hidden', 'true');
+    expect(pill).toHaveTextContent('3');
+    expect(pill.className).toContain('bg-role-tag-bg');
+    expect(pill.className).not.toMatch(/status-/);
+    expect(document.querySelector('[data-sidebar-badge="zero"]')).toBeNull();
+    expect(document.querySelector('[data-sidebar-badge="plain"]')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Zero' })).toBeInTheDocument();
+  });
+
+  it('sidebarBadgeText(): the count, or 99+', () => {
+    expect([1, 99, 100, 2500].map(sidebarBadgeText)).toEqual(['1', '99', '99+', '99+']);
+  });
+
   it('marks only the active item with aria-current="page"', () => {
     render(<Sidebar items={ITEMS} currentRole="admin" activePath="/people/42" label="Nav" />);
     const nav = screen.getByRole('navigation', { name: 'Nav' });

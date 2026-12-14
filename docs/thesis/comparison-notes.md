@@ -437,6 +437,14 @@ disclosures, kbJwt?)`: the caller picks the disclosures and makes the KB-JWT); t
 - **Limitations:** staff cannot see WHICH holder signal fired (by design); the reasons are approximate (model-iforest-v1.md §2.8); the score format and words were not tested with real verifier staff; the Sinhala texts need native-speaker review.
 - **Others (verify):** guidance on communicating model uncertainty to non-experts and on avoiding automation bias (e.g. Parasuraman and Manzey, 2010, on complacency and automation bias) (verify before citing).
 
+### 2.39 Human review of flagged activity: fixed labels, append-only, scoped
+
+- **What we do:** every event whose latest activity check is Suspicious (a verification started, finished, or a refused submission, including background scores) appears on a **Flagged activity** page (Decision 089, [verifier-portal.md](../frontend/verifier-portal.md) §6.7); staff review it with a decision (Legitimate / Concern) and a category from a fixed list (known busy period, staff testing, system issue, suspected misuse, other), never free text. Reviews are append-only (the latest counts, earlier ones kept), scoped like the sessions (officers only their own sessions' events), and exported as labels only for a later real-world false-positive estimate and retraining ([integration.md](../ai/integration.md) §11). The history adds the score and a "highest score" sort.
+- **Why:** an advisory flag nobody looks at is noise; a flag reviewed in free text would collect personal remarks about holders (PDPA) and be useless as a label. Fixed categories make the review a feedback signal (why a flag was a false positive) and keep the data minimal. Event level, because a burst of started sessions has no result to attach a badge to.
+- **Strengths:** no change to the hash-chained events (reviews are a separate append-only table, no FK so the 180-day purge still works); the database enforces the category/decision pairs and append-only; tests check scope, pagination, permissions and that no network hint or credential activity count leaks; the page works without the AI service on seeded data.
+- **Limitations:** reviewed flags are not a random sample, so a real-world FPR from them is biased and only a lower bound; false negatives stay invisible (normal scores are never reviewed); no workflow beyond the review (assignment, escalation, notifications); the categories were chosen without input from real verifier staff; Sinhala texts need native-speaker review.
+- **Others (verify):** human-in-the-loop / analyst feedback in anomaly detection, e.g. active learning with analyst labels such as Veeramachaneni et al., "AI²" (2016) (verify before citing); alert triage in SIEM tools usually offers dispositions such as "true positive / false positive / benign" (verify).
+
 ---
 
 ## 3. Points from engineering quality (for "why UniVault is special")

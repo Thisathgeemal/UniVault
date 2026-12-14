@@ -11,8 +11,10 @@
  * requested one; the response says which.
  *
  * The activity check (Decision 088, docs/ai/integration.md §7): each item carries the advisory anomaly LABEL of its
- * result only (normal | suspicious | not_scored; null without a result or for a result older than migration 0028), never
- * the score, threshold, model or reasons (those are the result endpoint's), and the list can be filtered by it.
+ * result (normal | suspicious | not_scored; null without a result or for a result older than migration 0028), and the
+ * list can be filtered by it. Decision 089 adds the SCORE and its threshold (numbers only: never the model or the
+ * reasons, which stay the result endpoint's) and a second order, sort=anomaly_score: highest score first, then id;
+ * sessions without a score come last. Each order has its own cursor; one of the other order is a 400.
  */
 import { findTemplate, type TemplateText } from '@univault/claims-validation/templates';
 import { and, asc, desc, eq, gte, inArray, lt, lte, or, sql } from 'drizzle-orm';
@@ -56,6 +58,10 @@ const RESULT_OF = Object.fromEntries(
 export const HISTORY_ANOMALY_LABELS = ['normal', 'suspicious', 'not_scored'] as const;
 export type HistoryAnomalyLabel = (typeof HISTORY_ANOMALY_LABELS)[number];
 
+/** The orders of the history (Decision 089); completed_at is the default. */
+export const HISTORY_SORTS = ['completed_at', 'anomaly_score'] as const;
+export type HistorySort = (typeof HISTORY_SORTS)[number];
+
 export const HISTORY_DEFAULT_LIMIT = 25;
 export const HISTORY_MAX_LIMIT = 100;
 
@@ -70,6 +76,8 @@ export interface HistoryFilters {
   createdBy?: string;
   /** Only results with this activity check label (Decision 088); `not_scored` = a check was attempted without a score. */
   anomaly?: HistoryAnomalyLabel;
+  /** completed_at (newest first, the default) or anomaly_score (highest first, unscored last). */
+  sort?: HistorySort;
   limit?: number;
   cursor?: string;
 }
@@ -90,6 +98,9 @@ export interface HistoryItem {
   createdBy: { id: string; displayName: string };
   /** The advisory activity check of the result (label only, Decision 088); null without one. */
   anomalyLabel: HistoryAnomalyLabel | null;
+  /** The score of a scored result (0–1, Decision 089) and the threshold it was compared with; both null otherwise. */
+  anomalyScore: number | null;
+  anomalyThreshold: number | null;
 }
 
 export interface HistoryPage {
@@ -140,6 +151,35 @@ export function decodeCursor(cursor: string): { completedAt: Date; id: string } 
   return { completedAt, id: i as string };
 }
 
+/**
+ * The cursor of the score order (Decision 089): base64url of {"v":1,"k":"s","s":<score or null>,"i":"<id>"}, read as
+ * strictly (canonical form only). A cursor of the other order is a 400, as is a score outside 0–1.
+ */
+export const encodeScoreCursor = (score: number | null, id: string): string =>
+  Buffer.from(JSON.stringify({ v: 1, k: 's', s: score, i: id })).toString('base64url');
+
+export function decodeScoreCursor(cursor: string): { score: number | null; id: string } {
+  if (!CURSOR.test(cursor)) throw invalidCursor();
+  let value: unknown;
+  try {
+    value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+  } catch {
+    throw invalidCursor();
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw invalidCursor();
+  const { v, k, s, i } = value as Record<string, unknown>;
+  const valid =
+    Object.keys(value as object).length === 4 &&
+    v === 1 &&
+    k === 's' &&
+    (s === null || (typeof s === 'number' && Number.isFinite(s) && s >= 0 && s <= 1)) &&
+    typeof i === 'string' &&
+    UUID.test(i);
+  if (!valid) throw invalidCursor();
+  if (encodeScoreCursor(s as number | null, i as string) !== cursor) throw invalidCursor();
+  return { score: s as number | null, id: i as string };
+}
+
 // ---------------------------------------------------------------------------
 
 /** The template's first type: what was asked for when nothing trusted was presented. */
@@ -171,7 +211,12 @@ export function createVerificationHistory(
       // what is over is shown as expired, as in the lists
       await lifecycle.expireOverdue({ organisationId: staff.organisation.id });
       const limit = filters.limit ?? HISTORY_DEFAULT_LIMIT;
-      const after = filters.cursor === undefined ? null : decodeCursor(filters.cursor);
+      const byScore = filters.sort === 'anomaly_score';
+      const after = filters.cursor === undefined || byScore ? null : decodeCursor(filters.cursor);
+      const afterScore =
+        filters.cursor === undefined || !byScore ? null : decodeScoreCursor(filters.cursor);
+      // only a SCORED result has a score (the CHECK of migration 0028); every other session sorts after them
+      const score = verificationResults.anomalyScore;
       const states = (filters.results?.length ? filters.results : HISTORY_RESULTS).map(
         (result) => STATE_OF[result],
       );
@@ -199,6 +244,14 @@ export function createVerificationHistory(
               lt(verificationSessions.id, after.id),
             ),
           ),
+        afterScore &&
+          (afterScore.score === null
+            ? and(sql`${score} IS NULL`, lt(verificationSessions.id, afterScore.id))
+            : or(
+                lt(score, afterScore.score),
+                and(eq(score, afterScore.score), lt(verificationSessions.id, afterScore.id)),
+                sql`${score} IS NULL`,
+              )),
       ].filter((condition) => condition !== false && condition !== undefined && condition !== null);
       const rows = await db
         .select({
@@ -215,16 +268,31 @@ export function createVerificationHistory(
           presentedType: verificationResults.credentialType,
           anomalyStatus: verificationResults.anomalyStatus,
           anomalyLabel: verificationResults.anomalyLabel,
+          anomalyScore: verificationResults.anomalyScore,
+          anomalyThreshold: verificationResults.anomalyThreshold,
         })
         .from(verificationSessions)
         .innerJoin(organisationStaff, eq(organisationStaff.id, verificationSessions.staffId))
         .leftJoin(verificationResults, eq(verificationResults.sessionId, verificationSessions.id))
         .where(and(...(conditions as Parameters<typeof and>)))
-        .orderBy(desc(verificationSessions.completedAt), desc(verificationSessions.id))
+        .orderBy(
+          ...(byScore
+            ? [sql`${score} DESC NULLS LAST`, desc(verificationSessions.id)]
+            : [desc(verificationSessions.completedAt), desc(verificationSessions.id)]),
+        )
         .limit(limit + 1);
       const page = rows.slice(0, limit);
       const items = page.map(
-        ({ session, createdBy, presentedType, anomalyStatus, anomalyLabel }): HistoryItem => {
+        ({
+          session,
+          createdBy,
+          presentedType,
+          anomalyStatus,
+          anomalyLabel,
+          anomalyScore,
+          anomalyThreshold,
+        }): HistoryItem => {
+          const scored = anomalyStatus === 'scored' && anomalyScore !== null;
           const state = session.status as TerminalState;
           return {
             id: session.id,
@@ -241,6 +309,8 @@ export function createVerificationHistory(
             completedAt: session.completedAt!,
             createdBy: { id: session.staffId, displayName: createdBy },
             anomalyLabel: anomalyLabelOf(anomalyStatus, anomalyLabel),
+            anomalyScore: scored ? anomalyScore : null,
+            anomalyThreshold: scored ? anomalyThreshold : null,
           };
         },
       );
@@ -249,7 +319,12 @@ export function createVerificationHistory(
         items,
         nextCursor:
           rows.length > limit && last
-            ? encodeCursor(last.session.completedAt!, last.session.id)
+            ? byScore
+              ? encodeScoreCursor(
+                  last.anomalyStatus === 'scored' ? last.anomalyScore : null,
+                  last.session.id,
+                )
+              : encodeCursor(last.session.completedAt!, last.session.id)
             : null,
       };
     },

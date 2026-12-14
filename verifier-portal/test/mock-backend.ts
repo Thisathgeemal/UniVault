@@ -2,6 +2,7 @@
 import { DEFAULT_API_BASE_URL } from '@univault/portal-core';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import type { FlaggedItem } from '../src/api/flagged.js';
 import type { HistoryItem, SessionEvent } from '../src/api/history.js';
 import type { HistoryEntry, VerifierProfile } from '../src/api/profile.js';
 import type { RequestTemplate } from '../src/api/templates.js';
@@ -269,11 +270,70 @@ export function historyItem(changes: Partial<HistoryItem> & { by?: Staff } = {})
     completedAt: '2026-12-01T04:30:00.000Z',
     createdBy: { id: by.id, displayName: by.displayName },
     anomalyLabel: null,
+    anomalyScore: null,
+    anomalyThreshold: null,
     ...rest,
   };
   historyItems.push(item);
   return item;
 }
+
+// ---------------------------------------------------------------------------
+// Flagged activity (Decision 089): suspicious events, their reviews, the summary
+
+interface MockFlag {
+  item: FlaggedItem;
+  /** Whose session it is; null = an organisation-level event (administrators only). */
+  by: Staff | null;
+}
+export const flaggedItems: MockFlag[] = [];
+let flaggedCount = 0;
+/** What the flagged endpoints do instead of answering (tests of the error states). */
+export const flaggedFailures = {
+  list: false,
+  summary: false,
+  review: null as number | null,
+  /** A later page waits this long (the "Loading…" state of Load more). */
+  laterPageDelayMs: 0,
+};
+/** A flag, newest first by insertion order; by the officer's session unless `by` says otherwise. */
+export function flaggedItem(
+  changes: Partial<FlaggedItem> & { by?: Staff | null } = {},
+): FlaggedItem {
+  flaggedCount += 1;
+  const { by = OFFICER, ...rest } = changes;
+  const id = `f1a90000-0000-4000-8000-${String(flaggedCount).padStart(12, '0')}`;
+  const sessionId =
+    by === null ? null : `5e550000-0000-4000-8000-${String(flaggedCount).padStart(12, '0')}`;
+  const item: FlaggedItem = {
+    id,
+    occurredAt: '2026-12-01T16:40:00.000Z',
+    type: 'session_created',
+    sessionId,
+    reference: sessionId?.slice(0, 8) ?? null,
+    templateId: by === null ? null : 'employment-verification',
+    templateName: by === null ? null : { en: 'Employment verification', si: 'රැකියා සත්‍යාපනය' },
+    templateVersion: by === null ? null : 1,
+    credentialType: null,
+    score: 0.8123,
+    threshold: 0.6421,
+    modelVersion: 'iforest-v1',
+    reasons: ['org_sessions_1h', 'hour_of_day', 'credential_verifications_1h'],
+    scoredAt: '2026-12-01T16:40:02.000Z',
+    review: { state: 'new', category: null, reviewedBy: null, reviewedAt: null, count: 0 },
+    ...rest,
+  };
+  flaggedItems.unshift({ item, by });
+  return item;
+}
+const REVIEW_CATEGORIES: Record<string, readonly string[]> = {
+  legitimate: ['known_busy_period', 'staff_testing', 'system_issue', 'other'],
+  concern: ['suspected_misuse', 'system_issue', 'other'],
+};
+const flagsOf = (staff: { role: string; id: string }) =>
+  flaggedItems.filter(
+    ({ by }) => staff.role === 'verifier_admin' || (by !== null && by.id === staff.id),
+  );
 const historyStatusOf = (item: HistoryItem) => ({
   id: item.id,
   state: item.state,
@@ -610,6 +670,9 @@ export const server = setupServer(
         (!template || item.templateId === template) &&
         (!anomaly || item.anomalyLabel === anomaly),
     );
+    // Decision 089: highest score first, unscored last (the backend breaks ties by id)
+    if (query.get('sort') === 'anomaly_score')
+      visible.sort((a, b) => (b.anomalyScore ?? -1) - (a.anomalyScore ?? -1));
     const start = Number(query.get('cursor') ?? 0);
     const limit = Number(query.get('limit') ?? HISTORY_LIMIT);
     const end = start + limit;
@@ -618,6 +681,79 @@ export const server = setupServer(
       nextCursor: end < visible.length ? String(end) : null,
       serverTime: at(),
     });
+  }),
+  http.get(`${API}/verifier/flagged-events`, async ({ request }) => {
+    await record(request);
+    const staff = sessionOf(request) as { role: string; portal: string; id: string } | undefined;
+    if (staff?.portal !== 'verifier') return invalidToken();
+    if (flaggedFailures.list)
+      return HttpResponse.json(errorBody('INTERNAL_ERROR', 'Something went wrong'), {
+        status: 500,
+      });
+    const query = new URL(request.url).searchParams;
+    const types = query.get('type')?.split(',');
+    const review = query.get('review');
+    const from = query.get('from');
+    const to = query.get('to');
+    const visible = flagsOf(staff)
+      .map(({ item }) => item)
+      .filter(
+        (item) =>
+          (!types || types.includes(item.type)) &&
+          (!review || item.review.state === review) &&
+          (!from || Date.parse(item.occurredAt) >= Date.parse(from)) &&
+          (!to || Date.parse(item.occurredAt) <= Date.parse(to)),
+      );
+    const start = Number(query.get('cursor') ?? 0);
+    const end = start + Number(query.get('limit') ?? 25);
+    if (start > 0 && flaggedFailures.laterPageDelayMs > 0)
+      await new Promise((resolve) => setTimeout(resolve, flaggedFailures.laterPageDelayMs));
+    return HttpResponse.json({
+      items: visible.slice(start, end),
+      nextCursor: end < visible.length ? String(end) : null,
+      serverTime: at(),
+    });
+  }),
+  http.get(`${API}/verifier/flagged-events/summary`, async ({ request }) => {
+    await record(request);
+    const staff = sessionOf(request) as { role: string; portal: string; id: string } | undefined;
+    if (staff?.portal !== 'verifier') return invalidToken();
+    if (flaggedFailures.summary)
+      return HttpResponse.json(errorBody('INTERNAL_ERROR', 'Something went wrong'), {
+        status: 500,
+      });
+    return HttpResponse.json({
+      newCount: flagsOf(staff).filter(({ item }) => item.review.state === 'new').length,
+    });
+  }),
+  http.post(`${API}/verifier/flagged-events/:id/review`, async ({ request, params }) => {
+    await record(request);
+    const staff = sessionOf(request) as { role: string; portal: string; id: string } | undefined;
+    if (staff?.portal !== 'verifier') return invalidToken();
+    if (flaggedFailures.review !== null)
+      return HttpResponse.json(errorBody('FAILED', 'Refused'), {
+        status: flaggedFailures.review,
+      });
+    const flag = flagsOf(staff).find(({ item }) => item.id === params.id);
+    if (!flag)
+      return HttpResponse.json(errorBody('FLAGGED_EVENT_NOT_FOUND', 'Flagged event not found'), {
+        status: 404,
+      });
+    const body = (await request.json()) as { decision: string; category: string };
+    if (!REVIEW_CATEGORIES[body.decision]?.includes(body.category))
+      return HttpResponse.json(errorBody('VALIDATION_ERROR', 'Invalid'), { status: 400 });
+    const reviewer = [ADMIN, OFFICER].find((s) => s.id === staff.id)!;
+    flag.item = {
+      ...flag.item,
+      review: {
+        state: body.decision === 'legitimate' ? 'reviewed_legitimate' : 'reviewed_concern',
+        category: body.category as FlaggedItem['review']['category'],
+        reviewedBy: reviewer.displayName,
+        reviewedAt: at(),
+        count: flag.item.review.count + 1,
+      },
+    };
+    return HttpResponse.json(flag.item);
   }),
   http.get(`${API}/verifier/sessions/:id/events`, async ({ request, params }) => {
     await record(request);
@@ -711,6 +847,12 @@ export function resetMockBackend() {
   historyEvents.clear();
   results.clear();
   historyCount = 0;
+  flaggedItems.length = 0;
+  flaggedCount = 0;
+  flaggedFailures.list = false;
+  flaggedFailures.summary = false;
+  flaggedFailures.review = null;
+  flaggedFailures.laterPageDelayMs = 0;
   serverOffsetMs = 0;
   keys = [key(KID, 'active')];
 }

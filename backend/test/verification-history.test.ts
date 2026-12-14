@@ -20,6 +20,7 @@ import {
   seededStatus,
 } from '../src/db/seed-verification-history.js';
 import {
+  flaggedEventReviews,
   organisationStaff,
   verificationDisclosures,
   verificationEvents,
@@ -33,7 +34,9 @@ import { verifyEventChains } from '../src/services/verification-events.js';
 import {
   anomalyLabelOf,
   decodeCursor,
+  decodeScoreCursor,
   encodeCursor,
+  encodeScoreCursor,
 } from '../src/services/verification-history.js';
 import { authedTestApp, STAFF, type AuthedTestApp } from './auth-helpers.js';
 import { freshDatabase } from './db/helpers.js';
@@ -102,9 +105,11 @@ interface Finished {
   id?: string;
   /** The result's anomaly fields (migration 0028); none: a result from before scoring. */
   anomaly?: 'normal' | 'suspicious' | 'not_scored';
+  /** A scored result's own score (default 0.8123 suspicious, 0.2134 normal). */
+  score?: number;
 }
 /** The anomaly columns of a stored result (the CHECK of migration 0028 holds for each). */
-const anomalyColumns = (kind: Finished['anomaly'], at: Date) =>
+const anomalyColumns = (kind: Finished['anomaly'], at: Date, score?: number) =>
   kind === undefined
     ? {}
     : kind === 'not_scored'
@@ -117,7 +122,7 @@ const anomalyColumns = (kind: Finished['anomaly'], at: Date) =>
       : {
           anomalyStatus: 'scored' as const,
           anomalyLabel: kind,
-          anomalyScore: kind === 'suspicious' ? 0.8123 : 0.2134,
+          anomalyScore: score ?? (kind === 'suspicious' ? 0.8123 : 0.2134),
           anomalyThreshold: 0.6421,
           anomalyModelVersion: 'iforest-v1',
           anomalyContractVersion: '1.2',
@@ -186,7 +191,7 @@ async function finished(options: Finished): Promise<string> {
       verifiedAt: completedAt,
       retentionExpiresAt: state === 'verified' ? new Date(completedAt.getTime() + 3600_000) : null,
       ...seededStatus(state === 'verified' ? null : reason, undefined, completedAt),
-      ...anomalyColumns(options.anomaly, completedAt),
+      ...anomalyColumns(options.anomaly, completedAt, options.score),
     });
   }
   return id;
@@ -310,6 +315,8 @@ describe('GET /verifier/sessions/history: items', () => {
           createdBy: { id: staffIds[STAFF.agencyAdmin], displayName: expect.any(String) },
           // a result from before scoring (migration 0028): no activity check
           anomalyLabel: null,
+          anomalyScore: null,
+          anomalyThreshold: null,
         },
       ],
       nextCursor: null,
@@ -699,16 +706,16 @@ describe('the indexes of migration 0020', () => {
 
 // ---------------------------------------------------------------------------
 describe('the synthetic seed history (seed-data/verification-history.json)', () => {
-  it('30 final sessions of Lanka Talent Bridge over 30 days, by both accounts, with history and results that satisfy the CHECKs; no disclosures; once', async () => {
+  it('36 final sessions of Lanka Talent Bridge over 30 days, by both accounts, with history and results that satisfy the CHECKs; no disclosures; once', async () => {
     const database = await freshDatabase();
     try {
       const db = database.db;
       const first = await seedDatabase(db, { staffPassword: 'seed-test-password', now: NOW });
-      expect(first.verificationSessions).toBe(30);
+      expect(first.verificationSessions).toBe(36);
       const again = await seedDatabase(db, { staffPassword: 'seed-test-password', now: NOW });
       expect(again.verificationSessions).toBe(0);
       const sessions = await db.select().from(verificationSessions);
-      expect(sessions).toHaveLength(30);
+      expect(sessions).toHaveLength(36);
       expect(new Set(sessions.map((s) => s.organisationId))).toEqual(new Set(['agency-a']));
       expect(new Set(sessions.map((s) => s.staffId)).size).toBe(2);
       expect(new Set(sessions.map((s) => s.status))).toEqual(
@@ -744,15 +751,46 @@ describe('the synthetic seed history (seed-data/verification-history.json)', () 
         .select()
         .from(verificationEvents)
         .where(eq(verificationEvents.eventType, 'anomaly_scored'));
-      expect(scored).toHaveLength(5);
+      // + the flagged activity (Decision 089): 6 background scores of session_created, 1 of a refused submission
+      expect(scored).toHaveLength(12);
+      const scoredTypes: string[] = [];
       for (const event of scored) {
         const [of] = await db
           .select()
           .from(verificationEvents)
           .where(eq(verificationEvents.id, event.scoredEventId!));
-        expect(['verified', 'rejected']).toContain(of!.eventType);
+        scoredTypes.push(of!.eventType);
         expect(event.chainSeq).toBe(of!.chainSeq + 1);
       }
+      expect(scoredTypes.sort()).toEqual([
+        'rejected',
+        'session_created',
+        'session_created',
+        'session_created',
+        'session_created',
+        'session_created',
+        'session_created',
+        'submission_refused',
+        'verified',
+        'verified',
+        'verified',
+        'verified',
+      ]);
+      // the flags (latest suspicious) and their reviews: 2 results, 5 of the burst, 1 refusal; 4 reviews of 3 flags
+      const suspicious = scored.filter((e) => e.anomalyLabel === 'suspicious');
+      expect(suspicious).toHaveLength(8);
+      const reviews = await db.select().from(flaggedEventReviews).orderBy(flaggedEventReviews.id);
+      expect(reviews.map((r) => [r.decision, r.category])).toEqual([
+        ['legitimate', 'known_busy_period'],
+        ['legitimate', 'staff_testing'],
+        ['legitimate', 'staff_testing'],
+        ['concern', 'suspected_misuse'],
+      ]);
+      for (const r of reviews) {
+        expect(suspicious.map((e) => e.scoredEventId)).toContain(r.eventId);
+        expect(r.reviewedAt.getTime()).toBeLessThanOrEqual(NOW.getTime());
+      }
+      expect(new Set(reviews.map((r) => r.eventId)).size).toBe(3);
       for (const report of await verifyEventChains(db)) expect(report).toMatchObject({ ok: true });
       // the history of each ends in its state
       for (const s of sessions) {
@@ -840,7 +878,7 @@ describe('the activity check label and filter (Decision 088)', () => {
       ]),
     );
 
-  it('each item: the label of its result only; null without a result or from before scoring', async () => {
+  it('each item: the label, score and threshold of its result (Decision 089); null without a score', async () => {
     const res = await history(STAFF.agencyAdmin, { from: d.from, to: d.to });
     expect(res.status).toBe(200);
     expect(labels(res)).toEqual({
@@ -852,20 +890,27 @@ describe('the activity check label and filter (Decision 088)', () => {
       [ids.declined!]: null,
       [ids.admins!]: 'suspicious',
     });
-    // the label only: never the score, threshold, model, reasons or why it was not scored
+    const scores = Object.fromEntries(
+      (
+        res.body.items as {
+          id: string;
+          anomalyScore: number | null;
+          anomalyThreshold: number | null;
+        }[]
+      ).map((i) => [i.id, [i.anomalyScore, i.anomalyThreshold]]),
+    );
+    expect(scores).toEqual({
+      [ids.normal!]: [0.2134, 0.6421],
+      [ids.suspicious!]: [0.8123, 0.6421],
+      [ids.rejectedSuspicious!]: [0.8123, 0.6421],
+      [ids.notScored!]: [null, null],
+      [ids.before!]: [null, null],
+      [ids.declined!]: [null, null],
+      [ids.admins!]: [0.8123, 0.6421],
+    });
+    // numbers only: never the model, the reasons or why it was not scored
     const body = JSON.stringify(res.body);
-    for (const leak of [
-      'anomalyScore',
-      '"score"',
-      'threshold',
-      'iforest',
-      '0.8123',
-      '0.6421',
-      'reasons',
-      'org_sessions_1h',
-      'timeout',
-      'latency',
-    ])
+    for (const leak of ['iforest', 'reasons', 'org_sessions_1h', 'timeout', 'latency'])
       expect(body).not.toContain(leak);
   });
 
@@ -935,6 +980,152 @@ describe('the activity check label and filter (Decision 088)', () => {
     // anything the CHECK would refuse is no label
     expect(anomalyLabelOf('scored', null)).toBeNull();
     expect(anomalyLabelOf('scored', 'other')).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('sort=anomaly_score (Decision 089)', () => {
+  const d = day('2026-11-21');
+  const ids: Record<string, string> = {};
+  beforeAll(async () => {
+    // two sessions share 0.7500 (the tie is broken by id, descending)
+    ids.high = await finished({
+      completedAt: d.at('09:00'),
+      presented: EMPLOYMENT_VCT,
+      anomaly: 'suspicious',
+      score: 0.9312,
+    });
+    ids.tieLow = await finished({
+      id: idWith('11111111'),
+      completedAt: d.at('09:10'),
+      presented: EMPLOYMENT_VCT,
+      anomaly: 'suspicious',
+      score: 0.75,
+    });
+    ids.tieHigh = await finished({
+      id: idWith('ffffffff'),
+      completedAt: d.at('09:20'),
+      presented: EMPLOYMENT_VCT,
+      anomaly: 'suspicious',
+      score: 0.75,
+    });
+    ids.normal = await finished({
+      completedAt: d.at('09:30'),
+      presented: EMPLOYMENT_VCT,
+      anomaly: 'normal',
+      score: 0.1204,
+    });
+    ids.notScored = await finished({
+      completedAt: d.at('09:40'),
+      presented: EMPLOYMENT_VCT,
+      anomaly: 'not_scored',
+    });
+    ids.declined = await finished({ completedAt: d.at('09:50'), state: 'declined' });
+    ids.admins = await finished({
+      completedAt: d.at('10:00'),
+      by: STAFF.agencyAdmin,
+      presented: EMPLOYMENT_VCT,
+      anomaly: 'suspicious',
+      score: 0.99,
+    });
+  });
+  const unscoredOrder = () => [ids.declined!, ids.notScored!].sort().reverse(); // id descending among the unscored
+
+  it('highest score first, ties by id descending, unscored last (also by id)', async () => {
+    const res = await history(STAFF.agencyOfficer, {
+      from: d.from,
+      to: d.to,
+      sort: 'anomaly_score',
+    });
+    expect(res.status).toBe(200);
+    expect(idsOf(res)).toEqual([ids.high, ids.tieHigh, ids.tieLow, ids.normal, ...unscoredOrder()]);
+    // the default order is unchanged: newest first
+    const byTime = await history(STAFF.agencyOfficer, {
+      from: d.from,
+      to: d.to,
+      sort: 'completed_at',
+    });
+    expect(idsOf(byTime)).toEqual([
+      ids.declined,
+      ids.notScored,
+      ids.normal,
+      ids.tieHigh,
+      ids.tieLow,
+      ids.high,
+    ]);
+  });
+
+  it('pages of one, two and three: every session exactly once, in order, across the tie and the unscored', async () => {
+    const expected = [ids.high, ids.tieHigh, ids.tieLow, ids.normal, ...unscoredOrder()];
+    for (const limit of [1, 2, 3]) {
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      for (let i = 0; i < 10; i += 1) {
+        const res = await history(STAFF.agencyOfficer, {
+          from: d.from,
+          to: d.to,
+          sort: 'anomaly_score',
+          limit,
+          ...(cursor ? { cursor } : {}),
+        });
+        expect(res.status).toBe(200);
+        seen.push(...idsOf(res));
+        cursor = res.body.nextCursor ?? undefined;
+        if (!cursor) break;
+      }
+      expect(seen, `limit ${limit}`).toEqual(expected);
+    }
+  });
+
+  it('the scope and the filters still hold: an admin sees the organisation; ?anomaly= combines', async () => {
+    const admin = await history(STAFF.agencyAdmin, {
+      from: d.from,
+      to: d.to,
+      sort: 'anomaly_score',
+      anomaly: 'suspicious',
+    });
+    expect(idsOf(admin)).toEqual([ids.admins, ids.high, ids.tieHigh, ids.tieLow]);
+    const shop = await history(STAFF.shopAdmin, { from: d.from, to: d.to, sort: 'anomaly_score' });
+    expect(idsOf(shop)).toEqual([]);
+  });
+
+  it('a cursor of the other order, an edited one or an unknown sort is a 400', async () => {
+    const time = encodeCursor(d.at('09:00'), ids.high!);
+    const score = encodeScoreCursor(0.75, ids.tieHigh!);
+    for (const [sort, cursor] of [
+      ['anomaly_score', time],
+      ['completed_at', score],
+    ] as const) {
+      const res = await history(STAFF.agencyOfficer, { sort, cursor });
+      expect(res.status, sort).toBe(400);
+      expect(res.body.error.code).toBe('INVALID_CURSOR');
+    }
+    const bad = await history(STAFF.agencyOfficer, { sort: 'score' });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('decodeScoreCursor(): only its own canonical form', () => {
+    const id = '5eed4157-0000-4000-8000-000000000001';
+    expect(decodeScoreCursor(encodeScoreCursor(0.75, id))).toEqual({ score: 0.75, id });
+    expect(decodeScoreCursor(encodeScoreCursor(null, id))).toEqual({ score: null, id });
+    const enc = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    for (const cursor of [
+      'not a cursor!',
+      Buffer.from('{').toString('base64url'),
+      enc(null),
+      enc([1]),
+      enc({ v: 1, k: 's', s: 1.5, i: id }),
+      enc({ v: 1, k: 's', s: -0.1, i: id }),
+      enc({ v: 1, k: 's', s: '0.5', i: id }),
+      enc({ v: 1, k: 't', s: 0.5, i: id }),
+      enc({ v: 2, k: 's', s: 0.5, i: id }),
+      enc({ v: 1, k: 's', s: 0.5, i: 'nope' }),
+      enc({ v: 1, k: 's', s: 0.5, i: id, x: 1 }),
+      enc({ i: id, k: 's', s: 0.5, v: 1 }), // not the canonical key order
+      `${encodeScoreCursor(0.5, id)}=`,
+    ])
+      expect(() => decodeScoreCursor(cursor), cursor).toThrow(/cursor/i);
   });
 });
 

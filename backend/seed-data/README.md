@@ -25,13 +25,13 @@ stops with an error if any record fails.
 
 ## Files
 
-| File                        | Contents                                                                                                                                                                 |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `issuers.json`              | Two fictional employers and one fictional bank                                                                                                                           |
-| `verifiers.json`            | Organisations that verify, with their verifier profiles and the template ids they use (enabled per id: the newest version is used, see below)                            |
-| `employees.json`            | Employment credential records (`claims` = credential subject)                                                                                                            |
-| `customers.json`            | KYC credential records (`claims` = credential subject)                                                                                                                   |
-| `verification-history.json` | **SYNTHETIC verification history** of Lanka Talent Bridge (`agency-a`): 30 final sessions. **Hand-written**, not produced by the generator (keep it when you regenerate) |
+| File                        | Contents                                                                                                                                                                                                 |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `issuers.json`              | Two fictional employers and one fictional bank                                                                                                                                                           |
+| `verifiers.json`            | Organisations that verify, with their verifier profiles and the template ids they use (enabled per id: the newest version is used, see below)                                                            |
+| `employees.json`            | Employment credential records (`claims` = credential subject)                                                                                                                                            |
+| `customers.json`            | KYC credential records (`claims` = credential subject)                                                                                                                                                   |
+| `verification-history.json` | **SYNTHETIC verification history** of Lanka Talent Bridge (`agency-a`): 36 final sessions (30 daily + 6 flagged activity). **Hand-written**, not produced by the generator (keep it when you regenerate) |
 
 Each record:
 
@@ -48,7 +48,7 @@ Each record:
 
 ## Verification history (synthetic)
 
-`verification-history.json` (`_synthetic: true`, Decision 045) gives the verifier portal's History page something to show: 30 **final** verification sessions of Lanka Talent Bridge (`agency-a`), one per day over the 30 days before `npm run db:seed` runs
+`verification-history.json` (`_synthetic: true`, Decision 045) gives the verifier portal's History page something to show: 30 **final** verification sessions of Lanka Talent Bridge (`agency-a`) (plus the six of "Flagged activity" below), one per day over the 30 days before `npm run db:seed` runs
 (`days_ago` 1–30, `time` in Asia/Colombo), started by its admin (10) and its officer (20):
 
 | Result    | Sessions | Detail                                                                                                                                  |
@@ -66,6 +66,17 @@ Each record:
 **Synthetic activity checks (Decision 088):** five checked sessions carry an `anomaly` (the result's anomaly fields and an `anomaly_scored` event right after the verified / rejected one, as the backend writes them; threshold 0.6421 and model `iforest-v1`), so that the verifier portal's
 activity check card and history filter show every state: `…001` accepted, suspicious 0.7342 (`hour_of_day`, `org_failure_rate_24h`; admin); `…029` accepted, suspicious 0.8123 (`org_sessions_1h` and two holder fields); `…030` accepted, normal 0.3012; `…002` rejected,
 normal 0.2876; `…027` accepted, Not Scored `timeout`. The others have none (as results from before scoring). A label that disagrees with its score is refused by the seed.
+
+**Flagged activity (Decision 089):** six more final sessions (`…031`–`…036`, all Employment verification, 36 in total) make the Flagged
+activity page demonstrable without the AI service. `…031`–`…035` are a burst three days ago (22:10–22:14; officer, `…034` admin;
+cancelled or expired, `…035` opened by a wallet) whose `session_created` events are scored suspicious in the BACKGROUND (an
+`anomaly_scored` event right after each, `created_anomaly`; 0.7118–0.9311; reasons `org_sessions_1h`, `org_seconds_since_last_session`,
+`hour_of_day`). `…036` (four days ago, officer, opened, then expired) has a normal `session_created` score (0.2411) and a
+`submission_refused` event (`session_closed`, 120 s later, `refusal`) scored suspicious 0.8847. Reviews (`reviews`, table
+`flagged_event_reviews`): `…029`'s result legitimate / known busy period (officer); `…031` legitimate / staff testing (officer);
+`…033` legitimate / staff testing (officer), then concern / suspected misuse (admin). So 8 flags (admin), 6 (officer); 5 and 3 New.
+The seed refuses a review of an event that is not suspicious and a category that does not belong to its decision; every event goes
+through `recordEvent()`, so the hash chain verifies (`npm run analytics:verify-chain`).
 
 ## Templates (enabled per id)
 

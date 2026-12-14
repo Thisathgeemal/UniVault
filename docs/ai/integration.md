@@ -150,9 +150,13 @@ cd backend; npx vitest run test/ai-features-parity.test.ts   # Node side
 - `GET /verifier/sessions/:id/result` returns `anomaly` (`docs/api/verification-sessions-api.md`). No score in the session, status,
   list or events answers (a test checks them).
 - `GET /verifier/sessions/history` (Decision 088): each item has `anomalyLabel` (`normal` | `suspicious` | `not_scored`, or `null` without
-  a result or for a result from before migration 0028) and the list takes `?anomaly=normal|suspicious|not_scored`. The **label only**: no
-  score, threshold, model, reasons or Not Scored reason (a test checks it). The scope rule is unchanged (an officer: their own sessions).
-- The export carries `event`, `scored_event` and the `anomaly_*` columns (pseudonymised event ids).
+  a result or for a result from before migration 0028) and the list takes `?anomaly=normal|suspicious|not_scored`. From Decision 089 also
+  `anomalyScore` / `anomalyThreshold` (numbers only: no model, reasons or Not Scored reason; a test checks it) and `?sort=anomaly_score`.
+  The scope rule is unchanged (an officer: their own sessions).
+- `GET /verifier/flagged-events`, `/summary` and `POST /verifier/flagged-events/:id/review` (Decision 089, §11): the events whose latest
+  score is suspicious, with their reviews (`flagged_event_reviews`, migration 0030).
+- The export carries `event`, `scored_event`, the `anomaly_*` columns (pseudonymised event ids) and, from Decision 089, `review_decision`
+  / `review_category` (§11).
 - `GET /api/v1/health`: `ai: { status: "ok" | "degraded" | "disabled", modelVersion, circuit }`. `ok` = the last probe answered and
   the circuit is closed. The AI never changes the HTTP status of `/health`.
 
@@ -179,7 +183,8 @@ host (the token travels in a header). See `docs/security/ai-service.md`.
 
 - The breaker and the queue are in-process: several backend instances each have their own; a restart loses queued background scores
   (they are not recorded as `queue_full`).
-- Background scores are not shown to staff anywhere yet (export only). The verifier portal shows the result's anomaly (§10).
+- Background scores are shown to staff on the Flagged activity page only when suspicious (§11); a normal background score is in the
+  export only. The verifier portal shows the result's anomaly (§10).
 - The reasons are approximate (model-iforest-v1.md §2.8) and the portal shows them as field-level sentences only.
 - The synchronous call holds the organisation's chain lock up to the timeout.
 
@@ -206,3 +211,37 @@ The verifier portal shows the synchronous score of a verification as an **activi
   and a test fails when a feature of feature set v1 or a request field has no words.
 - **Advisory in the UI too:** the card is parsed on its own (`activityCheckOf()`): a malformed payload is "unavailable", and a property test
   shows the banner, the checks and the shared details unchanged for any payload.
+
+## 11. Human review as feedback labels (Decision 089)
+
+Every suspicious flag can be reviewed by staff on the verifier portal's **Flagged activity** page
+([verifier-portal.md](../frontend/verifier-portal.md) §6.7). A review is a **decision** (`legitimate` | `concern`) and a **category** from
+a fixed list, never free text:
+
+| Decision     | Categories                                                    | Meaning for the model                                         |
+| ------------ | ------------------------------------------------------------- | ------------------------------------------------------------- |
+| `legitimate` | `known_busy_period`, `staff_testing`, `system_issue`, `other` | a **false positive** at the threshold (the category says why) |
+| `concern`    | `suspected_misuse`, `system_issue`, `other`                   | a **true positive** (or at least a justified flag)            |
+
+- **Stored:** `flagged_event_reviews` (migration 0030), append-only; the latest review of an event counts, earlier ones are kept (a
+  changed mind stays visible). The reviewer is a staff id of the organisation (never exported).
+- **Exported:** `npm run analytics:export` adds `review_decision` and `review_category` to the row of the REVIEWED event (the
+  `session_created`, `verified`, `rejected` or `submission_refused` event the score is of; null on its `anomaly_scored` row and on events
+  without a review). Labels only; the data dictionary (`.dictionary.json`, `docs/analytics/verification-events.md`) describes them.
+
+**Real-world false positive rate.** Decision 081 measured the FPR on a synthetic test split. With reviews, real use can be
+measured too, per model version and per category:
+
+- the share of `legitimate` among reviewed flags = the **false discovery rate** of flagging (1 − precision); the categories say why
+  (e.g. how many flags were staff testing or a known busy period);
+- the FPR itself = false flags / all normal events. A **lower bound** over a period is (flags reviewed `legitimate`) / (scored events
+  − flags reviewed `concern`): unreviewed flags may be false too.
+
+Caveats: reviews are not a random sample (staff review what they choose), unreviewed flags are unknown, and normal scores are never
+reviewed (false negatives stay invisible). A report states the review coverage (reviewed / flagged) next to any rate. Nothing in the
+pipeline computes this yet (future work).
+
+**Retraining.** A future `dataset-v3` can read the export's review columns: `legitimate` flags are real normal traffic that the model
+found unusual (useful as hard normal examples for training or for choosing the threshold on validation), `concern` flags are real
+labelled anomalies (for the evaluation split only; Isolation Forest is trained on normal rows). Any such use is a new dataset version
+with its own manifest and a new model version (Decisions 073, 077–080, 081); the test split of dataset v2 stays spent.

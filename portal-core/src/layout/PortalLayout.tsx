@@ -2,7 +2,7 @@
  * Layout route for everything except /login: a session is required (RequireAuth), then the page is framed
  * with the shared AppShell. The sidebar is built from the portal's routes, the same list the guards use.
  */
-import { AppShell, type RoleTag } from '@univault/portal-ui';
+import { AppShell, type RoleTag, type SidebarBadge } from '@univault/portal-ui';
 import { useTranslation } from 'react-i18next';
 import { Outlet, useLocation } from 'react-router';
 import { usePortalAuth } from '../auth/auth-context.js';
@@ -16,15 +16,28 @@ export interface PortalLayoutProps {
   routes: readonly PortalRoute[];
   /** Icon of the role tag, the only visual difference between the portals (Decision 024). */
   roleTagIcon: RoleTag['icon'];
+  /**
+   * The portal's menu counts, by route id (e.g. new flags to review). A HOOK, called once per render of the frame
+   * (inside the session and the query client): give the same function every time.
+   */
+  useSidebarBadges?: () => Readonly<Record<string, SidebarBadge | undefined>>;
 }
+
+const noBadges = (): Readonly<Record<string, SidebarBadge | undefined>> => ({});
 
 export function PortalLayout(props: PortalLayoutProps) {
   const { user } = usePortalAuth();
   return <RequireAuth>{user ? <Frame {...props} user={user} /> : null}</RequireAuth>;
 }
 
-function Frame({ routes, roleTagIcon, user }: PortalLayoutProps & { user: StaffUser }) {
+function Frame({
+  routes,
+  roleTagIcon,
+  useSidebarBadges = noBadges,
+  user,
+}: PortalLayoutProps & { user: StaffUser }) {
   const { t } = useTranslation();
+  const badges = useSidebarBadges();
   const auth = usePortalAuth();
   const location = useLocation();
   return (
@@ -47,6 +60,7 @@ function Frame({ routes, roleTagIcon, user }: PortalLayoutProps & { user: StaffU
           label: t(route.labelKey),
           icon: route.icon,
           roles: route.roles,
+          ...(badges[route.id] ? { badge: badges[route.id]! } : {}),
         })),
         currentRole: user.role,
         activePath: location.pathname,

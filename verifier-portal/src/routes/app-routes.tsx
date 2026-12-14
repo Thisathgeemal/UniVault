@@ -8,6 +8,7 @@ import {
   Activity,
   Building2,
   FileCheck2,
+  Flag,
   History,
   LayoutDashboard,
   ScanSearch,
@@ -19,6 +20,7 @@ export type RouteId =
   | 'newVerification'
   | 'activeVerifications'
   | 'verificationHistory'
+  | 'flaggedActivity'
   | 'requestTemplates'
   | 'profile'
   | 'staff';
@@ -56,6 +58,14 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: '/history',
     labelKey: 'nav.verificationHistory',
     icon: History,
+    roles: EVERYONE,
+  },
+  {
+    // Decision 089: both roles (an officer sees the flags of their own sessions); the menu shows the new ones' count
+    id: 'flaggedActivity',
+    path: '/flagged',
+    labelKey: 'nav.flaggedActivity',
+    icon: Flag,
     roles: EVERYONE,
   },
   {

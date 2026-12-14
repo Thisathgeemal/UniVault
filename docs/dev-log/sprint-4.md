@@ -250,62 +250,99 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 - **Blockers:** None.
 - **Evidence:** [s4-risk-badges-guide.md](evidence/s4-risk-badges-guide.md) (9 screenshots, to be taken).
 
+### Mon 14 Dec (flagged activity: score and sort in history, event-level review)
+
+- **Done:** **Decision 089 (flagged activity is an event-level review list with fixed review decisions and categories).**
+  [verifier-portal.md](../frontend/verifier-portal.md) §6.5 and §6.7, [verifier-api.md](../api/verifier-api.md) §6b,
+  [integration.md](../ai/integration.md) §11, migration 0030.
+  - **Step 0.** Synchronous scores (`verified` / `rejected`) are stored twice: on `verification_results.anomaly_*` and as an appended
+    `anomaly_scored` event; background scores (`session_created`, `submission_refused`) ONLY as the `anomaly_scored` event, linked by
+    `scored_event_id` in the same chain. The latest result of an event = its `anomaly_scored` row with the highest `chain_seq`. The
+    history list returned the label only; `GET /verifier/events` (admin) has no anomaly data at all.
+  - **Backend.** History items carry `anomalyScore` / `anomalyThreshold` (only when scored) and `?sort=anomaly_score` (score
+    descending, unscored last, keyset cursor `{v,k:'s',s,i}` with the id as tie-break). New `flagged-events.ts`: `GET
+/verifier/flagged-events` (latest score suspicious; `from`, `to`, `type`, `review`, cursor; admin org-wide, officer only events of
+    sessions they started), `/summary` (`newCount`), `POST /:eventId/review` (decision + category, the category must belong to the
+    decision; 404 outside the scope; an info log line with ids and codes). Migration 0030: append-only `flagged_event_reviews` (no FK on
+    `event_id`, so the event purge still works). The export has `review_decision` / `review_category` (labels only).
+  - **Seed.** Lanka Talent Bridge gets a burst of five `session_created` flags (sessions 031–035, 22:10–22:14), a flagged
+    `submission_refused` (036) and reviews (one flag reviewed twice: legitimate, then concern), consistent with the CHECKs and the chain.
+  - **Portal.** History: Score column ("0.81", tooltip "Flagged above 0.62", "—" when not scored) and a Sort select (`?sort=score`).
+    New page **Flagged activity** (`/flagged`): filters in the URL, table + cards, event words, score + threshold, reason words, neutral
+    review badges, a detail dialog with the review form and a link to the session; the menu shows a count of New flags (portal-ui
+    `Sidebar` badge, portal-core `useSidebarBadges`). EN + SI.
+  - **Tests.** Backend `flagged-events.test.ts` (23: what is flagged, scope, filters, paging, reviews, append-only at the DB level,
+    summary, export columns, no network hint or credential activity), score sort in `verification-history.test.ts`; portal
+    `flagged.test.tsx` (27); `e2e/flagged-activity.spec.ts` (3).
+- **Found and fixed:** a drizzle `alias()` inside a raw `sql` subquery renders as the bare alias name (`FROM "later_score"`): the
+  subquery names its table explicitly. A badge as two inline spans ran the label and the count together in the link's name: the link has
+  an `aria-label` and the pill is hidden. With the `New` filter a saved review removed the row and emptied the dialog: the dialog keeps the event it
+  opened with.
+- **Next:** screenshots; Sinhala review of the `flagged` section and the new `activity` keys.
+- **Blockers:** None.
+- **Evidence:** [s4-flagged-guide.md](evidence/s4-flagged-guide.md) (11 screenshots, to be taken).
+
 ## Backlog
 
 - ~~Backend integration of the AI service~~ (done 13 Dec, Decisions 082–084; the portal flag done 14 Dec, Decision 088); still open: a shared breaker
-  and queue across backend instances (both in-process today), scores of background events in an API (export only today).
+  and queue across backend instances (both in-process today). Background flags shown and reviewed since 14 Dec (Decision 089).
 - Feature set v2 with fixed caps (burst and multi-verifier saturate under v1's learned caps), then iforest-v2.
 - Signed model manifest (today: SHA-256 in a manifest from the same repository).
-- A real labelled sample to estimate the real-data FPR (not estimable from the test split: no real rows).
+- A real labelled sample to estimate the real-data FPR (not estimable from the test split: no real rows); staff reviews (Decision 089)
+  now collect labels, the estimate itself is not computed yet (integration.md §11).
 - Event-level labels vs org-level context: decide whether flags near an episode count as false positives.
 - ~~Shared test vector~~: done as the golden fixtures (Decision 084).
 - Issuer-portal screens for recovery cases (open, approve, refresh, cancel; API only today); holder self-service recovery stays
   future work (device-recovery.md §8).
 - Sinhala review: wallet `status.deactivated` / `detail.status.deactivated`, verifier portal `reasons.holder_binding.holder_key_deactivated`
-  and `result.checks.sub.holder_key_active`, issuer portal `*.reasons.device_lost`; verifier portal `activity.*` (Decision 088).
+  and `result.checks.sub.holder_key_active`, issuer portal `*.reasons.device_lost`; verifier portal `activity.*` (Decision 088), `flagged.*` and `nav.flaggedActivity` (Decision 089).
 
 ## Testing evidence
 
-| Date   | Suite                                                                               | Result                                                                                                                                |
-| ------ | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| 9 Dec  | ai-service (ruff, mypy, pytest + coverage)                                          | clean, clean, 191 passed, 99.78 % (statements and branches)                                                                           |
-| 9 Dec  | Backend AI contract test                                                            | 59 passed                                                                                                                             |
-| 9 Dec  | Backend (lint, typecheck, `npm test`)                                               | clean, clean, 2089 passed (57 files, 18 min)                                                                                          |
-| 9 Dec  | ai-service with pipeline (ruff, mypy, pytest + coverage)                            | clean, clean, 315 passed, 99.05 % (app + pipeline)                                                                                    |
-| 9 Dec  | Backend (lint, typecheck, `test:coverage`)                                          | clean, clean, 2118 passed (58 files); 95.03 / 92.89 / 96.79 / 95.15 %; new files 100 % statements                                     |
-| 9 Dec  | Dataset v1, two runs with seed 20261209                                             | identical SHA-256 of every file; validation PASSED                                                                                    |
-| 9 Dec  | `db:seed` on a fresh database, `check:secrets`                                      | OK, OK                                                                                                                                |
-| 12 Dec | Backend (lint, typecheck, `npm test`)                                               | clean, clean; first run 1 failed (`verification-events.test.ts` allow-list `COLUMNS` lacked the two 0027 columns, fixed), 2141 passed |
-| 12 Dec | Backend `test:coverage` (full rerun after the fix)                                  | 2142 passed (59 files); 95.06 / 92.92 / 96.79 / 95.16 %                                                                               |
-| 12 Dec | ai-service (ruff, format, mypy, pytest + coverage)                                  | clean, clean, clean, 491 passed, 99.04 % (app + pipeline + features)                                                                  |
-| 12 Dec | Dataset v2 and feature set v1, two independent runs (export of 12 Dec, 2 real rows) | identical file hashes (dataset manifest differs in `generated_at` only); features-v1 byte-identical                                   |
-| 12 Dec | waitress on 127.0.0.1:5001, contract 1.2 examples                                   | health 0.3.0 / 1.2, transformer loaded; burst 0.8808 (anomaly), first session and normal 0.018                                        |
-| 12 Dec | `db:seed` on a fresh database, `check:secrets`                                      | OK, OK                                                                                                                                |
-| 13 Dec | ai-service with model (ruff, format, mypy, pytest + coverage)                       | clean, clean, clean (63 files), 623 passed + 1 xfail (burst limitation), 99.28 %; model/ 99–100 %                                     |
-| 13 Dec | `model.train`, two runs                                                             | identical output files; manifest differs in `trained_at` only; model sha256 70d51747…85fa                                             |
-| 13 Dec | waitress on 127.0.0.1:5001 with `AI_MODEL_DIR`                                      | model verified at start; health 0.4.0 / iforest-v1; normal 0.5094, burst 0.5178 (not flagged), edge-max 0.7359 (flagged)              |
-| 13 Dec | Backend AI contract test, `check:secrets`                                           | 93 passed, OK                                                                                                                         |
-| 13 Dec | ai-service with evaluation (ruff, format, mypy, pytest + coverage)                  | clean, clean, clean (76 files), 685 passed + 1 xfail, 98.83 %; evaluation/ 94–100 %                                                   |
-| 13 Dec | `evaluation.run`, two runs                                                          | results.json, 8 tables and 10 figures byte-identical; report and metadata differ in the timestamp only                                |
-| 13 Dec | Notebook executed headless (nbconvert, kernel python3) + HTML export                | 11 sections, 10 figures with alt text, no errors                                                                                      |
-| 13 Dec | `check:secrets`, git status                                                         | OK; no .env, keys, exports, .venv or coverage output; largest new file 6.4 MB                                                         |
-| 13 Dec | Backend (lint, typecheck, `npm test`)                                               | clean, clean, 2240 passed + 3 skipped (64 files + 1 skipped: the real-service integration test)                                       |
-| 13 Dec | Backend `test:coverage`                                                             | 95.17 / 93.2 / 96.61 / 95.34 %; ai-client 97.5 %, ai-features 98.24 %, anomaly-scoring 94.02 % branches                               |
-| 13 Dec | ai-service (ruff, format, mypy, pytest + coverage)                                  | clean, clean, clean (78 files), 690 passed + 1 xfail, 98.90 %; golden.py 100 %                                                        |
-| 13 Dec | `evidence:ai-integration`, AI up then stopped; `analytics:verify-chain`             | 5 / 5 normal; 8 / 8 accepted Not Scored (2 unavailable, 6 circuit_open); all chains OK                                                |
-| 13 Dec | `perf:e2e --runs 30`, AI on and off                                                 | 30 / 30 accepted each; added handling p50 19.2 ms, p95 29.3 ms; AI call 8.0 / 15.0 ms                                                 |
-| 13 Dec | `db:seed` on a fresh database, `check:secrets`, git status                          | OK, OK; no .env, keys, data key, exports, .venv, coverage or bundles                                                                  |
-| 13 Dec | Recovery: backend (lint, typecheck, `npm test`)                                     | clean, clean, 2270 passed + 3 skipped (66 files)                                                                                      |
-| 13 Dec | Recovery: backend `test:coverage` (after 3 more tests)                              | 2273 passed; 95.11 / 93.17 / 95.83 / 95.31 %; recovery-cases.service 94.82 %, routes 100 %, events-server 90.76 % branches            |
-| 13 Dec | Recovery: `test:security`, `test:security-report`                                   | 3 / 3 suites (18 + 21 + 20); 20 / 20 scenarios, SEC-RECOVERY-01 L2 + L3 PASS                                                          |
-| 13 Dec | Recovery: wallet (lint, typecheck, `test:coverage --maxWorkers=4`)                  | clean, clean, 2503 passed (58 suites), 97.46 % branches; status 100 %, live-channel 94.73 %, sync 97.36 %                             |
-| 13 Dec | Recovery: verifier portal (lint, typecheck, `test:coverage`)                        | clean, clean, 274 passed; 99.62 / 99.28 / 99.23 / 99.86 %                                                                             |
-| 13 Dec | Recovery: issuer portal tests; ai-service contract parity                           | 529 passed; 95 passed                                                                                                                 |
-| 13 Dec | `evidence:device-recovery` (throwaway backend :4300, fresh seed)                    | 11 / 11 steps OK; audit 7 events; case completed                                                                                      |
-| 13 Dec | Recovery: `db:seed` on a fresh database, `check:secrets`, git status                | OK, OK; no .env, keys, data key, exports, .venv, coverage or bundles; not committed                                                   |
-| 14 Dec | Backend (lint, typecheck, changed files, `npm test`, `test:coverage`)               | clean, clean, 163 passed (6 files), 2287 passed + 3 skipped (66 files); 95.11 / 93.2 / 95.84 / 95.31 %                                |
-| 14 Dec | Verifier portal (lint, typecheck, `test:coverage`, all e2e)                         | clean, clean, 385 passed; 99.65 / 99.34 / 99.29 / 99.87 % (`src/anomaly` 100 %); 26 e2e passed                                        |
-| 14 Dec | portal-ui (status colour allow-list), `check:secrets`                               | 102 passed, OK                                                                                                                        |
+| Date   | Suite                                                                                                          | Result                                                                                                                                |
+| ------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 9 Dec  | ai-service (ruff, mypy, pytest + coverage)                                                                     | clean, clean, 191 passed, 99.78 % (statements and branches)                                                                           |
+| 9 Dec  | Backend AI contract test                                                                                       | 59 passed                                                                                                                             |
+| 9 Dec  | Backend (lint, typecheck, `npm test`)                                                                          | clean, clean, 2089 passed (57 files, 18 min)                                                                                          |
+| 9 Dec  | ai-service with pipeline (ruff, mypy, pytest + coverage)                                                       | clean, clean, 315 passed, 99.05 % (app + pipeline)                                                                                    |
+| 9 Dec  | Backend (lint, typecheck, `test:coverage`)                                                                     | clean, clean, 2118 passed (58 files); 95.03 / 92.89 / 96.79 / 95.15 %; new files 100 % statements                                     |
+| 9 Dec  | Dataset v1, two runs with seed 20261209                                                                        | identical SHA-256 of every file; validation PASSED                                                                                    |
+| 9 Dec  | `db:seed` on a fresh database, `check:secrets`                                                                 | OK, OK                                                                                                                                |
+| 12 Dec | Backend (lint, typecheck, `npm test`)                                                                          | clean, clean; first run 1 failed (`verification-events.test.ts` allow-list `COLUMNS` lacked the two 0027 columns, fixed), 2141 passed |
+| 12 Dec | Backend `test:coverage` (full rerun after the fix)                                                             | 2142 passed (59 files); 95.06 / 92.92 / 96.79 / 95.16 %                                                                               |
+| 12 Dec | ai-service (ruff, format, mypy, pytest + coverage)                                                             | clean, clean, clean, 491 passed, 99.04 % (app + pipeline + features)                                                                  |
+| 12 Dec | Dataset v2 and feature set v1, two independent runs (export of 12 Dec, 2 real rows)                            | identical file hashes (dataset manifest differs in `generated_at` only); features-v1 byte-identical                                   |
+| 12 Dec | waitress on 127.0.0.1:5001, contract 1.2 examples                                                              | health 0.3.0 / 1.2, transformer loaded; burst 0.8808 (anomaly), first session and normal 0.018                                        |
+| 12 Dec | `db:seed` on a fresh database, `check:secrets`                                                                 | OK, OK                                                                                                                                |
+| 13 Dec | ai-service with model (ruff, format, mypy, pytest + coverage)                                                  | clean, clean, clean (63 files), 623 passed + 1 xfail (burst limitation), 99.28 %; model/ 99–100 %                                     |
+| 13 Dec | `model.train`, two runs                                                                                        | identical output files; manifest differs in `trained_at` only; model sha256 70d51747…85fa                                             |
+| 13 Dec | waitress on 127.0.0.1:5001 with `AI_MODEL_DIR`                                                                 | model verified at start; health 0.4.0 / iforest-v1; normal 0.5094, burst 0.5178 (not flagged), edge-max 0.7359 (flagged)              |
+| 13 Dec | Backend AI contract test, `check:secrets`                                                                      | 93 passed, OK                                                                                                                         |
+| 13 Dec | ai-service with evaluation (ruff, format, mypy, pytest + coverage)                                             | clean, clean, clean (76 files), 685 passed + 1 xfail, 98.83 %; evaluation/ 94–100 %                                                   |
+| 13 Dec | `evaluation.run`, two runs                                                                                     | results.json, 8 tables and 10 figures byte-identical; report and metadata differ in the timestamp only                                |
+| 13 Dec | Notebook executed headless (nbconvert, kernel python3) + HTML export                                           | 11 sections, 10 figures with alt text, no errors                                                                                      |
+| 13 Dec | `check:secrets`, git status                                                                                    | OK; no .env, keys, exports, .venv or coverage output; largest new file 6.4 MB                                                         |
+| 13 Dec | Backend (lint, typecheck, `npm test`)                                                                          | clean, clean, 2240 passed + 3 skipped (64 files + 1 skipped: the real-service integration test)                                       |
+| 13 Dec | Backend `test:coverage`                                                                                        | 95.17 / 93.2 / 96.61 / 95.34 %; ai-client 97.5 %, ai-features 98.24 %, anomaly-scoring 94.02 % branches                               |
+| 13 Dec | ai-service (ruff, format, mypy, pytest + coverage)                                                             | clean, clean, clean (78 files), 690 passed + 1 xfail, 98.90 %; golden.py 100 %                                                        |
+| 13 Dec | `evidence:ai-integration`, AI up then stopped; `analytics:verify-chain`                                        | 5 / 5 normal; 8 / 8 accepted Not Scored (2 unavailable, 6 circuit_open); all chains OK                                                |
+| 13 Dec | `perf:e2e --runs 30`, AI on and off                                                                            | 30 / 30 accepted each; added handling p50 19.2 ms, p95 29.3 ms; AI call 8.0 / 15.0 ms                                                 |
+| 13 Dec | `db:seed` on a fresh database, `check:secrets`, git status                                                     | OK, OK; no .env, keys, data key, exports, .venv, coverage or bundles                                                                  |
+| 13 Dec | Recovery: backend (lint, typecheck, `npm test`)                                                                | clean, clean, 2270 passed + 3 skipped (66 files)                                                                                      |
+| 13 Dec | Recovery: backend `test:coverage` (after 3 more tests)                                                         | 2273 passed; 95.11 / 93.17 / 95.83 / 95.31 %; recovery-cases.service 94.82 %, routes 100 %, events-server 90.76 % branches            |
+| 13 Dec | Recovery: `test:security`, `test:security-report`                                                              | 3 / 3 suites (18 + 21 + 20); 20 / 20 scenarios, SEC-RECOVERY-01 L2 + L3 PASS                                                          |
+| 13 Dec | Recovery: wallet (lint, typecheck, `test:coverage --maxWorkers=4`)                                             | clean, clean, 2503 passed (58 suites), 97.46 % branches; status 100 %, live-channel 94.73 %, sync 97.36 %                             |
+| 13 Dec | Recovery: verifier portal (lint, typecheck, `test:coverage`)                                                   | clean, clean, 274 passed; 99.62 / 99.28 / 99.23 / 99.86 %                                                                             |
+| 13 Dec | Recovery: issuer portal tests; ai-service contract parity                                                      | 529 passed; 95 passed                                                                                                                 |
+| 13 Dec | `evidence:device-recovery` (throwaway backend :4300, fresh seed)                                               | 11 / 11 steps OK; audit 7 events; case completed                                                                                      |
+| 13 Dec | Recovery: `db:seed` on a fresh database, `check:secrets`, git status                                           | OK, OK; no .env, keys, data key, exports, .venv, coverage or bundles; not committed                                                   |
+| 14 Dec | Backend (lint, typecheck, changed files, `npm test`, `test:coverage`)                                          | clean, clean, 163 passed (6 files), 2287 passed + 3 skipped (66 files); 95.11 / 93.2 / 95.84 / 95.31 %                                |
+| 14 Dec | Verifier portal (lint, typecheck, `test:coverage`, all e2e)                                                    | clean, clean, 385 passed; 99.65 / 99.34 / 99.29 / 99.87 % (`src/anomaly` 100 %); 26 e2e passed                                        |
+| 14 Dec | portal-ui (status colour allow-list), `check:secrets`                                                          | 102 passed, OK                                                                                                                        |
+| 14 Dec | Flagged activity: backend (lint, typecheck, `npm test`, `test:coverage`)                                       | clean, clean, 2317 passed + 3 skipped (67 files); 95.19 / 93.22 / 95.93 / 95.41 %; flagged-events.ts 98.83 % statements               |
+| 14 Dec | Flagged activity: verifier portal (lint, typecheck, `test:coverage`, all e2e)                                  | clean, clean, 412 passed; 99.71 / 99.43 / 99.41 / 99.89 %; 29 e2e passed                                                              |
+| 14 Dec | Flagged activity: portal-ui, portal-core (`test:coverage`)                                                     | 104 passed; 68 passed, 98.65 / 94.77 / 98.33 / 99.47 %                                                                                |
+| 14 Dec | Flagged activity: `db:seed` on a fresh database (twice), `analytics:verify-chain`, `check:secrets`, git status | OK, idempotent; 1 chain OK (133 events); OK; no .env, keys, data key, exports, .venv, coverage or bundles; not committed              |
 
 ## Sprint review (Sun 13 Dec)
 

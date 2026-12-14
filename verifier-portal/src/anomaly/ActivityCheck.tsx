@@ -10,8 +10,10 @@
  *   reasons generic, never a number).
  * - `ActivityCheckCompact` (history detail) has only the label of the history list: no score, no reasons.
  * - `ActivityBadge` (history list): a small icon + word.
+ * - `ActivityScore` (history list and Flagged activity, Decision 089): the score with two decimals in plain text (never a
+ *   colour of its own) and a tooltip "Flagged above 0.62"; a dash without a score.
  */
-import { cn, StatusBadge } from '@univault/portal-ui';
+import { cn, StatusBadge, Tooltip } from '@univault/portal-ui';
 import { CircleCheck, CircleMinus, Info, TriangleAlert, type LucideIcon } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -164,6 +166,40 @@ export function ActivityCheckCompact({ label }: { label: HistoryAnomalyLabel | n
       ) : null}
       <p className="text-body-sm">{t('activity.unaffectedCompact')}</p>
     </Frame>
+  );
+}
+
+/** A score as "0.81" with "Flagged above 0.62" on hover and focus (and for screen readers); a dash without one. */
+export function ActivityScore({
+  score,
+  threshold,
+}: {
+  score: number | null;
+  threshold: number | null;
+}) {
+  const { t } = useTranslation();
+  if (score === null || threshold === null)
+    return (
+      <span className="text-body-sm text-text-muted" data-activity-score-cell="none">
+        <span aria-hidden="true">—</span>
+        <span className="sr-only">{t('activity.noScore')}</span>
+      </span>
+    );
+  return (
+    <Tooltip content={t('activity.scoreTooltip', { threshold: formatScore(threshold) })}>
+      {(trigger) => (
+        // focusable so that the tooltip can be reached with the keyboard
+        <span
+          {...trigger}
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a tooltip trigger must take focus
+          tabIndex={0}
+          data-activity-score-cell={formatScore(score)}
+          className="rounded-sm font-mono text-body-sm tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+        >
+          {formatScore(score)}
+        </span>
+      )}
+    </Tooltip>
   );
 }
 

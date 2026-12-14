@@ -282,7 +282,7 @@ describe('synchronous scoring of verified / rejected (advisory only)', () => {
     });
   });
 
-  it('no score in the session, status, list or events answers; the history has the label only (Decision 088)', async () => {
+  it('no score in the session, status, list or events answers; the history has the label and score only (Decisions 088, 089)', async () => {
     const { w, ai } = await setUp();
     ai.next = SUSPICIOUS;
     const { session } = await verify(w, 'accept');
@@ -300,13 +300,20 @@ describe('synchronous scoring of verified / rejected (advisory only)', () => {
     }
     const history = await request(w.t.app).get('/api/v1/verifier/sessions/history').set(auth);
     expect(history.status).toBe(200);
-    const item = (history.body.items as { id: string; anomalyLabel: unknown }[]).find(
-      (i) => i.id === session.sessionId,
-    );
+    const item = (
+      history.body.items as {
+        id: string;
+        anomalyLabel: unknown;
+        anomalyScore: unknown;
+        anomalyThreshold: unknown;
+      }[]
+    ).find((i) => i.id === session.sessionId);
     expect(item?.anomalyLabel).toBe('suspicious');
-    // never the score, the threshold, the model or the reasons
+    expect(typeof item?.anomalyScore).toBe('number');
+    expect(typeof item?.anomalyThreshold).toBe('number');
+    // never the model or the reasons
     expect(JSON.stringify(history.body)).not.toMatch(
-      /iforest|threshold|"score"|anomalyScore|org_sessions_1h|hour_of_day|reasons/i,
+      /iforest|org_sessions_1h|hour_of_day|reasons/i,
     );
   });
 });

@@ -103,6 +103,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [086](#decision-086-a-recovered-devices-holder-keys-are-deactivated-and-refused-everywhere)                                                                         | A recovered device's holder keys are deactivated and refused everywhere                                                                                 | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-WAL-04, FR-VER-02                                          |
 | [087](#decision-087-the-reason-device_lost-is-told-to-the-key-holder-and-the-issuer-only)                                                                           | The reason `device_lost` is told to the key holder and the issuer only                                                                                  | Sun 13 Dec 2026 | S4                       | Accepted                 | FR-WAL-04, NFR-08                                             |
 | [088](#decision-088-an-anomaly-is-an-advisory-amber-activity-check-below-the-outcome-holder-reasons-stay-generic)                                                   | An anomaly is an advisory amber activity check below the outcome; holder reasons stay generic                                                           | Mon 14 Dec 2026 | S5                       | Accepted                 | FR-VER-04, NFR-02, NFR-08                                     |
+| [089](#decision-089-flagged-activity-is-an-event-level-review-list-with-fixed-review-decisions-and-categories)                                                      | Flagged activity is an event-level review list with fixed review decisions and categories                                                               | Mon 14 Dec 2026 | S5                       | Accepted                 | FR-VER-04, NFR-02, NFR-08                                     |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -5459,3 +5460,80 @@ hour"), they would tell one verifier what the holder did elsewhere. The design s
 - A new request field or feature needs words in both languages (test), and a holder-side one must be added to the holder list.
 - The seed history carries five synthetic activity checks (every state) for the demo and the e2e test.
 - Sinhala texts of the card need native-speaker review (verifier-portal.md §7).
+
+## Decision 089: Flagged activity is an event-level review list with fixed review decisions and categories
+
+- **Date:** Mon 14 Dec 2026
+- **Sprint:** S5
+- **Status:** Accepted (14 Dec 2026)
+- **Requirements:** FR-VER-04, NFR-02 (Sinhala), NFR-08 (privacy)
+- **Related:** Decisions 045, 062, 063, 069, 071, 082, 083, 088
+- **Evidence:** `backend/migrations/0030_flagged_event_reviews.sql`, `backend/src/services/flagged-events.ts`,
+  `backend/src/services/verification-history.ts`, `backend/test/flagged-events.test.ts`, `backend/test/verification-history.test.ts`,
+  `verifier-portal/src/pages/FlaggedPage.tsx`, `verifier-portal/src/api/flagged.ts`, `verifier-portal/test/flagged.test.tsx`,
+  `verifier-portal/e2e/flagged-activity.spec.ts`, docs/ai/integration.md §11, `docs/dev-log/evidence/s4-flagged-guide.md`
+
+### Context
+
+Decision 088 shows a verification's activity check on its result page and the LABEL in the history. Two gaps remained. (1) Most of
+what the model scores in the background is not a finished verification: a burst of new sessions (`session_created`) or a refused
+answer (`submission_refused`) has no result page, so a flag on it was visible nowhere. (2) Nobody could say what a flag turned out to
+be. Without that, the model's real-world false positive rate is unknown: the FPR of Decision 081 was measured on synthetic data only,
+and a retrained model (iforest-v2) has no real labels to learn from. Staff also asked to sort the history by how unusual a verification
+was, which needs the score in the list.
+
+### Options
+
+1. Session-level only (flag a session when any of its events is suspicious). Rejected: a refused answer may have no session, and the
+   reviewer would not know which step was unusual.
+2. A review with free text. Rejected: free text invites personal data (names, NIC numbers) into a table that is exported for training,
+   and it cannot be counted.
+3. **An event-level list of the events whose LATEST anomaly result is suspicious, an append-only review per event with a decision and a
+   category from fixed lists, and the score (numbers only) in the history.**
+
+### Decision
+
+- **What is flagged:** a verification event whose latest `anomaly_scored` event (highest `chain_seq` for its `scored_event_id`, same
+  chain) has `anomaly_label = suspicious`. A later normal score clears the flag; a later suspicious one replaces the score shown. Any
+  scored type is listed (today `session_created`, `verified`, `rejected`, `submission_refused`).
+- **API:** `GET /verifier/flagged-events?from&to&type&review&limit&cursor` (newest first by `occurred_at`, then id; keyset cursor
+  `{v,o,i}`, canonical only), `GET /verifier/flagged-events/summary` → `{ newCount }`, `POST /verifier/flagged-events/:eventId/review`
+  `{ decision, category }`. An item: event id, time, type, session id and 8-character reference (or null), template name / version,
+  credential type, score, threshold, model version, reason FIELD names, scored time, and the review (`state` new | reviewed_legitimate |
+  reviewed_concern, category, reviewer's display name, time, number of reviews). **Never** the network hint, the credential activity
+  counts, hashes, chain positions, staff ids or free text.
+- **Scope:** an administrator sees and reviews the organisation's flags (its own chain only, never the platform chain); an officer only
+  the flags of events of sessions they started (the session scope of Decision 045). An event without a session is the administrators'.
+  Anything else is the same 404 `FLAGGED_EVENT_NOT_FOUND` as an unknown id.
+- **Reviews (migration 0030, `flagged_event_reviews`):** append-only (trigger); the latest row per event is shown, earlier ones are kept
+  as its history. Decisions `legitimate` | `concern`; categories `known_busy_period`, `staff_testing`, `system_issue`, `other`
+  (legitimate) and `suspected_misuse`, `system_issue`, `other` (concern): the API refuses a category that does not go with the decision
+  (400) and a CHECK repeats it. The reviewer is a staff member of the event's organisation (composite foreign key). No free text, no
+  note. `event_id` has no foreign key, so the event purge (Decision 064) is never blocked; a review of a purged event is a label without
+  its event. Each review is also logged (ids, decision, category).
+- **Export:** `npm run analytics:export` gains `review_decision` and `review_category` (the latest review of the event; labels only,
+  never the reviewer), for real-world FPR estimation and a future training set (docs/ai/integration.md §11).
+- **History:** items carry `anomalyScore` and `anomalyThreshold` (numbers of a scored result, else null); `sort=completed_at` (default) |
+  `anomaly_score` (highest first, unscored last, ties by id; its own cursor `{v,k:"s",s,i}`, a cursor of the other order is a 400). The
+  model and the reasons stay on the result page. This relaxes Decision 088's "label only" for the score and threshold.
+- **Portal:** a Score column ("0.81", tooltip "Flagged above 0.64", a dash without a score) and Sort (Newest first / Highest score
+  first, `?sort=score`); a **Flagged activity** page (`/flagged`, both roles) with filters in the URL, a table / cards, the reasons
+  through the shared reason texts (holder reasons generic), review states in NEUTRAL styles (amber only for the "Unusual" badge of the
+  detail panel), a detail panel with the Review form and a link to the verification; the menu item shows the number of new flags.
+
+### Reason
+
+- The event is the unit the model scores; listing events is the only way to show background flags and to attach a label to exactly
+  what was scored.
+- Fixed categories are countable (FPR by category, "staff testing" as a known false positive) and cannot carry personal data.
+- Append-only reviews keep disagreement visible (an officer's "legitimate" later overruled by an administrator's "concern").
+- An officer reviews their own verifications only, the same rule as everything else of a session (Decision 045).
+
+### Consequences
+
+- Real-world review labels accumulate from now on: the share of `legitimate` among reviewed flags is an estimate of the real-world false
+  positive rate at the threshold (biased towards what staff chose to review; the dataset and model docs must say so).
+- A new decision or category needs a migration (CHECK) and words in both languages.
+- The seed history adds a late-evening burst of new sessions, a refused late submission and four reviews so the page is demonstrable
+  without the AI service.
+- Sinhala texts of the page need native-speaker review (verifier-portal.md §7).

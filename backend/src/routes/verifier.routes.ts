@@ -9,9 +9,20 @@ import { AppError } from '../lib/errors.js';
 import { getValidated, validate } from '../middleware/validate.js';
 import { listPortalStaff } from '../services/organisation-staff.service.js';
 import { EVENTS_MAX_LIMIT, listOrganisationEvents } from '../services/verification-events-api.js';
-import { VERIFICATION_EVENT_OUTCOMES, VERIFICATION_EVENT_TYPES } from '../db/schema.js';
+import {
+  FLAGGED_REVIEW_CATEGORIES,
+  FLAGGED_REVIEW_DECISIONS,
+  VERIFICATION_EVENT_OUTCOMES,
+  VERIFICATION_EVENT_TYPES,
+} from '../db/schema.js';
+import {
+  createFlaggedEvents,
+  FLAGGED_MAX_LIMIT,
+  FLAGGED_REVIEW_STATES,
+} from '../services/flagged-events.js';
 import {
   HISTORY_ANOMALY_LABELS,
+  HISTORY_SORTS,
   HISTORY_MAX_LIMIT,
   HISTORY_RESULTS,
   type HistoryResult,
@@ -125,6 +136,8 @@ export const sessionHistoryQuery = z.strictObject({
   createdBy: z.uuid().optional(),
   /** The activity check label (Decision 088): one of normal | suspicious | not_scored. */
   anomaly: z.enum(HISTORY_ANOMALY_LABELS).optional(),
+  /** The order (Decision 089): completed_at (default) | anomaly_score. */
+  sort: z.enum(HISTORY_SORTS).optional(),
   limit: z.coerce.number().int().min(1).max(HISTORY_MAX_LIMIT).optional(),
   cursor: z.string().min(1).max(200).optional(),
 });
@@ -145,6 +158,28 @@ export const eventsQuery = z.strictObject({
     .optional(),
   limit: z.coerce.number().int().min(1).max(EVENTS_MAX_LIMIT).optional(),
   cursor: z.string().min(1).max(100).optional(),
+});
+
+/** GET /flagged-events (Decision 089): a comma list of event types, day bounds, the review state, a cursor. */
+export const flaggedEventsQuery = z.strictObject({
+  from: instant.optional(),
+  to: instant.optional(),
+  type: z
+    .string()
+    .transform((value) => [...new Set(value.split(','))])
+    .pipe(z.array(z.enum(VERIFICATION_EVENT_TYPES)).min(1))
+    .optional(),
+  review: z.enum(FLAGGED_REVIEW_STATES).optional(),
+  limit: z.coerce.number().int().min(1).max(FLAGGED_MAX_LIMIT).optional(),
+  cursor: z.string().min(1).max(200).optional(),
+});
+
+export const flaggedEventParams = z.strictObject({ eventId: z.uuid() });
+
+/** POST /flagged-events/:id/review (Decision 089): fixed lists only, never free text. */
+export const flaggedReviewBody = z.strictObject({
+  decision: z.enum(FLAGGED_REVIEW_DECISIONS),
+  category: z.enum(FLAGGED_REVIEW_CATEGORIES),
 });
 
 /**
@@ -357,6 +392,7 @@ export function verifierRouter(deps: {
         ...(query.reference ? { reference: query.reference } : {}),
         ...(query.createdBy ? { createdBy: query.createdBy } : {}),
         ...(query.anomaly ? { anomaly: query.anomaly } : {}),
+        ...(query.sort ? { sort: query.sort } : {}),
         ...(query.limit ? { limit: query.limit } : {}),
         ...(query.cursor ? { cursor: query.cursor } : {}),
       });
@@ -463,6 +499,59 @@ export function verifierRouter(deps: {
         ...(query.cursor ? { cursor: query.cursor } : {}),
       });
       res.json({ ...page, serverTime: deps.now() });
+    },
+  );
+
+  // Flagged activity (Decision 089): suspicious events for review; admin = organisation, officer = own sessions' events
+  const flagged = () => createFlaggedEvents(service().db, { now: deps.now });
+
+  router.get(
+    '/flagged-events',
+    statusLimiter,
+    validate({ query: flaggedEventsQuery }),
+    async (req, res) => {
+      const { query } = getValidated<{ query: z.infer<typeof flaggedEventsQuery> }>(res);
+      if (query.from && query.to && query.from > query.to)
+        throw new AppError(400, 'VALIDATION_ERROR', 'from must not be after to');
+      const page = await flagged().list(staffOf(req), {
+        ...(query.from ? { from: query.from } : {}),
+        ...(query.to ? { to: query.to } : {}),
+        ...(query.type ? { types: query.type } : {}),
+        ...(query.review ? { review: query.review } : {}),
+        ...(query.limit ? { limit: query.limit } : {}),
+        ...(query.cursor ? { cursor: query.cursor } : {}),
+      });
+      res.json({ ...page, serverTime: deps.now() });
+    },
+  );
+
+  // before /:eventId routes (no clash today: those are POST only, but keep the order)
+  router.get('/flagged-events/summary', statusLimiter, async (req, res) => {
+    res.json(await flagged().summary(staffOf(req)));
+  });
+
+  router.post(
+    '/flagged-events/:eventId/review',
+    validate({ params: flaggedEventParams, body: flaggedReviewBody }),
+    async (req, res) => {
+      const staff = staffOf(req);
+      const { params, body } = getValidated<{
+        params: z.infer<typeof flaggedEventParams>;
+        body: z.infer<typeof flaggedReviewBody>;
+      }>(res);
+      const item = await flagged().review(staff, params.eventId, body.decision, body.category);
+      // the audit line: ids, decision and category only (the review row itself is the append-only record)
+      req.log?.info(
+        {
+          eventId: params.eventId,
+          organisationId: staff.organisation.id,
+          staffId: staff.id,
+          decision: body.decision,
+          category: body.category,
+        },
+        'Flagged event reviewed',
+      );
+      res.json(item);
     },
   );
 

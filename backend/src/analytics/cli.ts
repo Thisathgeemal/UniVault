@@ -17,11 +17,11 @@ import 'dotenv/config';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { and, asc, gte, lt } from 'drizzle-orm';
+import { and, asc, desc, gte, inArray, lt } from 'drizzle-orm';
 import { loadConfig, type AppConfig } from '../config/env.js';
 import { createDatabase, PGLITE_PREFIX, type Database } from '../db/client.js';
 import { runMigrations } from '../db/migrate.js';
-import { verificationEvents } from '../db/schema.js';
+import { flaggedEventReviews, verificationEvents } from '../db/schema.js';
 import { backendIsRunning } from '../lib/backend-running.js';
 import { verifyEventChains } from '../services/verification-events.js';
 import {
@@ -138,7 +138,21 @@ export async function exportRows(
       )
       .limit(pageSize)
       .offset(offset);
-    rows.push(...page.map((event) => datasetRow(event, pseudonym)));
+    // the latest review of each flagged event of the page (Decision 089): labels only
+    const ids = page.map((event) => event.id);
+    const reviews = new Map<string, { decision: string; category: string }>();
+    if (ids.length > 0)
+      for (const review of await database.db
+        .selectDistinctOn([flaggedEventReviews.eventId], {
+          eventId: flaggedEventReviews.eventId,
+          decision: flaggedEventReviews.decision,
+          category: flaggedEventReviews.category,
+        })
+        .from(flaggedEventReviews)
+        .where(inArray(flaggedEventReviews.eventId, ids))
+        .orderBy(flaggedEventReviews.eventId, desc(flaggedEventReviews.id)))
+        reviews.set(review.eventId, { decision: review.decision, category: review.category });
+    rows.push(...page.map((event) => datasetRow(event, pseudonym, reviews.get(event.id) ?? null)));
     if (page.length < pageSize) return rows;
   }
 }

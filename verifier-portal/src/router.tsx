@@ -22,6 +22,8 @@ import type { ReactNode } from 'react';
 import type { RouteObject } from 'react-router';
 import { ActiveSessionsPage } from './pages/ActiveSessionsPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
+import { FlaggedPage } from './pages/FlaggedPage.js';
+import { useFlaggedBadge } from './flagged/use-flagged-badge.js';
 import { HistoryDetailPage } from './pages/HistoryDetailPage.js';
 import { HistoryPage } from './pages/HistoryPage.js';
 import { LiveSessionPage } from './pages/LiveSessionPage.js';
@@ -39,6 +41,7 @@ const PAGES: Record<RouteId, ReactNode> = {
   newVerification: <VerifyPage />,
   activeVerifications: <ActiveSessionsPage />,
   verificationHistory: <HistoryPage />,
+  flaggedActivity: <FlaggedPage />,
   requestTemplates: <TemplatesPage />,
   profile: <ProfilePage />,
   staff: <StaffPage />,
@@ -52,7 +55,13 @@ export function createRoutes(): RouteObject[] {
       children: [
         { path: '/login', element: <LoginPage />, errorElement: <RouteErrorPage /> },
         {
-          element: <PortalLayout routes={APP_ROUTES} roleTagIcon={ShieldCheck} />,
+          element: (
+            <PortalLayout
+              routes={APP_ROUTES}
+              roleTagIcon={ShieldCheck}
+              useSidebarBadges={useFlaggedBadge}
+            />
+          ),
           children: [
             ...APP_ROUTES.map((route): RouteObject => ({
               path: route.path,

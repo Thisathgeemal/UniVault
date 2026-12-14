@@ -9,6 +9,13 @@
  * that the portal's activity check card and history filter have every state to show. The others have none (as results from
  * before scoring).
  *
+ * Flagged activity (Decision 089): a session may also carry a background score of its session_created event
+ * (`created_anomaly`, e.g. a late-evening burst), a refused submission after it ended (`refusal`, with its own score), and
+ * staff `reviews` of those flags (flagged_event_reviews, migration 0030), so that the Flagged activity page is
+ * demonstrable without the AI service. Every score goes through recordEvent() in the chain's order (the hash chains
+ * verify), every review through the CHECKs of 0030 (a category that goes with its decision, a reviewer of the
+ * organisation) and only of a flag that is suspicious.
+ *
  * Idempotent: the sessions have fixed ids; a session that exists is left as it is (its dates included).
  */
 import { randomBytes } from 'node:crypto';
@@ -21,6 +28,7 @@ import {
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { anomalyEvent } from '../services/anomaly-scoring.js';
 import { hashBase64Url } from '../services/dpop-proof.js';
+import { REVIEW_CATEGORIES } from '../services/flagged-events.js';
 import { CHECK_IDS, SUB_CHECKS, type CheckId } from '../services/presentation-verification.js';
 import {
   failedReasonCodes,
@@ -31,12 +39,16 @@ import {
 } from '../services/verification-events.js';
 import type { Db } from './client.js';
 import {
+  flaggedEventReviews,
   organisationStaff,
   verificationResults,
   verificationSessionEvents,
   verificationSessions,
+  type FlaggedReviewCategory,
+  type FlaggedReviewDecision,
   type StoredCheck,
   type StoredStatusResult,
+  type SubmissionRefusal,
   type VerificationEventType,
   type VerificationSessionState,
 } from './schema.js';
@@ -59,6 +71,20 @@ export interface SeedHistorySession {
   issuer?: string;
   /** accepted / rejected: a synthetic activity check (Decision 088); none = a result from before scoring. */
   anomaly?: SeedAnomaly;
+  /** The background score of its session_created event (Decision 089), 2 s after the event. */
+  created_anomaly?: SeedAnomaly;
+  /** A refused submission to the session after it ended (a late wallet), with its background score. */
+  refusal?: { reason: SubmissionRefusal; after_seconds: number; anomaly?: SeedAnomaly };
+  /** Staff reviews of its flags (Decision 089), oldest first: of the session_created, final or refusal event. */
+  reviews?: SeedReview[];
+}
+export interface SeedReview {
+  of: 'created' | 'result' | 'refusal';
+  by: 'admin' | 'officer';
+  decision: FlaggedReviewDecision;
+  category: FlaggedReviewCategory;
+  /** How long after the flagged event (never after the moment of seeding). */
+  hours_after: number;
 }
 /** A seeded score of iforest-v1 (its threshold), or a Not Scored reason. */
 export type SeedAnomaly =
@@ -248,6 +274,10 @@ export async function seedVerificationHistory(
   const events: EventInput[] = [];
   // the activity checks of the new sessions, written right after their verified / rejected event
   const anomalies = new Map<string, AnomalyFields>();
+  // the background scores (Decision 089): of an event input, written right after it
+  const backgroundScores = new Map<EventInput, AnomalyFields>();
+  // the reviews of the new sessions' flags, written once their events exist
+  const reviews: { input: EventInput; review: SeedReview; label: string | null }[] = [];
   for (const session of file.sessions) {
     const template = findTemplate(session.template);
     if (!template) throw new Error(`seed: unknown template ${session.template}`);
@@ -321,7 +351,16 @@ export async function seedVerificationHistory(
     const wallet = retrieved
       ? { device: { platform: 'android' as const, walletVersion: '1.0.0' } }
       : {};
-    events.push({ ...base, type: 'session_created', occurredAt: createdAt, requestFetchCount: 0 });
+    const created: EventInput = {
+      ...base,
+      type: 'session_created',
+      occurredAt: createdAt,
+      requestFetchCount: 0,
+    };
+    events.push(created);
+    const inputs: Partial<Record<SeedReview['of'], EventInput>> = { created };
+    if (session.created_anomaly)
+      backgroundScores.set(created, seededAnomaly(session.created_anomaly, at(2)));
     if (retrieved)
       events.push({
         ...base,
@@ -345,7 +384,7 @@ export async function seedVerificationHistory(
     const finalChecks = checked ? seededChecks(finalReason) : [];
     const finalTrusted =
       checked && finalChecks[0]!.status === 'passed' && finalChecks[1]!.status === 'passed';
-    events.push({
+    const final: EventInput = {
       ...base,
       ...fetched,
       ...answered,
@@ -368,12 +407,40 @@ export async function seedVerificationHistory(
             verificationDurationMs: 4,
           }
         : {}),
-    });
+    };
+    events.push(final);
+    inputs.result = final;
+    if (session.refusal) {
+      const refusedAt = new Date(completedAt.getTime() + session.refusal.after_seconds * 1000);
+      const refusal: EventInput = {
+        ...base,
+        ...wallet,
+        type: 'submission_refused',
+        occurredAt: refusedAt,
+        outcome: 'refused',
+        reasonCodes: [session.refusal.reason],
+      };
+      events.push(refusal);
+      inputs.refusal = refusal;
+      if (session.refusal.anomaly)
+        backgroundScores.set(
+          refusal,
+          seededAnomaly(session.refusal.anomaly, new Date(refusedAt.getTime() + 2000)),
+        );
+    }
 
     if (session.anomaly && !checked)
       throw new Error(`seed: an activity check belongs to a checked presentation (${session.id})`);
     const anomaly = session.anomaly ? seededAnomaly(session.anomaly, completedAt) : null;
     if (anomaly) anomalies.set(session.id, anomaly);
+    for (const review of session.reviews ?? []) {
+      const input = inputs[review.of];
+      if (!input) throw new Error(`seed: no ${review.of} event to review (${session.id})`);
+      const label = (review.of === 'result' ? anomaly : backgroundScores.get(input))?.label ?? null;
+      if (!REVIEW_CATEGORIES[review.decision].includes(review.category))
+        throw new Error(`seed: ${review.category} does not go with ${review.decision}`);
+      reviews.push({ input, review, label });
+    }
     if (checked) {
       const reason = session.result === 'rejected' ? session.reason! : null;
       const checks = seededChecks(reason);
@@ -409,11 +476,31 @@ export async function seedVerificationHistory(
     }
   }
   events.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+  const recordedIds = new Map<EventInput, string>();
   for (const event of events) {
     const recorded = await recordEvent(tx, event);
+    recordedIds.set(event, recorded.id);
     const anomaly = event.sessionId ? anomalies.get(event.sessionId) : undefined;
     if (anomaly && (event.type === 'verified' || event.type === 'rejected'))
       await recordEvent(tx, anomalyEvent(recorded, anomaly));
+    // a background score (session_created, submission_refused): right after its event, as the queue would
+    const background = backgroundScores.get(event);
+    if (background) await recordEvent(tx, anomalyEvent(recorded, background));
+  }
+  for (const { input, review, label } of reviews) {
+    if (label !== 'suspicious')
+      throw new Error(`seed: only a suspicious flag can be reviewed (${input.sessionId})`);
+    const reviewedAt = new Date(
+      Math.min(input.occurredAt.getTime() + review.hours_after * 3600_000, now.getTime()),
+    );
+    await tx.insert(flaggedEventReviews).values({
+      eventId: recordedIds.get(input)!,
+      orgId: organisationId,
+      staffId: staffId(review.by),
+      decision: review.decision,
+      category: review.category,
+      reviewedAt,
+    });
   }
   return added;
 }

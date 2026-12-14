@@ -4,7 +4,8 @@
  * them); day bounds are sent as instants with the portal's offset. Pages come by "Load more" (the cursor of the page
  * before): the natural fit for a keyset cursor, without a stack of cursors for "Previous". The data is in the query cache
  * (memory) only, never in localStorage or sessionStorage. No claim is in any answer. The Activity column and filter show the
- * advisory activity check label (Decision 088; ?activity= in the URL, `anomaly` to the backend).
+ * advisory activity check label (Decision 088; ?activity= in the URL, `anomaly` to the backend); the Score column and the
+ * Sort control (Decision 089; ?sort=score in the URL, `sort=anomaly_score` to the backend: highest first, unscored last).
  */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
@@ -38,6 +39,7 @@ import {
   HISTORY_ANOMALY_LABELS,
   HISTORY_QUERY_ROOT,
   HISTORY_RESULTS,
+  HISTORY_SORTS,
   NO_FILTERS,
   zoneOffset,
   type HistoryFilters,
@@ -49,7 +51,7 @@ import {
   TEMPLATES_QUERY_KEY,
   type RequestTemplate,
 } from '../api/templates.js';
-import { ActivityBadge } from '../anomaly/ActivityCheck.js';
+import { ActivityBadge, ActivityScore } from '../anomaly/ActivityCheck.js';
 import { ResultBadge } from '../history/ResultBadge.js';
 import { useAuth } from '../portal.js';
 import { historyPath } from '../verify/session-states.js';
@@ -141,6 +143,11 @@ export function HistoryPage() {
       header: t('activity.column'),
       cell: (item) => <ActivityBadge label={item.anomalyLabel} />,
     },
+    {
+      id: 'score',
+      header: t('activity.scoreColumn'),
+      cell: (item) => <ActivityScore score={item.anomalyScore} threshold={item.anomalyThreshold} />,
+    },
     ...(isAdmin
       ? [
           {
@@ -159,7 +166,7 @@ export function HistoryPage() {
         <Filters
           filters={filters}
           onChange={change}
-          onClear={() => setFilters(NO_FILTERS)}
+          onClear={() => setFilters({ ...NO_FILTERS, sort: filters.sort })}
           templates={templates.data ?? []}
           staff={isAdmin ? (staff.data ?? []) : null}
           language={language}
@@ -196,7 +203,10 @@ export function HistoryPage() {
               title={t('history.empty.title')}
               description={t('history.empty.description')}
               action={
-                <Button variant="secondary" onClick={() => setFilters(NO_FILTERS)}>
+                <Button
+                  variant="secondary"
+                  onClick={() => setFilters({ ...NO_FILTERS, sort: filters.sort })}
+                >
                   {t('history.filters.clear')}
                 </Button>
               }
@@ -244,6 +254,8 @@ export function HistoryPage() {
                     <span className="flex items-center gap-2 text-body-sm">
                       <span className="text-text-muted">{t('activity.column')}:</span>
                       <ActivityBadge label={item.anomalyLabel} />
+                      <span className="text-text-muted">{t('activity.scoreColumn')}:</span>
+                      <ActivityScore score={item.anomalyScore} threshold={item.anomalyThreshold} />
                     </span>
                     <span className="text-body-sm text-text-muted">{typeOf(item)}</span>
                     <span className="text-body-sm text-text-muted">{dateOf(item)}</span>
@@ -350,6 +362,20 @@ function Filters({
               {HISTORY_ANOMALY_LABELS.map((label) => (
                 <option key={label} value={label}>
                   {t(`activity.filter.${label}`)}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={`${id}-sort`}>{t('activity.sort.label')}</Label>
+            <Select
+              id={`${id}-sort`}
+              value={filters.sort}
+              onChange={(event) => onChange({ sort: event.target.value as HistoryFilters['sort'] })}
+            >
+              {HISTORY_SORTS.map((sort) => (
+                <option key={sort} value={sort}>
+                  {t(`activity.sort.${sort}`)}
                 </option>
               ))}
             </Select>

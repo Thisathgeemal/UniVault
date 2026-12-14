@@ -266,19 +266,91 @@ token; there is no organisation parameter. Field meanings: [docs/analytics/verif
   chain and are not listed for any organisation.
 - `device` is `{ platform, walletVersion }` for events caused by a wallet request (fetch, answer, decline, refusal), else null.
 
+## 6b. Flagged activity (Decision 089)
+
+Verification events whose **latest** activity check (the `anomaly_scored` event with the highest chain position for the event,
+Decision 083) is `suspicious`, for human review. **Both roles**: an administrator sees the organisation's flags (its own chain, never
+the platform chain); an officer only those of events of sessions they started (Decision 045); an event without a session (a refused
+answer) is the administrators' only. Outside the scope = the same `404 FLAGGED_EVENT_NOT_FOUND` as an unknown or unflagged id.
+`Cache-Control: no-store`; the two GETs are rate limited like the status endpoint.
+
+### 6b.1 `GET /api/v1/verifier/flagged-events`
+
+| Parameter | Value                                                                                                                               |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `from`    | ISO 8601 instant with an offset, inclusive (on the event's `occurredAt`)                                                            |
+| `to`      | ISO 8601 instant with an offset, inclusive; `from` after `to` → 400                                                                 |
+| `type`    | comma-separated event types (`session_created`, `verified`, `rejected`, `submission_refused`, …); `anomaly_scored` → 400            |
+| `review`  | `new` (no review) \| `reviewed_legitimate` \| `reviewed_concern` (the latest review's decision)                                     |
+| `limit`   | 1–100, default 25                                                                                                                   |
+| `cursor`  | `nextCursor` of the previous page (base64url of `{"v":1,"o":"<occurredAt>","i":"<id>"}`, canonical only; else 400 `INVALID_CURSOR`) |
+
+Newest first by `occurredAt`, then id. Anything else → 400 `VALIDATION_ERROR`.
+
+```json
+{
+  "items": [
+    {
+      "id": "0b6f…",
+      "occurredAt": "2026-12-11T16:44:00.000Z",
+      "type": "session_created",
+      "sessionId": "5eed4157-0000-4000-8000-000000000035",
+      "reference": "5eed4157",
+      "templateId": "employment-verification",
+      "templateName": { "en": "Employment verification", "si": "රැකියා සත්‍යාපනය" },
+      "templateVersion": 1,
+      "credentialType": null,
+      "score": 0.9311,
+      "threshold": 0.6421,
+      "modelVersion": "iforest-v1",
+      "reasons": ["org_sessions_1h", "org_seconds_since_last_session", "hour_of_day"],
+      "scoredAt": "2026-12-11T16:44:02.000Z",
+      "review": {
+        "state": "new",
+        "category": null,
+        "reviewedBy": null,
+        "reviewedAt": null,
+        "count": 0
+      }
+    }
+  ],
+  "nextCursor": null,
+  "serverTime": "2026-12-14T05:20:00.000Z"
+}
+```
+
+- `reasons` are request FIELD names (approximate, Decision 080): the portal words them, holder-related ones as one generic sentence
+  (Decision 088). `review.reviewedBy` is a display name, never a staff id; `count` is the number of reviews kept.
+- **Never in the answer:** the network hint, the credential activity counts, hashes, chain positions, staff or organisation ids,
+  claims, free text. `backend/test/flagged-events.test.ts` checks the keys.
+
+### 6b.2 `GET /api/v1/verifier/flagged-events/summary`
+
+`{ "newCount": 5 }`: flags in the caller's scope without a review (the portal's menu count).
+
+### 6b.3 `POST /api/v1/verifier/flagged-events/:eventId/review`
+
+Body (strict): `{ "decision": "legitimate" | "concern", "category": … }`. Categories: `known_busy_period`, `staff_testing`,
+`system_issue`, `other` with `legitimate`; `suspected_misuse`, `system_issue`, `other` with `concern`. Another category, another
+member or free text → 400 `VALIDATION_ERROR` (nothing written). The review is appended to `flagged_event_reviews` (migration 0030,
+append-only; the latest is shown, the earlier ones are kept) and logged (event id, organisation id, staff id, decision, category).
+Answer `200`: the flag as now shown (§6b.1 item). An administrator may review any flag of the organisation, an officer only flags in
+their scope; otherwise `404 FLAGGED_EVENT_NOT_FOUND`.
+
 ## 7. Errors
 
-| Situation                                                                                                 | Status | Code                   |
-| --------------------------------------------------------------------------------------------------------- | ------ | ---------------------- |
-| No token                                                                                                  | 401    | `UNAUTHENTICATED`      |
-| Token of the issuer portal, or forged; account disabled; verifier role or `verifies` capability withdrawn | 401    | `INVALID_TOKEN`        |
-| Token expired                                                                                             | 401    | `TOKEN_EXPIRED`        |
-| Officer on an administrator's endpoint                                                                    | 403    | `FORBIDDEN`            |
-| Body refused                                                                                              | 400    | `VALIDATION_ERROR`     |
-| Events cursor not valid                                                                                   | 400    | `INVALID_CURSOR`       |
-| Unknown template                                                                                          | 404    | `TEMPLATE_NOT_FOUND`   |
-| Template not enabled (verification requests)                                                              | 403    | `TEMPLATE_NOT_ENABLED` |
-| No database connected                                                                                     | 503    | `AUTH_UNAVAILABLE`     |
+| Situation                                                                                                 | Status | Code                      |
+| --------------------------------------------------------------------------------------------------------- | ------ | ------------------------- |
+| No token                                                                                                  | 401    | `UNAUTHENTICATED`         |
+| Token of the issuer portal, or forged; account disabled; verifier role or `verifies` capability withdrawn | 401    | `INVALID_TOKEN`           |
+| Token expired                                                                                             | 401    | `TOKEN_EXPIRED`           |
+| Officer on an administrator's endpoint                                                                    | 403    | `FORBIDDEN`               |
+| Body refused                                                                                              | 400    | `VALIDATION_ERROR`        |
+| Events or flagged-events cursor not valid                                                                 | 400    | `INVALID_CURSOR`          |
+| Flagged event unknown, not flagged, or outside the caller's scope                                         | 404    | `FLAGGED_EVENT_NOT_FOUND` |
+| Unknown template                                                                                          | 404    | `TEMPLATE_NOT_FOUND`      |
+| Template not enabled (verification requests)                                                              | 403    | `TEMPLATE_NOT_ENABLED`    |
+| No database connected                                                                                     | 503    | `AUTH_UNAVAILABLE`        |
 
 ## 8. Limitations
 
