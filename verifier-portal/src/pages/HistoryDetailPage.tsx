@@ -17,6 +17,7 @@ import {
   EmptyState,
   FullPageSpinner,
 } from '@univault/portal-ui';
+import type { TFunction } from 'i18next';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useParams } from 'react-router';
@@ -223,11 +224,13 @@ function Detail({
 }
 
 /** The reason of a step in plain words: a failed check's (reason-texts.ts, as everywhere), or how the wallet declined. */
-function stepReason(event: SessionEvent, t: ReturnType<typeof useTranslation>['t']): string | null {
+function stepReason(event: SessionEvent, t: TFunction): string | null {
   if (event.toState === 'rejected') return reasonText(t, event.reasonCode);
-  if (event.toState === 'declined')
-    return event.reasonCode === 'access_denied'
-      ? t('history.declinedReasons.access_denied')
-      : t('history.declinedReasons.other');
-  return null;
+  if (event.toState !== 'declined') return null;
+  // TFunction and the key as never, as reasonText() does: i18next's key types are too deep here
+  const key =
+    event.reasonCode === 'access_denied'
+      ? 'history.declinedReasons.access_denied'
+      : 'history.declinedReasons.other';
+  return t(key as never);
 }

@@ -9,6 +9,7 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import { si } from '../src/i18n/index.js';
 import { ADMIN, API, BANK_ADMIN, errorBody, HOLDER_IDS, server } from './mock-backend.js';
+import { switchToSinhala } from './language.js';
 import { renderApp } from './render-app.js';
 
 const definition = (group: string, term: string) => {
@@ -132,9 +133,9 @@ describe('holder detail', () => {
   });
 
   it('Sinhala: labels and the over-18 flag', async () => {
-    const { user } = renderApp(`/holders/${HOLDER_IDS.kasun}`, { signedInAs: BANK_ADMIN });
+    renderApp(`/holders/${HOLDER_IDS.kasun}`, { signedInAs: BANK_ADMIN });
     await screen.findByRole('heading', { level: 1, name: 'Kasun Bandara' });
-    await user.selectOptions(screen.getByLabelText('Language'), 'si');
+    await switchToSinhala();
     expect(
       await screen.findByRole('heading', { name: si.holders.register.groups.identity }),
     ).toBeInTheDocument();

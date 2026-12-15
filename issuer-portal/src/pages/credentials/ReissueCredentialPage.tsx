@@ -338,15 +338,15 @@ export function ReissueCredentialPage() {
               <div className="overflow-x-auto rounded-md border border-border">
                 <table className="w-full text-left text-body-sm">
                   <caption className="sr-only">{t('credentials.reissue.compareCaption')}</caption>
-                  <thead className="border-b border-border bg-surface-sunken text-text-muted">
+                  <thead className="bg-brand text-on-brand">
                     <tr>
-                      <th scope="col" className="px-4 py-2 font-medium">
+                      <th scope="col" className="px-4 py-3 text-label font-semibold">
                         {t('credentials.reissue.field')}
                       </th>
-                      <th scope="col" className="px-4 py-2 font-medium">
+                      <th scope="col" className="px-4 py-3 text-label font-semibold">
                         {t('credentials.reissue.current')}
                       </th>
-                      <th scope="col" className="px-4 py-2 font-medium">
+                      <th scope="col" className="px-4 py-3 text-label font-semibold">
                         {t('credentials.reissue.replacement')}
                       </th>
                     </tr>

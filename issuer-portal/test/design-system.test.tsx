@@ -1,6 +1,7 @@
 /**
  * The "Navy and azure" design system in the issuer portal (docs/design/design-system.md):
- * the status mapping table, the role tag in the navy top bar, the navy sidebar, page frames on
+ * the status mapping table, the workspace frame (navy sidebar with the organisation and role tag,
+ * white top bar with Sign out), status-coloured dashboard tiles, page frames on
  * bg with surface cards, and AT MOST ONE primary (azure) action on every page.
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -52,29 +53,60 @@ describe('status mapping table', () => {
 });
 
 describe('portal frame', () => {
-  it('navy top bar with the "Issuer portal" role tag (certificate icon) and navy sidebar', async () => {
+  it('workspace frame: navy sidebar headed "Issuer Portal" with Sign out at its foot, the organisation in the white top bar', async () => {
     renderApp('/', { signedInAs: ADMIN });
-    const tag = await screen.findByTestId('role-tag');
-    expect(tag).toHaveTextContent('Issuer portal');
-    expect(tag.querySelector('svg')).not.toBeNull();
-    expect(tag.className).toContain('bg-role-tag-bg');
-    expect(tag.className).toContain('rounded-pill');
-    const banner = screen.getByRole('banner');
-    expect(banner.className).toContain('bg-brand');
-    expect(within(banner).getByText('UniVault')).toBeInTheDocument();
-    expect(document.getElementById('app-sidebar')?.className).toContain('bg-brand');
+    await screen.findByRole('navigation', { name: en.nav.label });
+    const sidebar = document.getElementById('app-sidebar')!;
+    expect(sidebar).toHaveAttribute('data-appearance', 'workspace');
+    expect(sidebar.className).toContain('bg-brand');
+    // "Issuer Portal" (with its icon) on top of the sidebar; no app name anywhere in the frame
+    const tag = within(sidebar).getByTestId('role-tag');
+    expect(tag).toHaveTextContent('Issuer Portal');
+    expect(tag.parentElement!.querySelector('svg')).not.toBeNull();
+    expect(within(sidebar).queryByText(ADMIN.issuer.name)).toBeNull();
+    expect(screen.queryByText('UniVault')).toBeNull();
     const active = screen.getByRole('link', { name: en.nav.dashboard });
     expect(active).toHaveAttribute('aria-current', 'page');
     expect(active.className).toContain('bg-brand-hover');
+
+    const banner = screen.getByRole('banner');
+    expect(banner).toHaveAttribute('data-appearance', 'workspace');
+    expect(banner.className).toContain('bg-surface');
+    expect(within(banner).queryByRole('combobox')).toBeNull(); // language: in Settings
+    expect(within(banner).queryByRole('button', { name: en.header.signOut })).toBeNull();
+    const foot = within(sidebar).getByTestId('sidebar-foot');
+    const signOut = within(foot).getByRole('button', { name: en.header.signOut });
+    expect(signOut).toBeVisible();
+    expect(signOut.querySelector('svg')).toBeNull();
+    expect(within(banner).getByTestId('header-org')).toHaveTextContent(ADMIN.issuer.name);
     // the page title is text on bg, not navy
     const title = await screen.findByRole('heading', { level: 1 });
     expect(title.className).toContain('text-text');
   });
 
-  it('tables have surface-sunken header rows', async () => {
+  it('dashboard tiles: status colours only on counts of that status, tints elsewhere', async () => {
+    renderApp('/', { signedInAs: ADMIN });
+    const tone = async (name: RegExp) =>
+      (await screen.findByRole('link', { name }))
+        .querySelector('[data-tone]')!
+        .getAttribute('data-tone');
+    expect(await tone(/^Valid /)).toBe('valid');
+    expect(await tone(/^Revoked /)).toBe('revoked');
+    expect(await tone(/^Expired /)).toBe('expired');
+    expect(await tone(/^Awaiting wallet /)).toBe('pending');
+    expect(await tone(/^Issued /)).toBe('brand');
+    expect(await tone(/^Replaced /)).toBe('violet');
+    expect(await tone(/^Expiring /)).toBe('sky');
+    expect(await tone(/^Holders /)).toBe('indigo');
+  });
+
+  it('tables have navy header rows with on-brand labels (the navy of the frame)', async () => {
     renderApp('/holders', { signedInAs: ADMIN });
     const table = await screen.findByRole('table');
-    expect(table.querySelector('thead')?.className).toContain('bg-surface-sunken');
+    const head = table.querySelector('thead')!;
+    expect(head.className).toContain('bg-brand');
+    expect(head.className).toContain('text-on-brand');
+    expect(head.className).not.toContain('bg-surface-sunken');
   });
 });
 

@@ -11,7 +11,16 @@ export {
   MAIN_CONTENT_ID,
   type AppShellProps,
 } from './AppShell.js';
-export { Header, type HeaderMenuButton, type HeaderProps, type RoleTag } from './Header.js';
+export {
+  Avatar,
+  Header,
+  initialsOf,
+  type AccountLink,
+  type HeaderMenuButton,
+  type HeaderProps,
+  type RoleTag,
+  type ShellAppearance,
+} from './Header.js';
 export {
   isSidebarItemActive,
   Sidebar,
@@ -23,7 +32,7 @@ export {
   type SidebarProps,
 } from './Sidebar.js';
 export { PageHeader, type PageHeaderProps } from './PageHeader.js';
-export { StatCard, type StatCardLinkProps, type StatCardProps } from './StatCard.js';
+export { StatCard, type StatCardLinkProps, type StatCardProps, type StatTone } from './StatCard.js';
 export {
   StackedBar,
   type StackedBarProps,
@@ -47,7 +56,7 @@ export { Alert, alertVariants, type AlertProps } from './ui/alert.js';
 export { Badge, badgeVariants, type BadgeProps } from './ui/badge.js';
 export { Button, buttonVariants, type ButtonProps } from './ui/button.js';
 export { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card.js';
-export { Input } from './ui/input.js';
+export { Input, Textarea } from './ui/input.js';
 export { Label } from './ui/label.js';
 export { Skeleton } from './ui/skeleton.js';
 export {

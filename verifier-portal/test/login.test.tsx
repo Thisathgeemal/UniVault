@@ -22,7 +22,7 @@ describe('sign-in', () => {
     expect(
       screen.getByText('For staff of organisations that check credentials.'),
     ).toBeInTheDocument();
-    expect(document.title).toBe('Sign in – UniVault Verifier portal');
+    expect(document.title).toBe('Sign in – UniVault Verifier Portal');
     await signIn(user, ADMIN.email);
     expect(
       await screen.findByRole('heading', { level: 1, name: ADMIN.organisation.name }),
@@ -35,7 +35,7 @@ describe('sign-in', () => {
       body: { email: ADMIN.email, password: GOOD_PASSWORD, portal: 'verifier' },
     });
     expect(screen.getByTestId('header-org')).toHaveTextContent(ADMIN.organisation.name);
-    expect(screen.getByText('Administrator')).toBeInTheDocument();
+    expect(screen.getAllByText('Administrator')).toHaveLength(1); // the top bar only
   });
 
   it.each([

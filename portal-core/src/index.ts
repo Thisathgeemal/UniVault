@@ -63,6 +63,7 @@ export { loginErrorMessage, type LoginErrorMessage } from './lib/login-errors.js
 export { measureClockOffset, timed, type Timed } from './lib/server-clock.js';
 export { useNow } from './lib/use-now.js';
 export { LoginPage, type LoginPageProps } from './pages/LoginPage.js';
+export { SettingsPage } from './pages/SettingsPage.js';
 export { StaffPage } from './pages/StaffPage.js';
 export { NotFoundPage, NotPermittedPage, RouteErrorPage } from './pages/StatusPages.js';
 export { createQueryClient } from './query-client.js';

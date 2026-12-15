@@ -1,7 +1,27 @@
 import { useId, type ComponentType, type ReactNode } from 'react';
 import { cn } from './cn.js';
+import { ChevronRight } from './icons.js';
 import { Card } from './ui/card.js';
+import type { StatusSet } from './tokens.js';
 import { Skeleton } from './ui/skeleton.js';
+
+/**
+ * Colour of a card's icon tile. A status set ONLY when the figure counts credentials of that
+ * status (e.g. "Revoked 2"); otherwise brand or a decorative tint (never a status colour).
+ */
+export type StatTone = 'brand' | 'indigo' | 'violet' | 'sky' | StatusSet;
+
+/** Full class names (Tailwind must see them written out). */
+const TONE_TILE: Record<StatTone, string> = {
+  brand: 'bg-brand-soft text-accent-text-on-soft',
+  indigo: 'bg-tint-indigo-bg text-tint-indigo',
+  violet: 'bg-tint-violet-bg text-tint-violet',
+  sky: 'bg-tint-sky-bg text-tint-sky',
+  valid: 'bg-status-valid-bg text-status-valid',
+  expired: 'bg-status-expired-bg text-status-expired',
+  revoked: 'bg-status-revoked-bg text-status-revoked',
+  pending: 'bg-status-pending-bg text-status-pending',
+};
 
 /** Props the pluggable link receives (same idea as Sidebar's linkComponent). */
 export interface StatCardLinkProps {
@@ -23,6 +43,13 @@ export interface StatCardProps {
   href?: string;
   linkComponent?: ComponentType<StatCardLinkProps>;
   icon?: ReactNode;
+  /** With a tone the icon sits in a rounded tile of that colour; without, it is plain brand. */
+  tone?: StatTone;
+  /**
+   * A short visible hint under the figure for a linked card, e.g. "View list" (already
+   * translated), shown in accent-text with a chevron. Decorative: the link keeps its name.
+   */
+  actionLabel?: string;
   /** 'lg' for the primary figures, 'md' for secondary ones. */
   size?: 'lg' | 'md';
   /** Shows a skeleton instead of the value. */
@@ -46,6 +73,8 @@ export function StatCard({
   href,
   linkComponent: Link = PlainLink,
   icon,
+  tone,
+  actionLabel,
   size = 'md',
   loading = false,
   className,
@@ -63,7 +92,19 @@ export function StatCard({
           {label}
         </span>
         {icon ? (
-          <span aria-hidden="true" className="text-brand">
+          <span
+            aria-hidden="true"
+            {...(tone ? { 'data-tone': tone } : {})}
+            className={
+              tone
+                ? cn(
+                    'inline-flex shrink-0 items-center justify-center rounded-md',
+                    size === 'lg' ? 'h-11 w-11' : 'h-9 w-9',
+                    TONE_TILE[tone],
+                  )
+                : 'text-brand'
+            }
+          >
             {icon}
           </span>
         ) : null}
@@ -89,6 +130,16 @@ export function StatCard({
           {description}
         </p>
       ) : null}
+      {href && actionLabel ? (
+        <span
+          aria-hidden="true"
+          data-testid="stat-action"
+          className="mt-auto inline-flex items-center gap-1 pt-1 text-label text-accent-text"
+        >
+          {actionLabel}
+          <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+        </span>
+      ) : null}
     </>
   );
 
@@ -100,7 +151,7 @@ export function StatCard({
           href={href}
           className={cn(
             inner,
-            'rounded-md transition-colors hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg',
+            'group rounded-md transition-colors hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg',
           )}
           aria-labelledby={labelledBy}
           aria-describedby={descriptionId}

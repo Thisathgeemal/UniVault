@@ -71,6 +71,7 @@ export const sharedSi: SharedMessages = {
   },
   header: {
     signOut: 'ඉවත් වන්න',
+    account: 'පැතිකඩ සහ සැකසුම්',
     openMenu: 'මෙනුව විවෘත කරන්න',
     closeMenu: 'මෙනුව වසන්න',
     skipToContent: 'ප්‍රධාන අන්තර්ගතයට යන්න',
@@ -79,10 +80,26 @@ export const sharedSi: SharedMessages = {
     label: 'ප්‍රධාන සංචාලනය',
     dashboard: 'උපකරණ පුවරුව',
     staff: 'කාර්ය මණ්ඩලය',
+    settings: 'සැකසුම්',
   },
   roles: {
     admin: 'පරිපාලක',
     officer: 'නිලධාරී',
+  },
+  settings: {
+    description: 'ඔබේ පැතිකඩ සහ මෙම ද්වාරය ඔබට පෙනෙන ආකාරය.',
+    profile: {
+      title: 'පැතිකඩ',
+      name: 'නම',
+      email: 'විද්‍යුත් තැපෑල',
+      role: 'භූමිකාව',
+      organisation: 'ආයතනය',
+    },
+    preferences: {
+      title: 'මනාපයන්',
+      language: 'භාෂාව',
+      languageHint: 'මෙම බ්‍රවුසරයේ මෙම ද්වාරයේ සෑම පිටුවක් සඳහාම භාවිත වේ.',
+    },
   },
   staff: {
     description: 'ඔබේ ආයතනය සඳහා පිවිසිය හැකි සියලු දෙනා.',

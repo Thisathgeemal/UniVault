@@ -23,6 +23,7 @@ import {
   requests,
   server,
 } from './mock-backend.js';
+import { switchToSinhala } from './language.js';
 import { renderApp } from './render-app.js';
 
 type View = ReturnType<typeof renderApp>;
@@ -483,7 +484,7 @@ describe('Sinhala', () => {
   it('renders the steps, the card sections and the badges in Sinhala', async () => {
     const view = await openWizard(HOLDER_IDS.kasun, BANK_ADMIN);
     await goTo(view, 3);
-    await view.user.selectOptions(screen.getByLabelText('Language'), 'si');
+    await switchToSinhala();
     expect(
       await screen.findByRole('navigation', { name: si.issuance.steps.label }),
     ).toBeInTheDocument();

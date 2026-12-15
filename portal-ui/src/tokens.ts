@@ -41,6 +41,7 @@ const lightBase = {
   accentHover: '#1D4ED8', // Hover and pressed fill of a primary button
   onAccent: '#FFFFFF', // Label on an accent button
   accentText: '#2563EB', // Links and text buttons on bg or surface
+  accentOnBrand: '#7DB3FF', // Highlighted words, icons and links on brand (7.6:1; azure is below 3:1)
   focusRing: '#2563EB', // 2px focus ring with a 2px gap, outside navy areas
   text: '#0F172A', // Body text and headings on bg, surface and surface-sunken
   textMuted: '#475569', // Supporting text, table metadata, helper text under fields
@@ -60,6 +61,14 @@ const lightBase = {
   statusPending: '#475569', // Pending (offer not yet redeemed), replaced, checking
   statusPendingBg: '#E2E8F0', // Pending badge background
   statusPendingText: '#1E293B', // Text on status-pending-bg
+  // Decorative tints: icon tiles of figures that are NOT a status (totals, holders, dates).
+  // Blue-violet family only: never green, amber, red or slate (those mean a status).
+  tintIndigo: '#4338CA', // Icon on tint-indigo-bg
+  tintIndigoBg: '#E0E7FF',
+  tintViolet: '#6D28D9', // Icon on tint-violet-bg
+  tintVioletBg: '#EDE9FE',
+  tintSky: '#0369A1', // Icon on tint-sky-bg
+  tintSkyBg: '#E0F2FE',
 } as const;
 
 /** Colours of the dark theme (wallet only: the portals are light-only). Same names. */
@@ -79,6 +88,7 @@ const darkBase = {
   accentHover: '#93C5FD',
   onAccent: '#0A1628',
   accentText: '#7DB3FF',
+  accentOnBrand: '#93C5FD',
   focusRing: '#7DB3FF',
   text: '#E8EEF7',
   textMuted: '#9AAAC2',
@@ -96,6 +106,12 @@ const darkBase = {
   statusPending: '#94A3B8',
   statusPendingBg: '#1E293B',
   statusPendingText: '#CBD5E1',
+  tintIndigo: '#A5B4FC',
+  tintIndigoBg: '#1E1B4B',
+  tintViolet: '#C4B5FD',
+  tintVioletBg: '#2E1065',
+  tintSky: '#7DD3FC',
+  tintSkyBg: '#0C2D48',
 } as const satisfies Record<keyof typeof lightBase, string>;
 
 /**

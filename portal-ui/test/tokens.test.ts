@@ -174,6 +174,10 @@ describe('no hex colour outside tokens.ts and the generated theme.css', () => {
     // statuses: the badge, the dashboard breakdown, an offer running out / expired
     'portal-ui/src/StatusBadge.tsx': ['valid', 'expired', 'revoked', 'pending'],
     'portal-ui/src/StackedBar.tsx': ['valid', 'expired', 'revoked', 'pending'],
+    // a figure's icon tile, when the figure counts credentials of that status (dashboard)
+    'portal-ui/src/StatCard.tsx': ['valid', 'expired', 'revoked', 'pending'],
+    // the dashboard: status counts and the recent activity's status icons
+    'issuer-portal/src/pages/DashboardPage.tsx': ['valid', 'expired', 'revoked', 'pending'],
     'portal-ui/src/Countdown.tsx': ['expired'],
     'issuer-portal/src/pages/credentials/CredentialOfferPage.tsx': ['expired'],
     'issuer-portal/src/pages/credentials/CredentialsPage.tsx': ['expired'],

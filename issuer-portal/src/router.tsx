@@ -2,6 +2,8 @@
  * Route tree (React Router data router, so every route has an error boundary):
  *
  *   /login                  public (signed in → returnTo or the dashboard)
+ *   /welcome                public front page (a signed-out visit to "/" lands here)
+ *   /get-started            public access request (the front page's "Sign up"; sends nothing)
  *   <PortalLayout>       everything else: session required
  *     APP_ROUTES            each wrapped in RequireRole with the route's roles
  *     /holders/new          register a holder (the Holders route's roles)
@@ -23,6 +25,7 @@ import {
   PortalRoot,
   RequireRole,
   RouteErrorPage,
+  SettingsPage,
   StaffPage,
 } from '@univault/portal-core';
 import { Certificate } from 'lucide-react';
@@ -32,6 +35,8 @@ import { CredentialsPage } from './pages/credentials/CredentialsPage.js';
 import { ReissueCredentialPage } from './pages/credentials/ReissueCredentialPage.js';
 import { IssueCredentialPage } from './pages/credentials/IssueCredentialPage.js';
 import { LoginPage } from './pages/LoginPage.js';
+import { GetStartedPage } from './pages/landing/GetStartedPage.js';
+import { LandingPage } from './pages/landing/LandingPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { IssuerKeysPage } from './pages/IssuerKeysPage.js';
 import { HolderDetailPage } from './pages/holders/HolderDetailPage.js';
@@ -52,6 +57,7 @@ export const PAGES: Record<string, ReactNode> = {
   'recovery-cases': <RecoveryCasesPage />,
   'issuer-keys': <IssuerKeysPage />,
   staff: <StaffPage />,
+  settings: <SettingsPage />,
 };
 
 const HOLDERS = APP_ROUTES.find((route) => route.id === 'holders')!;
@@ -65,8 +71,19 @@ export function createRoutes(): RouteObject[] {
       errorElement: <RouteErrorPage />,
       children: [
         { path: '/login', element: <LoginPage />, errorElement: <RouteErrorPage /> },
+        // public: the front page and the access request (its "Sign up")
+        { path: '/welcome', element: <LandingPage />, errorElement: <RouteErrorPage /> },
+        { path: '/get-started', element: <GetStartedPage />, errorElement: <RouteErrorPage /> },
         {
-          element: <PortalLayout routes={APP_ROUTES} roleTagIcon={Certificate} />,
+          element: (
+            <PortalLayout
+              routes={APP_ROUTES}
+              roleTagIcon={Certificate}
+              appearance="workspace"
+              settingsPath="/settings"
+              signedOutHome="/welcome"
+            />
+          ),
           children: [
             ...APP_ROUTES.map((route): RouteObject => ({
               path: route.path,

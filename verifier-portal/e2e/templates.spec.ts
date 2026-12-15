@@ -75,6 +75,12 @@ test('an officer reads them, in Sinhala too, without a switch', async ({ page })
   await expect(kyc.getByText('Nationality', { exact: true })).toBeVisible();
   await expect(kyc.getByText(/^Enabled · Set up by UniVault/)).toBeVisible();
   await expect(page.getByRole('main').getByText('Enabled', { exact: true })).toHaveCount(3);
-  await page.getByLabel('Language').selectOption('si');
+  // the language lives in Settings (menu), then back to the templates
+  await page
+    .getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('link', { name: 'Settings' })
+    .click();
+  await page.getByRole('radio', { name: 'සිංහල' }).check();
+  await page.goto('/templates');
   await expect(card(page, 'රැකියා සත්‍යාපනය').getByText('තනතුර', { exact: true })).toBeVisible();
 });

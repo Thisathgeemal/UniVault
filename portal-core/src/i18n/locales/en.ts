@@ -70,6 +70,7 @@ export const sharedEn = {
   },
   header: {
     signOut: 'Sign out',
+    account: 'Profile and settings',
     openMenu: 'Open menu',
     closeMenu: 'Close menu',
     skipToContent: 'Skip to main content',
@@ -78,10 +79,26 @@ export const sharedEn = {
     label: 'Main navigation',
     dashboard: 'Dashboard',
     staff: 'Staff',
+    settings: 'Settings',
   },
   roles: {
     admin: 'Administrator',
     officer: 'Officer',
+  },
+  settings: {
+    description: 'Your profile and how this portal looks for you.',
+    profile: {
+      title: 'Profile',
+      name: 'Name',
+      email: 'Email',
+      role: 'Role',
+      organisation: 'Organisation',
+    },
+    preferences: {
+      title: 'Preferences',
+      language: 'Language',
+      languageHint: 'Used for every page of this portal on this browser.',
+    },
   },
   staff: {
     description: 'Everyone who may sign in for your organisation.',

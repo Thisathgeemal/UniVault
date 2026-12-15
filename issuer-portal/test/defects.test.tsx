@@ -113,15 +113,15 @@ describe('the browser tab', () => {
     ['/no-such-page', 'Page not found'],
   ])('%s: "%s"', async (path, title) => {
     renderApp(path, { signedInAs: ADMIN });
-    await waitFor(() => expect(document.title).toBe(`${title} – UniVault Issuer portal`));
+    await waitFor(() => expect(document.title).toBe(`${title} – UniVault Issuer Portal`));
   });
 
   it('login, not permitted, and the language', async () => {
     const { unmount } = renderApp('/login');
-    await waitFor(() => expect(document.title).toBe('Sign in – UniVault Issuer portal'));
+    await waitFor(() => expect(document.title).toBe('Sign in – UniVault Issuer Portal'));
     unmount();
     renderApp('/staff', { signedInAs: OFFICER });
-    await waitFor(() => expect(document.title).toBe('Not permitted – UniVault Issuer portal'));
+    await waitFor(() => expect(document.title).toBe('Not permitted – UniVault Issuer Portal'));
     await i18n.changeLanguage('si');
     await waitFor(() => expect(document.title).toContain(si.errors.notPermitted.title));
   });

@@ -37,6 +37,7 @@
   --accent-hover: #1d4ed8;
   --on-accent: #ffffff;
   --accent-text: #2563eb;
+  --accent-on-brand: #7db3ff;
   --focus-ring: #2563eb;
   --text: #0f172a;
   --text-muted: #475569;
@@ -54,6 +55,12 @@
   --status-pending: #475569;
   --status-pending-bg: #e2e8f0;
   --status-pending-text: #1e293b;
+  --tint-indigo: #4338ca;
+  --tint-indigo-bg: #e0e7ff;
+  --tint-violet: #6d28d9;
+  --tint-violet-bg: #ede9fe;
+  --tint-sky: #0369a1;
+  --tint-sky-bg: #e0f2fe;
   --focus-ring-on-brand: #ffffff;
   --accent-text-on-soft: #1d4ed8;
 }
@@ -75,6 +82,7 @@
   --color-accent-hover: var(--accent-hover);
   --color-on-accent: var(--on-accent);
   --color-accent-text: var(--accent-text);
+  --color-accent-on-brand: var(--accent-on-brand);
   --color-focus-ring: var(--focus-ring);
   --color-text: var(--text);
   --color-text-muted: var(--text-muted);
@@ -92,6 +100,12 @@
   --color-status-pending: var(--status-pending);
   --color-status-pending-bg: var(--status-pending-bg);
   --color-status-pending-text: var(--status-pending-text);
+  --color-tint-indigo: var(--tint-indigo);
+  --color-tint-indigo-bg: var(--tint-indigo-bg);
+  --color-tint-violet: var(--tint-violet);
+  --color-tint-violet-bg: var(--tint-violet-bg);
+  --color-tint-sky: var(--tint-sky);
+  --color-tint-sky-bg: var(--tint-sky-bg);
   --color-focus-ring-on-brand: var(--focus-ring-on-brand);
   --color-accent-text-on-soft: var(--accent-text-on-soft);
 }

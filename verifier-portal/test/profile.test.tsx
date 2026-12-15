@@ -27,6 +27,7 @@ import {
   setKeys,
   setProfile,
 } from './mock-backend.js';
+import { switchToSinhala } from './language.js';
 import { renderApp } from './render-app.js';
 
 const text = en.profile;
@@ -443,8 +444,8 @@ describe('loading', () => {
   });
 
   it('in Sinhala', async () => {
-    const { user } = await open();
-    await user.selectOptions(screen.getByLabelText('Language'), 'si');
+    await open();
+    await switchToSinhala();
     expect(await screen.findByText(si.profile.form.notice)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: si.profile.history.title })).toBeInTheDocument();
   });

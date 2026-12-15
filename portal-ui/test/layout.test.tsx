@@ -8,16 +8,19 @@ import { useState, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   AppShell,
+  cn,
   ComingSoon,
   ErrorBoundary,
   ErrorFallback,
   FullPageSpinner,
+  initialsOf,
   isSidebarItemActive,
   PageHeader,
   Sidebar,
   sidebarBadgeText,
   visibleSidebarItems,
   type SidebarItem,
+  type ShellAppearance,
   type SidebarLinkProps,
 } from '../src/index.js';
 
@@ -31,9 +34,18 @@ const ITEMS: SidebarItem<Role>[] = [
   { id: 'keys', href: '/keys', label: 'Keys', roles: ['admin'] },
 ];
 
-function shell(role: Role = 'admin', activePath = '/people', onLogout = vi.fn()) {
+function shell(
+  role: Role = 'admin',
+  activePath = '/people',
+  onLogout = vi.fn(),
+  appearance?: ShellAppearance,
+) {
   return render(
     <AppShell
+      {...(appearance ? { appearance } : {})}
+      {...(appearance === 'workspace'
+        ? { account: { href: '/me', label: 'Profile and settings' } }
+        : {})}
       header={{
         appName: 'App',
         roleTag: { label: 'Example portal', icon: Icon },
@@ -307,5 +319,131 @@ describe('page building blocks', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Reset' }));
     expect(screen.getByText('Recovered')).toBeInTheDocument();
     consoleError.mockRestore();
+  });
+});
+
+describe('workspace appearance', () => {
+  it('defaults to the navy brand frame with the app name', () => {
+    shell();
+    expect(screen.getByRole('banner')).toHaveAttribute('data-appearance', 'brand');
+    expect(screen.getByRole('banner').className).toContain('bg-brand');
+    expect(screen.getByText('App')).toBeInTheDocument();
+    expect(screen.queryByTestId('sidebar-foot')).not.toBeInTheDocument();
+  });
+
+  it('navy sidebar: the portal name on top (not the organisation), only Sign out at the foot', () => {
+    shell('admin', '/people', vi.fn(), 'workspace');
+    const sidebar = document.getElementById('app-sidebar')!;
+    expect(sidebar).toHaveAttribute('data-appearance', 'workspace');
+    expect(sidebar.className).toContain('bg-brand');
+    const tag = within(sidebar).getByTestId('role-tag');
+    expect(tag).toHaveTextContent('Example portal');
+    expect(within(sidebar).queryByText('Org One')).toBeNull();
+    expect(within(sidebar).getAllByTestId('icon').length).toBeGreaterThan(0);
+    expect(tag.className).not.toMatch(/status-/);
+    // the active item keeps the brand styles
+    const nav = screen.getByRole('navigation', { name: 'Main navigation' });
+    expect(within(nav).getByRole('link', { name: 'People' }).className).toContain('bg-brand-hover');
+    const foot = within(sidebar).getByTestId('sidebar-foot');
+    expect(within(sidebar).queryByRole('link', { name: /Profile and settings/ })).toBeNull();
+    expect(within(sidebar).queryByTestId('avatar')).toBeNull();
+    expect(within(sidebar).queryByText('Ada Admin')).toBeNull();
+    expect(foot.children).toHaveLength(1);
+  });
+
+  it('white top bar: the organisation on the left, the account on the right, no Sign out', () => {
+    shell('admin', '/people', vi.fn(), 'workspace');
+    const banner = screen.getByRole('banner');
+    expect(banner).toHaveAttribute('data-appearance', 'workspace');
+    expect(banner.className).toContain('bg-surface');
+    expect(banner.className).not.toMatch(/\bbg-brand\b/);
+    expect(screen.queryByText('App')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('lang-slot')).not.toBeInTheDocument();
+    const account = within(banner).getByRole('link', { name: 'Profile and settings: Ada Admin' });
+    expect(account).toHaveAttribute('href', '/me');
+    expect(account.className).not.toMatch(/hover:/); // no hover fill
+    // name and role first, the round initials last: in the very corner
+    expect(account.lastElementChild).toBe(within(account).getByTestId('avatar'));
+    expect(within(account).getByTestId('avatar')).toHaveTextContent('AA');
+    expect(within(account).getByText('Administrator')).toBeInTheDocument();
+    expect(within(banner).getByTestId('header-org')).toHaveTextContent('Org One');
+    expect(within(banner).queryByRole('button', { name: 'Sign out' })).toBeNull();
+  });
+
+  it('Sign out sits at the foot of the sidebar: on-brand, the word only', async () => {
+    const onLogout = vi.fn();
+    shell('admin', '/people', onLogout, 'workspace');
+    const foot = screen.getByTestId('sidebar-foot');
+    const signOut = within(foot).getByRole('button', { name: 'Sign out' });
+    expect(signOut).toHaveAttribute('data-variant', 'onBrand');
+    expect(signOut.querySelector('svg')).toBeNull();
+    await userEvent.setup().click(signOut);
+    expect(onLogout).toHaveBeenCalledOnce();
+  });
+
+  it('the mobile menu still toggles, and choosing a menu item closes it', async () => {
+    const user = userEvent.setup();
+    shell('admin', '/people', vi.fn(), 'workspace');
+    const button = screen.getByRole('button', { name: 'Open menu' });
+    await user.click(button);
+    const sidebar = document.getElementById('app-sidebar')!;
+    expect(sidebar).toHaveAttribute('data-state', 'open');
+    await user.click(within(sidebar).getByRole('link', { name: 'People' }));
+    expect(sidebar).toHaveAttribute('data-state', 'closed');
+    await user.click(screen.getByRole('button', { name: 'Open menu' }));
+    await user.keyboard('{Escape}');
+    expect(sidebar).toHaveAttribute('data-state', 'closed');
+    expect(screen.getByRole('button', { name: 'Open menu' })).toHaveFocus();
+  });
+
+  it('without an account link the account is shown, not linked', () => {
+    render(
+      <AppShell
+        appearance="workspace"
+        header={{
+          appName: 'App',
+          roleTag: { label: 'Example portal', icon: Icon },
+          orgName: 'Org One',
+          userName: 'Ada Admin',
+          roleLabel: 'Administrator',
+          logoutLabel: 'Sign out',
+          onLogout: vi.fn(),
+        }}
+        sidebar={{ items: ITEMS, currentRole: 'admin', activePath: '/', label: 'Main navigation' }}
+        labels={{ skipToContent: 'Skip', openMenu: 'Open menu', closeMenu: 'Close menu' }}
+      >
+        <p>Body</p>
+      </AppShell>,
+    );
+    expect(screen.queryByRole('link', { name: /Ada Admin/ })).toBeNull();
+    expect(screen.getAllByText('Ada Admin')).toHaveLength(1);
+  });
+
+  it('initialsOf(): up to two initials, any script', () => {
+    expect(initialsOf('Ada Admin')).toBe('AA');
+    expect(initialsOf('  nimal  de silva ')).toBe('NS');
+    expect(initialsOf('Kamala')).toBe('K');
+    expect(initialsOf('')).toBe('');
+    expect(initialsOf('නිමල් පෙරේරා')).toBe('නප');
+    expect(initialsOf('Serendib Trading Company (Demo)')).toBe('SC');
+    expect(initialsOf('Bank (2) of Ceylon')).toBe('BC');
+    expect(initialsOf('— 42 —')).toBe('');
+  });
+});
+
+describe('cn()', () => {
+  it('keeps a type step next to a text colour; later type steps still win', () => {
+    expect(cn('text-label', 'text-brand')).toBe('text-label text-brand');
+    expect(cn('text-text', 'text-display')).toBe('text-text text-display');
+    expect(cn('text-h1', 'text-h2')).toBe('text-h2');
+    expect(cn('text-text', 'text-brand')).toBe('text-brand');
+  });
+});
+
+describe('PageHeader eyebrow', () => {
+  it('shows a line above the h1 that is not part of the heading', () => {
+    render(<PageHeader title="Org" eyebrow="Welcome back, Ada" />);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Org');
+    expect(screen.getByTestId('page-eyebrow')).toHaveTextContent('Welcome back, Ada');
   });
 });

@@ -95,6 +95,17 @@ describe('PinPad', () => {
     expect(PIN_KEY_MIN_SIZE).toBe(56);
   });
 
+  it('thumb reach: the pad grows into the spare height, dots on top, number keys pushed to the bottom', async () => {
+    await renderWithProviders(<Harness onComplete={() => undefined} />);
+    expect(flat(screen.getByTestId('pin-pad').props.style).flexGrow).toBe(1);
+    expect(flat(screen.getByTestId('pin-pad-keys').props.style).marginTop).toBe('auto');
+    // the dots come first (under the heading), the keys last
+    const order = screen
+      .getByTestId('pin-pad')
+      .children.map((child) => (typeof child === 'string' ? child : child.props.testID));
+    expect(order).toEqual(['pin-pad-dots', 'pin-pad-keys']);
+  });
+
   it('the empty position left of 0 is invisible: no border or fill, not focusable or announced', async () => {
     await renderWithProviders(<Harness onComplete={() => undefined} />);
     expect(screen.queryByTestId('pin-pad-spacer')).toBeNull(); // hidden from screen readers

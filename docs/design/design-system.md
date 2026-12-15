@@ -25,7 +25,7 @@ A quick test: blur your eyes at any screen. You should see mostly light grey and
 
 ### Issuer portal and verifier portal (light theme only)
 
-- **60%:** `bg` page, with `surface` cards and tables. Table header rows and read-only fields use `surface-sunken`.
+- **60%:** `bg` page, with `surface` cards and tables. Read-only fields use `surface-sunken`. **Table header rows are `brand`** (the frame's navy) with `on-brand` labels at 600 (`text-label`); sort arrows `on-brand-muted`, sort buttons' focus ring `focus-ring-on-brand`. A header row is a thin band, so the sidebar stays the only large block of navy; rows stay `surface` (hover `surface-sunken`).
 - **30%:** a `brand` left sidebar (240px) and a `brand` top bar. Sidebar labels are `on-brand`, section labels are `on-brand-muted`, and a hovered row is `brand-hover`. Page titles are in `text` on `bg`, not navy, so the navy frame stays the only large block of navy.
 - **10%:** one `accent` primary button per page ("Issue credential", "Create request"). Links in tables and text buttons use `accent-text`. The active sidebar item is not azure: it uses a `brand-hover` fill with an `on-brand` label and a 3px `on-brand` bar on its left edge, because azure on navy is only 3:1 contrast.
 - **Role tag:** the top bar shows a pill tag next to the UniVault name: "Issuer portal" with a certificate icon, or "Verifier portal" with a shield-check icon. The pill is `role-tag-bg` with `on-brand` text and `radius-pill`. This is the only difference between the two portals. They do not get different colours (see "Why one palette").

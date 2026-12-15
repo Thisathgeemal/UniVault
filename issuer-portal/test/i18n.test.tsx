@@ -32,16 +32,18 @@ describe('language switch', () => {
     expect(storedLanguage()).toBe('si');
   });
 
-  it('switches the header and navigation, and back to English', async () => {
+  it('switches the header and navigation from Settings, and back to English', async () => {
     const { user } = renderApp('/', { signedInAs: ADMIN });
-    await screen.findByRole('navigation', { name: 'Main navigation' });
-    await user.selectOptions(screen.getByLabelText('Language'), 'si');
+    const menu = await screen.findByRole('navigation', { name: 'Main navigation' });
+    await user.click(within(menu).getByRole('link', { name: 'Settings' }));
+    await user.click(await screen.findByRole('radio', { name: si.language.si }));
     const nav = await screen.findByRole('navigation', { name: si.nav.label });
     expect(within(nav).getByRole('link', { name: si.nav.holders })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: si.header.signOut })).toBeInTheDocument();
-    expect(screen.getAllByText(si.roles.admin)).toHaveLength(1); // header badge
+    // the top bar and the profile card
+    expect(screen.getAllByText(si.roles.admin)).toHaveLength(2);
 
-    await user.selectOptions(screen.getByLabelText(si.language.label), 'en');
+    await user.click(screen.getByRole('radio', { name: si.language.en }));
     expect(await screen.findByRole('button', { name: 'Sign out' })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe('en');
   });

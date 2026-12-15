@@ -41,7 +41,7 @@ test('verifier admin: redirect, wrong password, dashboard, profile, staff, refre
   await expect(page).toHaveURL(/\/profile$/);
   await expect(page.getByRole('heading', { name: 'How holders will see you' })).toBeVisible();
   await expect(page.getByTestId('identity-preview-card')).toContainText('Verified by UniVault');
-  await expect(page.getByTestId('role-tag')).toHaveText('Verifier portal');
+  await expect(page.getByTestId('role-tag')).toHaveText('Verifier Portal');
 
   await nav(page).getByRole('link', { name: 'Dashboard' }).click();
   await expect(page.getByRole('heading', { level: 1, name: ORG })).toBeVisible();
@@ -61,7 +61,7 @@ test('verifier admin: redirect, wrong password, dashboard, profile, staff, refre
 });
 
 test('verifier officer: no Staff in the menu, and the page is not permitted', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/login');
   await signIn(page, OFFICER);
   await expect(page.getByRole('heading', { level: 1, name: ORG })).toBeVisible();
   await expect(nav(page).getByRole('link', { name: 'Verification history' })).toBeVisible();

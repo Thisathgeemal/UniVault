@@ -12,6 +12,7 @@ import {
   History,
   LayoutDashboard,
   ScanSearch,
+  Settings,
   UserCog,
 } from 'lucide-react';
 
@@ -23,7 +24,8 @@ export type RouteId =
   | 'flaggedActivity'
   | 'requestTemplates'
   | 'profile'
-  | 'staff';
+  | 'staff'
+  | 'settings';
 
 /** The shared route, with this portal's own ids and label keys. */
 export interface AppRoute extends PortalRoute {
@@ -83,4 +85,6 @@ export const APP_ROUTES: readonly AppRoute[] = [
     roles: EVERYONE,
   },
   { id: 'staff', path: '/staff', labelKey: 'nav.staff', icon: UserCog, roles: ADMIN_ONLY },
+  // the signed-in person's own profile and the language (also the account link in the frame)
+  { id: 'settings', path: '/settings', labelKey: 'nav.settings', icon: Settings, roles: EVERYONE },
 ];

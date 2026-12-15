@@ -20,24 +20,33 @@
 
 ## 2. Route map
 
-| Path            | Page                 | Roles          | Notes                                  |
-| --------------- | -------------------- | -------------- | -------------------------------------- |
-| `/login`        | Sign in              | public         | Signed in → returnTo or the dashboard  |
-| `/`             | Dashboard            | admin, officer | The organisation's name; "Coming soon" |
-| `/verify`       | New verification     | admin, officer | `POST /verifier/sessions`; section 6   |
-| `/sessions`     | Active verifications | admin, officer | `GET /verifier/sessions?status=`; §6.4 |
-| `/sessions/:id` | A live screen        | admin, officer | Not in the menu; without the QR code   |
-| `/history`      | Verification history | admin, officer | `GET /verifier/sessions/history`; §6.5 |
-| `/history/:id`  | A finished session   | admin, officer | Not in the menu; status + events; §6.5 |
-| `/flagged`      | Flagged activity     | admin, officer | `GET /verifier/flagged-events`; §6.7   |
-| `/templates`    | Request templates    | admin, officer | `GET /verifier/templates`; section 5   |
-| `/profile`      | Organisation profile | admin, officer | `GET /verifier/profile`; section 4     |
-| `/staff`        | Staff                | admin          | `GET /verifier/staff`; the shared page |
-| anything else   | Page not found       | signed in      | Inside the frame                       |
+| Path            | Page                 | Roles          | Notes                                   |
+| --------------- | -------------------- | -------------- | --------------------------------------- |
+| `/login`        | Sign in              | public         | Signed in → returnTo or the dashboard   |
+| `/welcome`      | Front page           | public         | A signed-out visit to `/` lands here    |
+| `/get-started`  | Request access       | public         | Demonstration: sends and stores nothing |
+| `/`             | Dashboard            | admin, officer | The organisation's name; "Coming soon"  |
+| `/verify`       | New verification     | admin, officer | `POST /verifier/sessions`; section 6    |
+| `/sessions`     | Active verifications | admin, officer | `GET /verifier/sessions?status=`; §6.4  |
+| `/sessions/:id` | A live screen        | admin, officer | Not in the menu; without the QR code    |
+| `/history`      | Verification history | admin, officer | `GET /verifier/sessions/history`; §6.5  |
+| `/history/:id`  | A finished session   | admin, officer | Not in the menu; status + events; §6.5  |
+| `/flagged`      | Flagged activity     | admin, officer | `GET /verifier/flagged-events`; §6.7    |
+| `/templates`    | Request templates    | admin, officer | `GET /verifier/templates`; section 5    |
+| `/profile`      | Organisation profile | admin, officer | `GET /verifier/profile`; section 4      |
+| `/staff`        | Staff                | admin          | `GET /verifier/staff`; the shared page  |
+| anything else   | Page not found       | signed in      | Inside the frame                        |
 
 `src/routes/app-routes.tsx` is the one list: the router wraps each page in `RequireRole` with its roles, and the sidebar filters the same list.
 The pages are a `Record` over the route ids, so a route without a page does not compile. No path is below another one (the sidebar marks a path
 and everything below it). The guards are UI only: the backend checks audience, role, capability and organisation on every request.
+
+**Public pages** (as in the issuer portal): `/welcome` (`src/pages/landing/LandingPage.tsx`) says what the portal is for, how a verification works
+(choose a template, the holder scans, see the result), its features and its privacy, with Log in and Sign up; a signed-in visitor gets "Open
+dashboard". `/get-started` is the access request: verifier accounts are set up by the platform, never self-created, so the form only checks its
+fields (`src/landing/request.ts`) and thanks the person. The sign-in page links back to `/welcome` and has a navy panel beside the form. The
+illustration (`src/landing/Illustration.tsx`) is original, in the design tokens only, and one described image for screen readers; its Accepted
+badge uses the status colours of a verified session. A deep link to a protected page still goes to `/login?returnTo=…`.
 
 ## 3. Session
 

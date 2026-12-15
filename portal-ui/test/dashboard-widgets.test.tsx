@@ -43,6 +43,38 @@ describe('StatCard', () => {
     expect(screen.getByText('25').className).toContain('text-h1');
   });
 
+  it('tone: the icon in a tile of that colour; actionLabel: a decorative hint on links only', () => {
+    const { rerender } = render(
+      <StatCard
+        label="Issued"
+        value="7"
+        href="/credentials"
+        icon={<svg data-testid="icon" />}
+        tone="indigo"
+        actionLabel="View list"
+        size="lg"
+      />,
+    );
+    const tile = screen.getByTestId('icon').parentElement!;
+    expect(tile).toHaveAttribute('data-tone', 'indigo');
+    expect(tile.className).toContain('bg-tint-indigo-bg');
+    expect(tile.className).not.toMatch(/status-/);
+    expect(screen.getByTestId('stat-action')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByRole('link', { name: 'Issued 7' })).toBeInTheDocument();
+    rerender(
+      <StatCard
+        label="Revoked"
+        value="2"
+        href="/c"
+        icon={<svg data-testid="icon" />}
+        tone="revoked"
+      />,
+    );
+    expect(screen.getByTestId('icon').parentElement!.className).toContain('bg-status-revoked-bg');
+    rerender(<StatCard label="Issued" value="7" actionLabel="View list" />);
+    expect(screen.queryByTestId('stat-action')).not.toBeInTheDocument();
+  });
+
   it('shows a skeleton instead of the value while loading (named by its label only)', () => {
     render(<StatCard label="Issued" value="—" href="/credentials" loading />);
     expect(screen.getByRole('link', { name: 'Issued' })).toBeInTheDocument();

@@ -411,15 +411,15 @@ function Attributes({
         : JSON.stringify(value);
   return (
     <>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto rounded-md">
         <table className="w-full text-left text-body-sm">
           <caption className="sr-only">{t('result.attributes.caption')}</caption>
-          <thead className="bg-surface-sunken">
+          <thead className="bg-brand text-on-brand">
             <tr>
-              <th scope="col" className="px-3 py-2 font-semibold">
+              <th scope="col" className="px-3 py-2 text-label font-semibold">
                 {t('result.attributes.detail')}
               </th>
-              <th scope="col" className="px-3 py-2 font-semibold">
+              <th scope="col" className="px-3 py-2 text-label font-semibold">
                 {t('result.attributes.value')}
               </th>
             </tr>

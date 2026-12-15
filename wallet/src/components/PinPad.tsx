@@ -11,6 +11,11 @@
  * kept no longer than needed: docs/security/wallet-pin.md §6). A change of `errorCount` shakes
  * the dots briefly, or does nothing visible while the phone's "reduce motion" setting is on (the
  * parent shows the error text either way). Centred, at most 360 pt wide.
+ *
+ * Thumb reach: the pad takes the height left over in its screen (put it LAST in a column that
+ * grows, e.g. a ScrollView with `flexGrow: 1`), with the dots at its top, under the screen's
+ * heading, and the number keys pushed to the BOTTOM, near the thumb. With no spare height (small
+ * phone, large text) the keys simply follow the dots and the screen scrolls.
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -112,7 +117,11 @@ export function PinPad({
         ))}
       </Animated.View>
 
-      <View accessibilityLabel={t('pin.keypad')} style={[styles.keys, { gap: theme.space(3) }]}>
+      <View
+        testID={`${testID}-keys`}
+        accessibilityLabel={t('pin.keypad')}
+        style={[styles.keys, { gap: theme.space(3) }]}
+      >
         {ROWS.map((row, r) => (
           <View key={r} style={[styles.row, { gap: theme.space(3) }]}>
             {row.map((key, k) => {
@@ -167,10 +176,18 @@ export function PinPad({
 }
 
 const styles = StyleSheet.create({
-  root: { alignItems: 'center', alignSelf: 'center', width: '100%', maxWidth: space(90) },
+  // grows into the screen's spare height (see the header comment)
+  root: {
+    flexGrow: 1,
+    alignItems: 'center',
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: space(90),
+  },
   dots: { flexDirection: 'row', justifyContent: 'center' },
   dot: { width: DOT_SIZE, minHeight: DOT_SIZE, borderWidth: 2 },
-  keys: { width: '100%' },
+  // the spare height goes above the keys: they sit at the bottom, within thumb reach
+  keys: { width: '100%', marginTop: 'auto' },
   row: { flexDirection: 'row' },
   spacer: { flex: 1, minWidth: PIN_KEY_MIN_SIZE, minHeight: PIN_KEY_MIN_SIZE },
   key: {

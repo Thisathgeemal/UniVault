@@ -970,7 +970,7 @@ Details (Decision 024):
 - **Portals:** light only; portal-ui `AppShell` = navy top bar (UniVault + role tag:
   `header.roleTag = { label, icon }`) and navy 240 px sidebar (active item: brand-hover fill,
   on-brand label, 3 px on-brand left bar); pages on `bg`, cards and tables on `surface`, table
-  headers `surface-sunken`; `Button` kinds `primary` | `secondary` | `text` | `destructive` |
+  header rows `brand` with `on-brand` labels; `Button` kinds `primary` | `secondary` | `text` | `destructive` |
   `onBrand` (min 40 px, radius-md; Revoke = destructive + confirmation); badges radius-sm, tags
   radius-pill; type steps `text-display` … `text-caption` (forms 16 px, dense tables
   `text-body-sm`); fonts self-hosted via @fontsource. `issuer-portal/test/design-system.test.tsx`

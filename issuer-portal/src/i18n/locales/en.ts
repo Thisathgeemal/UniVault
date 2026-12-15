@@ -6,13 +6,23 @@ export const en = {
   app: {
     name: 'UniVault Issuer Portal',
     shortName: 'Issuer Portal',
-    roleTag: 'Issuer portal',
+    roleTag: 'Issuer Portal',
   },
   common: {
     newTab: '(opens in a new tab)',
   },
   login: {
     subtitle: 'For staff of issuing organisations (employers and banks).',
+    home: 'Back to home',
+    aside: {
+      title: 'Credentials people can carry and prove',
+      body: 'Sign in to register holders, issue Employment and KYC credentials, and keep every credential up to date.',
+      points: {
+        signed: 'Every credential is signed with your organisation’s key',
+        private: 'Holders share only what a verifier asks for',
+        revoke: 'Revoke or replace a credential at any time',
+      },
+    },
   },
   nav: {
     holders: 'Holders',
@@ -25,6 +35,8 @@ export const en = {
     bank: 'Bank',
   },
   dashboard: {
+    welcome: 'Welcome back, {{name}} 👋',
+    viewList: 'View list',
     lastUpdated: 'Last updated {{time}} (Sri Lanka time)',
     refresh: 'Refresh',
     refreshing: 'Refreshing…',
@@ -1052,6 +1064,155 @@ export const en = {
       publishFailures: 'Status changes not published',
     },
     note: 'Totals for your organisation. They start again at zero when the server restarts. Wallets also ask for the signed status themselves, so a change that was not published still reaches them.',
+  },
+  landing: {
+    title: 'Digital credentials for employers and banks',
+    nav: {
+      label: 'Site',
+      howItWorks: 'How it works',
+      features: 'Features',
+      privacy: 'Privacy',
+      login: 'Log in',
+      signUp: 'Sign up',
+      dashboard: 'Open dashboard',
+    },
+    hero: {
+      eyebrow: 'Verifiable credentials for Sri Lanka',
+      titleLead: 'Digital credentials your people can ',
+      titleHighlight: 'carry and prove',
+      description:
+        "Issue tamper-proof Employment and KYC credentials straight to your employees' and customers' phones. They share only what is needed, and any verifier can check your signature in seconds.",
+      primary: 'Get started',
+      secondary: 'Log in',
+      illustration: 'An Employment credential and a KYC credential in a phone wallet',
+      scroll: 'See how it works',
+    },
+    card: {
+      employment: 'Employment credential',
+      kyc: 'KYC credential',
+      holder: 'Nimal Perera',
+      position: 'Senior Accountant',
+      valid: 'Valid',
+      issuer: 'Signed by your organisation',
+      scan: 'Scan to add',
+      over18: 'Over 18',
+      shared: 'Shared: 1 of 9 details',
+    },
+    standards: {
+      title: 'Built on open standards',
+      sdJwt: 'Selective disclosure',
+      issuance: 'Issuing to wallets',
+      presentation: 'Sharing with verifiers',
+      signatures: 'Digital signatures',
+    },
+    steps: {
+      title: 'How it works',
+      subtitle: 'From a holder record to a verified credential in three steps.',
+      step: 'Step {{number}}',
+      register: {
+        title: 'Register the holder',
+        body: 'Add an employee or customer once, with the details you already hold.',
+      },
+      issue: {
+        title: 'Issue to their wallet',
+        body: 'Create the credential and show its QR code. The holder scans it with the UniVault wallet.',
+      },
+      verify: {
+        title: 'Verified anywhere',
+        body: 'The holder shares only what is asked. Verifiers check your signature in seconds.',
+      },
+    },
+    features: {
+      title: 'Everything an issuer needs',
+      subtitle: 'One portal for your staff to issue, track and withdraw credentials.',
+      disclosure: {
+        title: 'Selective disclosure',
+        body: 'Holders share single facts, such as "over 18", never the whole record.',
+      },
+      revocation: {
+        title: 'Revoke in one click',
+        body: 'Withdraw a credential and every later check sees it at once.',
+      },
+      keys: {
+        title: 'Signed with your keys',
+        body: 'Every credential carries your organisation’s digital signature.',
+      },
+      recovery: {
+        title: 'Lost phone recovery',
+        body: 'Issue again to a new phone after an identity check, approved by two people.',
+      },
+      languages: {
+        title: 'English and Sinhala',
+        body: 'The portal and the wallet work in both languages.',
+      },
+      history: {
+        title: 'Full history',
+        body: 'See who issued, replaced or revoked each credential, and when.',
+      },
+    },
+    privacy: {
+      title: 'Private by design',
+      body: "Credentials live on the holder's phone, protected by a PIN. Verifiers never see your records: only the facts the holder chooses to share.",
+      points: {
+        holder: 'The holder decides what to share',
+        minimal: 'Verifiers see only what they ask for',
+        tamper: 'Any change breaks the signature',
+      },
+    },
+    cta: {
+      title: 'Ready to issue your first credential?',
+      body: 'Request access for your organisation, or log in if you already have an account.',
+      primary: 'Get started',
+      secondary: 'Log in',
+    },
+    footer: {
+      tagline: 'Privacy-preserving digital credentials for Sri Lankan employers and banks.',
+      rights: '© {{year}} Issuer Portal',
+    },
+  },
+  getStarted: {
+    title: 'Request access',
+    description:
+      'Tell us about your organisation. We will set up your issuer account and get in touch.',
+    back: 'Back to home',
+    haveAccount: 'Already have an account?',
+    login: 'Log in',
+    summaryTitle: 'There is a problem',
+    fields: {
+      organisation: 'Organisation name',
+      type: 'Organisation type',
+      typeChoose: 'Choose a type',
+      types: {
+        employer: 'Employer',
+        bank: 'Bank or financial institution',
+      },
+      name: 'Your full name',
+      email: 'Work email',
+      emailHint: 'We will reply to this address.',
+      phone: 'Phone number',
+      phoneHint: 'Optional.',
+      message: 'What would you like to issue?',
+      messageHint: 'Optional. For example: staff ID cards for 120 employees.',
+    },
+    errors: {
+      organisation: 'Enter your organisation’s name.',
+      type: 'Choose your organisation type.',
+      name: 'Enter your full name.',
+      email: 'Enter a work email address, such as name@company.lk.',
+    },
+    submit: 'Request access',
+    done: {
+      title: 'Thank you, {{name}}',
+      body: 'We have your request for {{organisation}}. Our team will contact you at {{email}} within two working days to set up your issuer account.',
+      home: 'Back to home',
+      login: 'Log in',
+    },
+    next: {
+      title: 'What happens next',
+      confirm: 'We confirm your organisation',
+      setup: 'We set up your issuer account and signing keys',
+      start: 'Your administrator signs in and starts issuing',
+    },
   },
 };
 

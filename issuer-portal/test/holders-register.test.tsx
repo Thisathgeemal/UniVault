@@ -18,6 +18,7 @@ import {
   requests,
   server,
 } from './mock-backend.js';
+import { switchToSinhala } from './language.js';
 import { renderApp } from './render-app.js';
 
 /** Filling a whole form with userEvent takes 2–5 s under coverage and parallel load (Issue 36). */
@@ -381,8 +382,8 @@ describe('unsaved changes', () => {
 
 describe('Sinhala', () => {
   it('renders the labels, groups and buttons in Sinhala', async () => {
-    const { user } = await openForm(BANK_ADMIN);
-    await user.selectOptions(screen.getByLabelText('Language'), 'si');
+    await openForm(BANK_ADMIN);
+    await switchToSinhala();
     expect(
       await screen.findByRole('heading', { level: 1, name: si.holders.register.titleCustomer }),
     ).toBeInTheDocument();

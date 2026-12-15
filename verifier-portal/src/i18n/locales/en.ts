@@ -5,10 +5,21 @@
 export const en = {
   app: {
     name: 'UniVault Verifier Portal',
-    roleTag: 'Verifier portal',
+    shortName: 'Verifier Portal',
+    roleTag: 'Verifier Portal',
   },
   login: {
     subtitle: 'For staff of organisations that check credentials.',
+    home: 'Back to home',
+    aside: {
+      title: 'Check credentials in seconds',
+      body: 'Sign in to ask holders for exactly the details you need, see the result at once and keep a record of every check.',
+      points: {
+        checks: 'Five checks on every answer: signature, integrity, holder, status and policy',
+        minimal: 'Ask only for what you need: holders see why you ask',
+        history: 'Every verification kept in your history',
+      },
+    },
   },
   nav: {
     newVerification: 'New verification',
@@ -17,6 +28,9 @@ export const en = {
     flaggedActivity: 'Flagged activity',
     requestTemplates: 'Request templates',
     profile: 'Organisation profile',
+  },
+  dashboard: {
+    welcome: 'Welcome back, {{name}} 👋',
   },
   comingSoon: {
     badge: 'Coming soon',
@@ -768,6 +782,159 @@ export const en = {
       unverified: 'Verification removed',
       none: 'No changes yet.',
       loadFailed: 'The change history could not be loaded.',
+    },
+  },
+  landing: {
+    title: 'Verify digital credentials for your organisation',
+    nav: {
+      label: 'Site',
+      howItWorks: 'How it works',
+      features: 'Features',
+      privacy: 'Privacy',
+      login: 'Log in',
+      signUp: 'Sign up',
+      dashboard: 'Open dashboard',
+    },
+    hero: {
+      eyebrow: 'Credential checks for Sri Lanka',
+      titleLead: 'Check credentials in seconds, ',
+      titleHighlight: 'without collecting more than you need',
+      description:
+        'Confirm an employee or customer with one QR code. The holder shares only the details you ask for, and every answer is checked against the issuer’s signature and the credential’s current status.',
+      primary: 'Get started',
+      secondary: 'Log in',
+      illustration:
+        'An accepted employee verification, an age check that asks for one fact, and the QR code a holder scans',
+      scroll: 'See how it works',
+    },
+    card: {
+      employment: 'Employee verification',
+      accepted: 'Accepted',
+      nameLabel: 'Name',
+      holder: 'Nimal Perera',
+      employerLabel: 'Employer',
+      employer: 'Serendib Trading',
+      checks: '5 of 5 checks passed',
+      ageCheck: 'Age check',
+      over18: 'Over 18',
+      asks: 'Asks for 1 detail only',
+      scan: 'Scan with the UniVault wallet',
+    },
+    standards: {
+      title: 'Built on open standards',
+      sdJwt: 'Selective disclosure',
+      presentation: 'Asking wallets',
+      query: 'Precise requests',
+      signatures: 'Digital signatures',
+    },
+    steps: {
+      title: 'How it works',
+      subtitle: 'From a question to a checked answer in three steps.',
+      step: 'Step {{number}}',
+      choose: {
+        title: 'Choose what to check',
+        body: 'Pick a request template, such as employee verification, KYC or an age check.',
+      },
+      scan: {
+        title: 'The holder scans',
+        body: 'Show the QR code. The holder sees who is asking and why, and decides in the UniVault wallet.',
+      },
+      result: {
+        title: 'See the result',
+        body: 'The answer is checked at once: Accepted or Rejected, with what failed if anything did.',
+      },
+    },
+    features: {
+      title: 'Everything a verifier needs',
+      subtitle: 'One portal for your staff to ask, check and keep a record.',
+      templates: {
+        title: 'Request templates',
+        body: 'Ready-made requests that ask only for the details each check needs, with a reason for every one.',
+      },
+      checks: {
+        title: 'Five checks on every answer',
+        body: 'Issuer signature, integrity, holder binding, revocation status and your policy.',
+      },
+      identity: {
+        title: 'A name holders can trust',
+        body: 'Once UniVault confirms your organisation, holders see your verified name before they share.',
+      },
+      activity: {
+        title: 'Unusual activity flagged',
+        body: 'An activity check points out unusual verifications for review. It never changes a result.',
+      },
+      history: {
+        title: 'Verification history',
+        body: 'See every finished check, who started it and what came back.',
+      },
+      languages: {
+        title: 'English and Sinhala',
+        body: 'The portal and the wallet work in both languages.',
+      },
+    },
+    privacy: {
+      title: 'Private by design',
+      body: 'You receive the facts the holder chose to share, nothing more. Shared details are stored encrypted and deleted after 24 hours; your history keeps the outcome, never the details.',
+      points: {
+        minimal: 'Ask only for what you need',
+        encrypted: 'Shared details encrypted, deleted after 24 hours',
+        consent: 'Nothing is shared without the holder’s consent',
+      },
+    },
+    cta: {
+      title: 'Ready to run your first verification?',
+      body: 'Request access for your organisation, or log in if you already have an account.',
+      primary: 'Get started',
+      secondary: 'Log in',
+    },
+    footer: {
+      tagline: 'Privacy-preserving credential checks for Sri Lankan organisations.',
+      rights: '© {{year}} Verifier Portal',
+    },
+  },
+  getStarted: {
+    title: 'Request access',
+    description:
+      'Tell us about your organisation. We will set up your verifier account and get in touch.',
+    back: 'Back to home',
+    haveAccount: 'Already have an account?',
+    login: 'Log in',
+    summaryTitle: 'There is a problem',
+    fields: {
+      organisation: 'Organisation name',
+      type: 'Organisation type',
+      typeChoose: 'Choose a type',
+      types: {
+        employer: 'Employer',
+        bank: 'Bank or financial institution',
+        other: 'Other organisation',
+      },
+      name: 'Your full name',
+      email: 'Work email',
+      emailHint: 'We will reply to this address.',
+      phone: 'Phone number',
+      phoneHint: 'Optional.',
+      message: 'What would you like to check?',
+      messageHint: 'Optional. For example: employment checks for new hires, or customer KYC.',
+    },
+    errors: {
+      organisation: 'Enter your organisation’s name.',
+      type: 'Choose your organisation type.',
+      name: 'Enter your full name.',
+      email: 'Enter a work email address, such as name@company.lk.',
+    },
+    submit: 'Request access',
+    done: {
+      title: 'Thank you, {{name}}',
+      body: 'We have your request for {{organisation}}. Our team will contact you at {{email}} within two working days to set up your verifier account.',
+      home: 'Back to home',
+      login: 'Log in',
+    },
+    next: {
+      title: 'What happens next',
+      confirm: 'We confirm your organisation',
+      setup: 'We set up your verifier account and verified name',
+      start: 'Your administrator signs in and starts verifying',
     },
   },
 };

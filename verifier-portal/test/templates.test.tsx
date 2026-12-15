@@ -4,6 +4,7 @@ import { delay, http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { en, si } from '../src/i18n/index.js';
 import { ADMIN, API, errorBody, OFFICER, requests, server, TEMPLATES } from './mock-backend.js';
+import { switchToSinhala } from './language.js';
 import { renderApp } from './render-app.js';
 
 const text = en.templates;
@@ -61,7 +62,7 @@ describe('a card', () => {
   });
 
   it('Required and Optional each have an icon as well as the word (Decision 047), in both languages', async () => {
-    const { user } = await open();
+    await open();
     const items = () =>
       within(
         card().getByRole('list', { name: `What is asked for: ${EMPLOYMENT.name.en}` }),
@@ -71,7 +72,7 @@ describe('a card', () => {
     expect(icon(items()[1]!)).toHaveAttribute('data-icon', 'optional');
     // decorative: the word says it
     for (const item of items()) expect(icon(item)).toHaveAttribute('aria-hidden', 'true');
-    await user.selectOptions(screen.getByLabelText('Language'), 'si');
+    await switchToSinhala();
     const si0 = within(
       card(EMPLOYMENT, 'si').getByRole('list', { name: `ඉල්ලන දේ: ${EMPLOYMENT.name.si}` }),
     ).getAllByRole('listitem');
@@ -99,8 +100,8 @@ describe('a card', () => {
   });
 
   it('is in Sinhala, with the schema labels', async () => {
-    const { user } = await open();
-    await user.selectOptions(screen.getByLabelText('Language'), 'si');
+    await open();
+    await switchToSinhala();
     const employment = card(EMPLOYMENT, 'si');
     expect(employment.getByText('සම්පූර්ණ නම')).toBeInTheDocument();
     expect(employment.getByText(si.templates.required)).toBeInTheDocument();
@@ -145,8 +146,8 @@ describe('the history', () => {
   });
 
   it('is in Sinhala', async () => {
-    const { user } = await open();
-    await user.selectOptions(screen.getByLabelText('Language'), 'si');
+    await open();
+    await switchToSinhala();
     const list = card(EMPLOYMENT, 'si').getByRole('list', { name: /^නවතම වෙනස්කම්/ });
     expect(list).toHaveTextContent(si.templates.disabled);
     expect(list).toHaveTextContent(si.templates.setUp);

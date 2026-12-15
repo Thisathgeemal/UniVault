@@ -62,7 +62,7 @@ test('admin rotates the key: the list and the public key set have both keys; sta
   await expect(staff.getByRole('row').filter({ hasText: 'admin@bank-a.example' })).toContainText(
     '(you)',
   );
-  await expect(page).toHaveTitle('Staff – UniVault Issuer portal');
+  await expect(page).toHaveTitle('Staff – UniVault Issuer Portal');
 });
 
 test('an officer can open neither page', async ({ page }) => {
@@ -80,7 +80,13 @@ test('an officer can open neither page', async ({ page }) => {
 test('Sinhala dates are Sinhala in Chromium', async ({ page }) => {
   await signInTo(page, '/staff', 'admin@serendib-trading.example');
   await expect(page.getByRole('table', { name: 'Staff' })).toBeVisible();
-  await page.getByRole('combobox', { name: 'Language' }).selectOption('si');
+  // the language lives in Settings (menu), then back to the staff list
+  await page
+    .getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('link', { name: 'Settings' })
+    .click();
+  await page.getByRole('radio', { name: 'සිංහල' }).check();
+  await page.goto('/staff');
   const times = page.locator('main time');
   await expect(times.first()).toHaveText(/^\d{4} [඀-෿‍]+ \d{1,2}, (පෙ|ප)\.ව\. \d{1,2}\.\d{2}$/);
 });

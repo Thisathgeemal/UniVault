@@ -18,6 +18,7 @@ import {
   formatRelativeTime,
 } from '@univault/portal-core';
 import { ADMIN, API, DEMO_SUMMARY, errorBody, OFFICER, requests, server } from './mock-backend.js';
+import { switchToSinhala } from './language.js';
 import { renderApp } from './render-app.js';
 
 const summaryRequests = () => requests.filter((r) => r.path === '/dashboard/summary');
@@ -55,6 +56,22 @@ describe('dashboard – counts and cards', () => {
     for (const [name, description] of expected) {
       expect(screen.getByRole('link', { name })).toHaveAccessibleDescription(description);
     }
+  });
+
+  it('greets the staff member by first name and offers "Issue credential" as the one primary action', async () => {
+    const { user, location } = await openDashboard();
+    expect(screen.getByTestId('page-eyebrow')).toHaveTextContent('Welcome back, Serendib');
+    // the greeting is not part of the page title
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Serendib Trading Company (Demo)' }),
+    ).toBeInTheDocument();
+    const issue = screen.getByRole('link', { name: 'Issue credential' });
+    expect(issue.className).toContain('bg-accent');
+    // the primary cards show a "View list" hint (decorative: the card keeps its name)
+    const primary = screen.getByRole('list', { name: 'Credential totals' });
+    expect(within(primary).getAllByTestId('stat-action')).toHaveLength(3);
+    await user.click(issue);
+    expect(location()).toBe('/credentials/new');
   });
 
   it('groups three primary and five secondary cards', async () => {
@@ -302,7 +319,10 @@ describe('dashboard – states', () => {
     }
     expect(screen.queryByRole('figure')).not.toBeInTheDocument();
     expect(screen.queryByTestId('recent-activity')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('link', { name: 'Go to Holders' }));
+    // secondary: the header's "Issue credential" is the page's one primary action
+    const goToHolders = screen.getByRole('link', { name: 'Go to Holders' });
+    expect(goToHolders.className).not.toContain('bg-accent');
+    await user.click(goToHolders);
     expect(location()).toBe('/holders');
   });
 
@@ -353,8 +373,8 @@ describe('dashboard – refresh and query settings', () => {
 
 describe('dashboard – Sinhala', () => {
   it('renders the cards, breakdown and activity in Sinhala', async () => {
-    const { user } = await openDashboard();
-    await user.selectOptions(screen.getByLabelText('Language'), 'si');
+    await openDashboard();
+    await switchToSinhala();
     expect(
       await screen.findByRole('link', { name: `${si.dashboard.cards.active.label} 11,000` }),
     ).toHaveAccessibleDescription(si.dashboard.cards.active.description);

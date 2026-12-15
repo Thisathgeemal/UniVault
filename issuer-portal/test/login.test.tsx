@@ -28,7 +28,7 @@ describe('login page', () => {
     expect(location()).toBe('/');
     expect(screen.getByTestId('header-org')).toHaveTextContent(ADMIN.issuer.name);
     expect(screen.getByTestId('header-user')).toHaveTextContent(ADMIN.displayName);
-    expect(screen.getByText('Administrator')).toBeInTheDocument(); // header role badge
+    expect(screen.getAllByText('Administrator')).toHaveLength(1); // the top bar only
     expect(window.sessionStorage.getItem(SESSION_TOKEN_KEY)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
     // Login sends no token; the email was sent exactly as validated
     expect(requests[0]).toMatchObject({

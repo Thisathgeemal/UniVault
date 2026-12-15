@@ -18,6 +18,8 @@ import {
   StackedBar,
   StatCard,
   type StackedBarSegment,
+  type StatTone,
+  type StatusSet,
 } from '@univault/portal-ui';
 import {
   apiErrorMessage,
@@ -33,6 +35,7 @@ import {
   CalendarClock,
   CalendarX,
   FileBadge,
+  FilePlus2,
   Hourglass,
   Inbox,
   RefreshCw,
@@ -60,6 +63,8 @@ interface CardSpec {
   key: CountKey;
   href: string;
   icon: LucideIcon;
+  /** A status set only for a count of that status (as in the breakdown); else a tint. */
+  tone: StatTone;
 }
 
 const credentialsWith = (effectiveStatus: string) =>
@@ -69,17 +74,30 @@ const credentialsWith = (effectiveStatus: string) =>
 // no single status (it is active + revoked + superseded + expired) and "expiring soon" no
 // filter of its own, so they open the unfiltered list and the Active tab sorted by expiry.
 const PRIMARY_CARDS: readonly CardSpec[] = [
-  { key: 'issued', href: '/credentials', icon: FileBadge },
-  { key: 'active', href: credentialsWith('valid'), icon: ShieldCheck },
-  { key: 'revoked', href: credentialsWith('revoked'), icon: ShieldX },
+  { key: 'issued', href: '/credentials', icon: FileBadge, tone: 'brand' },
+  { key: 'active', href: credentialsWith('valid'), icon: ShieldCheck, tone: 'valid' },
+  { key: 'revoked', href: credentialsWith('revoked'), icon: ShieldX, tone: 'revoked' },
 ];
 const SECONDARY_CARDS: readonly CardSpec[] = [
-  { key: 'awaitingWallet', href: credentialsWith('pending'), icon: Hourglass },
-  { key: 'superseded', href: credentialsWith('superseded'), icon: Replace },
-  { key: 'expired', href: credentialsWith('expired'), icon: CalendarX },
-  { key: 'expiringSoon', href: `${credentialsWith('valid')}&sort=expires`, icon: CalendarClock },
-  { key: 'holders', href: '/holders', icon: Users },
+  { key: 'awaitingWallet', href: credentialsWith('pending'), icon: Hourglass, tone: 'pending' },
+  { key: 'superseded', href: credentialsWith('superseded'), icon: Replace, tone: 'violet' },
+  { key: 'expired', href: credentialsWith('expired'), icon: CalendarX, tone: 'expired' },
+  {
+    key: 'expiringSoon',
+    href: `${credentialsWith('valid')}&sort=expires`,
+    icon: CalendarClock,
+    tone: 'sky',
+  },
+  { key: 'holders', href: '/holders', icon: Users, tone: 'indigo' },
 ];
+
+/** Icon tile of an activity row: the colours of the status the credential moved to. */
+const ACTIVITY_TILE: Record<StatusSet, string> = {
+  valid: 'bg-status-valid-bg text-status-valid',
+  expired: 'bg-status-expired-bg text-status-expired',
+  revoked: 'bg-status-revoked-bg text-status-revoked',
+  pending: 'bg-status-pending-bg text-status-pending',
+};
 
 export function DashboardPage() {
   const { t, i18n } = useTranslation();
@@ -100,7 +118,7 @@ export function DashboardPage() {
   const lastUpdated = summary ? formatColomboDateTime(summary.generatedAt, language) : null;
 
   const renderCards = (specs: readonly CardSpec[], size: 'lg' | 'md') =>
-    specs.map(({ key, href, icon: Icon }) => (
+    specs.map(({ key, href, icon: Icon, tone }) => (
       <li key={key}>
         <StatCard
           label={t(`dashboard.cards.${key}.label`, { days: summary?.expiringSoonDays ?? 30 })}
@@ -108,7 +126,9 @@ export function DashboardPage() {
           description={t(`dashboard.cards.${key}.description`)}
           href={href}
           linkComponent={RouterLink}
-          icon={<Icon className={size === 'lg' ? 'h-6 w-6' : 'h-5 w-5'} />}
+          icon={<Icon className={size === 'lg' ? 'h-5 w-5' : 'h-4 w-4'} />}
+          tone={tone}
+          {...(size === 'lg' ? { actionLabel: t('dashboard.viewList') } : {})}
           size={size}
           loading={loading}
         />
@@ -134,16 +154,28 @@ export function DashboardPage() {
   ) : null;
 
   const refreshing = query.isFetching && !loading;
+  const firstName = user.displayName.trim().split(/\s+/)[0] ?? user.displayName;
   return (
     <>
       <PageHeader
+        eyebrow={t('dashboard.welcome', { name: firstName })}
         title={summary?.issuer.name ?? user.issuer.name}
         {...(lastUpdated ? { description: t('dashboard.lastUpdated', { time: lastUpdated }) } : {})}
         actions={
-          <Button variant="secondary" onClick={retry} disabled={query.isFetching}>
-            <RefreshCw aria-hidden="true" className={cn('h-4 w-4', refreshing && 'animate-spin')} />
-            {refreshing ? t('dashboard.refreshing') : t('dashboard.refresh')}
-          </Button>
+          <>
+            <Button variant="secondary" onClick={retry} disabled={query.isFetching}>
+              <RefreshCw
+                aria-hidden="true"
+                className={cn('h-4 w-4', refreshing && 'animate-spin')}
+              />
+              {refreshing ? t('dashboard.refreshing') : t('dashboard.refresh')}
+            </Button>
+            {/* the page's one primary action (the empty state's link is secondary) */}
+            <Link to="/credentials/new" className={buttonVariants({ variant: 'primary' })}>
+              <FilePlus2 aria-hidden="true" className="h-4 w-4" />
+              {t('credentials.issueAction')}
+            </Link>
+          </>
         }
       />
 
@@ -163,15 +195,15 @@ export function DashboardPage() {
           </ul>
           <ul
             aria-label={t('dashboard.secondaryLabel')}
-            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5"
+            className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5"
           >
             {renderCards(SECONDARY_CARDS, 'md')}
           </ul>
 
           {loading ? (
-            <div className="grid gap-6 lg:grid-cols-2" data-testid="dashboard-skeleton">
-              <Skeleton className="h-40" />
-              <Skeleton className="h-40" />
+            <div className="flex flex-col gap-6" data-testid="dashboard-skeleton">
+              <Skeleton className="h-32" />
+              <Skeleton className="h-64" />
             </div>
           ) : summary ? (
             <DashboardDetails summary={summary} />
@@ -218,26 +250,38 @@ function DashboardDetails({ summary }: { summary: DashboardSummary }) {
             {summary.recentActivity.map((event, index) => {
               const absolute = formatColomboDateTime(event.at, language) ?? event.at;
               const relative = formatRelativeTime(event.at, summary.generatedAt, language);
+              const { set, icon: StatusIcon } = STATUS_PRESENTATION[event.toStatus];
               return (
                 <li
                   key={`${event.credentialId}-${event.at}-${event.toStatus}-${index}`}
-                  className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0"
+                  className="flex gap-3 py-3 first:pt-0 last:pb-0"
                 >
-                  <p className="font-medium">{activityAction(event, t)}</p>
-                  <p className="text-body-sm text-text-muted">
-                    {credentialTypeLabel(event.credentialType, t)}
-                    {' · '}
-                    <span title={event.credentialId}>
-                      {t('dashboard.activity.credential', { id: shortId(event.credentialId) })}
-                    </span>
-                    {' · '}
-                    {event.staffName ?? t('dashboard.activity.byWallet')}
-                  </p>
-                  <p className="text-body-sm text-text-muted">
-                    <time dateTime={event.at}>
-                      {relative ? `${relative} · ${absolute}` : absolute}
-                    </time>
-                  </p>
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-pill',
+                      ACTIVITY_TILE[set],
+                    )}
+                  >
+                    <StatusIcon className="h-4 w-4" />
+                  </span>
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <p className="font-medium">{activityAction(event, t)}</p>
+                    <p className="text-body-sm text-text-muted">
+                      {credentialTypeLabel(event.credentialType, t)}
+                      {' · '}
+                      <span title={event.credentialId}>
+                        {t('dashboard.activity.credential', { id: shortId(event.credentialId) })}
+                      </span>
+                      {' · '}
+                      {event.staffName ?? t('dashboard.activity.byWallet')}
+                    </p>
+                    <p className="text-body-sm text-text-muted">
+                      <time dateTime={event.at}>
+                        {relative ? `${relative} · ${absolute}` : absolute}
+                      </time>
+                    </p>
+                  </div>
                 </li>
               );
             })}
@@ -263,7 +307,7 @@ function DashboardDetails({ summary }: { summary: DashboardSummary }) {
           description={t('dashboard.empty.description')}
           icon={<Inbox className="h-10 w-10" />}
           action={
-            <Link to="/holders" className={buttonVariants({ variant: 'primary' })}>
+            <Link to="/holders" className={buttonVariants({ variant: 'secondary' })}>
               {t('dashboard.empty.action')}
             </Link>
           }
@@ -275,7 +319,8 @@ function DashboardDetails({ summary }: { summary: DashboardSummary }) {
   }
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-2">
+    // full width, one above the other: the status bar, then the recent activity
+    <div className="flex flex-col gap-6">
       <Card>
         <CardHeader>
           <CardTitle>{t('dashboard.breakdown.title')}</CardTitle>

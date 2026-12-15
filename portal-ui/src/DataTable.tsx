@@ -63,7 +63,7 @@ export function DataTable<T>({
     <div className="overflow-x-auto rounded-md border border-border bg-surface">
       <table className="w-full text-left text-body-sm" aria-busy={loading}>
         <caption className="sr-only">{caption}</caption>
-        <thead className="border-b border-border bg-surface-sunken text-text-muted">
+        <thead className="bg-brand text-on-brand">
           <tr>
             {columns.map((column) => {
               const active = sort?.column === column.id ? sort.direction : undefined;
@@ -73,16 +73,16 @@ export function DataTable<T>({
                   key={column.id}
                   scope="col"
                   aria-sort={column.sortable ? (active ? ARIA_SORT[active] : 'none') : undefined}
-                  className={cn('px-4 py-3 font-medium', column.className)}
+                  className={cn('px-4 py-3 text-label font-semibold', column.className)}
                 >
                   {column.sortable && onSortChange ? (
                     <button
                       type="button"
-                      className="-ml-1 inline-flex min-h-10 items-center gap-1 rounded-sm px-1 text-label text-text-muted hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+                      className="-ml-1 inline-flex min-h-10 items-center gap-1 rounded-sm px-1 text-label font-semibold text-on-brand hover:text-on-brand-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-on-brand"
                       onClick={() => onSortChange(nextSort(column.id))}
                     >
                       {column.header}
-                      <Icon className="h-3.5 w-3.5" />
+                      <Icon className="h-3.5 w-3.5 text-on-brand-muted" />
                     </button>
                   ) : (
                     column.header

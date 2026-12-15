@@ -92,7 +92,7 @@ describe('session restore', () => {
       await screen.findByRole('heading', { level: 1, name: 'Credentials' }),
     ).toBeInTheDocument();
     expect(screen.getByTestId('header-user')).toHaveTextContent(OFFICER.displayName);
-    expect(screen.getByText('Officer')).toBeInTheDocument();
+    expect(screen.getAllByText('Officer')).toHaveLength(1); // the top bar only
     expect(requests).toContainEqual(
       expect.objectContaining({ path: '/auth/me', authorization: `Bearer ${token}` }),
     );

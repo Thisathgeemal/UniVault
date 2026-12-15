@@ -2,7 +2,15 @@
  * The protected pages: ONE list used by both the router (with a RequireRole guard per route)
  * and the sidebar (filtered by the same roles), so the menu and the guards cannot disagree.
  */
-import { FileBadge, KeyRound, LayoutDashboard, LifeBuoy, UserCog, Users } from 'lucide-react';
+import {
+  FileBadge,
+  KeyRound,
+  LayoutDashboard,
+  LifeBuoy,
+  Settings,
+  UserCog,
+  Users,
+} from 'lucide-react';
 import type { ParseKeys } from 'i18next';
 import { canAccess, type PortalRoute, type Role } from '@univault/portal-core';
 
@@ -51,6 +59,14 @@ export const APP_ROUTES: readonly AppRoute[] = [
     labelKey: 'nav.staff',
     icon: UserCog,
     roles: ADMIN_ONLY,
+  },
+  {
+    // the signed-in person's profile and the language preference (also the account link)
+    id: 'settings',
+    path: '/settings',
+    labelKey: 'nav.settings',
+    icon: Settings,
+    roles: EVERYONE,
   },
 ];
 
