@@ -800,6 +800,10 @@ describe('the shared-biometrics notice', () => {
         'මෙම දුරකථනයේ ඇඟිලි සලකුණ සුරකින ලද ඕනෑම කෙනෙකුට UniVault අගුළු හැරිය හැක. මෙම දුරකථනයේ ඇති සියලු ඇඟිලි සලකුණු ඔබේ නම් පමණක් මෙය සක්‍රිය කරන්න.',
       ),
     ).toBeOnTheScreen();
+    // the OS biometric prompt gets its title in Sinhala too (Decision 092)
+    await u.press(screen.getByTestId('setup-biometrics-on'));
+    await screen.findByTestId('setup-biometrics-continue', {}, { timeout: 3000 });
+    expect(osPrompt.shown.at(-1)).toBe('ඇඟිලි සලකුණ මඟින් අගුළු හැරීම සක්‍රිය කරන්න');
   });
 
   it.each([

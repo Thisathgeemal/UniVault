@@ -339,7 +339,8 @@ own icon and word. Anything else (including `pending`, which never reaches a wal
 - **Languages (NFR-02):** every string, including accessibility labels, goes through `t()`. The
   start language is Sinhala if the phone's first preferred language is Sinhala, otherwise
   English, unless a choice was saved (section 9). `si.ts` is marked "needs native-speaker
-  review"; a test checks key parity, Sinhala script and placeholders.
+  review"; a test checks key parity, Sinhala script and placeholders. Architecture, the lint rule against literal
+  text, dates, plurals, native prompts, the pseudo-locale and the review process: section 34.
 - **Fonts:** Noto Sans and Noto Sans Sinhala are bundled and loaded with expo-font before the
   splash screen hides (if loading fails, the system font is used). While the UI is in Sinhala,
   text uses Noto Sans Sinhala; the design line heights are generous enough for its vowel signs
@@ -505,6 +506,7 @@ implementation (use `mock…Once`).
 | `toast.test.tsx`              |    13 | Swipe rule (35 %, flick ≥ 800 pt/s the same way); right / left past the threshold slide out and dismiss, a short drag springs back, a fast flick dismisses, the measured width; the timer pauses while the finger is down and resumes with the time left; each toast dismissed once (the next survives); close button, screen-reader "dismiss" action, auto-dismiss; reduce motion: no slide, no spring                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `ui-kit.test.tsx`             |    15 | Every kind / state / status / card, on-brand, inverse and text-on-brand buttons on navy, the swipe hint, OfflineNotice, disclosure panel tokens, Toast and ConfirmDialog triggers; **release build: no link, "not available", inline `__DEV__` gate**; sample data hidden in release                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `i18n.test.tsx`               |     7 | Language switch changes text and font; About (version, SDK, font licence); key parity, Sinhala script, placeholders; review marker; device language                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `i18n-rules.test.tsx`         |    44 | The literal-text lint rule (invalid / valid cases, the whole wallet clean), no empty values, plural pairs and `{ count }` usage, Sinhala plural categories and the PluralRules stand-in, dates in both languages + ISO fallback, live switch (header, tabs, card dates), persistence across a restart, first start from the phone language, spoken language, no backend message text, iOS permission texts per language, the pseudo-locale (not saved, dev only) (§34)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `theme.test.ts`               |     6 | Theme = the tokens (design names, light and dark), 4 pt spacing, radii, 44 pt, type scale and fonts per weight and script, tones and button colours, no hex colour in `src/` or `app/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `build-info.test.tsx`         |    22 | Commit from git ("-dirty", "unknown"), only `extra.build` in the app config, system and environment, About, Copy build info (seven lines, nothing secret)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `app.test.tsx`                |    10 | Root layout waits for fonts and language, hides the splash, system-font fallback; only the five font weights imported; app config identifiers, permission texts, token colours, no secrets                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -1736,3 +1738,95 @@ API: [recovery-requests-api.md](../api/recovery-requests-api.md).
 - **Tests:** `test/lost-phone-recovery.test.ts` (key, proof contents, items, multi-issuer restore through the normal path, partial
   failure + retry, lock, cancel, expiry, offline + backoff, history, logs), `test/lost-phone-recovery-ui.test.tsx` (entry points,
   PIN, code, QR, Copy, restore with one PIN, confirmation text, Try again, offline, cancel, expired, history).
+
+## 34. English and Sinhala: architecture, rules and review (15 Dec 2026, Decision 092)
+
+### 34.1 Architecture
+
+| Part            | Where                                                              | What it does                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Texts           | `src/i18n/locales/en.ts`, `si.ts`                                  | 944 keys each (15 Dec), one nested object per screen or feature. `si.ts` is typed by `Messages` (en's shape); its first line is the review marker |
+| Instance        | `src/i18n/index.ts`                                                | i18next + react-i18next, `returnNull: false`, no escaping; `supportedLngs` en, si (+ `en-XA` in dev builds)                                       |
+| Start language  | `restoreLanguage()` (awaited under the splash, `app/_layout`)      | saved choice (`univault.language`) → else Sinhala if the phone's first language is `si*` → else English. The first frame is already in it         |
+| Switching       | Settings → Language (`changeLanguage()` + save)                    | every screen, header, tab label, date and spoken label re-renders at once: they all call `t()` / the format helper inside components              |
+| Plurals         | `key_one` / `key_other`, `t(key, { count })`                       | CLDR categories; `ensurePluralRules()` (`src/i18n/plural-rules.ts`) installs a small `Intl.PluralRules` stand-in only when the engine has none    |
+| Dates and times | `src/lib/format.ts` (`formatDate`, `formatTime`, `formatDateTime`) | the ONE helper (§34.3)                                                                                                                            |
+| Fonts           | Noto Sans / Noto Sans Sinhala (`AppText`, §8)                      | the Sinhala face while Sinhala is shown; OFL 1.1 ([docs/licences/README.md](../licences/README.md))                                               |
+| Spoken language | `AppText` `accessibilityLanguage`                                  | `si-LK` while Sinhala is shown (not on `mono`), `en-LK` otherwise                                                                                 |
+| Native texts    | `app.config.ts` `locales` ← `nativePrompts.*`                      | iOS camera and Face ID permission texts in English and Sinhala (the phone's language decides, §34.5)                                              |
+| Pseudo-locale   | `src/i18n/pseudo.ts`                                               | dev builds only (§34.4)                                                                                                                           |
+| Review package  | `scripts/i18n/`, `docs/i18n/`                                      | export to CSV / XLSX, import of a reviewed CSV (§34.6)                                                                                            |
+
+### 34.2 Rules
+
+- **Never write literal UI text.** Every visible string and every `accessibilityLabel` / `accessibilityHint` comes from `t()`. The
+  ESLint rule `univault/no-literal-ui-string` (`wallet/lint/no-literal-ui-string.cjs`, error in `npm run lint`) reports JSX text with
+  letters, literals in text props (`title`, `label`, `message`, `placeholder`, `subtitle`, `description`, `caption`, `heading`,
+  `text`, the accessibility props and any prop ending in Label / Title / Message / Hint / Text / Subtitle / Description / Caption /
+  Heading, but not `…Key`, `…Style`, `…Color`, `…Variant`, `…Format`, `…Id`), such object properties, literal branches of `?:`, `&&`,
+  `||` there, and literal arguments of `Alert.alert` / `Alert.prompt`.
+- **Allow-list (minimal):** `src/i18n/locales/**` (the texts themselves), `src/benchmark/texts.ts` (the benchmark's own en + si
+  namespace, mobile-crypto-performance.md) and `src/fixtures/**` (dev-only synthetic data). Technical names that are not UI
+  (the compatibility report's English check names) are named `reportName`, not `label`. Anything else needs a key.
+- **Both files, same keys, same placeholders.** `test/i18n.test.tsx` and `test/i18n-rules.test.tsx` fail on a key missing in either
+  file, an empty value, a different set of `{{placeholders}}`, a plural with only one form, or a `t(key, { count })` without plural
+  forms.
+- **Backend errors are never shown as text.** Every failure is mapped to a fixed reason (receive flow, status client, verifier request,
+  biometrics: `classifyBiometricError()` → `failed` for anything unknown) and the reason to a key; a test scans `src/` and `app/` for
+  `error_description` and `{error.message}`-style rendering.
+- **Native prompts from i18n** (each listed in §34.5); confirmations are the in-app `ConfirmDialog` (no `Alert`).
+- **Sinhala text is marked** `// needs native-speaker review` (file header + per key) until the reviewer approves it (§34.6).
+
+**How to add a string:** (1) add the key to `en.ts` in the screen's namespace; (2) add the same key to `si.ts` with your best Sinhala
+and the comment `// needs native-speaker review`; (3) use `t('namespace.key')` (with `{ count }` and `_one` / `_other` keys for a
+number); (4) `npm run lint` and `npx jest test/i18n` pass; (5) run `npm run i18n:export-review` from the repository root so the review
+sheet lists it.
+
+### 34.3 Dates, times and numbers
+
+One helper, `src/lib/format.ts`, in Asia/Colombo:
+
+| Language | Date                | Time  | Date and time          |
+| -------- | ------------------- | ----- | ---------------------- |
+| English  | 30 Nov 2026 (en-GB) | 12:00 | 30 Nov 2026, 12:00     |
+| Sinhala  | 2026 නොවැම්බර් 30     | 12.00 | 2026 නොවැම්බර් 30, 12.00 |
+
+English uses `en-GB`, not `en-LK` (ICU formats `en-LK` month-first). Sinhala is built from the CLDR Sinhala month names
+(`SINHALA_MONTHS`) and Intl's numeric parts (en-GB `formatToParts`, 24-hour), not from ICU's `si-LK` pattern, whose month
+abbreviations ("ඉල්") are traditional and engine-dependent. Any exception in `Intl` → an ISO UTC string. Counts are interpolated with
+Western digits, as Sinhala text in Sri Lanka uses them; there is no separate number helper. Tests: `i18n-rules.test.tsx` (both
+languages, month boundaries, the fallback).
+
+### 34.4 Pseudo-locale (development builds only)
+
+`en-XA` (`src/i18n/pseudo.ts`): every English text accented (Ŵåļļéţ), bracketed and padded by 40 % (`[Ŵåļļéţ ·····]`), with
+`{{placeholders}}` and `$t()` nesting untouched. Choose it in Settings → Language → "Pseudo-locale (development)": it is NOT saved
+(the next start is in the saved language). Use it to find clipped or overlapping text, fixed widths and strings that are not
+translated (they stay plain English). It exists only under `__DEV__`: the option is rendered behind an inline `if (__DEV__)`, `en-XA` is
+in `supportedLngs` only in dev, and `registerPseudoLocale()` / `choosePseudoLocale()` throw in a release build (tests).
+
+### 34.5 Native prompts and their language
+
+| Prompt                                            | Text from                                                      | Language                                         |
+| ------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------ |
+| Biometric prompt (enable, unlock, share)          | `t('biometrics.enablePrompt')`, `authenticate({ reason })`     | the wallet's                                     |
+| Android BiometricPrompt Cancel button             | the system (`android.R.string.cancel`)                         | the phone's (not settable via expo-secure-store) |
+| iOS camera permission (NSCameraUsageDescription)  | `nativePrompts.cameraPermission` via `app.config.ts` `locales` | the phone's (en / si)                            |
+| iOS Face ID permission (NSFaceIDUsageDescription) | `nativePrompts.faceIdPermission` via `locales`                 | the phone's (en / si)                            |
+| Android camera permission dialog                  | the system                                                     | the phone's; our rationale screen is `t()`       |
+| Share sheet title (Diagnostics, dev only)         | `t('diagnostics.perfExportTitle')`                             | the wallet's                                     |
+| Confirmations                                     | `ConfirmDialog` (in-app), no `Alert`                           | the wallet's                                     |
+
+### 34.6 Native-speaker review
+
+1. `npm run i18n:export-review` (repository root) → `docs/i18n/review/wallet-strings.csv` and `.xlsx`: key, English, Sinhala,
+   screen / context, max length hint, status (`pending`), reviewer comment. Deterministic (same texts, same bytes).
+2. The reviewer follows [docs/i18n/review-guide.md](../i18n/review-guide.md) and [glossary.md](../i18n/glossary.md) and sets each row
+   to `approved` or `changed` (with the new text).
+3. `npm run i18n:import-review -- --csv <file> --dry-run` shows what would change; without `--dry-run` it writes `si.ts`:
+   `changed` rows replace the text only when every placeholder is kept; `approved` rows lose their review marker; refused rows
+   (unknown key or status, English changed since the export, empty text, broken placeholder, "changed" with the same text) are listed
+   by line and the exit code is 1. The result is formatted with Prettier and imported again before it is written.
+4. When no marker is left, remove the header line of `si.ts` and its check in `test/i18n.test.tsx`.
+
+Tests: `npm run test:i18n` (root, `scripts/i18n/review.test.mjs`, always on temporary copies of the locale files).

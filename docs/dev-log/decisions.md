@@ -106,6 +106,8 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [089](#decision-089-flagged-activity-is-an-event-level-review-list-with-fixed-review-decisions-and-categories)                                                      | Flagged activity is an event-level review list with fixed review decisions and categories                                                               | Mon 14 Dec 2026 | S5                       | Accepted                 | FR-VER-04, NFR-02, NFR-08                                     |
 | [090](#decision-090-wallet-history-records-names-only-a-verifier-snapshot-and-every-attempt-with-a-holder-chosen-retention)                                         | Wallet history records names only, a verifier snapshot and every attempt, with a holder-chosen retention                                                | Mon 14 Dec 2026 | S5                       | Accepted                 | FR-WAL-03, NFR-08                                             |
 | [091](#decision-091-pseudonymous-recovery-requests-deliver-recovery-offers-to-the-new-phone)                                                                        | Pseudonymous recovery requests deliver recovery offers to the new phone                                                                                 | Mon 14 Dec 2026 | S5                       | Accepted                 | FR-WAL-04, NFR-08                                             |
+| [092](#decision-092-the-wallets-bilingual-stack-is-i18next-with-a-lint-rule-cldr-sinhala-dates-and-a-reviewer-round-trip)                                           | The wallet's bilingual stack is i18next with a lint rule, CLDR Sinhala dates and a reviewer round trip                                                  | Tue 15 Dec 2026 | S5                       | Accepted                 | NFR-02, NFR-04                                                |
+| [093](#decision-093-recovery-revokes-at-approval-supersedes-on-redemption-and-has-no-device-view)                                                                   | Recovery revokes at approval, supersedes on redemption and has no device view; corrections at approval                                                  | Tue 15 Dec 2026 | S5                       | Accepted                 | FR-WAL-04, FR-ISS-03, NFR-08                                  |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -5684,3 +5686,147 @@ Option 3, with these rules:
 - New key store data key `recovery-mailbox` (made on first use outside production; `keys:init` in production).
 - The wallet gets `qrcode` 1.5.4 (the portals' version, pure JS) for the code's QR; Sinhala texts of `recovery.*` (wallet and portal)
   need native-speaker review.
+
+## Decision 092: The wallet's bilingual stack is i18next with a lint rule, CLDR Sinhala dates and a reviewer round trip
+
+- **Date:** Tue 15 Dec 2026
+- **Sprint:** S5
+- **Status:** Accepted (15 Dec 2026)
+- **Requirements:** NFR-02 (English and Sinhala), NFR-04 (plain language, accessibility)
+- **Related:** Decisions 022, 023, 026
+- **Evidence:** `wallet/src/i18n/` (index.ts, plural-rules.ts, pseudo.ts, locales/), `wallet/lint/no-literal-ui-string.cjs`,
+  `eslint.config.js`, `wallet/src/lib/format.ts`, `wallet/app.config.ts` (`locales`), `wallet/test/i18n-rules.test.tsx`,
+  `scripts/i18n/` (export-review.mjs, import-review.mjs, review-lib.mjs, review.test.mjs), docs/i18n/,
+  [mobile-wallet.md](../frontend/mobile-wallet.md) §34, `docs/dev-log/evidence/s4-i18n-guide.md`
+
+### Context
+
+The wallet has been bilingual since Sprint 2 (i18next 27.2.7, react-i18next 18.0.3, expo-localization, 944 keys in `en.ts` / `si.ts`
+today, key parity tested). An audit on 15 Dec found the setup sound but its rules unenforced: nothing stopped a literal string in a
+screen (eight benchmark report labels were found), dates in Sinhala used ICU's `si-LK` data (traditional month abbreviations such as
+"ඉල්" that most readers do not use) and English `en-LK` is month-first, plurals relied on `Intl.PluralRules` being present in Hermes,
+the iOS permission texts were English only, and the Sinhala text (marked "needs native-speaker review") had no way to reach a
+reviewer and come back safely.
+
+### Options
+
+1. **Keep i18next, add enforcement and tooling** (chosen).
+2. **Switch to another library** (react-intl / FormatJS, Lingui, expo-localization + i18n-js).
+3. **Lint with `eslint-plugin-i18next`** instead of a rule of our own.
+
+### Decision
+
+- **Library: i18next + react-i18next + expo-localization stay.** Reasons: React Native support without native code (Expo Go), plurals
+  from CLDR categories (`_one` / `_other`), `{{interpolation}}` with escaping off for React, the device language from
+  expo-localization, and it is testable in Jest without mocks (a real instance, `changeLanguage()`); the portals use the same versions,
+  so one set of rules. Switching (option 2) would rewrite 944 keys for no gain; FormatJS's ICU messages would need `Intl` polyfills on
+  Hermes as well.
+- **Lint: `univault/no-literal-ui-string`** (`wallet/lint/no-literal-ui-string.cjs`, error, on `wallet/app/**` and `wallet/src/**`):
+  JSX text with letters, string or template literals in text props (`title`, `label`, `message`, `placeholder`, `accessibilityLabel`,
+  `accessibilityHint`, … and names ending in Label / Title / Message / Hint / Text …) and in such object properties, literal branches of
+  `?:` / `&&` / `||` there, and literal arguments of `Alert.alert` / `Alert.prompt`. Allow-list (documented in the rule and
+  mobile-wallet.md §34.2): the locale files, the benchmark's own texts (`src/benchmark/texts.ts`) and the dev-only fixtures. A rule of
+  our own (option 3 refused): the plugin flags every string literal (route names, keys, test ids) and needs a long ignore list, which
+  hides real misses; ours knows the wallet's props and is tested with valid / invalid cases.
+- **Dates: one helper** (`src/lib/format.ts`): English `en-GB` ("30 Nov 2026", 24-hour; not `en-LK`, which ICU formats month-first),
+  Sinhala built from the CLDR Sinhala month names (ජනවාරි … දෙසැම්බර්) and Intl's numeric parts in Asia/Colombo: "2026 නොවැම්බර් 30",
+  "12.00"; any `Intl` failure falls back to an ISO UTC string. Counts are interpolated as Western digits (what Sri Lankan Sinhala
+  text uses); no separate number helper.
+- **Plurals:** i18next's `_one` / `_other` keys, with a minimal `Intl.PluralRules` stand-in (`src/i18n/plural-rules.ts`: English one =
+  1, Sinhala one = 0 and 1, per CLDR) installed ONLY when the engine has none.
+- **Native texts:** the iOS camera and Face ID permission texts come from `en.nativePrompts` / `si.nativePrompts` through Expo's
+  `locales` (the phone's language). Biometric prompt titles come from `t()`; Android's BiometricPrompt Cancel button is the system's own
+  text in the phone's language (not settable through expo-secure-store).
+- **Accessibility language:** `AppText` sets `accessibilityLanguage` (`si-LK` while Sinhala is shown, `en-LK` otherwise) so screen
+  readers choose the right voice.
+- **Pseudo-locale `en-XA`** (dev builds only, Settings → Language, never saved): accented and 40 % longer text with brackets, to find
+  clipping and untranslated text; `registerPseudoLocale()` throws in a release build.
+- **Native review round trip:** `npm run i18n:export-review` writes `docs/i18n/review/wallet-strings.csv` and `.xlsx` (key, English,
+  Sinhala, screen, length hint, status, comment); `npm run i18n:import-review` applies `changed` rows only when every placeholder is
+  kept, clears review markers for `approved` rows, refuses the rest by line, and imports the result again before writing.
+
+### Reason
+
+- A rule in CI turns "never write literal UI text" from a convention into a failing build; parity, placeholder and plural tests keep
+  the two files in step.
+- Readers of Sinhala expect the modern month names; building them from CLDR data makes the result the same on every engine (Hermes,
+  Node, JSC), which the tests can pin.
+- The reviewer works in a spreadsheet, not TypeScript, and cannot break a placeholder or a key by accident.
+
+### Consequences
+
+- A new UI string needs a key in `en.ts` AND `si.ts` (with a review marker), or lint fails.
+- Dates in Sinhala no longer follow ICU's data; a change of format is a change of `format.ts` and its tests.
+- The Android biometric Cancel text follows the phone's language, not the wallet's (documented limitation).
+- The pseudo-locale and Hermes' Intl data have not been checked on a real phone yet (evidence guide).
+- The Sinhala text still needs native-speaker review; the package is ready for it.
+
+## Decision 093: Recovery revokes at approval, supersedes on redemption and has no device view
+
+- **Date:** Tue 15 Dec 2026
+- **Sprint:** S5
+- **Status:** Accepted (15 Dec 2026)
+- **Requirements:** FR-WAL-04 (lost-device recovery), FR-ISS-03 (revoke and reissue, as Decision 012), NFR-08 (privacy)
+- **Related:** Decisions 012, 018, 021, 027, 035, 085, 086, 087, 091
+- **Evidence:** `backend/migrations/0032_recovery_detail_corrections.sql`, `backend/src/services/recovery-cases.service.ts`,
+  `backend/src/services/credentials.service.ts` (`recoverWithin()` corrections), `backend/src/routes/recovery-cases.routes.ts`,
+  `backend/test/recovery-workflow.test.ts`, `issuer-portal/src/pages/recovery/`, `issuer-portal/src/recovery/`,
+  `issuer-portal/test/recovery-cases.test.tsx`, `issuer-portal/e2e/recovery.spec.ts`, docs/security/device-recovery.md §11,
+  docs/api/recovery-cases-api.md, [issuer-portal.md](../frontend/issuer-portal.md) §15, `docs/dev-log/evidence/s4-reissue-guide.md`
+
+### Context
+
+The recovery case (Decisions 085–087) worked end to end but staff could not follow it: no queues, no holder, no per-credential view of
+the replacement (offer state, issue time, the new key), no timeline in the portal, no way to correct a holder's details that were wrong
+on the lost credential, and no report. Three questions needed an answer: when the old credential stops being valid and how the
+replacement is linked to it; whether staff should see "the lost device"; and how details are corrected without a second, unaudited path.
+
+### Options
+
+1. **Revoke at redemption** (old valid until the new phone collects): no gap for the holder, but a thief keeps a working credential
+   for as long as the holder takes.
+2. **Revoke at approval, mark the old credential `superseded` on redemption:** shows "replaced", but hides `device_lost`, needs a
+   status change of a final state, and changes nothing for verifiers (revoked ranks above superseded).
+3. **Revoke at approval, keep it revoked, link the replacement** (chosen): the replacement's `replaces_credential_id` (stored at
+   approval) is the supersession link; the case API reports it (`replacedBy`) once the replacement is collected.
+
+For the device: (a) a device view (group credentials by phone), which needs a device identifier in every credential or wallet request;
+(b) **no device view** (chosen): staff choose credentials, all pre-selected.
+
+For corrections: (i) edit the holder first, then open the case (two steps, the replacement still uses the old snapshot); (ii) **corrections
+in the approval** (chosen), validated by the schema, applied to the replacement and the holder record in the approval transaction.
+
+### Decision
+
+- **Timing:** approval revokes (`device_lost`) and deactivates the old key at once; the replacement is `pending` with
+  `replaces_credential_id`; redemption signs it to the NEW key; the old credential stays `revoked`. Per credential the case shows
+  `oldStatus`, `revokedAt`, `offerState` (pending | redeemed | expired), the replacement's `issuedAt` and `keyFingerprint` (first 8
+  characters of the RFC 7638 thumbprint) and `replacedBy` once collected.
+- **No device view:** a case is a set of credentials. The portal lists the holder's recoverable credentials of this issuer, all
+  pre-selected, with the note that UniVault cannot show which phone held a credential.
+- **Corrections:** optional `corrections` on approve, per credential: schema fields only, never derived claims or the reference; the
+  merged claims and the holder record are validated by the same schema code as issuance; refused → 422 `CORRECTION_INVALID` and the
+  approval rolls back. Applied to the replacement and the holder record (version + 1). Audited as `details_corrected` with field NAMES
+  only (migration 0032 CHECK) and in `holder_change_events`.
+- **Queues, holder summary, export:** queues are status views with counts; holder name / reference search; the holder summary carries
+  the ID number's last four characters only (cut in SQL); an admin CSV export of ids, times, statuses, counts, method and staff ids,
+  never claims, references or holder data.
+
+### Reason
+
+- A lost phone may be stolen: the earliest safe moment to stop the old credential is the approval of a checked identity, not the
+  holder's next step.
+- One stored link avoids a second status rule and keeps `device_lost` visible to staff; verifiers already get `credential_revoked`.
+- A device identifier would undo per-credential keys (Decision 027) and let credentials be linked to one person; the holder knows what
+  was on the phone.
+- Corrections in the approval keep four eyes on them and produce a correct replacement in one step, with one audit.
+
+### Consequences
+
+- The holder has no valid credential between approval and collection (minutes in person; up to the offer's life + a refresh
+  otherwise).
+- A credential the holder forgets stays valid on the lost phone until a later case or a revoke: the portal pre-selects every one to
+  make that unlikely.
+- `RecoveredCredential` carries `correctedFields`; new endpoints: holder candidates, a credential's claims (admin, case open), export.
+- portal-core's `ApiClient` gained `responseType: 'text'` (the CSV).
+- Sinhala texts of the new `recovery.*` keys need native-speaker review.

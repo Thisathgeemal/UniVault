@@ -62,6 +62,7 @@ describe('migrations', () => {
       '0029_device_recovery.sql',
       '0030_flagged_event_reviews.sql',
       '0031_recovery_requests.sql',
+      '0032_recovery_detail_corrections.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -145,6 +146,7 @@ describe('migrations', () => {
         '0029_device_recovery.sql',
         '0030_flagged_event_reviews.sql',
         '0031_recovery_requests.sql',
+        '0032_recovery_detail_corrections.sql',
       ],
     });
   });

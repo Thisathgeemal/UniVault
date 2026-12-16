@@ -11,6 +11,7 @@ import reactNative from 'eslint-plugin-react-native';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+import univaultWallet from './wallet/lint/no-literal-ui-string.cjs';
 
 const JS_TS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
 // React web packages: the two portals and their shared packages
@@ -102,12 +103,26 @@ export default defineConfig([
       'expo/no-env-var-destructuring': 'error',
     },
   },
-  // Wallet config files, scripts and Jest tests run in Node (CommonJS config files included).
+  // Wallet UI text only through t() (Decision 092, mobile-wallet.md §34): the local rule
+  // univault/no-literal-ui-string. Not for the translations themselves (locales, the benchmark's own
+  // texts), the synthetic sample data, or tests.
+  {
+    files: ['wallet/app/**/*.{ts,tsx}', 'wallet/src/**/*.{ts,tsx}'],
+    ignores: [
+      'wallet/src/i18n/locales/**',
+      'wallet/src/benchmark/texts.ts',
+      'wallet/src/fixtures/**',
+    ],
+    plugins: { univault: univaultWallet },
+    rules: { 'univault/no-literal-ui-string': 'error' },
+  },
+  // Wallet config files, scripts, lint rules and Jest tests run in Node (CommonJS config files included).
   {
     files: [
       'wallet/*.{js,ts}',
       'wallet/plugins/**/*',
       'wallet/scripts/**/*',
+      'wallet/lint/**/*',
       'wallet/test/**/*',
       'wallet/jest.config.js',
       'wallet/metro.config.js',

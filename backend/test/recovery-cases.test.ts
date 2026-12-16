@@ -421,7 +421,11 @@ describe('the whole recovery: old phone lost, new phone gets the credential', ()
         },
       ],
     });
-    expect(JSON.stringify(opened.body)).not.toContain(String(EMPLOYEE.full_name));
+    // the holder summary (Decision 093) comes from the issuer's own record: name and reference, the ID number masked
+    expect(opened.body.holders).toEqual([
+      expect.objectContaining({ fullName: EMPLOYEE.full_name, idNumberLast4: expect.any(String) }),
+    ]);
+    expect(JSON.stringify(opened.body)).not.toContain(String(EMPLOYEE.nic_number));
 
     // four eyes: the officer cannot approve (role); an admin cannot approve the case they opened
     expect((await approve(caseId, 'officer')).status).toBe(403);
@@ -756,7 +760,10 @@ describe('who may do what: 401, 403, 404, 409, 400, 429', () => {
       '077 123 4567',
       'ticket;drop',
     ])
-      expect((await bad({ identityCheckReference: reference })).text).not.toContain(reference);
+      // the error itself never repeats it (not the whole body: its random requestId may contain "ab")
+      expect(
+        JSON.stringify((await bad({ identityCheckReference: reference })).body.error.details),
+      ).not.toContain(reference);
     await bad({ credentialIds: [] });
     await bad({ credentialIds: [a.id, a.id] });
     await bad({ credentialIds: ['not-a-uuid'] });
@@ -812,6 +819,7 @@ describe('the list', () => {
       openedAt: expect.any(String),
       expiresAt: expect.any(String),
       credentialCount: 1,
+      holders: [{ fullName: EMPLOYEE.full_name, externalRef: expect.any(String) }],
     });
     expect(JSON.stringify(first.body)).not.toContain(REFERENCE);
     const next = await api(
@@ -945,6 +953,7 @@ describe('privacy', () => {
     ).rows.map((r) => r.column_name);
     expect(columns).toEqual([
       'case_id',
+      'changed_fields', // claim NAMES of details_corrected only (CHECK, migration 0032)
       'created_at',
       'credential_ids',
       'event_type',

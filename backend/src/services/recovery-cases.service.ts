@@ -12,7 +12,16 @@
  *   refreshOffer()  admin: a new offer for a replacement whose offer expired unredeemed (the old one invalidated)
  *   cancel()        the opener or an admin, while `opened`
  *   recordRedemption()  the wallet endpoint, in the transaction that signs a replacement: redeemed; the last one
- *                   completes the case
+ *                   completes the case. The old credential stays revoked (device_lost); the replacement row's
+ *                   replaces_credential_id (written at approval) is the supersession link, reported as `replacedBy`
+ *                   from the moment the replacement is signed (Decision 093)
+ *   candidates()    the holder's ACTIVE credentials of this issuer, to open a case from the holder (Decision 093)
+ *   exportCsv()     admin: the organisation's cases in a period as CSV (ids, dates, statuses, counts, codes only)
+ *
+ * Queues (Decision 093): awaiting_approval = opened, waiting_for_holder = approved (a case is approved exactly while a
+ * replacement is still uncollected: the last redemption completes it), completed, closed = cancelled or expired.
+ * Approval may correct details per credential (credentials.recoverWithin(); audit `details_corrected` with field
+ * names only).
  *
  * Unapproved cases expire lazily (RECOVERY_CASE_TTL_HOURS): the first read or write of the organisation's cases after
  * expires_at stores `expired` (no scheduler). Every step is written to recovery_case_events (THE audit of recovery):
@@ -24,6 +33,8 @@ import {
   count,
   desc,
   eq,
+  gt,
+  gte,
   inArray,
   isNull,
   lt,
@@ -32,6 +43,7 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import {
   RECOVERY_REFERENCE_MAX_LENGTH,
   RECOVERY_REFERENCE_MIN_LENGTH,
@@ -43,6 +55,7 @@ import {
   credentialOffers,
   credentialRecords,
   holderKeyDeactivations,
+  holders,
   IDENTITY_CHECK_METHODS,
   organisationStaff,
   RECOVERY_CASE_STATUSES,
@@ -60,9 +73,11 @@ import {
 } from './credential-offers.service.js';
 import {
   credentialNotFound,
+  type ClaimCorrections,
   type CredentialsService,
   type Executor,
 } from './credentials.service.js';
+import { likePattern } from './holders.service.js';
 import type {
   RecoveryRequestsService,
   RecoveryRequestStatus,
@@ -96,14 +111,68 @@ export function referenceProblem(reference: string): string | null {
   return problem ? REFERENCE_MESSAGES[problem] : null;
 }
 
+/** The queues of the portal's Recovery page (Decision 093) and the statuses in each. */
+export const RECOVERY_QUEUES = {
+  awaiting_approval: ['opened'],
+  waiting_for_holder: ['approved'],
+  completed: ['completed'],
+  closed: ['cancelled', 'expired'],
+} as const satisfies Record<string, readonly RecoveryCaseStatus[]>;
+export type RecoveryQueue = keyof typeof RECOVERY_QUEUES;
+export const RECOVERY_QUEUE_NAMES = Object.keys(RECOVERY_QUEUES) as RecoveryQueue[];
+
+/** A replacement's offer as the portal tracks it: waiting to be collected, collected, or ended unused. */
+export type ReplacementOfferState = 'pending' | 'redeemed' | 'expired';
+export const replacementOfferState = (status: OfferStatus): ReplacementOfferState =>
+  status === 'active' ? 'pending' : status === 'redeemed' ? 'redeemed' : 'expired';
+
+/** The first 8 characters of an RFC 7638 thumbprint: enough to tell keys apart on screen, never the key. */
+export const keyFingerprint = (thumbprint: string | null): string | null =>
+  thumbprint ? thumbprint.slice(0, 8) : null;
+
 export interface RecoveryCaseCredentialView {
   credentialId: string;
   credentialType: string;
+  /** The old credential's stored status (valid before approval, revoked after) and its revocation. */
+  oldStatus: string;
+  revokedAt: string | null;
+  revocationReason: string | null;
   /** The pending (later valid) replacement; null until the case is approved. */
   replacementCredentialId: string | null;
   /** The replacement's current offer (never its code); null until approved. */
   offer: { offerId: string; status: OfferStatus; expiresAt: string } | null;
+  /** The offer as tracked per credential: pending | redeemed | expired; null until approved. */
+  offerState: ReplacementOfferState | null;
   redeemedAt: string | null;
+  /** The replacement once a wallet collected it: when it was signed and the NEW key's fingerprint. */
+  replacement: {
+    credentialId: string;
+    status: string;
+    issuedAt: string | null;
+    keyFingerprint: string | null;
+  } | null;
+  /** Supersession: the credential that replaced this one, once it was collected (null before). */
+  replacedBy: string | null;
+}
+
+/** The holder of a case's credentials, from the issuer's own records: name, reference, ID number masked. */
+export interface RecoveryHolderSummary {
+  id: string;
+  fullName: string;
+  externalRef: string;
+  recordType: string;
+  /** The last 4 characters of the ID number (masked by the server); null without one. */
+  idNumberLast4: string | null;
+}
+
+/** A credential the holder may recover (candidates()): active = valid, delivered to a wallet, not expired. */
+export interface RecoveryCandidate {
+  credentialId: string;
+  credentialType: string;
+  issuedAt: string | null;
+  expiresAt: string;
+  /** Already in an open or approved case: cannot be added to another. */
+  inRecoveryCase: boolean;
 }
 
 interface StaffRef {
@@ -128,6 +197,8 @@ export interface RecoveryCaseView {
   expiredAt: string | null;
   version: number;
   credentials: RecoveryCaseCredentialView[];
+  /** The holder(s) of the credentials, from the issuer's own records (Decision 093); usually one. */
+  holders: RecoveryHolderSummary[];
   /** The wallet's recovery request linked to the case (Decision 091): the code's last group only; null if none. */
   recoveryRequest: { codeHint: string; status: RecoveryRequestStatus } | null;
 }
@@ -141,6 +212,8 @@ export interface RecoveryCaseSummary {
   openedAt: string;
   expiresAt: string;
   credentialCount: number;
+  /** The holder(s), from the issuer's own records: name and reference (Decision 093). */
+  holders: { fullName: string; externalRef: string }[];
 }
 
 /** The offer of a replacement, returned ONCE by approve() and refreshOffer(): the code is in qrContent. */
@@ -159,6 +232,8 @@ export interface RecoveryCaseEventView {
   staff: StaffRef | null;
   credentialIds: string[];
   itemCount: number | null;
+  /** details_corrected only: the corrected claim NAMES (never a value). */
+  changedFields: string[];
   createdAt: string;
 }
 
@@ -172,22 +247,79 @@ export interface OpenCaseInput {
 
 export interface ListCasesQuery {
   status?: RecoveryCaseStatus | undefined;
+  queue?: RecoveryQueue | undefined;
+  /** Holder name or reference (the issuer's own records), case-insensitive, part of the text. */
+  q?: string | undefined;
   cursor?: string | undefined;
   limit: number;
 }
+
+/** Corrections at approval (Decision 093): per credential of the case, claim name → value (null removes). */
+export interface ApproveInput {
+  corrections?: { credentialId: string; claims: ClaimCorrections }[] | undefined;
+}
+
+/** The export's period: openedAt in [from, to). */
+export interface ExportQuery {
+  from: Date;
+  to: Date;
+}
+
+/** The export's columns, in order (docs/api/recovery-cases-api.md): ids, dates, statuses, counts, codes. */
+export const EXPORT_COLUMNS = [
+  'case_id',
+  'status',
+  'identity_check_method',
+  'opened_at',
+  'approved_at',
+  'completed_at',
+  'cancelled_at',
+  'expired_at',
+  'credential_count',
+  'collected_count',
+  'corrected_count',
+  'recovery_request_linked',
+  'opened_by_staff_id',
+  'approved_by_staff_id',
+  'cancelled_by_staff_id',
+] as const;
+/** At most this many cases in one export (a longer period: split it). */
+export const EXPORT_MAX_ROWS = 10_000;
 
 export interface RecoveryCasesService {
   open(staff: StaffProfile, input: OpenCaseInput): Promise<RecoveryCaseView>;
   list(
     staff: StaffProfile,
     query: ListCasesQuery,
-  ): Promise<{ cases: RecoveryCaseSummary[]; nextCursor: string | null }>;
+  ): Promise<{
+    cases: RecoveryCaseSummary[];
+    nextCursor: string | null;
+    /** Cases per queue of the whole organisation (not filtered). */
+    counts: Record<RecoveryQueue, number>;
+  }>;
+  /** The holder's active credentials of this issuer (404 for another issuer's holder). */
+  candidates(
+    staff: StaffProfile,
+    holderId: string,
+  ): Promise<{ holder: RecoveryHolderSummary; credentials: RecoveryCandidate[] }>;
+  /**
+   * Admin, while the case is opened: the claims of one of its credentials, to pre-fill the corrections form
+   * (Decision 093). Never cached or logged by the caller.
+   */
+  credentialClaims(
+    staff: StaffProfile,
+    caseId: string,
+    credentialId: string,
+  ): Promise<{ credentialId: string; credentialType: string; claims: Record<string, unknown> }>;
+  /** Admin: the cases opened in the period as CSV (no claim, no reference, no holder data). */
+  exportCsv(staff: StaffProfile, query: ExportQuery): Promise<{ csv: string; rows: number }>;
   get(staff: StaffProfile, caseId: string): Promise<RecoveryCaseView>;
   /** The case's audit, in the order written (recovery_case_events). */
   events(staff: StaffProfile, caseId: string): Promise<RecoveryCaseEventView[]>;
   approve(
     staff: StaffProfile,
     caseId: string,
+    input?: ApproveInput,
   ): Promise<{ recoveryCase: RecoveryCaseView; offers: RecoveryOffer[] }>;
   refreshOffer(
     staff: StaffProfile,
@@ -253,6 +385,8 @@ type EventInput = {
   staffId: string | null;
   credentialIds?: string[];
   itemCount?: number;
+  /** details_corrected only: claim names. */
+  changedFields?: string[];
   at: Date;
 };
 
@@ -265,9 +399,25 @@ async function audit(executor: Pick<Db, 'insert'>, event: EventInput): Promise<v
     staffId: event.staffId,
     credentialIds: event.credentialIds ?? [],
     itemCount: event.itemCount ?? null,
+    changedFields: event.changedFields ?? [],
     createdAt: event.at,
   });
 }
+
+/** Masking rule (holders.service.ts): only the last 4 characters of an ID number leave the server. */
+const idNumberLast4 = sql<
+  string | null
+>`right(coalesce(${holders.claims}->>'id_document_number', ${holders.claims}->>'nic_number'), 4)`;
+
+const replacements = alias(credentialRecords, 'replacement');
+
+/** One CSV cell: ids, ISO times, codes and counts only; quoted when needed, never a formula. */
+const csvCell = (value: string | number | boolean | null): string => {
+  if (value === null) return '';
+  const text = String(value);
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
 
 export function createRecoveryCasesService(
   db: Db,
@@ -320,7 +470,7 @@ export function createRecoveryCasesService(
     const staffIds = [row.openedBy, row.approvedBy, row.cancelledBy].filter(
       (id): id is string => id !== null,
     );
-    const [staffRows, items, recoveryRequest] = await Promise.all([
+    const [staffRows, items, holderRows, recoveryRequest] = await Promise.all([
       executor
         .select({ id: organisationStaff.id, displayName: organisationStaff.displayName })
         .from(organisationStaff)
@@ -329,7 +479,13 @@ export function createRecoveryCasesService(
         .select({
           credentialId: recoveryCaseCredentials.credentialId,
           credentialType: credentialRecords.credentialType,
+          oldStatus: credentialRecords.status,
+          revokedAt: credentialRecords.revokedAt,
+          revocationReason: credentialRecords.revocationReason,
           replacementCredentialId: recoveryCaseCredentials.replacementCredentialId,
+          replacementStatus: replacements.status,
+          replacementIssuedAt: replacements.issuedAt,
+          replacementKey: replacements.holderKeyThumbprint,
           redeemedAt: recoveryCaseCredentials.redeemedAt,
           offerId: credentialOffers.id,
           offerExpiresAt: credentialOffers.expiresAt,
@@ -345,8 +501,29 @@ export function createRecoveryCasesService(
           credentialOffers,
           eq(credentialOffers.id, recoveryCaseCredentials.replacementOfferId),
         )
+        .leftJoin(
+          replacements,
+          eq(replacements.id, recoveryCaseCredentials.replacementCredentialId),
+        )
         .where(eq(recoveryCaseCredentials.caseId, row.id))
         .orderBy(asc(recoveryCaseCredentials.credentialId)),
+      executor
+        .select({
+          id: holders.id,
+          fullName: holders.fullName,
+          externalRef: holders.externalRef,
+          recordType: holders.recordType,
+          idNumberLast4,
+        })
+        .from(recoveryCaseCredentials)
+        .innerJoin(
+          credentialRecords,
+          eq(credentialRecords.id, recoveryCaseCredentials.credentialId),
+        )
+        .innerJoin(holders, eq(holders.id, credentialRecords.holderId))
+        .where(eq(recoveryCaseCredentials.caseId, row.id))
+        .groupBy(holders.id)
+        .orderBy(asc(holders.fullName), asc(holders.id)),
       options.requests?.linkedRequest(executor, row.id) ?? Promise.resolve(null),
     ]);
     const staffById = new Map(staffRows.map((s) => [s.id, s]));
@@ -367,11 +544,8 @@ export function createRecoveryCasesService(
       completedAt: iso(row.completedAt),
       expiredAt: iso(row.expiredAt),
       version: row.version,
-      credentials: items.map((item) => ({
-        credentialId: item.credentialId,
-        credentialType: item.credentialType,
-        replacementCredentialId: item.replacementCredentialId,
-        offer:
+      credentials: items.map((item) => {
+        const offer =
           item.offerId && item.offerExpiresAt
             ? {
                 offerId: item.offerId,
@@ -385,9 +559,31 @@ export function createRecoveryCasesService(
                 ),
                 expiresAt: item.offerExpiresAt.toISOString(),
               }
-            : null,
-        redeemedAt: iso(item.redeemedAt),
-      })),
+            : null;
+        const collected = item.redeemedAt !== null && item.replacementCredentialId !== null;
+        return {
+          credentialId: item.credentialId,
+          credentialType: item.credentialType,
+          oldStatus: item.oldStatus,
+          revokedAt: iso(item.revokedAt),
+          revocationReason: item.revocationReason,
+          replacementCredentialId: item.replacementCredentialId,
+          offer,
+          offerState: collected ? 'redeemed' : offer ? replacementOfferState(offer.status) : null,
+          redeemedAt: iso(item.redeemedAt),
+          replacement:
+            item.replacementCredentialId && item.replacementStatus
+              ? {
+                  credentialId: item.replacementCredentialId,
+                  status: item.replacementStatus,
+                  issuedAt: iso(item.replacementIssuedAt),
+                  keyFingerprint: keyFingerprint(item.replacementKey),
+                }
+              : null,
+          replacedBy: collected ? item.replacementCredentialId : null,
+        };
+      }),
+      holders: holderRows,
       recoveryRequest,
     };
   };
@@ -528,6 +724,19 @@ export function createRecoveryCasesService(
       return withCases(staff, async (tx) => {
         const where: SQL[] = [eq(recoveryCases.orgId, staff.issuer.id)];
         if (query.status) where.push(eq(recoveryCases.status, query.status));
+        if (query.queue)
+          where.push(inArray(recoveryCases.status, [...RECOVERY_QUEUES[query.queue]]));
+        if (query.q) {
+          const pattern = likePattern(query.q);
+          // the issuer's own holder records, through the case's credentials
+          where.push(
+            sql`exists (select 1 from recovery_case_credentials rcc
+              join credential_records cr on cr.id = rcc.credential_id
+              join holders h on h.id = cr.holder_id
+              where rcc.case_id = "recovery_cases"."id"
+                and (lower(h.full_name) like ${pattern} escape '\\' or lower(h.external_ref) like ${pattern} escape '\\'))`,
+          );
+        }
         if (query.cursor) {
           const { openedAt, id } = decodeCursor(query.cursor);
           where.push(
@@ -557,7 +766,45 @@ export function createRecoveryCasesService(
           .limit(query.limit + 1);
         const page = rows.slice(0, query.limit);
         const last = page.at(-1);
+        const [holderRows, statusCounts] = await Promise.all([
+          page.length === 0
+            ? Promise.resolve([])
+            : tx
+                .select({
+                  caseId: recoveryCaseCredentials.caseId,
+                  fullName: holders.fullName,
+                  externalRef: holders.externalRef,
+                })
+                .from(recoveryCaseCredentials)
+                .innerJoin(
+                  credentialRecords,
+                  eq(credentialRecords.id, recoveryCaseCredentials.credentialId),
+                )
+                .innerJoin(holders, eq(holders.id, credentialRecords.holderId))
+                .where(
+                  inArray(
+                    recoveryCaseCredentials.caseId,
+                    page.map((p) => p.id),
+                  ),
+                )
+                .groupBy(recoveryCaseCredentials.caseId, holders.id)
+                .orderBy(asc(holders.fullName), asc(holders.externalRef)),
+          tx
+            .select({ status: recoveryCases.status, n: count() })
+            .from(recoveryCases)
+            .where(eq(recoveryCases.orgId, staff.issuer.id))
+            .groupBy(recoveryCases.status),
+        ]);
+        const counts = Object.fromEntries(
+          RECOVERY_QUEUE_NAMES.map((queue) => [
+            queue,
+            statusCounts
+              .filter((c) => (RECOVERY_QUEUES[queue] as readonly string[]).includes(c.status))
+              .reduce((sum, c) => sum + c.n, 0),
+          ]),
+        ) as Record<RecoveryQueue, number>;
         return {
+          counts,
           cases: page.map((row) => ({
             id: row.id,
             status: row.status,
@@ -566,6 +813,9 @@ export function createRecoveryCasesService(
             openedAt: row.openedAt.toISOString(),
             expiresAt: row.expiresAt.toISOString(),
             credentialCount: row.credentialCount,
+            holders: holderRows
+              .filter((h) => h.caseId === row.id)
+              .map((h) => ({ fullName: h.fullName, externalRef: h.externalRef })),
           })),
           nextCursor:
             rows.length > query.limit && last ? encodeCursor(last.openedAt, last.id) : null,
@@ -585,6 +835,7 @@ export function createRecoveryCasesService(
             staffName: organisationStaff.displayName,
             credentialIds: recoveryCaseEvents.credentialIds,
             itemCount: recoveryCaseEvents.itemCount,
+            changedFields: recoveryCaseEvents.changedFields,
             createdAt: recoveryCaseEvents.createdAt,
           })
           .from(recoveryCaseEvents)
@@ -597,13 +848,17 @@ export function createRecoveryCasesService(
             row.staffId && row.staffName ? { id: row.staffId, displayName: row.staffName } : null,
           credentialIds: row.credentialIds,
           itemCount: row.itemCount,
+          changedFields: row.changedFields,
           createdAt: row.createdAt.toISOString(),
         }));
       });
     },
 
-    async approve(staff, caseId) {
+    async approve(staff, caseId, input = {}) {
       const at = now();
+      const corrections = new Map(
+        (input.corrections ?? []).map((c) => [c.credentialId.toLowerCase(), c.claims]),
+      );
       await db.transaction((tx) => expireOverdue(tx, staff.issuer.id, at));
       // Four eyes: refused (403) AND recorded, in a transaction of its own (the refusal changes nothing else)
       const selfApproval = await db.transaction(async (tx) => {
@@ -637,11 +892,32 @@ export function createRecoveryCasesService(
           .from(recoveryCaseCredentials)
           .where(eq(recoveryCaseCredentials.caseId, found.id))
           .orderBy(asc(recoveryCaseCredentials.credentialId));
+        const outside = [...corrections.keys()].filter(
+          (id) => !items.some((item) => item.credentialId === id),
+        );
+        if (outside.length > 0)
+          throw new AppError(
+            400,
+            'VALIDATION_ERROR',
+            'Corrections for a credential outside the case',
+            [
+              {
+                path: 'corrections',
+                message: 'every credentialId must be a credential of this case',
+              },
+            ],
+          );
         const recovered: Awaited<ReturnType<CredentialsService['recoverWithin']>>[] = [];
         const created: RecoveryOffer[] = [];
         for (const item of items) {
           // revoked (device_lost) + a pending replacement with the same claims; 409 if it changed since opening
-          const done = await credentials.recoverWithin(tx, staff, item.credentialId, at);
+          const done = await credentials.recoverWithin(
+            tx,
+            staff,
+            item.credentialId,
+            at,
+            corrections.get(item.credentialId),
+          );
           await tx
             .insert(holderKeyDeactivations)
             .values({
@@ -687,6 +963,15 @@ export function createRecoveryCasesService(
           eventType: 'offers_created',
           credentialIds: recovered.map((r) => r.replacementId),
         });
+        // which fields were corrected, per credential: names only (migration 0032)
+        for (const done of recovered)
+          if (done.correctedFields.length > 0)
+            await audit(tx, {
+              ...base,
+              eventType: 'details_corrected',
+              credentialIds: [done.credentialId],
+              changedFields: done.correctedFields,
+            });
         // the same offers, encrypted, for the wallet's request linked to the case (Decision 091)
         await options.requests?.attachWithin(tx, found.id, found.orgId, created, at, mailboxKey);
         return { recovered, created, orgId: found.orgId };
@@ -824,6 +1109,142 @@ export function createRecoveryCasesService(
         });
       });
       return getCase(staff, caseId);
+    },
+
+    async candidates(staff, holderId) {
+      const at = now();
+      const [holder] = await db
+        .select({
+          id: holders.id,
+          fullName: holders.fullName,
+          externalRef: holders.externalRef,
+          recordType: holders.recordType,
+          idNumberLast4,
+        })
+        .from(holders)
+        .where(and(eq(holders.id, holderId), eq(holders.issuerId, staff.issuer.id)));
+      if (!holder) throw new AppError(404, 'HOLDER_NOT_FOUND', 'Holder not found');
+      const rows = await db
+        .select({
+          credentialId: credentialRecords.id,
+          credentialType: credentialRecords.credentialType,
+          issuedAt: credentialRecords.issuedAt,
+          expiresAt: credentialRecords.expiresAt,
+          busy: sql<boolean>`exists (select 1 from recovery_case_credentials rcc
+            where rcc.credential_id = "credential_records"."id" and rcc.case_active)`,
+        })
+        .from(credentialRecords)
+        .where(
+          and(
+            eq(credentialRecords.holderId, holder.id),
+            eq(credentialRecords.issuerId, staff.issuer.id),
+            eq(credentialRecords.status, 'valid'),
+            sql`${credentialRecords.holderKeyThumbprint} is not null`,
+            gt(credentialRecords.expiresAt, at),
+          ),
+        )
+        .orderBy(desc(credentialRecords.issuedAt), asc(credentialRecords.id));
+      return {
+        holder,
+        credentials: rows.map((row) => ({
+          credentialId: row.credentialId,
+          credentialType: row.credentialType,
+          issuedAt: row.issuedAt?.toISOString() ?? null,
+          expiresAt: row.expiresAt.toISOString(),
+          inRecoveryCase: Boolean(row.busy),
+        })),
+      };
+    },
+
+    async credentialClaims(staff, caseId, credentialId) {
+      return withCases(staff, async (tx) => {
+        const found = await loadCase(tx, staff, caseId, false);
+        if (found.status !== 'opened') throw caseNotOpen(found.status);
+        const [item] = await tx
+          .select({
+            credentialId: credentialRecords.id,
+            credentialType: credentialRecords.credentialType,
+            claims: credentialRecords.claimsSnapshot,
+          })
+          .from(recoveryCaseCredentials)
+          .innerJoin(
+            credentialRecords,
+            eq(credentialRecords.id, recoveryCaseCredentials.credentialId),
+          )
+          .where(
+            and(
+              eq(recoveryCaseCredentials.caseId, found.id),
+              eq(recoveryCaseCredentials.credentialId, credentialId.toLowerCase()),
+            ),
+          );
+        if (!item) throw credentialNotFound();
+        return item;
+      });
+    },
+
+    async exportCsv(staff, query) {
+      return withCases(staff, async (tx) => {
+        const rows = await tx
+          .select({
+            id: recoveryCases.id,
+            status: recoveryCases.status,
+            method: recoveryCases.identityCheckMethod,
+            openedAt: recoveryCases.openedAt,
+            approvedAt: recoveryCases.approvedAt,
+            completedAt: recoveryCases.completedAt,
+            cancelledAt: recoveryCases.cancelledAt,
+            expiredAt: recoveryCases.expiredAt,
+            openedBy: recoveryCases.openedBy,
+            approvedBy: recoveryCases.approvedBy,
+            cancelledBy: recoveryCases.cancelledBy,
+            credentialCount: sql<number>`(select count(*)::int from recovery_case_credentials rcc where rcc.case_id = "recovery_cases"."id")`,
+            collectedCount: sql<number>`(select count(*)::int from recovery_case_credentials rcc where rcc.case_id = "recovery_cases"."id" and rcc.redeemed_at is not null)`,
+            correctedCount: sql<number>`(select count(*)::int from recovery_case_events e where e.case_id = "recovery_cases"."id" and e.event_type = 'details_corrected')`,
+            linked: sql<boolean>`exists (select 1 from recovery_case_requests r where r.case_id = "recovery_cases"."id")`,
+          })
+          .from(recoveryCases)
+          .where(
+            and(
+              eq(recoveryCases.orgId, staff.issuer.id),
+              gte(recoveryCases.openedAt, query.from),
+              lt(recoveryCases.openedAt, query.to),
+            ),
+          )
+          .orderBy(asc(recoveryCases.openedAt), asc(recoveryCases.id))
+          .limit(EXPORT_MAX_ROWS + 1);
+        if (rows.length > EXPORT_MAX_ROWS)
+          throw new AppError(
+            400,
+            'EXPORT_TOO_LARGE',
+            `More than ${EXPORT_MAX_ROWS} cases in this period: choose a shorter one`,
+          );
+        const iso = (d: Date | null) => d?.toISOString() ?? null;
+        const lines = [
+          EXPORT_COLUMNS.join(','),
+          ...rows.map((row) =>
+            [
+              row.id,
+              row.status,
+              row.method,
+              iso(row.openedAt),
+              iso(row.approvedAt),
+              iso(row.completedAt),
+              iso(row.cancelledAt),
+              iso(row.expiredAt),
+              row.credentialCount,
+              row.collectedCount,
+              row.correctedCount,
+              Boolean(row.linked),
+              row.openedBy,
+              row.approvedBy,
+              row.cancelledBy,
+            ]
+              .map(csvCell)
+              .join(','),
+          ),
+        ];
+        return { csv: `${lines.join('\r\n')}\r\n`, rows: rows.length };
+      });
     },
 
     async recordRedemption(tx, credentialId, at) {

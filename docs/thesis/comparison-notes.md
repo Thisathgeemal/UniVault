@@ -142,7 +142,7 @@ Started 29 Nov 2026, covering Sprint 1 (16–26 Nov) and Sprint 2 so far (27–2
 - **UniVault:** English and Sinhala from the first screen, plain-language onboarding for users with lower digital literacy (NFR-02, NFR-04), every colour pair checked for WCAG AA, and a privacy acknowledgement aligned with Sri Lanka's PDPA (NFR-08).
 - **Others:** the EUDI Wallet and the platform wallets are not designed around Sinhala or Sri Lankan sector credentials.
 - **UniVault is stronger:** designed for the local context and the survey findings.
-- **UniVault is weaker:** Tamil is not yet supported; native-speaker review of the Sinhala text is still pending.
+- **UniVault is weaker:** Tamil is not yet supported; native-speaker review of the Sinhala text is still pending (package ready, §2.41).
 
 ### 2.13 Credential storage on the phone: encrypted vault
 
@@ -465,6 +465,23 @@ disclosures, kbJwt?)`: the caller picks the disclosures and makes the KB-JWT); t
   presentations for the holder (verify the exact requirement and its retention); some wallets (e.g. the EUDI reference wallet app,
   Microsoft Authenticator's verified ID activity) show a history of presentations (verify what they keep and whether declines are
   logged).
+
+### 2.41 Local language support: enforced bilingual UI, local date format, native review
+
+- **What we do:** every wallet text exists in English and Sinhala (944 keys), the first start follows the phone's language, the choice
+  is saved and switches every screen, tab, date and spoken label at once; a lint rule fails the build on literal UI text; dates in
+  Sinhala use the modern CLDR month names ("2026 නොවැම්බර් 30"), the same on every engine; the iOS permission texts are localised;
+  screen readers are told the language; a spreadsheet round trip lets a native speaker review every text without touching code,
+  with placeholders protected (Decision 092, [mobile-wallet.md](../frontend/mobile-wallet.md) §34).
+- **Why:** NFR-02; a holder who reads Sinhala more easily than English must understand what they share and with whom (informed
+  consent under the PDPA).
+- **Strengths:** enforced, not a convention (lint + parity / placeholder / plural tests); dates independent of the engine's ICU data;
+  a pseudo-locale for layout checks; a reviewer workflow with a glossary.
+- **Limitations:** Sinhala not yet reviewed by a native speaker; no Tamil; Android's biometric Cancel button follows the phone's
+  language; not yet checked on a real phone (Hermes' Intl, clipping).
+- **Others (verify):** the EUDI reference wallet supports the EU languages through Android / iOS resources (verify whether it lints for
+  hard-coded text); platform wallets (Google Wallet, Apple Wallet) follow the phone's language and support Sinhala in their UI only
+  where the OS does (verify Sinhala support); Sri Lanka's SL-UDI app plans Sinhala, Tamil and English (verify the published scope).
 
 ---
 

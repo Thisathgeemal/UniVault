@@ -20,6 +20,8 @@ export interface RequestOptions {
   /** Don't report a session-ending 401 (logout: the session is ending anyway). */
   ignoreSessionEnd?: boolean;
   signal?: AbortSignal;
+  /** 'text': the success body as text (a CSV export); errors are still the backend's JSON. Default 'json'. */
+  responseType?: 'json' | 'text';
 }
 
 export interface ApiClient {
@@ -35,8 +37,18 @@ export interface ApiClientOptions {
 export function createApiClient(options: ApiClientOptions): ApiClient {
   return {
     async request<T>(path: string, request: RequestOptions = {}): Promise<T> {
-      const { method = 'GET', body, auth = true, ignoreSessionEnd = false, signal } = request;
-      const headers: Record<string, string> = { Accept: 'application/json' };
+      const {
+        method = 'GET',
+        body,
+        auth = true,
+        ignoreSessionEnd = false,
+        signal,
+        responseType = 'json',
+      } = request;
+      const headers: Record<string, string> = {
+        Accept:
+          responseType === 'text' ? 'text/csv, text/plain, application/json' : 'application/json',
+      };
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       const token = auth ? options.getToken() : null;
       if (token) headers.Authorization = `Bearer ${token}`;
@@ -67,6 +79,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         throw error;
       }
       if (response.status === 204) return undefined as T;
+      if (responseType === 'text') return (await response.text()) as T;
       try {
         return (await response.json()) as T;
       } catch {

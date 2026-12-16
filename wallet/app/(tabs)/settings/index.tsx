@@ -7,7 +7,7 @@ import {
   getAppInfo,
   uiKitEnabled,
 } from '../../../src/config/app-info';
-import { isLanguage } from '../../../src/i18n';
+import { isLanguage, PSEUDO_LOCALE } from '../../../src/i18n';
 import { ROUTES } from '../../../src/navigation/routes';
 import { useAppearance } from '../../../src/theme/appearance';
 
@@ -19,7 +19,8 @@ import { useAppearance } from '../../../src/theme/appearance';
 export default function SettingsScreen() {
   const { t, i18n } = useTranslation();
   const router = useRouter();
-  const language = isLanguage(i18n.language) ? i18n.language : 'en';
+  const language =
+    i18n.language === PSEUDO_LOCALE ? 'pseudo' : isLanguage(i18n.language) ? i18n.language : 'en';
   const { preference: appearance } = useAppearance();
   const showDiagnostics = diagnosticsEnabled() || cryptoBenchmarkEnabled();
   const showDeveloper = showDiagnostics || uiKitEnabled();

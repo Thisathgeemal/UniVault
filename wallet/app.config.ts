@@ -8,22 +8,31 @@
  *   TypeScript and Jest use (see metro.config.js). It is the source file: no build needed.
  * - `extra.build` is the git commit of the bundle (build-info.ts), for Settings → About; public, and the only
  *   member of `extra`.
- * - Permission texts: iOS shows these strings in its permission dialogs. Android's dialogs use
- *   the system's own wording; the app explains each permission on screen before asking
- *   (from Sprint 2, when the camera and biometric unlock are used).
+ * - Permission texts: iOS shows these strings in its permission dialogs, in the PHONE's language
+ *   (`locales`: English and Sinhala from the wallet's own en.ts / si.ts, `nativePrompts.*`;
+ *   Decision 092). The base Info.plist value is the English one. Android's dialogs use the
+ *   system's own wording; the app explains each permission on screen before asking.
  */
 import { darkColors, lightColors } from '../portal-ui/src/tokens.ts';
 import { readCommitInfo } from './build-info.ts';
+import { en } from './src/i18n/locales/en.ts';
+import { si } from './src/i18n/locales/si.ts';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 /** Reverse-DNS application id for Android and iOS (`lk` = Sri Lanka). */
 export const APP_ID = 'lk.univault.wallet';
 
-export const CAMERA_PERMISSION_TEXT =
-  'UniVault uses the camera to scan QR codes: credential offers from an issuer, and ' +
-  'verification requests from an organisation checking your credential.';
-export const FACE_ID_PERMISSION_TEXT =
-  'UniVault uses Face ID to unlock your wallet and to confirm before you share a credential.';
+export const CAMERA_PERMISSION_TEXT = en.nativePrompts.cameraPermission;
+export const FACE_ID_PERMISSION_TEXT = en.nativePrompts.faceIdPermission;
+
+/** The iOS permission texts per language (Expo writes one InfoPlist.strings per entry). */
+const iosTexts = (texts: typeof si) => ({
+  ios: {
+    NSCameraUsageDescription: texts.nativePrompts.cameraPermission,
+    NSFaceIDUsageDescription: texts.nativePrompts.faceIdPermission,
+  },
+});
+export const NATIVE_LOCALES = { en: iosTexts(en), si: iosTexts(si) };
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
@@ -83,6 +92,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
   ],
+  locales: NATIVE_LOCALES,
   experiments: {
     typedRoutes: false,
   },

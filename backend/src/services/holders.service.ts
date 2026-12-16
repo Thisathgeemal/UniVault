@@ -152,7 +152,7 @@ function isUniqueViolation(err: unknown): boolean {
 }
 
 /** Escapes LIKE wildcards so a search for "50%" matches literally. */
-function likePattern(search: string): string {
+export function likePattern(search: string): string {
   return `%${search.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 

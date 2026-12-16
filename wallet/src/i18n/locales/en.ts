@@ -17,6 +17,18 @@ export const en = {
   language: {
     en: 'English',
     si: 'සිංහල',
+    /** Settings → Language, development builds only (src/i18n/pseudo.ts). */
+    pseudo: 'Pseudo-locale (development)',
+  },
+  /**
+   * Texts the OPERATING SYSTEM shows (app.config.ts `locales`): iOS permission dialogs. iOS picks
+   * them by the phone's language, not the wallet's (Decision 092).
+   */
+  nativePrompts: {
+    cameraPermission:
+      'UniVault uses the camera to scan QR codes: credential offers from an issuer, and verification requests from an organisation checking your credential.',
+    faceIdPermission:
+      'UniVault uses Face ID to unlock your wallet and to confirm before you share a credential.',
   },
   /** Settings → Appearance (theme). */
   appearance: {

@@ -40,6 +40,7 @@ export interface AppTextProps extends Omit<TextProps, 'style'> {
  * for what people read; SECONDARY text is 14 in text-muted, so `tone="muted"` without a variant
  * is `bodySm`; captions 12 for metadata only; headings h1 / h2 / h3 at weight 600. Text keeps scaling with the OS text size
  * (dynamic type); maxFontSizeMultiplier only stops extreme sizes from breaking layouts.
+ * accessibilityLanguage follows the UI language (Decision 092).
  */
 export function AppText({
   tone = 'default',
@@ -53,6 +54,9 @@ export function AppText({
   return (
     <Text
       maxFontSizeMultiplier={2}
+      // the screen reader's voice for this text (iOS; Android has no such property): Sinhala
+      // text in Sinhala. A caller may override it (Settings → Language names each language in itself).
+      accessibilityLanguage={theme.script === 'sinhala' && variant !== 'mono' ? 'si-LK' : 'en-LK'}
       {...rest}
       style={[
         { fontSize: type.fontSize, lineHeight: type.lineHeight },

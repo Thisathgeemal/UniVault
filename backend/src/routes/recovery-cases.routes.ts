@@ -9,9 +9,17 @@ import {
   IDENTITY_CHECK_METHODS,
   MAX_CASE_CREDENTIALS,
   RECOVERY_CASE_STATUSES,
+  RECOVERY_QUEUE_NAMES,
   referenceProblem,
   type RecoveryCasesService,
+  type RecoveryQueue,
 } from '../services/recovery-cases.service.js';
+
+/** The longest period of one export (days). */
+export const EXPORT_MAX_DAYS = 366;
+/** Export days are Sri Lankan days (the portal shows Asia/Colombo times). */
+const COLOMBO_OFFSET = '+05:30';
+const day = z.iso.date('must be a date (YYYY-MM-DD)');
 
 export const openCaseBody = z.strictObject({
   credentialIds: z
@@ -53,11 +61,48 @@ export const openCaseBody = z.strictObject({
 
 export const listCasesQuery = z.object({
   status: z.enum(RECOVERY_CASE_STATUSES).optional(),
+  queue: z.enum(RECOVERY_QUEUE_NAMES as [RecoveryQueue, ...RecoveryQueue[]]).optional(),
+  q: z.string().trim().max(100).optional(),
   cursor: z.string().max(200).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
 export const caseParams = z.object({ caseId: z.uuid('must be a UUID') });
+export const holderParams = z.object({ holderId: z.uuid('must be a UUID') });
+
+/** A corrected claim value (Decision 093): the schema decides the rest; a portrait data URI fits. */
+const claimValue = z.union([z.string().max(60_000), z.number(), z.boolean(), z.null()]);
+export const approveBody = z.strictObject({
+  corrections: z
+    .array(
+      z.strictObject({
+        credentialId: z.uuid('must be a UUID'),
+        claims: z
+          .record(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/, 'must be a claim name'), claimValue)
+          .refine((claims) => Object.keys(claims).length > 0, 'must correct at least one field')
+          .refine((claims) => Object.keys(claims).length <= 50, 'at most 50 fields'),
+      }),
+    )
+    .max(MAX_CASE_CREDENTIALS)
+    .refine(
+      (list) => new Set(list.map((c) => c.credentialId.toLowerCase())).size === list.length,
+      'one entry per credential',
+    )
+    .optional(),
+});
+
+/** ?from=YYYY-MM-DD&to=YYYY-MM-DD (both days included, Sri Lankan time), at most EXPORT_MAX_DAYS days. */
+export const exportQuery = z
+  .object({ from: day, to: day })
+  .transform(({ from, to }) => ({
+    from: new Date(`${from}T00:00:00${COLOMBO_OFFSET}`),
+    to: new Date(new Date(`${to}T00:00:00${COLOMBO_OFFSET}`).getTime() + 86_400_000),
+  }))
+  .refine(({ from, to }) => to > from, { message: 'to must not be before from', path: ['to'] })
+  .refine(({ from, to }) => to.getTime() - from.getTime() <= EXPORT_MAX_DAYS * 86_400_000, {
+    message: `at most ${EXPORT_MAX_DAYS} days`,
+    path: ['to'],
+  });
 export const caseCredentialParams = z.object({
   caseId: z.uuid('must be a UUID'),
   credentialId: z.uuid('must be a UUID'),
@@ -76,10 +121,15 @@ export interface RecoveryCasesRouterDeps {
  * credential is 404.
  *   POST /                                       officer/admin – open a case                         → 201
  *   GET  /?status=&cursor=&limit=                officer/admin – the organisation's cases, newest first
- *   GET  /:caseId                                officer/admin – one case (no personal data, never a code)
+ *   GET  /export?from=&to=                       admin – the cases opened in the period as CSV (Decision 093)
+ *   GET  /holders/:holderId/credentials          officer/admin – the holder's active credentials (to open a case)
+ *   GET  /:caseId                                officer/admin – one case (holder masked, never a code)
  *   GET  /:caseId/events                         officer/admin – the case's audit, in the order written
+ *   GET  /:caseId/credentials/:credentialId/claims  admin, while opened – a credential's claims for the corrections
+ *                                                form (Decision 093); never cached, logged at debug with ids only
  *   POST /:caseId/approve                        admin, not the opener – keys deactivated, credentials revoked
- *                                                (device_lost), replacements + offers; the offers ONCE
+ *                                                (device_lost), replacements + offers; the offers ONCE; optional
+ *                                                { corrections } per credential (Decision 093)
  *   POST /:caseId/offers/:credentialId/refresh   admin – a new offer after the old one expired unredeemed
  *   POST /:caseId/cancel                         the opener or an admin, while opened
  * Logs ids and the action only: never the reference, an offer code or QR content.
@@ -133,6 +183,42 @@ export function recoveryCasesRouter(deps: RecoveryCasesRouterDeps): Router {
     res.set('Cache-Control', 'no-store').json(await service().list(req.auth!, query));
   });
 
+  router.get(
+    '/export',
+    auth.requireRole('issuer_admin'),
+    validate({ query: exportQuery }),
+    async (req, res) => {
+      const { query } = getValidated<{ query: z.infer<typeof exportQuery> }>(res);
+      const { csv, rows } = await service().exportCsv(req.auth!, query);
+      req.log?.info(
+        {
+          issuerId: req.auth!.issuer.id,
+          staffId: req.auth!.id,
+          rows,
+          action: 'recovery_cases_export',
+        },
+        'Recovery cases exported',
+      );
+      const name = `recovery-cases-${req.auth!.issuer.id}-${req.query.from as string}-${req.query.to as string}.csv`;
+      res
+        .set('Cache-Control', 'no-store')
+        .type('text/csv; charset=utf-8')
+        .attachment(name)
+        .send(csv);
+    },
+  );
+
+  router.get(
+    '/holders/:holderId/credentials',
+    validate({ params: holderParams }),
+    async (req, res) => {
+      const { params } = getValidated<{ params: z.infer<typeof holderParams> }>(res);
+      res
+        .set('Cache-Control', 'no-store')
+        .json(await service().candidates(req.auth!, params.holderId));
+    },
+  );
+
   router.get('/:caseId', validate({ params: caseParams }), async (req, res) => {
     const { params } = getValidated<{ params: z.infer<typeof caseParams> }>(res);
     res.set('Cache-Control', 'no-store').json(await service().get(req.auth!, params.caseId));
@@ -145,13 +231,38 @@ export function recoveryCasesRouter(deps: RecoveryCasesRouterDeps): Router {
       .json({ events: await service().events(req.auth!, params.caseId) });
   });
 
+  router.get(
+    '/:caseId/credentials/:credentialId/claims',
+    auth.requireRole('issuer_admin'),
+    validate({ params: caseCredentialParams }),
+    async (req, res) => {
+      const { params } = getValidated<{ params: z.infer<typeof caseCredentialParams> }>(res);
+      const answer = await service().credentialClaims(
+        req.auth!,
+        params.caseId,
+        params.credentialId,
+      );
+      // Holds claims: never cached; ids only in the log
+      req.log?.debug(
+        { caseId: params.caseId, credentialId: answer.credentialId, staffId: req.auth!.id },
+        'Recovery credential claims read',
+      );
+      res.set('Cache-Control', 'no-store').json(answer);
+    },
+  );
+
   router.post(
     '/:caseId/approve',
     auth.requireRole('issuer_admin'),
-    validate({ params: caseParams }),
+    validate({ params: caseParams, body: approveBody }),
     async (req, res) => {
-      const { params } = getValidated<{ params: z.infer<typeof caseParams> }>(res);
-      const { recoveryCase, offers } = await service().approve(req.auth!, params.caseId);
+      const { params, body } = getValidated<{
+        params: z.infer<typeof caseParams>;
+        body: z.infer<typeof approveBody>;
+      }>(res);
+      const { recoveryCase, offers } = await service().approve(req.auth!, params.caseId, {
+        corrections: body.corrections,
+      });
       req.log?.info(
         {
           caseId: recoveryCase.id,
@@ -159,6 +270,7 @@ export function recoveryCasesRouter(deps: RecoveryCasesRouterDeps): Router {
           staffId: req.auth!.id,
           credentialIds: recoveryCase.credentials.map((c) => c.credentialId),
           offerIds: offers.map((o) => o.offerId),
+          correctedCredentials: body.corrections?.length ?? 0, // a count: never a field value
           action: 'recovery_case_approve',
         },
         'Recovery case approved',

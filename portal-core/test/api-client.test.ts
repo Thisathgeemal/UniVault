@@ -26,6 +26,26 @@ describe('api client', () => {
     expect(await seen!.json()).toEqual({ a: 1 });
   });
 
+  it('responseType text: the body as text (a CSV export), errors still parsed', async () => {
+    let accept: string | null = null;
+    server.use(
+      http.get(`${API}/export`, ({ request }) => {
+        accept = request.headers.get('Accept');
+        return new HttpResponse('a,b\r\n1,2\r\n', { headers: { 'Content-Type': 'text/csv' } });
+      }),
+      http.get(`${API}/export-denied`, () =>
+        HttpResponse.json(errorBody('FORBIDDEN', 'No'), { status: 403 }),
+      ),
+    );
+    const { api } = client();
+    expect(await api.request<string>('/export', { responseType: 'text' })).toBe('a,b\r\n1,2\r\n');
+    expect(accept).toBe('text/csv, text/plain, application/json');
+    await expect(api.request('/export-denied', { responseType: 'text' })).rejects.toMatchObject({
+      status: 403,
+      code: 'FORBIDDEN',
+    });
+  });
+
   it('omits the token for auth: false and returns undefined for 204', async () => {
     let authorization: string | null = 'unset';
     server.use(

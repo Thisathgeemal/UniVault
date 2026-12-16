@@ -1011,30 +1011,79 @@ Open issues and backlog items of Sprints 1 and 2 that affect the portal:
 
 **Sinhala strings for review, 13 Dec 2026 (Decision 087, lost-device recovery):** `dashboard.activity.reasons.device_lost` and `credentials.reasons.device_lost` (marked `// needs native-speaker review` in `si.ts`). The recovery screens followed on 14 Dec (§15).
 
-## 15. Recovery cases (14 Dec 2026, Decisions 085–087, 091)
+## 15. Recovery cases (14–15 Dec 2026, Decisions 085–087, 091, 093)
 
-A minimal staff page for lost-device recovery ([recovery-cases-api.md](../api/recovery-cases-api.md),
-[device-recovery.md](../security/device-recovery.md)). Menu **Recovery cases** (`LifeBuoy`), officers and administrators
-(`APP_ROUTES` id `recovery-cases`).
+The staff workflow of lost-device recovery: queues, the holder, credential selection, per-credential reissuance tracking, detail
+corrections at approval, the timeline and an export ([recovery-cases-api.md](../api/recovery-cases-api.md),
+[device-recovery.md](../security/device-recovery.md) §3 and §11). Menu **Recovery cases** (`LifeBuoy`), officers and administrators
+(`APP_ROUTES` id `recovery-cases`). Code: `src/pages/recovery/`, `src/recovery/` (CorrectionsEditor, RecoveryTimeline, ExportDialog,
+corrections.ts, export.ts), `src/api/recovery-cases.ts`.
 
-- **List** (`/recovery-cases`, `src/pages/recovery/RecoveryCasesPage.tsx`): newest first; status filter (`FilterTabs`, `?status=` in
-  the URL): All, Waiting for approval, Approved, Completed, Cancelled, Expired; columns Opened (link), Status (outline badge: a case's
-  state is not a credential status, so no status colours), Identity check, Credentials, Opened by, Expires. "Open case" is the
-  page's one primary action.
-- **Open case** (`/recovery-cases/new`, `OpenRecoveryCasePage.tsx`): search the issued credentials (`GET /credentials`, valid only,
-  by name or reference) and tick them; the identity check method (fixed list); the reference with the hint "no personal data",
-  checked by `recoveryReferenceProblem()` of `@univault/claims-validation` (the backend's rule: length, no e-mail, no NIC or phone
-  number, allowed characters); optionally the holder's recovery request code, read and checked by `readRecoveryCode()` (format and
-  check character: a typo is caught before sending; sent canonical). `ErrorSummary` + field errors; the server's refusals in words
-  (`recovery.open.server.*`: an unknown / closed / expired request is ONE message).
-- **Case** (`/recovery-cases/:caseId`, `RecoveryCasePage.tsx`): status, method, reference, who opened / approved and when, the linked
-  request (`RQ-····-XXXX` and its status), the credentials (old → replacement, offer state). **Approve** is for administrators who did
-  not open the case: officers see it disabled with "Only administrators can approve recovery cases.", the opener with the four-eyes
-  sentence (`aria-describedby`); the server's 403 `SELF_APPROVAL_FORBIDDEN` is explained the same way. Approve and Cancel go through
-  `ConfirmDialog`. After approval the offers are shown ONCE as QR codes (state of the page only: `approveRecoveryCase()` /
-  `refreshRecoveryOffer()` are called directly, never through a query or mutation cache; tested), with the note that they are also
-  delivered to the linked request. **Make a new offer** (admin) for an offer that ended unused.
-- **Tests:** `test/recovery-cases.test.tsx` (menu for both roles, list + filter, form validation incl. the check character and an NIC
-  in the reference, the canonical code in the request, the 404 in words, four-eyes for officer / opener, the server's 403, approval
-  with the offers once and never in storage or the cache, refresh, cancel, not found).
-- **Sinhala:** `nav.recoveryCases` and the whole `recovery.*` block are marked `// needs native-speaker review (Decision 091)`.
+### 15.1 List and queues (`/recovery-cases`, `RecoveryCasesPage.tsx`)
+
+- **Queues** (`FilterTabs` with the server's counts; `?queue=` in the URL, unknown = All): All, Awaiting approval (opened), Waiting for
+  holder (approved, replacements not all collected), Completed, Cancelled or expired.
+- **Search** by holder name or reference (`SearchInput`, debounced; `?q=`, sent as `q`). Empty states per case: no cases, none in the
+  queue, none for the search.
+- **Pages** of 50 by **Load more** (`useInfiniteQuery`, the server's `nextCursor`); the counts come from the first page.
+- Columns: Opened (link), Holder (name + reference), Status (outline badge: a case's state is not a credential status, so no status
+  colours), Identity check, Credentials, Opened by, Expires (open cases only). "Open case" is the page's one primary action.
+- **Export** (administrators only, secondary button): a dialog with From / To (Colombo days; defaults: the first of this month to
+  today); checked before sending (both dates, order, at most 366 days); the CSV comes through the API client (`responseType: 'text'`,
+  portal-core) and is handed to the browser as a download (`saveTextFile()`: a Blob URL released at once). Nothing is cached or
+  stored. The file has no holder data, claims or references (backend rule).
+
+### 15.2 Open a case (`/recovery-cases/new`, `OpenRecoveryCasePage.tsx`), holder first
+
+1. **Holder:** search the holder list (`GET /holders?search=`, 10 results, ID numbers masked `•••• 0063`), **Choose**; "Choose another
+   holder" starts again.
+2. **Credentials:** `GET /recovery-cases/holders/:id/credentials`: the holder's recoverable credentials, **all pre-selected** (the
+   selection is "all minus the ones staff untick", so no effect copies server data into state); one already in a case is shown
+   disabled ("Already in an open recovery case"). The note, verbatim: _"UniVault cannot show which phone held a credential — each
+   credential has its own key so holders can't be tracked. Select the credentials the holder says were on the lost phone."_
+3. **Identity check:** method (fixed list), the issuer's reference (`recoveryReferenceProblem()` of `@univault/claims-validation`: no
+   personal data), optionally the holder's recovery request code (`readRecoveryCode()`: format and check character). `ErrorSummary` +
+   field errors; the server's refusals in words (`recovery.open.server.*`).
+
+**Why no device view:** UniVault does not know which credentials were on a phone (one key per credential, Decision 027), and a device
+identifier would make holders trackable; staff choose the credentials the holder names (device-recovery.md §11.2).
+
+### 15.3 The case (`/recovery-cases/:caseId`, `RecoveryCasePage.tsx`)
+
+- **Case** card: status, method, reference, who opened / approved and when, completed / cancelled time, the linked request
+  (`RQ-····-XXXX` and its status).
+- **Holder** card: name (link to the holder), reference and the ID number's LAST FOUR characters (`•••• 0063`; masked by the server,
+  the full number never reaches this page; tested).
+- **Credentials**: per credential the old credential (link, status badge, "Revoked <time>: The holder's device was reported lost"),
+  the replacement offer (Waiting for the holder until … · Collected by the new wallet … · Expired unused), the new credential (link,
+  status badge, issued at), the **new key fingerprint** (first 8 characters of the RFC 7638 thumbprint, once collected) and the
+  supersession line "<old> is replaced by <new>" once collected. **Make a new offer** (admin) for an expired one.
+- **Update details** (administrators who may approve: not the opener; case opened): fetches the credential's claims
+  (`fetchCorrectionClaims()`, called directly, kept in page state, never cached) and opens `CorrectionsEditor`: the holder form's
+  fields (`FORM_UI`, `visibleFields()`), validated with `validateHolderForm()` (same schema and rules as the backend, Decision 018);
+  the reference is shown read-only and the photo is not offered. Save keeps only `changedClaims()` (null removes); the credential
+  then shows "Updated at approval: Designation" with Undo. Approve is disabled while a form is open; the confirmation says how many
+  credentials get new details. A 422 `CORRECTION_INVALID` is explained, marked on the credential ("Not accepted: …") and shown on the
+  field when the form is opened again.
+- **Approve**: administrators who did not open the case (officers: disabled + "Only administrators…"; the opener: the four-eyes
+  sentence, `aria-describedby`; the server's 403 explained the same way); through `ConfirmDialog`. The offers are shown ONCE as QR
+  codes (page state only: `approveRecoveryCase()` / `refreshRecoveryOffer()` are called directly; tested), with the note that a
+  linked request gets them too. **Cancel**: the opener or an administrator.
+- **Timeline** (`RecoveryTimeline`, `GET …/events`): each event in words with the staff member and time; `details_corrected` lists the
+  corrected field LABELS (names only). Refreshed after every action.
+- Layout: cards with `dl` grids (one column under 640 px), wrapping button rows: usable at 360 px.
+
+### 15.4 Tests and texts
+
+- `test/recovery-cases.test.tsx` (40): menu for both roles; queues with counts and the URL; search; Load more; export (officer: none; period
+  checks; the request; the Blob; nothing cached; a refusal); opening holder first (pre-selection, a credential in another case, the
+  note, deselecting, every one deselected, no holder / no credentials, the code's check character, an NIC in the reference, the 404 in
+  words); the case (masking, four-eyes for officer / opener, 403, approval with offers once and never stored, corrections: required
+  field, only changes sent, Undo, nothing sent when unchanged, the server's 422 mapped, claims not readable; completed with fingerprint
+  and supersession; refresh by admins only; cancel; timeline; failures and edge cases). `test/recovery-helpers.test.ts` (13): period
+  rules, Colombo days, corrections helpers.
+- `e2e/recovery.spec.ts` (Playwright): officer opens → another administrator corrects and approves → the test wallet collects with a NEW
+  key → completed, fingerprint, revoked + replaced, timeline → a verifier rejects the old credential (`credential_revoked`) and accepts
+  the new one.
+- **Sinhala:** `nav.recoveryCases` and the whole `recovery.*` block (incl. `queues`, `export`, `corrections`, `timeline`) need
+  native-speaker review (Decisions 091, 093).

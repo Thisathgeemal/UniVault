@@ -59,6 +59,7 @@ import {
   credentialOffers,
   credentialRecords,
   credentialStatusEvents,
+  holderChangeEvents,
   holderKeyDeactivations,
   holders,
   issuerKeys,
@@ -146,7 +147,35 @@ export interface RecoveredCredential {
   /** RFC 7638 thumbprint of the key the old credential was bound to (to be deactivated). */
   oldHolderKeyThumbprint: string;
   invalidatedOfferIds: string[];
+  /** Claim NAMES the approval corrected (Decision 093); [] without corrections. Never a value. */
+  correctedFields: string[];
 }
+
+/**
+ * Corrections of one credential's details at a recovery approval (Decision 093): claim name → new value, null removes
+ * an optional claim. Only fields of the credential's schema that staff enter (never a derived claim, never the
+ * holder's reference).
+ */
+export type ClaimCorrections = Record<string, unknown>;
+
+/** The claim that is an employee's holder reference (holders.service.ts): never corrected. */
+const REFERENCE_CLAIM: Partial<Record<CredentialTypeName, string>> = {
+  EmploymentCredential: 'employee_id',
+};
+
+export interface CorrectionIssue {
+  credentialId: string;
+  path: string;
+  code: string;
+  message: string;
+}
+export const correctionInvalid = (issues: CorrectionIssue[]) =>
+  new AppError(
+    422,
+    'CORRECTION_INVALID',
+    'The corrected details do not match the credential schema',
+    issues,
+  );
 
 export interface StaffRef {
   id: string;
@@ -426,12 +455,17 @@ export interface CredentialsService {
    * recorded), plus a pending replacement with the SAME claims snapshot, type and expiry (replaces_credential_id). 404
    * for another issuer's, 409 for one that is revoked, superseded, pending or expired. Announce after the commit with
    * announceStatusChange().
+   *
+   * With `corrections` (Decision 093) the replacement gets the corrected claims instead, validated by the credential
+   * schema (422 CORRECTION_INVALID with the field paths), its expiry never later than the old one, and the holder
+   * record gets the same change (version + 1, a holder_change_events entry with field names only).
    */
   recoverWithin(
     tx: Executor,
     staff: StaffProfile,
     credentialId: string,
     at: Date,
+    corrections?: ClaimCorrections,
   ): Promise<RecoveredCredential>;
   /** Tells subscribed wallets that a credential's status changed (after the commit; never throws). */
   announceStatusChange(change: { issuerId: string; credentialId: string; route: string }): void;
@@ -776,6 +810,99 @@ export function createCredentialsService(
     const [credential] = lock ? await query.for('update') : await query;
     if (!credential) throw credentialNotFound();
     return credential;
+  };
+
+  /**
+   * Recovery corrections (Decision 093): the old credential's claims with `corrections` applied, validated by its
+   * schema like an issuance (ID document not expired), and the same change written to the holder record (validated
+   * too). The expiry stays the old one unless a corrected claim caps it earlier. Refusals: 422 CORRECTION_INVALID.
+   */
+  const correctDetails = async (
+    tx: Executor,
+    staff: StaffProfile,
+    credential: typeof credentialRecords.$inferSelect,
+    corrections: ClaimCorrections,
+    at: Date,
+  ) => {
+    const type = credential.credentialType;
+    const fields = new Map(schemas.describe(type).fields.map((f) => [f.name, f]));
+    const issue = (name: string, code: string, message: string): CorrectionIssue => ({
+      credentialId: credential.id,
+      path: `claims.${name}`,
+      code,
+      message,
+    });
+    const refused = Object.keys(corrections).flatMap((name) => {
+      const field = fields.get(name);
+      if (!field) return [issue(name, 'unknown', 'is not a field of this credential')];
+      if (field.derived) return [issue(name, 'derived', 'is calculated by UniVault')];
+      if (REFERENCE_CLAIM[type] === name)
+        return [issue(name, 'reference', "is the holder's reference and cannot be changed")];
+      return [];
+    });
+    if (refused.length > 0) throw correctionInvalid(refused);
+
+    const derived = new Set(Object.keys(schemas.metadata(type).derivedClaims ?? {}));
+    const apply = (base: Record<string, unknown>) => {
+      const merged = new Map(Object.entries(base).filter(([name]) => !derived.has(name)));
+      for (const [name, value] of Object.entries(corrections)) {
+        if (value === null) merged.delete(name);
+        else merged.set(name, value);
+      }
+      return withDerivedClaims(type, Object.fromEntries(merged), at);
+    };
+    const check = (claims: Record<string, unknown>, prefix: string) => {
+      const found = schemas
+        .validate(type, claims)
+        .map((i) => issue(i.path, i.code, i.message))
+        .map((i) => ({ ...i, path: `${prefix}${i.path}` }));
+      const documentExpiry =
+        typeof claims.id_document_expiry === 'string'
+          ? startOfDateUtc(claims.id_document_expiry)
+          : null;
+      if (documentExpiry && documentExpiry <= at)
+        found.push({
+          ...issue('id_document_expiry', 'expired', 'the ID document has expired'),
+          path: `${prefix}claims.id_document_expiry`,
+        });
+      return found;
+    };
+
+    const claims = apply(credential.claimsSnapshot);
+    const issues = check(claims, '');
+    // the holder record gets the same change (a later reissue keeps it); it must stay valid too
+    const holder = await lockHolder(tx, staff, credential.holderId);
+    const holderClaims = apply(holder.claims);
+    issues.push(...check(holderClaims, 'holder.'));
+    if (issues.length > 0) throw correctionInvalid(issues);
+
+    const requested = new Set(Object.keys(corrections));
+    const fieldsChanged = changedClaimNames(credential.claimsSnapshot, claims).filter((name) =>
+      requested.has(name),
+    );
+    const detail = computeExpiryDetail(at, schemas.metadata(type).defaultValidity, claims);
+    const expiresAt = wholeSeconds(
+      new Date(Math.min(credential.expiresAt.getTime(), detail.expiresAt.getTime())),
+    );
+    const holderChanged = changedClaimNames(holder.claims, holderClaims);
+    if (holderChanged.length > 0) {
+      await tx
+        .update(holders)
+        .set({
+          claims: holderClaims,
+          fullName: String(holderClaims.full_name),
+          version: holder.version + 1,
+        })
+        .where(eq(holders.id, holder.id));
+      await tx.insert(holderChangeEvents).values({
+        holderId: holder.id,
+        issuerId: holder.issuerId,
+        staffId: staff.id,
+        changedFields: holderChanged, // names only
+        createdAt: at,
+      });
+    }
+    return { claims, expiresAt, fields: fieldsChanged };
   };
 
   /**
@@ -1586,7 +1713,7 @@ export function createCredentialsService(
       return (await loadMetadata(eq(credentialRecords.id, credentialId)))!;
     },
 
-    async recoverWithin(tx, staff, credentialId, at) {
+    async recoverWithin(tx, staff, credentialId, at, corrections) {
       const credential = await lockCredential(tx, staff, credentialId);
       await assertNotFinal(tx, credential);
       if (credential.status !== 'valid' || credential.holderKeyThumbprint === null) {
@@ -1599,6 +1726,10 @@ export function createCredentialsService(
       if (credential.expiresAt <= at) {
         throw new AppError(409, 'CREDENTIAL_EXPIRED', 'This credential has expired');
       }
+      const corrected =
+        corrections && Object.keys(corrections).length > 0
+          ? await correctDetails(tx, staff, credential, corrections, at)
+          : null;
       await tx
         .update(credentialRecords)
         .set({
@@ -1625,7 +1756,8 @@ export function createCredentialsService(
         createdAt: at,
       });
       // The replacement: the SAME claims and expiry (the holder was checked by the issuer, not their record), only
-      // the key will be new. age_over_18 is recalculated at signing, as for every credential
+      // the key will be new, unless the approval corrected details (Decision 093). age_over_18 is recalculated at
+      // signing, as for every credential
       const [replacement] = await tx
         .insert(credentialRecords)
         .values({
@@ -1635,8 +1767,8 @@ export function createCredentialsService(
           vct: credential.vct,
           schemaVersion: credential.schemaVersion,
           status: 'pending',
-          claimsSnapshot: credential.claimsSnapshot,
-          expiresAt: credential.expiresAt,
+          claimsSnapshot: corrected?.claims ?? credential.claimsSnapshot,
+          expiresAt: corrected?.expiresAt ?? credential.expiresAt,
           replacesCredentialId: credential.id,
           createdByStaffId: staff.id,
           createdAt: at,
@@ -1657,6 +1789,7 @@ export function createCredentialsService(
         replacementId: replacement!.id,
         oldHolderKeyThumbprint: credential.holderKeyThumbprint,
         invalidatedOfferIds,
+        correctedFields: corrected?.fields ?? [],
       };
     },
 

@@ -36,7 +36,10 @@
     "evidence:device-recovery": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/evidence/s4-device-recovery-demo.mjs",
     "perf:e2e": "npm run evidence:deps && node backend/node_modules/tsx/dist/cli.mjs scripts/perf/nfr07-benchmark.mjs",
     "perf:report": "node backend/node_modules/tsx/dist/cli.mjs scripts/perf/nfr07-report.mjs",
-    "test:perf": "node --test scripts/perf/nfr07.test.mjs"
+    "test:perf": "node --test scripts/perf/nfr07.test.mjs",
+    "i18n:export-review": "node scripts/i18n/export-review.mjs",
+    "i18n:import-review": "node scripts/i18n/import-review.mjs",
+    "test:i18n": "node --test scripts/i18n/review.test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

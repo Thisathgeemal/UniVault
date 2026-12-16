@@ -1,4 +1,4 @@
-/** Types of wallet-client.mjs for issuer-portal/e2e/status-delivery.spec.ts. */
+/** Types of wallet-client.mjs for issuer-portal/e2e/status-delivery.spec.ts and recovery.spec.ts. */
 export interface HeldCredential {
   id: string;
   jwk: object;
@@ -25,6 +25,28 @@ export interface TestClient {
   collect(credentialId: string, token: string): Promise<HeldCredential>;
   listenTo(list: HeldCredential[]): Promise<TestConnection>;
   pull(ids: string[]): Promise<{ credentialId: string; status: string }[]>;
+  /** A staff (Bearer) or OAuth call; a path is relative to /api/v1. */
+  http(
+    method: string,
+    url: string,
+    options?: { token?: string; json?: unknown },
+  ): Promise<{ status: number; body: unknown; headers: Headers }>;
+  /** A new holder key pair (EC P-256). */
+  newKey(): WalletKey;
+  /** The pre-authorised code in an offer's QR content. */
+  codeOf(qrContent: string): string;
+  /** Token (DPoP) → nonce → credential with an offer's code and the wallet key. */
+  receive(
+    code: string,
+    key: WalletKey,
+  ): Promise<
+    | { ok: true; held: Omit<HeldCredential, 'id'> }
+    | { ok: false; step: 'token' | 'credential'; status: number; error: string | null }
+  >;
+}
+export interface WalletKey {
+  jwk: { kty: string; crv: string; x: string; y: string };
+  privateKey: unknown;
 }
 export function createTestClient(options: {
   origin: string;

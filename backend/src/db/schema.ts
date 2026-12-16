@@ -687,6 +687,8 @@ export const RECOVERY_EVENT_TYPES = [
   'case_cancelled',
   'case_expired',
   'approval_refused',
+  /** Migration 0032 (Decision 093): fields corrected at approval, names only (changedFields). */
+  'details_corrected',
 ] as const;
 
 /** One recovery case: a fixed identity-check method and a short non-personal reference, never personal data. */
@@ -759,6 +761,8 @@ export const recoveryCaseEvents = pgTable('recovery_case_events', {
   credentialIds: uuid('credential_ids').array().notNull().default([]),
   itemCount: integer('item_count'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  /** Migration 0032: the claim NAMES corrected at approval (details_corrected only), never a value. */
+  changedFields: text('changed_fields').array().notNull().default([]),
 });
 
 /** Migration 0031 (Decision 091): the recovery request mailbox of a NEW phone. No identity data. */

@@ -14,7 +14,8 @@ import { hasPerformanceNow, now } from './environment';
 type Outcome = { pass: boolean; detail: string };
 interface Check {
   id: CompatibilityId;
-  label: string;
+  /** The check's English name in the technical report (the screen shows t(`compat.<id>`)). */
+  reportName: string;
   run: () => Outcome | Promise<Outcome>;
 }
 export type CompatibilityId =
@@ -105,15 +106,15 @@ export async function runCompatibilityChecks(
   platform: Pick<BenchmarkPlatform, 'aesGcm' | 'nativeSha256'>,
 ): Promise<CompatibilityResult[]> {
   const checks: Check[] = [
-    { id: 'random', label: 'crypto.getRandomValues from expo-crypto', run: checkRandom },
-    { id: 'bigint', label: 'BigInt arithmetic', run: checkBigInt },
-    { id: 'text', label: 'TextEncoder and TextDecoder', run: checkText },
-    { id: 'base64', label: 'Base64URL', run: checkBase64 },
-    { id: 'collator', label: "Intl.Collator('si')", run: checkCollator },
-    { id: 'clock', label: 'performance.now() resolution', run: checkClock },
+    { id: 'random', reportName: 'crypto.getRandomValues from expo-crypto', run: checkRandom },
+    { id: 'bigint', reportName: 'BigInt arithmetic', run: checkBigInt },
+    { id: 'text', reportName: 'TextEncoder and TextDecoder', run: checkText },
+    { id: 'base64', reportName: 'Base64URL', run: checkBase64 },
+    { id: 'collator', reportName: "Intl.Collator('si')", run: checkCollator },
+    { id: 'clock', reportName: 'performance.now() resolution', run: checkClock },
     {
       id: 'aes',
-      label: 'Native AES-256-GCM',
+      reportName: 'Native AES-256-GCM',
       run: async () => {
         const { aesGcm } = platform;
         if ('unavailable' in aesGcm) return { pass: false, detail: aesGcm.unavailable };
@@ -129,7 +130,7 @@ export async function runCompatibilityChecks(
     },
     {
       id: 'sha256',
-      label: 'Native SHA-256',
+      reportName: 'Native SHA-256',
       run: async () => {
         const { nativeSha256 } = platform;
         if ('unavailable' in nativeSha256) return { pass: false, detail: nativeSha256.unavailable };
@@ -140,7 +141,7 @@ export async function runCompatibilityChecks(
     },
   ];
   const results: CompatibilityResult[] = [];
-  for (const { id, label, run } of checks) {
+  for (const { id, reportName: label, run } of checks) {
     try {
       results.push({ id, label, ...(await run()) });
     } catch (error) {

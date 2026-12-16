@@ -44,7 +44,8 @@ test('admin revokes an active credential: badge Revoked, dashboard Revoked +1 an
   page,
 }) => {
   expect(PASSWORD, 'playwright.config.ts sets UNIVAULT_E2E_PASSWORD').not.toBe('');
-  await signInTo(page, '/', 'admin@serendib-trading.example');
+  // "/" signed out opens the public front page (/welcome): sign in on /login, which lands on the dashboard
+  await signInTo(page, '/login', 'admin@serendib-trading.example');
   await expect(
     page.getByRole('heading', { level: 2, name: 'Status of issued credentials' }),
   ).toBeVisible();

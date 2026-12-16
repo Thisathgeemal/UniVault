@@ -25,6 +25,15 @@ export const si: Messages = {
   language: {
     en: 'English',
     si: 'සිංහල',
+    pseudo: 'ව්‍යාජ භාෂාව (සංවර්ධනය සඳහා)', // needs native-speaker review (Decision 092)
+  },
+  nativePrompts: {
+    // needs native-speaker review (Decision 092)
+    cameraPermission:
+      'QR කේත ස්කෑන් කිරීමට UniVault කැමරාව භාවිත කරයි: නිකුත්කරුවෙකුගෙන් ලැබෙන අක්තපත්‍ර පිරිනැමීම් සහ ඔබේ අක්තපත්‍රය පරීක්ෂා කරන ආයතනයකින් ලැබෙන සත්‍යාපන ඉල්ලීම්.',
+    // needs native-speaker review (Decision 092)
+    faceIdPermission:
+      'ඔබේ පසුම්බිය අගුළු හැරීමට සහ අක්තපත්‍රයක් බෙදා ගැනීමට පෙර තහවුරු කිරීමට UniVault Face ID භාවිත කරයි.',
   },
   appearance: {
     system: 'ස්වයංක්‍රීය',
