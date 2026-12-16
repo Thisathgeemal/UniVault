@@ -10,15 +10,27 @@
  *   user to /login with a safe returnTo and the "session expired" notice.
  * - A session of the OTHER portal ends in the same way (Decision 037).
  * - A timer also ends the session at the token's `exp` (read for UI timing only).
+ * - The language (Decision 094, only with config.languagePreference): the staff profile's choice is applied once
+ *   per session (sign-in or restore); a later change (switcher, Settings) is saved with PATCH /auth/me. A choice made
+ *   before sign-in stays when the profile has none. The pseudo-locale is never saved.
  * - The provider never navigates itself: the protected layout is the ONE place that redirects
  *   a signed-out user (with returnTo after an expiry, plain /login after a logout), so two
  *   navigations can never race.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { createApiClient, type ApiClient } from '../api/client.js';
 import { ApiError } from '../api/errors.js';
-import { fetchMe, login, logout, WrongPortalError, type LoginInput } from '../api/session.js';
+import {
+  fetchMe,
+  login,
+  logout,
+  saveLanguagePreference,
+  WrongPortalError,
+  type LoginInput,
+} from '../api/session.js';
+import { isLanguage } from '../i18n/index.js';
 import type { PortalConfig, StaffUser } from '../portal.js';
 import {
   AuthContext,
@@ -26,6 +38,7 @@ import {
   type AuthContextValue,
   type AuthNotice,
   type AuthStatus,
+  type LanguageSaveState,
 } from './auth-context.js';
 import { createTokenStore, tokenExpiresAt } from './session-store.js';
 
@@ -80,10 +93,13 @@ export function PortalProvider<S extends StaffUser>({
   const [token, setToken] = useState<string | null>(() => session.token());
   const [notice, setNotice] = useState<AuthNotice>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [languageSave, setLanguageSave] = useState<LanguageSaveState>('idle');
+  const { i18n } = useTranslation();
 
   const clearSession = useCallback(() => {
     session.setToken(null);
     setToken(null);
+    setLanguageSave('idle');
     queryClient.clear();
   }, [queryClient, session]);
 
@@ -157,6 +173,38 @@ export function PortalProvider<S extends StaffUser>({
   else status = 'restoreFailed';
 
   const user = status === 'signedIn' ? (me.data ?? null) : null;
+
+  // The profile's language, once per session (Decision 094)
+  const appliedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!config.languagePreference || !user || token === null || appliedFor.current === token)
+      return;
+    appliedFor.current = token;
+    const preferred = user.preferredLanguage;
+    if (isLanguage(preferred) && i18n.language !== preferred) void i18n.changeLanguage(preferred);
+  }, [config, user, token, i18n]);
+
+  // ...and a change made while signed in goes into the profile
+  const signedIn = status === 'signedIn';
+  useEffect(() => {
+    if (!config.languagePreference || !signedIn) return undefined;
+    const save = (language: string) => {
+      const current = queryClient.getQueryData<StaffUser>(ME_QUERY_KEY);
+      if (!isLanguage(language) || !current || current.preferredLanguage === language) return;
+      setLanguageSave('saving');
+      saveLanguagePreference(session.api, config, language).then(
+        (saved) => {
+          if (session.token() === null) return; // signed out meanwhile
+          queryClient.setQueryData(ME_QUERY_KEY, saved);
+          setLanguageSave('saved');
+        },
+        () => setLanguageSave('failed'),
+      );
+    };
+    i18n.on('languageChanged', save);
+    return () => i18n.off('languageChanged', save);
+  }, [config, signedIn, i18n, queryClient, session]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       config,
@@ -168,8 +216,20 @@ export function PortalProvider<S extends StaffUser>({
       signOut,
       signingOut,
       retryRestore,
+      languageSave,
     }),
-    [config, status, user, notice, session, signIn, signOut, signingOut, retryRestore],
+    [
+      config,
+      status,
+      user,
+      notice,
+      session,
+      signIn,
+      signOut,
+      signingOut,
+      retryRestore,
+      languageSave,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

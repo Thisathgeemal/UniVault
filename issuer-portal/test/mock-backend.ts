@@ -56,11 +56,15 @@ export function makeToken(staff: Staff, expiresInSeconds = 3600): string {
   ].join('.');
 }
 
+/** The staff profiles' language (PATCH /auth/me, Decision 094); none kept = null, as the backend. */
+export const preferredLanguages = new Map<string, 'en' | 'si'>();
+
 /** A staff member as the backend sends it: roles are named per portal (Decision 037). */
-const sent = <T extends { role: Staff['role'] }>(staff: T) => ({
+const sent = <T extends { id: string; role: Staff['role'] }>(staff: T) => ({
   ...staff,
   role: `issuer_${staff.role}`,
   portal: 'issuer',
+  preferredLanguage: preferredLanguages.get(staff.id) ?? null,
 });
 
 const tokens = new Map<string, Staff>();
@@ -181,6 +185,22 @@ export const handlers = [
       return HttpResponse.json(errorBody('INVALID_TOKEN', 'Invalid authentication token'), {
         status: 401,
       });
+    return HttpResponse.json({ staff: sent(staff) });
+  }),
+  http.patch(`${API}/auth/me`, async ({ request }) => {
+    const authorization = request.headers.get('Authorization');
+    const body = (await request.json()) as { preferredLanguage?: unknown };
+    requests.push({ method: 'PATCH', path: '/auth/me', authorization, body });
+    const staff = tokens.get(authorization?.replace(/^Bearer /, '') ?? '');
+    if (!staff)
+      return HttpResponse.json(errorBody('INVALID_TOKEN', 'Invalid authentication token'), {
+        status: 401,
+      });
+    if (body.preferredLanguage !== 'en' && body.preferredLanguage !== 'si')
+      return HttpResponse.json(errorBody('VALIDATION_ERROR', 'Request validation failed'), {
+        status: 400,
+      });
+    preferredLanguages.set(staff.id, body.preferredLanguage);
     return HttpResponse.json({ staff: sent(staff) });
   }),
   http.get(`${API}/dashboard/summary`, ({ request }) => {
@@ -1348,6 +1368,7 @@ export const server = setupServer(
 
 export function resetMockBackend() {
   resetAdminData();
+  preferredLanguages.clear();
   tokens.clear();
   requests.length = 0;
   holderStore.splice(0, holderStore.length, ...seedHolders());

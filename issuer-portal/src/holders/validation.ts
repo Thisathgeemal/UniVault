@@ -6,19 +6,27 @@
  */
 import {
   checkExternalRef,
+  scriptIssues,
   toClaimIssues,
   type ClaimIssue,
   type ClaimIssueCode,
   type CredentialTypeName,
 } from '@univault/claims-validation';
+import { i18n } from '@univault/portal-core';
 import type { TFunction } from 'i18next';
-import { validators } from 'virtual:claims-validators';
+import { schemas, validators } from 'virtual:claims-validators';
 import { EXTERNAL_REF, RECORD_TYPE_OF } from './form-model.js';
 
-/** The portal validator: claims against the credential schema, issues exactly as the backend. */
+/**
+ * The portal validator: claims against the credential schema, then the name rule over the schema's free-text
+ * claims (Decision 094), issues exactly as the backend.
+ */
 export function validateClaims(type: CredentialTypeName, claims: unknown): ClaimIssue[] {
   const validate = validators[type];
-  return validate(claims) ? [] : toClaimIssues(validate.errors);
+  return [
+    ...(validate(claims) ? [] : toClaimIssues(validate.errors)),
+    ...scriptIssues(schemas[type], claims),
+  ];
 }
 
 /** A problem with a form field (or with no field: path not in the form). */
@@ -83,10 +91,35 @@ export function fieldKey(path: string): string {
 export const tKey = (t: TFunction, key: string, options?: Record<string, unknown>): string =>
   (t as unknown as (k: string, o?: Record<string, unknown>) => string)(key, options);
 
-export const fieldLabel = (t: TFunction, path: string) =>
-  path === EXTERNAL_REF
-    ? tKey(t, 'holders.fields.externalRef.label')
-    : tKey(t, `holders.fields.${fieldKey(path)}.label`);
+type SchemaDisplay = { display?: { claims?: Record<string, Partial<Record<string, string>>> } };
+
+/**
+ * A claim's name from the schema files' `x-univault.display` (the names wallets show), in the language or else
+ * English: the fallback for a field the locale files do not name (Decision 094).
+ */
+export function schemaLabel(name: string, language: string): string | undefined {
+  for (const schema of Object.values(schemas)) {
+    const entry = (schema['x-univault'] as SchemaDisplay | undefined)?.display?.claims?.[name];
+    const label = entry?.[language] ?? entry?.en;
+    if (label) return label;
+  }
+  return undefined;
+}
+
+/**
+ * A field's label: the portal's own words (holders.fields.*), else the schema's name for it (warned in development),
+ * else the claim name itself.
+ */
+export function fieldLabel(t: TFunction, path: string): string {
+  const key =
+    path === EXTERNAL_REF
+      ? 'holders.fields.externalRef.label'
+      : `holders.fields.${fieldKey(path)}.label`;
+  if (i18n.exists(key)) return tKey(t, key);
+  if (import.meta.env.DEV)
+    console.warn(`[i18n] no label for "${path}": the schema's name is shown`);
+  return schemaLabel(path, i18n.resolvedLanguage ?? i18n.language) ?? path;
+}
 
 /**
  * The message for an issue, in the user's language. Pattern problems get the field's own

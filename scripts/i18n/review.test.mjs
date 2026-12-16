@@ -11,7 +11,10 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 import { importReview, planReview } from './import-review.mjs';
+import { exportApp } from './export-review.mjs';
 import {
+  APPS,
+  appOf,
   COLUMNS,
   leaves,
   loadLocale,
@@ -263,5 +266,82 @@ describe('import', () => {
     assert.equal(result.changes.size, 1);
     assert.equal(readFileSync(target, 'utf8'), before);
     assert.ok(lines[0].includes('dry run'));
+  });
+});
+
+describe('portal sheets (Decision 094)', () => {
+  for (const name of ['portal-core', 'issuer-portal']) {
+    test(`${name}: every key once, with Sinhala and a screen; the CSV and the named sheet are written`, async () => {
+      const app = APPS[name];
+      const dir = join(ROOT, app.locales);
+      const english = await loadLocale(join(dir, 'en.ts'), app.enExport);
+      const sinhala = await loadLocale(join(dir, 'si.ts'), app.siExport);
+      const out = mkdtempSync(join(folder, `${name}-export-`));
+      const records = await exportApp(name, out, () => {});
+      assert.equal(records.length, leaves(english).length);
+      for (const r of records) {
+        assert.ok(r.sinhala, `${r.key} has no Sinhala text`);
+        assert.ok(r.screen, `${r.key} has no screen / context`);
+      }
+      assert.deepEqual(rows(english, sinhala, app.screens), records);
+      const csv = readReviewCsv(readFileSync(join(out, `${app.sheet}.csv`), 'utf8'));
+      assert.equal(csv.length, records.length);
+      const workbook = unzip(readFileSync(join(out, `${app.sheet}.xlsx`))).get('xl/workbook.xml');
+      assert.match(workbook, new RegExp(`<sheet name="${app.sheet}"`));
+      assert.match(workbook, new RegExp(`'${app.sheet}'!\\$A\\$1`));
+      // the si.ts editor finds every key of the file
+      assert.equal(locateKeys(readFileSync(join(dir, 'si.ts'), 'utf8')).size, records.length);
+    });
+  }
+
+  test('issuer-portal: a changed row is written into a copy of its si.ts and reads back', async () => {
+    const app = APPS['issuer-portal'];
+    const dir = mkdtempSync(join(folder, 'issuer-import-'));
+    for (const file of ['en.ts', 'si.ts'])
+      copyFileSync(join(ROOT, app.locales, file), join(dir, file));
+    const target = join(dir, 'si.ts');
+    const english = await loadLocale(join(dir, 'en.ts'), 'en');
+    const sinhala = await loadLocale(target, 'si');
+    const key = 'holders.errors.mixedScripts';
+    const text = 'සමාලෝචිත පාඨය';
+    const records = rows(english, sinhala, app.screens).map((r) =>
+      r.key === key ? { ...r, status: 'changed', sinhala: text } : r,
+    );
+    const csv = join(dir, 'reviewed.csv');
+    writeFileSync(csv, toCsv(records), 'utf8');
+    const result = await importReview({
+      app: 'issuer-portal',
+      csv,
+      target,
+      dryRun: false,
+      log: () => {},
+    });
+    assert.equal(result.refused.length, 0);
+    assert.equal(result.written, true);
+    assert.equal(new Map(leaves(await loadLocale(target, 'si'))).get(key), text);
+  });
+
+  test('portal-core: its exports are read (sharedEn / sharedSi); an unknown app is refused', async () => {
+    const app = APPS['portal-core'];
+    const dir = mkdtempSync(join(folder, 'core-import-'));
+    for (const file of ['en.ts', 'si.ts'])
+      copyFileSync(join(ROOT, app.locales, file), join(dir, file));
+    const target = join(dir, 'si.ts');
+    const english = await loadLocale(join(dir, 'en.ts'), 'sharedEn');
+    const records = rows(english, await loadLocale(target, 'sharedSi'), app.screens).map((r) =>
+      r.key === 'language.pseudo' ? { ...r, status: 'approved' } : r,
+    );
+    const csv = join(dir, 'reviewed.csv');
+    writeFileSync(csv, toCsv(records), 'utf8');
+    const result = await importReview({
+      app: 'portal-core',
+      csv,
+      target,
+      dryRun: true,
+      log: () => {},
+    });
+    assert.equal(result.refused.length, 0);
+    assert.equal(result.counts.approved, 1);
+    assert.throws(() => appOf('verifier-portal'), /unknown app "verifier-portal"/);
   });
 });

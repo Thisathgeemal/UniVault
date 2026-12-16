@@ -3,10 +3,11 @@
  * (localStorage, preference only). Both resource files have the same keys.
  */
 import { screen, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { i18n, LANGUAGE_STORAGE_KEY, setupI18n, storedLanguage } from '../src/i18n/index.js';
 import { en, si } from '../src/i18n/index.js';
-import { ADMIN } from './mock-backend.js';
+import { ADMIN, API, errorBody, server } from './mock-backend.js';
 import { renderApp } from './render-app.js';
 
 const SINHALA = /[඀-෿]/;
@@ -56,6 +57,51 @@ describe('language switch', () => {
     expect(document.documentElement.lang).toBe('si');
     window.localStorage.setItem(LANGUAGE_STORAGE_KEY, 'fr');
     expect(storedLanguage()).toBe('en');
+  });
+});
+
+describe('every screen in Sinhala (Decision 094)', () => {
+  const SCREENS = [
+    '/',
+    '/holders',
+    '/holders/new',
+    '/credentials',
+    '/credentials/new',
+    '/recovery-cases',
+    '/recovery-cases/new',
+    '/issuer-keys',
+    '/staff',
+    '/settings',
+  ];
+  it.each(SCREENS)(
+    '%s: heading, tab title and navigation in Sinhala, <html lang="si">',
+    async (path) => {
+      window.localStorage.setItem(LANGUAGE_STORAGE_KEY, 'si');
+      await i18n.changeLanguage('si');
+      renderApp(path, { signedInAs: ADMIN });
+      const heading = await screen.findByRole('heading', { level: 1 });
+      // the dashboard's heading is the organisation's own name
+      if (path !== '/') expect(heading.textContent).toMatch(SINHALA);
+      expect(document.title).toMatch(SINHALA);
+      expect(document.documentElement.lang).toBe('si');
+      const nav = screen.getByRole('navigation', { name: si.nav.label });
+      expect(within(nav).queryByRole('link', { name: en.nav.holders })).toBeNull();
+    },
+  );
+
+  it('a backend error is shown in the user’s words, never the backend’s text', async () => {
+    server.use(
+      http.get(`${API}/dashboard/summary`, () =>
+        HttpResponse.json(errorBody('INTERNAL_ERROR', 'relation "credential_records" is locked'), {
+          status: 500,
+        }),
+      ),
+    );
+    await i18n.changeLanguage('si');
+    renderApp('/', { signedInAs: ADMIN });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(SINHALA);
+    expect(document.body.textContent).not.toContain('credential_records');
   });
 });
 

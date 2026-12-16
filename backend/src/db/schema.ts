@@ -125,6 +125,8 @@ export const organisationStaff = pgTable('organisation_staff', {
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
   failedLoginAttempts: integer('failed_login_attempts').notNull().default(0),
   lockedUntil: timestamp('locked_until', { withTimezone: true }),
+  /** The portal language the staff member chose (Decision 094, migration 0033); null = never chosen. */
+  preferredLanguage: text('preferred_language').$type<'en' | 'si'>(),
   ...timestamps,
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

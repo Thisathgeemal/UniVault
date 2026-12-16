@@ -425,6 +425,9 @@ export const si: Messages = {
       pattern: 'මෙම අගයේ ආකෘතිය පරීක්ෂා කරන්න.',
       invalid: 'මෙම අගය වලංගු නැත.',
       photoTooLarge: 'ඡායාරූපය KB {{kilobytes}} ට වඩා කුඩා විය යුතුය – කුඩා රූපයක් භාවිත කරන්න',
+      // needs native-speaker review (Decision 094)
+      mixedScripts:
+        'සිංහල, දෙමළ හෝ ඉංග්‍රීසි අකුරු භාවිත කරන්න. වෙනත් හෝඩිවල (සිරිලික් හෝ ග්‍රීක් වැනි) සමාන පෙනුමැති අකුරු මිශ්‍ර නොකරන්න.',
     },
   },
   issuance: {

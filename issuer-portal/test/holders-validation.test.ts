@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CredentialTypeName } from '@univault/claims-validation';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { schemas } from 'virtual:claims-validators';
 import { loadCredentialSchemas } from '../../backend/src/services/credential-schemas.js';
 import { type ApiClient, formatCalendarDate, formatColomboDate } from '@univault/portal-core';
@@ -35,7 +35,9 @@ import {
 } from '../src/holders/form-model.js';
 import {
   fieldKey,
+  fieldLabel,
   issueMessage,
+  schemaLabel,
   serverFieldIssues,
   validateClaims,
   validateHolderForm,
@@ -128,6 +130,17 @@ const INVALID: [CredentialTypeName, string, unknown][] = [
   ['KYCCredential', 'extra field', { ...customer, gender: 'F' }],
   ['EmploymentCredential', 'portrait over 40 KB', { ...employee, portrait: bigPortrait }],
   ['KYCCredential', 'portrait over 40 KB', { ...customer, portrait: bigPortrait }],
+  // the name rule over x-univault.scriptCheckedFields (Decision 094): a Cyrillic а in a Latin name, a Greek ο in a city
+  [
+    'EmploymentCredential',
+    'mixed alphabets in the name',
+    { ...employee, full_name: 'Kаsun Perera' },
+  ],
+  [
+    'KYCCredential',
+    'mixed alphabets in an address',
+    { ...customer, permanent_address: { ...address, city: 'Cοlombo' } },
+  ],
 ];
 
 describe('browser and backend validators agree', () => {
@@ -484,5 +497,81 @@ describe('claim names in the issuer metadata (x-univault.display)', () => {
         expect(name?.[locale], claim).toBe(groups[claim] ?? fields[claim]?.label);
       }
     }
+  });
+});
+
+describe('Sinhala data entry (Decision 094)', () => {
+  const sinhala = {
+    ...employee,
+    full_name: 'කසුන් ජයසූරිය',
+    designation: 'ජ්‍යෙෂ්ඨ මෘදුකාංග ඉංජිනේරු',
+    department: 'තොරතුරු තාක්ෂණ',
+  };
+
+  it('Sinhala, Tamil and Sinhala with English pass on both sides; the ID fields stay ASCII', () => {
+    for (const claims of [
+      sinhala,
+      { ...employee, full_name: 'கமலா சுப்ரமணியம்' },
+      { ...employee, full_name: 'කසුන් Perera' },
+    ]) {
+      expect(validateClaims('EmploymentCredential', claims)).toEqual([]);
+      expect(backend.validate('EmploymentCredential', claims)).toEqual([]);
+    }
+    const kyc = {
+      ...customer,
+      full_name: 'නිමල් සිල්වා',
+      permanent_address: { ...address, city: 'කොළඹ' },
+    };
+    expect(validateClaims('KYCCredential', kyc)).toEqual([]);
+    for (const [type, claims] of [
+      ['EmploymentCredential', { ...sinhala, employee_id: 'සේවක-1' }],
+      ['EmploymentCredential', { ...sinhala, nic_number: '෧෨෩෪෫෬෭෮෯V' }],
+      ['EmploymentCredential', { ...sinhala, work_email: 'කසුන්@example.lk' }],
+    ] as const) {
+      const issues = validateClaims(type, claims);
+      expect(issues.map((issue) => issue.code)).not.toContain('mixedScripts');
+      expect(issues.length).toBeGreaterThan(0);
+      expect(issues).toEqual(backend.validate(type, claims));
+    }
+  });
+
+  it('mixed alphabets get the explanation in the user’s language, never the backend’s words', async () => {
+    const [issue] = validateClaims('EmploymentCredential', {
+      ...employee,
+      full_name: 'Kаsun Perera',
+    });
+    expect(issue).toMatchObject({ path: 'full_name', code: 'mixedScripts' });
+    const exists = (key: string) => i18n.exists(key);
+    expect(issueMessage(i18n.t.bind(i18n), issue!, {}, exists)).toBe(
+      en.holders.errors.mixedScripts,
+    );
+    await i18n.changeLanguage('si');
+    expect(issueMessage(i18n.t.bind(i18n), issue!, {}, exists)).toBe(
+      si.holders.errors.mixedScripts,
+    );
+    expect(si.holders.errors.mixedScripts).not.toBe(issue!.message);
+  });
+});
+
+describe('claim labels: the locale files, else the schema’s names (Decision 094)', () => {
+  it('the portal’s own words first; a field without them gets the schema’s name, warned in development', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const t = i18n.t.bind(i18n);
+    expect(fieldLabel(t, 'full_name')).toBe(en.holders.fields.full_name.label);
+    expect(warn).not.toHaveBeenCalled();
+    const exists = vi.spyOn(i18n, 'exists').mockReturnValue(false);
+    expect(fieldLabel(t, 'employee_id')).toBe('Employee ID');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('employee_id'));
+    await i18n.changeLanguage('si');
+    expect(fieldLabel(t, 'employee_id')).toBe('සේවක අංකය');
+    expect(fieldLabel(t, 'no_such_claim')).toBe('no_such_claim');
+    exists.mockRestore();
+    warn.mockRestore();
+  });
+
+  it('the schema name is in the language asked for, else English', () => {
+    expect(schemaLabel('full_name', 'si')).toBe('සම්පූර්ණ නම');
+    expect(schemaLabel('full_name', 'ta')).toBe('Full name');
+    expect(schemaLabel('no_such_claim', 'en')).toBeUndefined();
   });
 });

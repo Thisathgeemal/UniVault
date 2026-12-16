@@ -3,6 +3,7 @@
  * is, where its token lives and what its session looks like. Everything else here is the same for all of them.
  */
 import { z } from 'zod';
+import type { Language } from './i18n/index.js';
 
 export type Portal = 'issuer' | 'verifier';
 
@@ -16,6 +17,8 @@ export interface StaffUser {
   email: string;
   displayName: string;
   role: Role;
+  /** The language chosen in the staff profile (null = never chosen; Decision 094). Only where the portal reads it. */
+  preferredLanguage?: Language | null | undefined;
 }
 
 export interface PortalConfig<S extends StaffUser = StaffUser> {
@@ -28,6 +31,11 @@ export interface PortalConfig<S extends StaffUser = StaffUser> {
   staffSchema: z.ZodType<S>;
   /** The organisation's name, for the top bar. */
   organisationName: (user: S) => string;
+  /**
+   * Keep the language in the staff profile (Decision 094): apply `preferredLanguage` at sign-in and save a change
+   * (PATCH /auth/me). Without it the choice stays in this browser only.
+   */
+  languagePreference?: boolean;
 }
 
 /** The backend's role names of one portal ("issuer_admin", "issuer_officer") as Role. */

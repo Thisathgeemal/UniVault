@@ -13,6 +13,15 @@
     font-family: var(--font-sans);
   }
 
+  /* Sinhala pages (Decision 094, design-system.md "Sinhala text"): the Sinhala face first, so Latin words
+     inside Sinhala text still come from Noto Sans; headings get room for vowel signs above and below */
+  html:lang(si) {
+    font-family: 'Noto Sans Sinhala', var(--font-sans);
+  }
+  html:lang(si) :is(h1, h2, h3) {
+    line-height: 1.45;
+  }
+
   /* Design system: bg page, text colour, body type step (16 px / 26 px, generous for Sinhala) */
   body {
     background-color: var(--bg);

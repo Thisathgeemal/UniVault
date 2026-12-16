@@ -394,6 +394,41 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 - **Blockers:** None.
 - **Evidence:** [s4-reissue-guide.md](evidence/s4-reissue-guide.md) (11 screenshots; the e2e spec takes them with `REISSUE_SCREENSHOTS`).
 
+### Wed 16 Dec (issuer portal English / Sinhala: shared portal i18n, staff preference, Sinhala data entry; NFR-02)
+
+- **Done:** **Decision 094 (one bilingual stack in portal-core, the staff profile keeps the language, free text under the name rule),**
+  migration **0033**. [portal-i18n.md](../i18n/portal-i18n.md), [issuer-portal.md](../frontend/issuer-portal.md) §16,
+  [issuer-staff-authentication.md](../security/issuer-staff-authentication.md) §2, [credential-schemas.md](../schemas/credential-schemas.md).
+  - **Step 0 (audit).** Already there: `setupPortalI18n` + `mergeMessages` (shared + own texts), saved language, `<html lang>`, a switcher
+    and Settings radios, Colombo dates with Sinhala words, Intl numbers, Noto Sans Sinhala self-hosted, API errors mapped to codes, claim
+    labels from the locale files (tested against the schemas), parity / script / placeholder tests. Gaps: no lint for literal text in the
+    portals (scan: 0 real violations, 24 false positives), no browser-language start, no staff profile preference, holder free text with no
+    script rule (mixed Latin + Cyrillic accepted), the portals' texts outside the review package.
+  - **Shared pieces.** portal-core: `browserLanguage()`, `portalI18nOptions()` (pseudo-locale `en-XA`, missing-key warning, dev only),
+    `intlLocale()` (si-LK / en-LK → en-GB), `COLOMBO_UTC_OFFSET` + `{ offset: true }`, `saveLanguagePreference()`, the profile preference in
+    `PortalProvider` (`languagePreference`, `languageSave`), Settings saved / failed notices; portal-ui `LanguageSelect`; `html:lang(si)`
+    font rule in both portals. Verifier portal: the same helpers and font rule, behaviour unchanged (no profile preference yet).
+  - **Backend.** `organisation_staff.preferred_language` (0033), `preferredLanguage` in the session, `PATCH /auth/me` (strict body).
+    `scriptIssues()` (claims-validation) over `x-univault.scriptCheckedFields` in both schemas, in `credential-schemas.ts` and the portal.
+  - **Lint.** `univault/no-literal-ui-string` on the four portal packages (also `alt` / `aria-*`); 0 violations to fix, 2 reviewed inline
+    exceptions. **Keys:** portal-core 75 (+4), issuer portal 919 (+1), en = si.
+  - **Review package.** `i18n:export-review` writes `portal-core-strings` (75 rows, 11 screens) and `issuer-portal-strings` (919, 16)
+    beside the wallet's; `i18n:import-review -- --app <name>`; glossary terms for the portals; [portal-i18n-si.md](../i18n/review/portal-i18n-si.md).
+  - **Round trip.** `backend/test/sinhala-round-trip.test.ts`: a Sinhala name and designation (with ZWJ) registered, issued as SD-JWT
+    disclosures byte for byte, presented and verified (`disclosedClaims` equal), never logged; mixed scripts refused, ASCII fields strict.
+    Wallet `claim-view.test.ts` and verifier `result.test.tsx` show the same text exactly.
+  - **Tests.** portal-core `language.test.tsx` (17), `landing.test.tsx` (3); portal-ui `language-select.test.tsx` (2); issuer portal: every
+    screen in Sinhala, backend text never shown, profile saved / failed / applied, Sinhala data entry and label fallback; claims-validation
+    `script-issues.test.ts`; backend auth preference (4) and round trip (8); e2e `issuer-portal/e2e/sinhala.spec.ts`.
+- **Found and fixed:** the e2e "Sinhala dates" test now saved Sinhala to the admin's profile and the following English specs signed in
+  in Sinhala: `issuer-admin.spec.ts` and `sinhala.spec.ts` reset the profile in `afterAll`. portal-core coverage (short since the landing
+  work) back above its thresholds; verifier function coverage (landing page, 98.95 %) back to 99.47 %; three recovery files from 15 Dec
+  were missing from portal-ui's status-colour allow-list (error texts in the revoked colours).
+- **Next:** native-speaker review of the new keys and the two portal sheets; the verifier portal's profile preference and review sheet;
+  the screenshots of the evidence guide.
+- **Blockers:** None.
+- **Evidence:** [s4-issuer-i18n-guide.md](evidence/s4-issuer-i18n-guide.md) (13 screenshots, to be taken).
+
 ## Backlog
 
 - ~~Backend integration of the AI service~~ (done 13 Dec, Decisions 082–084; the portal flag done 14 Dec, Decision 088); still open: a shared breaker
@@ -468,6 +503,12 @@ features)`. numpy is now a runtime dependency; pandas and matplotlib stay offlin
 | 15 Dec | Reissuance: `test:security`                                                                                    | 3 / 3 suites (18 + 21 + 20); SEC-RECOVERY-01 L2 + L3 pass                                                                                            |
 | 15 Dec | Reissuance: issuer portal (lint, typecheck, `test:coverage`, all e2e)                                          | clean, clean, 596 passed (23 files); 98.43 / 93.36 / 98.3 / 98.92 %; new files ≥ 91.8 % branches; 20 e2e passed (1 stale sign-in fixed)              |
 | 15 Dec | Reissuance: portal-core tests; `db:seed` on a fresh database, `check:secrets`, git status                      | 69 passed (thresholds already short, see Backlog); OK, OK; no .env, keys, data key, exports, .venv, coverage or bundles; not committed               |
+| 16 Dec | Portal i18n: portal-core, portal-ui (lint, typecheck, `test:coverage`)                                         | clean, clean; 89 passed, 98.46 / 94.67 / 98.6 / 99.55 %; 116 passed, 99.8 / 98.15 / 99.42 / 99.77 %                                                  |
+| 16 Dec | Portal i18n: issuer portal (lint incl. `univault/no-literal-ui-string`, typecheck, `test:coverage`, all e2e)   | clean (0 violations), clean, 615 passed; 98.44 / 93.3 / 98.3 / 98.93 %; 21 e2e passed (20 English + `sinhala.spec.ts`)                               |
+| 16 Dec | Portal i18n: verifier portal (lint, typecheck, `test:coverage`, all e2e)                                       | clean, clean, 423 passed; 99.73 / 99.45 / 99.47 / 99.9 %; 29 e2e passed                                                                              |
+| 16 Dec | Portal i18n: backend (lint, typecheck, `npm test`); claims-validation                                          | clean, clean, 2380 passed + 3 skipped (69 files + 1 skipped); 150 passed                                                                             |
+| 16 Dec | Portal i18n: wallet (lint, `test:coverage`, 4 workers)                                                         | clean, 2752 passed (64 suites); 99.23 / 96.95 / 99.21 / 99.89 %                                                                                      |
+| 16 Dec | Portal i18n: `i18n:export-review`, `test:i18n`, `check:secrets`, git status                                    | wallet 944 / portal-core 75 / issuer-portal 919 rows; 15 passed; OK; no .env, keys or bundles; not committed                                         |
 
 ## Sprint review (Sun 13 Dec)
 

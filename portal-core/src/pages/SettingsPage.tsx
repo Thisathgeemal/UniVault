@@ -1,8 +1,9 @@
 /**
  * Profile and settings (/settings, everyone signed in): who is signed in (from the session; nothing is
- * fetched) and the language preference, which applies at once and is remembered in this browser.
+ * fetched) and the language preference, which applies at once and is remembered in this browser and, where the
+ * portal keeps it there (Decision 094), in the staff profile (PortalProvider saves it; the result is announced here).
  */
-import { Avatar, Card, CardContent, CardHeader, CardTitle, cn } from '@univault/portal-ui';
+import { Alert, Avatar, Card, CardContent, CardHeader, CardTitle, cn } from '@univault/portal-ui';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { usePortalAuth } from '../auth/auth-context.js';
@@ -11,7 +12,7 @@ import { isLanguage, SUPPORTED_LANGUAGES } from '../i18n/index.js';
 
 export function SettingsPage() {
   const { t, i18n } = useTranslation();
-  const { user, config } = usePortalAuth();
+  const { user, config, languageSave } = usePortalAuth();
   const hintId = useId();
   if (!user) return null; // the protected layout only renders pages for a signed-in user
 
@@ -62,7 +63,9 @@ export function SettingsPage() {
             <fieldset aria-describedby={hintId}>
               <legend className="text-label text-text">{t('settings.preferences.language')}</legend>
               <p id={hintId} className="mb-3 text-body-sm text-text-muted">
-                {t('settings.preferences.languageHint')}
+                {config.languagePreference
+                  ? t('settings.preferences.languageHintProfile')
+                  : t('settings.preferences.languageHint')}
               </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 {SUPPORTED_LANGUAGES.map((language) => {
@@ -96,6 +99,14 @@ export function SettingsPage() {
                 })}
               </div>
             </fieldset>
+            <div role="status" className="mt-3 text-body-sm text-text-muted">
+              {languageSave === 'saved' ? t('settings.preferences.saved') : null}
+            </div>
+            {languageSave === 'failed' ? (
+              <Alert variant="destructive" role="alert" className="mt-3">
+                {t('settings.preferences.saveFailed')}
+              </Alert>
+            ) : null}
           </CardContent>
         </Card>
       </div>

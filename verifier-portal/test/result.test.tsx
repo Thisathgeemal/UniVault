@@ -92,6 +92,23 @@ describe('an accepted result', () => {
     ).toBeInTheDocument();
   });
 
+  it('a Sinhala name and designation issued by the issuer portal are shown exactly, in both languages (Decision 094)', async () => {
+    const claims = {
+      ...RESULT_CLAIMS,
+      full_name: 'කසුන් ජයසූරිය',
+      designation: 'ජ\u0dca\u200dයෙෂ්ඨ මෘදුකාංග ඉංජිනේරු',
+    };
+    serve(resultBody(ID, { disclosedClaims: claims }));
+    await open();
+    const table = await screen.findByRole('table', { name: text.attributes.caption });
+    expect(within(table).getByText(claims.full_name)).toBeInTheDocument();
+    expect(within(table).getByText(claims.designation)).toBeInTheDocument();
+    await i18n.changeLanguage('si');
+    expect(
+      await screen.findByRole('table', { name: si.result.attributes.caption }),
+    ).toHaveTextContent(claims.full_name);
+  });
+
   it('the shared details with their labels; an optional one not shared says so; the retention notice', async () => {
     serve(resultBody(ID));
     await open();

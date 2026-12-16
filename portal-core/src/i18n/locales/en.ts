@@ -17,6 +17,8 @@ export const sharedEn = {
     label: 'Language',
     en: 'English',
     si: 'සිංහල',
+    /** Development builds only (Decision 094): never saved. */
+    pseudo: 'Pseudo (development)',
   },
   login: {
     title: 'Sign in',
@@ -98,6 +100,12 @@ export const sharedEn = {
       title: 'Preferences',
       language: 'Language',
       languageHint: 'Used for every page of this portal on this browser.',
+      // Portals that keep the choice in the staff profile (Decision 094)
+      languageHintProfile:
+        'Used for every page of this portal. Saved to your profile, so it follows you to another browser.',
+      saved: 'Saved to your profile.',
+      saveFailed:
+        'The language is used in this browser, but it could not be saved to your profile. Try choosing it again later.',
     },
   },
   staff: {

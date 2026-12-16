@@ -1,6 +1,7 @@
 /**
- * The wallet's Sinhala review package (Decision 092, docs/i18n/review-guide.md): shared code of
- * export-review.mjs and import-review.mjs.
+ * The Sinhala review package of the wallet (Decision 092) and the portals (portal-core's shared texts and the
+ * issuer portal's own, Decision 094; docs/i18n/review-guide.md): shared code of export-review.mjs and
+ * import-review.mjs. APPS names each sheet's locale files, exports, sheet name and screens.
  *
  * - rows(): one row per string key (key, English, Sinhala, screen, max length hint, status, comment);
  * - CSV (RFC 4180, UTF-8 with BOM so Excel reads Sinhala) both ways;
@@ -77,6 +78,76 @@ export const SCREENS = {
   notFound: 'Page not found',
 };
 
+/** portal-core's shared texts (both portals): the screen or context of each top-level group. */
+export const PORTAL_CORE_SCREENS = {
+  app: 'Portal names (browser tab, top bar)',
+  common: 'Shared buttons and states (every portal page)',
+  language: 'Language choice (login page, Settings)',
+  login: 'Sign-in page',
+  session: 'Session notices (signed out, expired)',
+  errors: 'Error messages and error pages',
+  header: 'Top bar (account, Sign out)',
+  nav: 'Side menu: shared items',
+  roles: 'Staff roles (top bar, profile, staff list)',
+  settings: 'Settings page (profile, language)',
+  staff: 'Staff page (administrators)',
+};
+
+/** The issuer portal's own texts: the screen or context of each top-level group. */
+export const ISSUER_PORTAL_SCREENS = {
+  app: 'Issuer portal name',
+  common: 'Issuer portal: shared words',
+  login: 'Sign-in page (issuer portal)',
+  nav: 'Side menu (issuer portal)',
+  issuerTypes: 'Organisation types (employer, bank)',
+  dashboard: 'Dashboard',
+  holders: 'Holders: list, register, edit, detail (field names, errors)',
+  issuance: 'Issue a credential (4 steps)',
+  credentials: 'Credentials: table, detail, revoke, reissue',
+  offer: 'Wallet offer (QR code page)',
+  recovery: 'Lost-phone recovery cases',
+  credentialTypes: 'Credential type names',
+  issuerKeys: 'Issuer keys (administrators)',
+  notifications: 'Wallet notification totals (administrators)',
+  landing: 'Front page (before sign-in)',
+  getStarted: 'Get started page (before sign-in)',
+};
+
+/**
+ * The review sheets: locale folder (from the repository root), the exports of en.ts / si.ts, the sheet (file)
+ * name and the screens. The verifier portal is not here yet (TODO, Decision 094).
+ */
+export const APPS = {
+  wallet: {
+    locales: 'wallet/src/i18n/locales',
+    enExport: 'en',
+    siExport: 'si',
+    sheet: 'wallet-strings',
+    screens: SCREENS,
+  },
+  'portal-core': {
+    locales: 'portal-core/src/i18n/locales',
+    enExport: 'sharedEn',
+    siExport: 'sharedSi',
+    sheet: 'portal-core-strings',
+    screens: PORTAL_CORE_SCREENS,
+  },
+  'issuer-portal': {
+    locales: 'issuer-portal/src/i18n/locales',
+    enExport: 'en',
+    siExport: 'si',
+    sheet: 'issuer-portal-strings',
+    screens: ISSUER_PORTAL_SCREENS,
+  },
+};
+
+/** The APPS entry of a name, or an error listing the names. */
+export function appOf(name) {
+  const app = APPS[name];
+  if (!app) throw new Error(`unknown app "${name}" (${Object.keys(APPS).join(', ')})`);
+  return app;
+}
+
 /** The leaves of a message tree, in order: [key, text]. */
 export function leaves(tree, prefix = '') {
   return Object.entries(tree).flatMap(([key, value]) =>
@@ -108,14 +179,14 @@ export async function loadLocale(path, name) {
   return module[name];
 }
 
-/** One row per key of en, with si's text, in en.ts order. */
-export function rows(en, si) {
+/** One row per key of en, with si's text, in en.ts order; screens = the app's (default: the wallet's). */
+export function rows(en, si, screens = SCREENS) {
   const sinhala = new Map(leaves(si));
   return leaves(en).map(([key, english]) => ({
     key,
     english,
     sinhala: sinhala.get(key) ?? '',
-    screen: SCREENS[key.split('.')[0]] ?? '',
+    screen: screens[key.split('.')[0]] ?? '',
     max_length: maxLengthHint(key, english),
     status: 'pending',
     reviewer_comment: '',
@@ -235,8 +306,8 @@ const STYLES =
   '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
   '</styleSheet>';
 
-/** The .xlsx bytes of the review rows (one sheet "wallet-strings"). */
-export function toXlsx(records) {
+/** The .xlsx bytes of the review rows (one sheet, named after the app's file: "wallet-strings" by default). */
+export function toXlsx(records, sheet = 'wallet-strings') {
   const files = [
     [
       '[Content_Types].xml',
@@ -254,8 +325,8 @@ export function toXlsx(records) {
     [
       'xl/workbook.xml',
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-        '<sheets><sheet name="wallet-strings" sheetId="1" r:id="rId1"/></sheets>' +
-        '<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">\'wallet-strings\'!$A$1:$' +
+        `<sheets><sheet name="${sheet}" sheetId="1" r:id="rId1"/></sheets>` +
+        `<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${sheet}'!$A$1:$` +
         `${column(COLUMNS.length - 1)}$${records.length + 1}</definedName></definedNames></workbook>`,
     ],
     [

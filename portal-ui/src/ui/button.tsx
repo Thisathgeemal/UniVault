@@ -21,6 +21,7 @@ export const buttonVariants = cva(
           'bg-accent text-on-accent hover:bg-accent-hover focus-visible:ring-focus-ring focus-visible:ring-offset-bg',
         secondary:
           'border border-border-strong bg-surface text-text hover:bg-surface-sunken focus-visible:ring-focus-ring focus-visible:ring-offset-bg',
+        // eslint-disable-next-line univault/no-literal-ui-string -- the variant named text: class names, not UI text
         text: 'text-accent-text hover:underline focus-visible:ring-focus-ring focus-visible:ring-offset-bg',
         destructive:
           'bg-status-revoked text-on-status-revoked hover:opacity-90 focus-visible:ring-focus-ring focus-visible:ring-offset-bg',

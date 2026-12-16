@@ -5,6 +5,7 @@ import {
   sharedEn,
   sharedSi,
   type Language,
+  type PortalI18nOptions,
 } from '@univault/portal-core';
 import { en as ownEn } from './locales/en.js';
 import { si as ownSi } from './locales/si.js';
@@ -21,4 +22,6 @@ declare module 'i18next' {
   }
 }
 
-export const setupI18n = (language?: Language) => setupPortalI18n({ en, si }, language);
+/** Options: the pseudo-locale and missing-text warnings, development only (main.tsx decides). */
+export const setupI18n = (language?: Language, options?: PortalI18nOptions) =>
+  setupPortalI18n({ en, si }, language, options);

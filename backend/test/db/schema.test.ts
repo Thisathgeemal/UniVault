@@ -63,6 +63,7 @@ describe('migrations', () => {
       '0030_flagged_event_reviews.sql',
       '0031_recovery_requests.sql',
       '0032_recovery_detail_corrections.sql',
+      '0033_staff_preferred_language.sql',
     ]);
     const tables = await rows<{ table_name: string }>(
       database,
@@ -147,6 +148,7 @@ describe('migrations', () => {
         '0030_flagged_event_reviews.sql',
         '0031_recovery_requests.sql',
         '0032_recovery_detail_corrections.sql',
+        '0033_staff_preferred_language.sql',
       ],
     });
   });
@@ -646,6 +648,7 @@ describe('migration 0013 (organisations that issue and/or verify)', () => {
         organisation_id: issuer_id,
         issuer_role: `issuer_${String(role)}`,
         verifier_role: null,
+        preferred_language: null, // migration 0033: never chosen
       })),
     );
   });
@@ -673,6 +676,14 @@ describe('migration 0013 (organisations that issue and/or verify)', () => {
     expect(await dbError(run(`DELETE FROM organisation_staff WHERE id = '${OFFICER}'`))).toMatch(
       /foreign key/,
     );
+  });
+
+  it('a staff language preference is empty, en or si (migration 0033, Decision 094)', async () => {
+    const set = (value: string) =>
+      run(`UPDATE organisation_staff SET preferred_language = ${value} WHERE id = '${OFFICER}'`);
+    for (const value of [`'si'`, `'en'`, 'NULL']) await set(value);
+    expect(await dbError(set(`'ta'`))).toContain('organisation_staff_preferred_language');
+    expect(await dbError(set(`'SI'`))).toContain('organisation_staff_preferred_language');
   });
 
   it('an organisation has a capability, and an issuer type exactly when it issues', async () => {

@@ -227,6 +227,17 @@ Employment credential) appears in the Jira list. **Suggested follow-up:** update
 the schema field names. Do not change the schemas: they are reviewed (Sprint 1 review) and
 validated end to end.
 
+## Free text and the name rule (`x-univault.scriptCheckedFields`)
+
+Added 16 Dec 2026 (Decision 094). Each schema lists its free-text claims (dotted paths for address members) in
+`x-univault.scriptCheckedFields`: Employment `full_name`, `designation`, `department`, `work_location`; KYC `full_name`, `occupation`,
+`employer_name`, `public_position` and `line1`, `line2`, `city` of both addresses. `scriptIssues(schema, claims)`
+(`@univault/claims-validation`) applies the name rule `mixesScripts()` (Decision 039) to each present string: one script, or only
+Sinhala, Tamil and Latin together, passes; anything else is the issue `{ path, code: "mixedScripts", message }`. The backend's
+`credential-schemas.ts` and the issuer portal's `holders/validation.ts` append these issues to the schema's own, so both sides still
+report the same list (`issuer-portal/test/holders-validation.test.ts`). The fields with a `pattern` or `format` (IDs, NIC, codes,
+e-mail) stay ASCII by those rules and are not listed. A new free-text claim must be added to the list.
+
 ## Names shown by wallets (`x-univault.display`)
 
 Added 29 Nov 2026 (Decision 029). `display.name` (the credential) and `display.claims.<claim>` hold an English and a

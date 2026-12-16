@@ -66,3 +66,8 @@ export const ChevronRight = (props: IconProps) => (
     <path d="m9 18 6-6-6-6" />
   </Svg>
 );
+export const ChevronDown = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="m6 9 6 6 6-6" />
+  </Svg>
+);

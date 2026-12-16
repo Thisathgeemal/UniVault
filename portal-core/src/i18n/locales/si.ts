@@ -20,6 +20,8 @@ export const sharedSi: SharedMessages = {
     label: 'භාෂාව',
     en: 'English',
     si: 'සිංහල',
+    // needs native-speaker review (Decision 094)
+    pseudo: 'ව්‍යාජ (සංවර්ධනය)',
   },
   login: {
     title: 'පිවිසෙන්න',
@@ -99,6 +101,12 @@ export const sharedSi: SharedMessages = {
       title: 'මනාපයන්',
       language: 'භාෂාව',
       languageHint: 'මෙම බ්‍රවුසරයේ මෙම ද්වාරයේ සෑම පිටුවක් සඳහාම භාවිත වේ.',
+      // needs native-speaker review (Decision 094)
+      languageHintProfile:
+        'මෙම ද්වාරයේ සෑම පිටුවක් සඳහාම භාවිත වේ. ඔබගේ පැතිකඩෙහි සුරැකේ, එබැවින් වෙනත් බ්‍රවුසරයකදීත් එය ඔබ සමඟ පැමිණේ.',
+      saved: 'ඔබගේ පැතිකඩෙහි සුරකින ලදී.',
+      saveFailed:
+        'භාෂාව මෙම බ්‍රවුසරයේ භාවිත වේ, නමුත් එය ඔබගේ පැතිකඩෙහි සුරැකීමට නොහැකි විය. පසුව නැවත තෝරා බලන්න.',
     },
   },
   staff: {

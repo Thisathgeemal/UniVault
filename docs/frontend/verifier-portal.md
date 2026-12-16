@@ -317,3 +317,9 @@ unaffected texts, score and model lines, `compactMore`, `reasonsHeading`, 11 `no
 ## 10. Not done yet
 
 A logo; staff administration; a warning when leaving unsaved changes; pushing updates instead of polling (SSE, Decision 042).
+
+**Languages (Decision 094, [portal-i18n.md](../i18n/portal-i18n.md)):** the portal uses portal-core's shared helpers (start language: saved
+choice → browser `si*` → English; the switcher; `<html lang>`; in development the pseudo-locale and missing-key warnings from
+`main.tsx`), the Sinhala font rule of `index.css` and the lint rule `univault/no-literal-ui-string` (one reviewed exception: the anomaly
+label code in `FlaggedPage.tsx`). Not yet: the staff profile preference (`languagePreference` is off; its staff schema drops
+`preferredLanguage`, so the language stays per browser) and the review sheet of its own texts.

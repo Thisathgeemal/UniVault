@@ -22,7 +22,7 @@ import {
 import { i18n, type Language } from '../src/i18n';
 import { en } from '../src/i18n/locales/en';
 import { si } from '../src/i18n/locales/si';
-import { issueSdJwt, type SdJwtOptions } from './receive-helpers';
+import { CLAIMS, issueSdJwt, type SdJwtOptions } from './receive-helpers';
 
 const NOW = Date.parse('2026-11-30T10:00:00Z');
 const seconds = (iso: string) => Date.parse(iso) / 1000;
@@ -116,6 +116,21 @@ describe('Employment', () => {
     ]);
     expect(holderName).toBe('Zyx Fixture Person');
     expect(choose.flatMap((g) => g.fields).filter((f) => f.copy)).toEqual([]);
+  });
+
+  it('a Sinhala name and designation from the issuer portal are shown exactly, joiners kept (Decision 094)', async () => {
+    const name = 'කසුන් ජයසූරිය';
+    const designation = 'ජ්‍යෙෂ්ඨ මෘදුකාංග ඉංජිනේරු';
+    for (const locale of ['en', 'si'] as const) {
+      const { choose, holderName } = await view(
+        { claims: { ...CLAIMS, full_name: name, designation } },
+        { locale },
+      );
+      const fields = choose.flatMap((g) => g.fields);
+      expect(holderName).toBe(name);
+      expect(texts(fields.find((f) => f.name === 'full_name')!)).toEqual([name]);
+      expect(texts(fields.find((f) => f.name === 'designation')!)).toEqual([designation]);
+    }
   });
 
   it('technical details', async () => {

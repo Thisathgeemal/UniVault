@@ -471,6 +471,7 @@ function DetailPanel({
     >
       <div className="flex flex-col gap-4" data-flagged-detail={item.id}>
         <div>
+          {/* eslint-disable-next-line univault/no-literal-ui-string -- an anomaly label code; ActivityBadge words it */}
           <ActivityBadge label="suspicious" />
         </div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-body-sm">

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * npm run i18n:import-review -- [--csv <reviewed.csv>] [--target <si.ts>] [--dry-run]
+ * npm run i18n:import-review -- [--app wallet|portal-core|issuer-portal] [--csv <reviewed.csv>] [--target <si.ts>] [--dry-run]
  *
- * Reads the native reviewer's CSV (docs/i18n/review-guide.md) and updates the wallet's si.ts
- * (Decision 092):
+ * Reads the native reviewer's CSV (docs/i18n/review-guide.md) and updates the app's si.ts (Decision 092; the
+ * portals' sheets: Decision 094). --app defaults to wallet; it picks the default CSV, target and the exports read:
  * - status "changed": the Sinhala cell replaces the text, ONLY if it keeps every {{placeholder}}
  *   (and $t() nesting) of the English text; its review marker goes;
  * - status "approved": the text stays, its review marker goes;
@@ -14,8 +14,8 @@
  *
  * Before writing, the result is formatted with Prettier and IMPORTED again: every key must still
  * be there and every changed value must read back exactly; otherwise nothing is written.
- * --dry-run checks and reports everything and writes nothing. --target defaults to
- * wallet/src/i18n/locales/si.ts (use a copy to try it).
+ * --dry-run checks and reports everything and writes nothing. --target defaults to the app's
+ * si.ts (wallet/src/i18n/locales/si.ts for the wallet; use a copy to try it).
  */
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,6 +23,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
+  appOf,
   applyReview,
   leaves,
   loadLocale,
@@ -33,7 +34,6 @@ import {
 } from './review-lib.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const LOCALES = join(ROOT, 'wallet', 'src', 'i18n', 'locales');
 
 /** Checks the rows; returns what to apply and what was refused. Pure (tests call it). */
 export function planReview(rowsOfCsv, en, si) {
@@ -91,13 +91,13 @@ async function format(source, filepath) {
 }
 
 /** Imports the new source from a temporary copy and checks it. */
-async function verify(source, target, en, changes) {
+async function verify(source, target, en, changes, siExport) {
   const folder = mkdtempSync(join(tmpdir(), 'univault-si-'));
   try {
     copyFileSync(join(dirname(target), 'en.ts'), join(folder, 'en.ts'));
     const file = join(folder, 'si.ts');
     writeFileSync(file, source, 'utf8');
-    const result = new Map(leaves(await loadLocale(file, 'si')));
+    const result = new Map(leaves(await loadLocale(file, siExport)));
     const keys = leaves(en).map(([key]) => key);
     const missing = keys.filter((key) => !result.has(key));
     if (missing.length || result.size !== keys.length) {
@@ -111,14 +111,15 @@ async function verify(source, target, en, changes) {
   }
 }
 
-export async function importReview({ csv, target, dryRun, log = console.log }) {
-  const en = await loadLocale(join(dirname(target), 'en.ts'), 'en');
-  const si = await loadLocale(target, 'si');
+export async function importReview({ csv, target, dryRun, app = 'wallet', log = console.log }) {
+  const { enExport, siExport } = appOf(app);
+  const en = await loadLocale(join(dirname(target), 'en.ts'), enExport);
+  const si = await loadLocale(target, siExport);
   const plan = planReview(readReviewCsv(readFileSync(csv, 'utf8')), en, si);
   const before = readFileSync(target, 'utf8');
   const applied = applyReview(before, plan);
   const after = await format(applied, target);
-  await verify(after, target, en, plan.changes);
+  await verify(after, target, en, plan.changes, siExport);
   const write = !dryRun && (plan.changes.size > 0 || plan.approved.size > 0) && after !== before;
   if (write) writeFileSync(target, after, 'utf8');
 
@@ -132,7 +133,7 @@ export async function importReview({ csv, target, dryRun, log = console.log }) {
   for (const r of plan.refused) log(`  REFUSED line ${r.line} ${r.key}: ${r.reason}`);
   if (markerCount(after) === 0) {
     log(
-      '  No review marker left: remove the "// needs native-speaker review" header of si.ts and its check in wallet/test/i18n.test.tsx.',
+      '  No review marker left: remove the "// needs native-speaker review" header of si.ts and its check in the app\'s i18n test.',
     );
   }
   return { ...plan, written: write, after };
@@ -141,14 +142,17 @@ export async function importReview({ csv, target, dryRun, log = console.log }) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({
     options: {
+      app: { type: 'string', default: 'wallet' },
       csv: { type: 'string' },
       target: { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
     },
   });
+  const app = appOf(values.app);
   const result = await importReview({
-    csv: resolve(values.csv ?? join(ROOT, 'docs', 'i18n', 'review', 'wallet-strings.csv')),
-    target: resolve(values.target ?? join(LOCALES, 'si.ts')),
+    app: values.app,
+    csv: resolve(values.csv ?? join(ROOT, 'docs', 'i18n', 'review', `${app.sheet}.csv`)),
+    target: resolve(values.target ?? join(ROOT, app.locales, 'si.ts')),
     dryRun: values['dry-run'],
   });
   process.exitCode = result.refused.length > 0 ? 1 : 0;

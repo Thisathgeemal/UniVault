@@ -20,6 +20,8 @@ const staffSchema = z.object({
   displayName: z.string(),
   role: roleSchema('issuer'),
   issuer: z.object({ id: z.string(), name: z.string(), type: z.enum(['employer', 'bank']) }),
+  /** The language kept in the staff profile (Decision 094, migration 0033): applied at sign-in. */
+  preferredLanguage: z.enum(['en', 'si']).nullable().optional(),
 });
 /** The signed-in staff member (organisation, name, role), from /auth/login or /auth/me. */
 export type Staff = z.infer<typeof staffSchema>;
@@ -33,6 +35,8 @@ export const PORTAL: PortalConfig<Staff> = {
   storageKey: SESSION_TOKEN_KEY,
   staffSchema,
   organisationName: (user) => user.issuer.name,
+  // The staff profile keeps the language: applied at sign-in, a change saved (Decision 094)
+  languagePreference: true,
 };
 
 /** The session of this portal. */

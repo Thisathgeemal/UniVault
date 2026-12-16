@@ -15,6 +15,7 @@
  * This entry is browser-safe: it imports nothing at runtime (Ajv types only).
  */
 import type { ErrorObject } from 'ajv';
+import { MIXED_SCRIPTS_MESSAGE, mixesScripts } from './names.js';
 
 export type { ErrorObject };
 
@@ -57,6 +58,7 @@ export type ClaimIssueCode =
   | 'type'
   | 'mismatch'
   | 'photoTooLarge'
+  | 'mixedScripts'
   | 'invalid';
 
 export interface ClaimIssue {
@@ -160,6 +162,42 @@ export function toClaimIssues(errors: readonly ErrorObject[] | null | undefined)
       seen.add(key);
       return true;
     });
+}
+
+// ---------------------------------------------------------------------------
+// Free-text claims and the name rule (Decision 094): Sinhala, Tamil and Latin, never a mix of look-alike scripts
+
+/** The schema's list of free-text claims (dotted paths) checked with mixesScripts(): `x-univault.scriptCheckedFields`. */
+export function scriptCheckedFields(schema: unknown): string[] {
+  const block = (schema as { 'x-univault'?: { scriptCheckedFields?: unknown } } | null)?.[
+    'x-univault'
+  ];
+  const list = block?.scriptCheckedFields;
+  return Array.isArray(list) ? list.filter((p): p is string => typeof p === 'string') : [];
+}
+
+/**
+ * The name rule over a record's free-text claims: one issue (code `mixedScripts`) per listed string claim that
+ * mixes alphabets (mixesScripts(): Latin, Sinhala and Tamil may be combined; anything else with another script
+ * may not). Sinhala or Tamil alone always passes. Run AFTER the schema validator, by the backend and the portal.
+ */
+export function scriptIssues(schema: unknown, claims: unknown): ClaimIssue[] {
+  const issues: ClaimIssue[] = [];
+  for (const path of scriptCheckedFields(schema)) {
+    const value = path
+      .split('.')
+      .reduce<unknown>(
+        (node, key) =>
+          node !== null && typeof node === 'object'
+            ? (node as Record<string, unknown>)[key]
+            : undefined,
+        claims,
+      );
+    if (typeof value === 'string' && mixesScripts(value)) {
+      issues.push({ path, code: 'mixedScripts', message: MIXED_SCRIPTS_MESSAGE });
+    }
+  }
+  return issues;
 }
 
 // ---------------------------------------------------------------------------

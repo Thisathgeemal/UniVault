@@ -94,6 +94,9 @@ describe('lint rule univault/no-literal-ui-string', () => {
     ['navigation options', 'const o = { headerTitle: "Scan", tabBarLabel: "Scan" };'],
     ['a toast', 'toast.show({ message: "Saved" });'],
     ['a native alert', 'Alert.alert("Delete?", "This cannot be undone");'],
+    // web attributes too: the same rule guards the portals (Decision 094)
+    ['a web aria-label', '<button aria-label="Close" />'],
+    ['a web alt text', '<img alt="Company logo" />'],
   ])('reports %s', (_name, code) => {
     const problems = lint(code);
     expect(problems.length).toBeGreaterThan(0);

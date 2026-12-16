@@ -1,10 +1,12 @@
-# Reviewing the wallet's Sinhala text: guide for the native-speaker reviewer
+# Reviewing the Sinhala text of the wallet and the portals: guide for the native-speaker reviewer
 
 Thank you for reviewing the Sinhala text of the UniVault wallet, a phone app in which a person keeps digital cards (credentials)
 from their employer or bank and shares selected details with organisations that check them. The Sinhala text was written by a
 non-native speaker and needs your eye before the app is used by real people.
 
-You need about 3–5 hours for the whole sheet (944 short texts); you can return it in parts.
+You need about 3–5 hours for the whole wallet sheet (944 short texts); you can return it in parts. The issuer portal (the website
+employers and banks use to issue credentials) has two more sheets of the same kind: `portal-core-strings` (texts both portals share)
+and `issuer-portal-strings` (Decision 094); the same columns and rules apply.
 
 ## What you receive
 
@@ -56,10 +58,15 @@ about those and import the rest. Rows you approved or changed lose their "needs 
 
 ## For the developer
 
-- Export: `npm run i18n:export-review` (writes `docs/i18n/review/wallet-strings.csv` and `.xlsx`; deterministic).
-- Import: `npm run i18n:import-review -- --csv <file> [--target <si.ts>] [--dry-run]`; refuses unknown keys or statuses, rows whose
+- Export: `npm run i18n:export-review` (writes `docs/i18n/review/wallet-strings.csv` and `.xlsx`, and the portals' sheets
+  `portal-core-strings` and `issuer-portal-strings`, Decision 094; deterministic). `-- --app <wallet|portal-core|issuer-portal>` writes one.
+- Import: `npm run i18n:import-review -- [--app <name>] --csv <file> [--target <si.ts>] [--dry-run]` (`--app` defaults to wallet and picks
+  the default CSV, target and exports); refuses unknown keys or statuses, rows whose
   English changed since the export, empty Sinhala, broken placeholders and "changed" rows with unchanged text; formats with Prettier
   and imports the result again before writing; exit code 1 if any row was refused.
 - Convert a returned .xlsx to CSV UTF-8 first (Excel or LibreOffice), keeping the header row.
-- Issuer portal (not part of the sheet): the Recovery cases texts are listed for review in [review/issuer-portal-recovery-si.md](review/issuer-portal-recovery-si.md) (Decision 093; generated on 15 Dec 2026 from `en.ts` / `si.ts`; keep a row in step when its text changes; corrections are copied into `issuer-portal/src/i18n/locales/si.ts` by hand).
+- Portals (Decision 094, [portal-i18n.md](portal-i18n.md) §4): the issuer portal and portal-core have their own sheets (same columns,
+  same rules; the screen column names the page) and import with `--app issuer-portal` / `--app portal-core`. The texts new on 16 Dec are
+  listed in [review/portal-i18n-si.md](review/portal-i18n-si.md); the Recovery cases texts in
+  [review/issuer-portal-recovery-si.md](review/issuer-portal-recovery-si.md) (Decision 093; the issuer sheet now carries them too).
 - After importing: `cd wallet; npm run lint; npx jest test/i18n` and re-export the sheet. Details: [mobile-wallet.md](../frontend/mobile-wallet.md) §34.6.

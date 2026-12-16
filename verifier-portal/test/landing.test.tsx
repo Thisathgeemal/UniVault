@@ -101,6 +101,13 @@ describe('request access (Sign up)', () => {
     await user.selectOptions(screen.getByLabelText(/Organisation type/), 'employer');
     await user.type(screen.getByLabelText(/Your full name/), 'Amaya Fernando');
     await user.type(screen.getByLabelText(/Work email/), 'amaya@ceylontea.example');
+    // the optional fields take text too
+    await user.type(screen.getByLabelText(/Phone number/), '+94771234567');
+    await user.type(
+      screen.getByLabelText(new RegExp(en.getStarted.fields.message)),
+      'Two branches.',
+    );
+    expect(screen.getByLabelText(/Phone number/)).toHaveValue('+94771234567');
     await user.click(screen.getByRole('button', { name: en.getStarted.submit }));
     const thanks = await screen.findByRole('heading', { level: 1, name: 'Thank you, Amaya' });
     await waitFor(() => expect(thanks).toHaveFocus());

@@ -24,6 +24,7 @@ Authorization: Bearer <token>
 | ------ | ------------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | POST   | `/api/v1/auth/login`     | –                      | `{ email, password, portal }` → `{ accessToken, tokenType: "Bearer", expiresIn, staff }`; `portal` is `issuer` or `verifier`, required                       |
 | GET    | `/api/v1/auth/me`        | Token of either portal | Current staff member, portal, role and organisation                                                                                                          |
+| PATCH  | `/api/v1/auth/me`        | Token of either portal | `{ preferredLanguage: "en" \| "si" }` (strict body) → `{ staff }`: the staff member's portal language, kept in the profile (Decision 094)                    |
 | POST   | `/api/v1/auth/logout`    | Token of either portal | `204`; the portal discards its token                                                                                                                         |
 | GET    | `/api/v1/staff`          | Token + issuer_admin   | Issuer portal staff of the admin's own organisation: name, email, role, active, last login, `lockedUntil` while locked (never the number of failed attempts) |
 | GET    | `/api/v1/verifier/staff` | Token + verifier_admin | The same for the verifier portal ([verifier-api.md](../api/verifier-api.md))                                                                                 |
@@ -42,9 +43,16 @@ Authorization: Bearer <token>
     "name": "UniVault Demo Bank",
     "capabilities": ["issues", "verifies"]
   },
-  "issuer": { "id": "bank-a", "name": "UniVault Demo Bank", "type": "bank" }
+  "issuer": { "id": "bank-a", "name": "UniVault Demo Bank", "type": "bank" },
+  "preferredLanguage": "si"
 }
 ```
+
+`preferredLanguage` (`en`, `si` or `null` when never chosen; migration 0033, Decision 094) is the language the staff member chose in a
+portal. `PATCH /api/v1/auth/me` with `{ "preferredLanguage": "en" | "si" }` saves it for the token's staff member (any portal's
+token; the body is strict: another field or value is `400 VALIDATION_ERROR`; no token `401`) and returns `{ staff }` with
+`Cache-Control: no-store`; an info log line has the staff id, portal and language code only. The issuer portal applies it at sign-in
+and saves a change made in Settings ([portal-i18n.md](../i18n/portal-i18n.md) §1.1); the verifier portal does not use it yet.
 
 `issuer` is in issuer portal sessions only. Its `type` (`employer` or `bank`) decides which holder form the issuer portal
 shows (employee or customer); a test pins it for both types (`backend/test/auth.test.ts`).

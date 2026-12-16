@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CREDENTIAL_TYPES,
+  scriptIssues,
   toClaimIssues,
   type ClaimIssue,
   type CredentialTypeName,
@@ -126,7 +127,11 @@ export function loadCredentialSchemas(dir: string = DEFAULT_SCHEMAS_DIR): Creden
   return {
     validate(type, claims) {
       const validate = validators[type];
-      return validate(claims) ? [] : toClaimIssues(validate.errors);
+      // the schema, then the name rule over the free-text claims (Decision 094; the portal runs the same two)
+      return [
+        ...(validate(claims) ? [] : toClaimIssues(validate.errors)),
+        ...scriptIssues(files[type], claims),
+      ];
     },
     metadata: (type) => meta[type],
     describe: (type) => descriptions[type],

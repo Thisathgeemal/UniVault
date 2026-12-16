@@ -41,11 +41,17 @@ export { PageHeader } from './components/PageHeader.js';
 export { QueryProblem } from './components/QueryProblem.js';
 export { RouterLink } from './components/RouterLink.js';
 export {
+  browserLanguage,
   DEFAULT_LANGUAGE,
+  hasPseudoLanguage,
   i18n,
   isLanguage,
   LANGUAGE_STORAGE_KEY,
   mergeMessages,
+  portalI18nOptions,
+  PSEUDO_LANGUAGE,
+  pseudoMessages,
+  pseudoText,
   setupPortalI18n,
   sharedEn,
   sharedSi,
@@ -53,6 +59,7 @@ export {
   SUPPORTED_LANGUAGES,
   type Language,
   type MergedMessages,
+  type PortalI18nOptions,
   type SharedMessages,
 } from './i18n/index.js';
 export { PortalLayout, type PortalLayoutProps } from './layout/PortalLayout.js';

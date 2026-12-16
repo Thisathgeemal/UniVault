@@ -85,7 +85,12 @@ export { vpTokenOf as vpToken };
 
 export async function createVerificationWorld(
   overrides: Record<string, string> = {},
-  options: { timeoutMs?: number; anomalyScoring?: AnomalyScoring } = {},
+  options: {
+    timeoutMs?: number;
+    anomalyScoring?: AnomalyScoring;
+    /** Claims of the holder record that replace the seed employee's (e.g. a Sinhala name, Decision 094). */
+    employee?: Record<string, unknown>;
+  } = {},
 ): Promise<VerificationWorld> {
   const keysDir = await mkdtemp(join(tmpdir(), 'univault-world-'));
   const logged: string[] = [];
@@ -161,7 +166,7 @@ export async function createVerificationWorld(
   const holder = await request(t.app)
     .post('/api/v1/holders')
     .set(officer)
-    .send({ claims: { ...EMPLOYEE, employee_id: 'VW-00001' } });
+    .send({ claims: { ...EMPLOYEE, employee_id: 'VW-00001', ...options.employee } });
   expect(holder.status).toBe(201);
   const pending = await request(t.app)
     .post('/api/v1/credentials')

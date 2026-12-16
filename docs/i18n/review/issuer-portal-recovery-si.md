@@ -6,7 +6,7 @@ reviewer. **194 keys; 89 new or changed on 15 Dec 2026** (column "15 Dec"). Term
 plural forms of one text.
 
 Write corrections in a copy of this file (or comments on the pull request); the developer copies them into
-`issuer-portal/src/i18n/locales/si.ts` (the portal has no import script; its test checks keys, Sinhala script and placeholders).
+`issuer-portal/src/i18n/locales/si.ts`, or review the same rows in the issuer portal's sheet and import it with `npm run i18n:import-review -- --app issuer-portal` (Decision 094).
 Generated on 15 Dec 2026 from the two files ("15 Dec" compares with the last commit); after a text changes, update its row here.
 
 | Key                                                   | 15 Dec | English                                                                                                                                                                          | Sinhala (draft)                                                                                                                                                 |

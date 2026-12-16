@@ -67,6 +67,7 @@ export {
   type SortDirection,
 } from './DataTable.js';
 export { Pagination, type PaginationLabels, type PaginationProps } from './Pagination.js';
+export { LanguageSelect, type LanguageOption, type LanguageSelectProps } from './LanguageSelect.js';
 export { SearchInput, type SearchInputProps } from './SearchInput.js';
 export {
   fieldErrorId,

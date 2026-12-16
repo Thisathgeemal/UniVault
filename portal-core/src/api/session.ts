@@ -1,5 +1,6 @@
 /** Staff authentication endpoints (backend /api/v1/auth, Decisions 009 and 037). */
 import { z } from 'zod';
+import type { Language } from '../i18n/index.js';
 import type { PortalConfig, StaffUser } from '../portal.js';
 import type { ApiClient } from './client.js';
 import { ApiError } from './errors.js';
@@ -62,6 +63,19 @@ export async function fetchMe<S extends StaffUser>(
   config: PortalConfig<S>,
 ): Promise<S> {
   return staffOf(config, meSchema.parse(await api.request<unknown>('/auth/me')).staff);
+}
+
+/** Saves the staff member's portal language in their profile (Decision 094) and returns the session with it. */
+export async function saveLanguagePreference<S extends StaffUser>(
+  api: ApiClient,
+  config: PortalConfig<S>,
+  language: Language,
+): Promise<S> {
+  const body = await api.request<unknown>('/auth/me', {
+    method: 'PATCH',
+    body: { preferredLanguage: language },
+  });
+  return staffOf(config, meSchema.parse(body).staff);
 }
 
 /** Tells the backend (it logs the logout). The token itself is discarded by the portal. */

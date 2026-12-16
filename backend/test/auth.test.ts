@@ -104,6 +104,75 @@ describe('AC1 – valid issuer staff can log in', () => {
     }
   });
 
+  describe('language preference (Decision 094, migration 0033)', () => {
+    const patch = (token: string, body: unknown) =>
+      request(t.app)
+        .patch('/api/v1/auth/me')
+        .set(bearer(token))
+        .send(body as object);
+
+    it('is null until chosen; PATCH /auth/me saves it and the next sign-in carries it', async () => {
+      const token = await t.tokenFor(STAFF.employerAdmin);
+      const before = await request(t.app).get('/api/v1/auth/me').set(bearer(token));
+      expect(before.body.staff.preferredLanguage).toBeNull();
+
+      const res = await patch(token, { preferredLanguage: 'si' });
+      expect(res.status).toBe(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.body.staff).toMatchObject({
+        email: STAFF.employerAdmin,
+        role: 'issuer_admin',
+        preferredLanguage: 'si',
+      });
+      expect((await staffRow(STAFF.employerAdmin)).preferredLanguage).toBe('si');
+
+      // another browser: the login answer and /auth/me already have it
+      const login = await t.login(STAFF.employerAdmin);
+      expect(login.body.staff.preferredLanguage).toBe('si');
+      const me = await request(t.app)
+        .get('/api/v1/auth/me')
+        .set(bearer(login.body.accessToken as string));
+      expect(me.body.staff.preferredLanguage).toBe('si');
+
+      expect((await patch(token, { preferredLanguage: 'en' })).body.staff.preferredLanguage).toBe(
+        'en',
+      );
+    });
+
+    it('works with a verifier portal token too, and changes nothing else of the account', async () => {
+      const token = await t.tokenFor(STAFF.bankVerifierOfficer, 'verifier');
+      const res = await patch(token, { preferredLanguage: 'si' });
+      expect(res.status).toBe(200);
+      expect(res.body.staff).toMatchObject({ portal: 'verifier', preferredLanguage: 'si' });
+      const row = await staffRow(STAFF.bankVerifierOfficer);
+      expect(row.verifierRole).toBe('verifier_officer');
+      expect(row.displayName).toBe(res.body.staff.displayName);
+    });
+
+    it('accepts only en or si and nothing else in the body', async () => {
+      const token = await t.tokenFor(STAFF.bankOfficer);
+      for (const body of [
+        {},
+        { preferredLanguage: 'ta' },
+        { preferredLanguage: 'SI' },
+        { preferredLanguage: null },
+        { preferredLanguage: 'si', displayName: 'Someone else' },
+        { preferredLanguage: 'si', role: 'issuer_admin' },
+      ]) {
+        const res = await patch(token, body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      }
+      expect((await staffRow(STAFF.bankOfficer)).preferredLanguage).toBeNull();
+    });
+
+    it('needs a valid session', async () => {
+      expect(
+        (await request(t.app).patch('/api/v1/auth/me').send({ preferredLanguage: 'si' })).status,
+      ).toBe(401);
+    });
+  });
+
   it('POST /auth/logout returns 204', async () => {
     const token = await t.tokenFor(STAFF.bankAdmin);
     expect((await request(t.app).post('/api/v1/auth/logout').set(bearer(token))).status).toBe(204);

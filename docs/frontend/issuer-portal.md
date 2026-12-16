@@ -1087,3 +1087,30 @@ identifier would make holders trackable; staff choose the credentials the holder
   the new one.
 - **Sinhala:** `nav.recoveryCases` and the whole `recovery.*` block (incl. `queues`, `export`, `corrections`, `timeline`) need
   native-speaker review (Decisions 091, 093).
+
+## 16. English and Sinhala (16 Dec 2026, Decision 094)
+
+The portal's bilingual rules and how they are enforced; the shared mechanics (start language, switcher, profile preference,
+pseudo-locale, review) are in [portal-i18n.md](../i18n/portal-i18n.md).
+
+- **Every screen in both languages:** `test/i18n.test.tsx` renders the dashboard, holders (list, register), credentials (list, issue),
+  recovery cases (list, open), issuer keys, staff and settings in Sinhala (heading, tab title, menu, `<html lang="si">`) and checks that
+  a backend error shows the portal's own words, never the backend's text.
+- **Profile preference:** `PORTAL.languagePreference` is on and the staff schema reads `preferredLanguage`. At sign-in the profile's
+  language is applied; choosing a language in Settings saves it (`PATCH /auth/me`) and says "Saved to your profile" or that it failed.
+  Tests: `test/settings.test.tsx` (saved, failed, applied at sign-in over the browser's choice).
+- **Sinhala data entry:** names, designation, department, work location, occupation, employer, public position and address lines
+  accept Sinhala, Tamil and English letters and their mixes; a mix with another alphabet shows `holders.errors.mixedScripts` (both
+  languages), from the shared `scriptIssues()` (the backend gives the same issue). The ID, employee number, NIC, codes and e-mail keep
+  their ASCII patterns. Tests: `test/holders-validation.test.ts` ("Sinhala data entry", two mixed-script agreement cases).
+- **Claim labels:** `fieldLabel()` uses `holders.fields.<name>.label`; a field without one shows the schema's `x-univault.display` name
+  in the language (else English) and warns in development (`schemaLabel()`).
+- **Font:** `html:lang(si)` puts Noto Sans Sinhala first; headings line-height 1.45 (`src/index.css`).
+- **Development:** `main.tsx` sets up i18n with the pseudo-locale and missing-key warnings only when `import.meta.env.DEV`.
+- **Lint:** `univault/no-literal-ui-string` covers `src/**/*.tsx` and `src/**/*.ts` (locales excluded): 0 violations.
+- **e2e:** `e2e/sinhala.spec.ts` (Playwright): login page switched to Sinhala → sign in → register an employee with a Sinhala name and
+  designation → issue → the credentials list finds it by the Sinhala name → revoke → reload keeps Sinhala → saved from Settings, a fresh
+  browser signs in in Sinhala; `afterAll` sets the admin's profile back to English for the other specs. Every text comes from the
+  locale files.
+- **Sinhala:** the new keys need native-speaker review ([portal-i18n-si.md](../i18n/review/portal-i18n-si.md)); the portal's texts are
+  in the review package (`npm run i18n:export-review`, sheets `portal-core-strings` and `issuer-portal-strings`).

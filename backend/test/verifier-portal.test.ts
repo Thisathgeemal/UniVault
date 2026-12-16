@@ -83,6 +83,7 @@ describe('login to the verifier portal', () => {
       portal: 'verifier',
       role,
       organisation: { id: organisationId, name: expect.any(String), capabilities },
+      preferredLanguage: null, // none chosen yet (Decision 094)
     });
     expect(JSON.stringify(res.body)).not.toMatch(/scrypt|password/i);
     // The token is for this portal, and /auth/me says the same as the login

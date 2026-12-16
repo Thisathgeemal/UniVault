@@ -171,7 +171,7 @@ describe('session end', () => {
     const token = issued(ADMIN);
     const { user, queryClient, location } = renderApp('/holders', { token });
     await screen.findByRole('heading', { level: 1, name: 'Holders' });
-    expect(queryClient.getQueryData(ME_QUERY_KEY)).toEqual(ADMIN);
+    expect(queryClient.getQueryData(ME_QUERY_KEY)).toEqual({ ...ADMIN, preferredLanguage: null });
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(location()).toBe('/login');

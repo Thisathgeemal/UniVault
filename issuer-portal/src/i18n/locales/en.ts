@@ -424,6 +424,9 @@ export const en = {
       invalid: 'This value is not valid.',
       // Same text as the backend's message (@univault/claims-validation, Decision 020)
       photoTooLarge: 'Photo must be under {{kilobytes}} KB – use a smaller image',
+      // The name rule (Decision 094): Sinhala, Tamil and English letters may be used, alone or together
+      mixedScripts:
+        'Use Sinhala, Tamil or English letters. Do not mix in look-alike letters from other alphabets (such as Cyrillic or Greek).',
     },
   },
   issuance: {

@@ -199,6 +199,10 @@ describe('no hex colour outside tokens.ts and the generated theme.css', () => {
     'portal-core/src/pages/LoginPage.tsx': ['revoked'],
     'issuer-portal/src/pages/credentials/IssueCredentialPage.tsx': ['revoked'],
     'issuer-portal/src/pages/credentials/ReissueCredentialPage.tsx': ['revoked'],
+    // recovery cases: a field error, refused corrections, a failed export (Decision 093)
+    'issuer-portal/src/pages/recovery/OpenRecoveryCasePage.tsx': ['revoked'],
+    'issuer-portal/src/pages/recovery/RecoveryCasePage.tsx': ['revoked'],
+    'issuer-portal/src/recovery/ExportDialog.tsx': ['revoked'],
   };
   const PORTAL_ROOTS = [
     'portal-ui/src',

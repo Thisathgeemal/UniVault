@@ -108,6 +108,7 @@ review` or `Proposed` first; design decisions are now delegated to the author, s
 | [091](#decision-091-pseudonymous-recovery-requests-deliver-recovery-offers-to-the-new-phone)                                                                        | Pseudonymous recovery requests deliver recovery offers to the new phone                                                                                 | Mon 14 Dec 2026 | S5                       | Accepted                 | FR-WAL-04, NFR-08                                             |
 | [092](#decision-092-the-wallets-bilingual-stack-is-i18next-with-a-lint-rule-cldr-sinhala-dates-and-a-reviewer-round-trip)                                           | The wallet's bilingual stack is i18next with a lint rule, CLDR Sinhala dates and a reviewer round trip                                                  | Tue 15 Dec 2026 | S5                       | Accepted                 | NFR-02, NFR-04                                                |
 | [093](#decision-093-recovery-revokes-at-approval-supersedes-on-redemption-and-has-no-device-view)                                                                   | Recovery revokes at approval, supersedes on redemption and has no device view; corrections at approval                                                  | Tue 15 Dec 2026 | S5                       | Accepted                 | FR-WAL-04, FR-ISS-03, NFR-08                                  |
+| [094](#decision-094-the-portals-share-one-bilingual-stack-in-portal-core-the-staff-profile-keeps-the-language-and-free-text-accepts-sinhala-under-the-name-rule)    | Portals share one bilingual stack in portal-core; the staff profile keeps the language; free text accepts Sinhala under the name rule                   | Wed 16 Dec 2026 | S5                       | Accepted                 | NFR-02, NFR-04, FR-ISS-01                                     |
 
 ## Decision 001: TypeScript for all JavaScript components
 
@@ -5830,3 +5831,84 @@ in the approval** (chosen), validated by the schema, applied to the replacement 
 - `RecoveredCredential` carries `correctedFields`; new endpoints: holder candidates, a credential's claims (admin, case open), export.
 - portal-core's `ApiClient` gained `responseType: 'text'` (the CSV).
 - Sinhala texts of the new `recovery.*` keys need native-speaker review.
+
+## Decision 094: The portals share one bilingual stack in portal-core, the staff profile keeps the language, and free text accepts Sinhala under the name rule
+
+- **Date:** Wed 16 Dec 2026
+- **Sprint:** S5
+- **Status:** Accepted (16 Dec 2026)
+- **Requirements:** NFR-02 (English and Sinhala), NFR-04 (plain language, accessibility), FR-ISS-01 (holder records)
+- **Related:** Decisions 015, 018, 038, 039, 092
+- **Evidence:** `portal-core/src/i18n/index.ts`, `portal-core/src/components/LanguageSwitcher.tsx`, `portal-ui/src/LanguageSelect.tsx`,
+  `portal-core/src/auth/PortalProvider.tsx`, `portal-core/src/lib/format.ts`, `backend/migrations/0033_staff_preferred_language.sql`,
+  `backend/src/routes/auth.routes.ts` (`PATCH /auth/me`), `claims-validation/src/index.ts` (`scriptIssues()`), `docs/schemas/*.schema.json`
+  (`x-univault.scriptCheckedFields`), `eslint.config.js`, `scripts/i18n/`, `portal-core/test/language.test.tsx`,
+  `issuer-portal/test/i18n.test.tsx`, `issuer-portal/e2e/sinhala.spec.ts`, `backend/test/sinhala-round-trip.test.ts`,
+  [portal-i18n.md](../i18n/portal-i18n.md), `docs/dev-log/evidence/s4-issuer-i18n-guide.md`
+
+### Context
+
+The issuer portal has been bilingual since Sprint 1 (i18next, react-i18next, a shared portal-core part merged with each portal's own
+texts, parity tests). An audit on 16 Dec found the pieces there but four gaps: (1) nothing stopped a literal string in a portal (the
+wallet's rule, Decision 092, covered the wallet only; a scan found no real violation, 24 false positives); (2) the language lived in one
+browser only (localStorage), so a staff member's choice did not follow them, and the login page ignored the browser's language;
+(3) Sinhala could be typed into names and other free text, but so could a name mixing Latin with Cyrillic look-alikes: the name rule
+of verifier names (`mixesScripts()`, Decision 039) was not applied to holder claims; (4) only the wallet's texts could reach the Sinhala
+reviewer.
+
+### Options
+
+1. **One i18next namespace per portal with the shared texts merged in (kept)** vs. separate i18next namespaces (`common`, `issuer`)
+   loaded side by side.
+2. **Preference in localStorage only** vs. **also in the staff profile** (a column and `PATCH /auth/me`).
+3. **Holder free text:** a Sinhala-only pattern per field in the schemas; no rule at all; or **the existing name rule over a list of
+   free-text fields in each schema** (chosen).
+
+### Decision
+
+- **Shared stack:** portal-core keeps `setupPortalI18n(messages, language, options)` with ONE `translation` namespace built by
+  `mergeMessages(shared, own)`; the "common" namespace of the task is portal-core's `sharedEn` / `sharedSi`, the app namespace the
+  portal's own files. Separate i18next namespaces were refused: every `t()` would need a namespace prefix or `useTranslation(ns)`, and
+  the typed keys and parity tests already give what namespaces would (one test per file pair). `portalI18nOptions()` adds, in
+  development only (an inline `import.meta.env.DEV` in `main.tsx`): the pseudo-locale `en-XA` (accented, ~30 % longer, in brackets,
+  never saved) and a console warning for a missing key, which is shown in English.
+- **Switcher:** portal-ui `LanguageSelect` (app-agnostic, a native `<select>` with a hidden label, each option in its own `lang`),
+  used by portal-core's `LanguageSwitcher` (login page) and the Settings radios; `<html lang>` follows every change.
+- **Starting language:** a saved choice (`univault.language`), else the browser's `si*` → Sinhala, else English.
+- **Staff profile preference:** `organisation_staff.preferred_language` (`en` | `si` | null, migration 0033, CHECK); `GET /auth/me`
+  and the login answer carry `preferredLanguage`; `PATCH /auth/me { preferredLanguage }` (strict body, any portal's token) saves it.
+  A portal opts in with `PortalConfig.languagePreference` (the issuer portal: yes; the verifier portal: not yet, its staff schema drops
+  the field). At sign-in the profile's value is applied once per session; a change made while signed in is saved (Settings says
+  "Saved to your profile" or that it failed; the language changes on this browser either way). Signing in never writes the profile by
+  itself: a null preference keeps the browser's choice.
+- **Formatting:** dates stay portal-core's own Colombo helpers (`formatColomboDateTime(…, { offset: true })` adds "(UTC+05:30)");
+  numbers through `Intl` with `si-LK` / `en-LK` when the runtime has them, else `en-GB` (`intlLocale()`).
+- **Font:** Noto Sans Sinhala (self-hosted, @fontsource, woff2, `font-display: swap`, SIL OFL 1.1) first under `html:lang(si)`;
+  headings get line-height 1.45 for vowel signs.
+- **Lint:** `univault/no-literal-ui-string` (the wallet's rule, now also knowing `alt` and `aria-*` text attributes) on every `.tsx` of
+  the four portal packages and the portals' own `.ts`; locales excluded; two reviewed inline exceptions (a cva variant named `text`,
+  an anomaly label code).
+- **Sinhala data entry:** each credential schema lists its free-text claims in `x-univault.scriptCheckedFields` (names, designation,
+  department, work location, occupation, employer, public position, address lines and city). `scriptIssues(schema, claims)`
+  (`@univault/claims-validation`) applies `mixesScripts()` to them: Sinhala, Tamil and Latin alone or together pass, any other mix is
+  `mixedScripts`. The backend (`credential-schemas.ts`) and the issuer portal (`holders/validation.ts`) both append it to the Ajv issues,
+  so they still agree (the agreement test has mixed-script cases). IDs, codes and e-mails keep their ASCII patterns and formats.
+- **Labels:** claim labels from the portal's locale files; a field without one falls back to the schema's `x-univault.display` name in
+  the language (else English), with a development warning.
+- **Review package:** `npm run i18n:export-review` writes one sheet per app (`wallet-strings`, `portal-core-strings`,
+  `issuer-portal-strings`); `i18n:import-review -- --app <name>` imports into that app's `si.ts`.
+
+### Reason
+
+- A preference that follows the person matters for shared office computers and for staff who use two machines; it is not personal
+  data beyond a language code.
+- Re-using the name rule gives one definition of "safe text" for verifier names and holder claims, checked in the same place on both
+  sides, without blocking any real Sri Lankan name (Sinhala, Tamil, English and their mixes).
+- One namespace keeps every existing key and test unchanged; the verifier portal gets the same helpers with no change of behaviour.
+
+### Consequences
+
+- A new free-text claim must be added to `scriptCheckedFields`; a new staff profile field goes through `PATCH /auth/me`'s strict body.
+- The verifier portal still keeps the language per browser (TODO: opt in once its staff schema reads the field).
+- The pseudo-locale exists in development builds only; the production bundle has no `en-XA` resources.
+- The new Sinhala texts (mixed-script message, profile hints, pseudo label) need native-speaker review.

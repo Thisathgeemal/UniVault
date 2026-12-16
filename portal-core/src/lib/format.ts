@@ -1,7 +1,23 @@
 /** Sri Lanka's time zone: the portal shows times in it whatever the browser's setting. */
 export const PORTAL_TIME_ZONE = 'Asia/Colombo';
 
-const locale = (language: string) => (language === 'si' ? 'si-LK' : 'en-LK');
+/** Sri Lanka's offset from UTC (no daylight saving): shown where a time must be read without doubt. */
+export const COLOMBO_UTC_OFFSET = '+05:30';
+
+const supported = (tag: string): boolean => {
+  try {
+    return Intl.NumberFormat.supportedLocalesOf([tag]).length > 0;
+  } catch {
+    return false;
+  }
+};
+
+/** The Intl locale of a portal language: si-LK / en-LK, or en-GB where the runtime has no data for it. */
+export const intlLocale = (language: string): string => {
+  const tag = language === 'si' ? 'si-LK' : 'en-LK';
+  return supported(tag) ? tag : 'en-GB';
+};
+const locale = intlLocale;
 
 /**
  * Chromium has no Sinhala data for month names and relative times and silently writes English, so the portal has its own
@@ -73,16 +89,26 @@ export const formatList = (items: string[], language: string): string =>
     ? items.join(', ')
     : new Intl.ListFormat('en', { type: 'conjunction' }).format(items);
 
-/** e.g. "24 Nov 2026, 3:30 pm" (en) for an ISO instant, in Asia/Colombo time; null if invalid. */
-export function formatColomboDateTime(iso: string, language: string): string | null {
+/**
+ * e.g. "24 Nov 2026, 3:30 pm" (en) for an ISO instant, in Asia/Colombo time; null if invalid. `offset` adds
+ * " (UTC+05:30)" (exports, audit times: read without doubt from another time zone).
+ */
+export function formatColomboDateTime(
+  iso: string,
+  language: string,
+  options: { offset?: boolean } = {},
+): string | null {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
-  if (language === 'si') return sinhalaDateTime(date, PORTAL_TIME_ZONE);
-  return new Intl.DateTimeFormat(locale(language), {
-    timeZone: PORTAL_TIME_ZONE,
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
+  const text =
+    language === 'si'
+      ? sinhalaDateTime(date, PORTAL_TIME_ZONE)
+      : new Intl.DateTimeFormat(locale(language), {
+          timeZone: PORTAL_TIME_ZONE,
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        }).format(date);
+  return options.offset ? `${text} (UTC${COLOMBO_UTC_OFFSET})` : text;
 }
 
 /** e.g. "15:30": the 24-hour time of an ISO instant in Asia/Colombo; null if invalid. */

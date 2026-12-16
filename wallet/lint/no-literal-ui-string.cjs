@@ -7,7 +7,7 @@
  * Reported (when the text has a letter in it; punctuation, digits and symbols alone are fine):
  * - JSX text: `<AppText>Hello</AppText>`;
  * - a string or template literal in a UI prop: `title`, `label`, `message`, `placeholder`,
- *   `accessibilityLabel`, `accessibilityHint` and any prop ending in Label, Title, Message, Hint,
+ *   `accessibilityLabel`, `accessibilityHint` (web: `alt`, `aria-label`, `aria-description`, `aria-roledescription`, `aria-valuetext`) and any prop ending in Label, Title, Message, Hint,
  *   Text, Subtitle, Description, Caption or Heading (`confirmLabel`, `headerTitle`, …), as a JSX
  *   attribute or in an object literal (navigation options, toasts, Share.share);
  * - a literal argument of `Alert.alert` / `Alert.prompt` (native dialogs).
@@ -19,7 +19,7 @@
  * `// eslint-disable-next-line univault/no-literal-ui-string -- <reason>`.
  */
 const TEXT_PROP =
-  /^(title|label|message|placeholder|subtitle|description|caption|heading|text|accessibilityLabel|accessibilityHint)$|(Label|Title|Message|Hint|Text|Subtitle|Description|Caption|Heading)$/;
+  /^(title|label|message|placeholder|subtitle|description|caption|heading|text|accessibilityLabel|accessibilityHint|alt|aria-label|aria-description|aria-roledescription|aria-valuetext)$|(Label|Title|Message|Hint|Text|Subtitle|Description|Caption|Heading)$/;
 /** Text props whose value is a key, a style or a format, not words (e.g. `titleKey` is a t() key). */
 const NOT_TEXT_PROP = /(Key|Style|Color|Colour|Variant|Format|Id|ID)$/;
 const HAS_LETTER = /\p{L}/u;

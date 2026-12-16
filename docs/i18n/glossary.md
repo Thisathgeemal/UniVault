@@ -1,4 +1,4 @@
-# UniVault wallet glossary: English → Sinhala
+# UniVault glossary: English → Sinhala (wallet and portals)
 
 The fixed terms of the wallet's Sinhala text (Decision 092). Use the same Sinhala word for a term everywhere, in every screen, so
 a holder learns it once. The Sinhala column is what `wallet/src/i18n/locales/si.ts` uses today; **every term still needs
@@ -36,6 +36,13 @@ Background: [review-guide.md](review-guide.md), [mobile-wallet.md](../frontend/m
 | privacy                         | රහස්‍යතාව                  | Used in 8 texts ("රහස්‍යතා විස්තර"); one text has පෞද්ගලිකත්වය: reviewer, please choose one                                              |
 | organisation                    | ආයතනය                     | Employer, bank or other organisation                                                                                               |
 | verified by UniVault            | UniVault විසින් තහවුරු කර ඇත   | A verifier vouched for by the platform                                                                                             |
+| portal (issuer portal)          | ද්වාරය (නිකුත්කරු ද්වාරය)       | The staff website (portals only, Decision 094)                                                                                     |
+| dashboard                       | උපකරණ පුවරුව                | Portals: the first page after sign-in                                                                                              |
+| staff                           | කාර්ය මණ්ඩලය                | Portals: the organisation's people who use the portal                                                                              |
+| sign in, sign out               | පිවිසෙන්න, ඉවත් වන්න           | Portals                                                                                                                            |
+| profile (staff profile)         | පැතිකඩ                     | Portals: where a staff member's language is saved                                                                                  |
+| recovery case                   | ප්‍රතිසාධන සිද්ධිය             | Issuer portal (Decision 093)                                                                                                       |
+| alphabet (mixed alphabets)      | හෝඩිය                      | The name rule's message: "do not mix in look-alike letters from other alphabets" (Decision 094)                                    |
 
 **Kept in Latin letters:** UniVault, PIN, QR, Face ID, Touch ID, Android, iOS, NIC numbers, recovery codes, version numbers, the
 technical names in Diagnostics (development builds only).

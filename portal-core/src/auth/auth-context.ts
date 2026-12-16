@@ -27,7 +27,11 @@ export interface AuthContextValue<S extends StaffUser = StaffUser> {
   signingOut: boolean;
   /** /auth/me failed for a reason other than an ended session (e.g. offline): try again. */
   retryRestore: () => void;
+  /** Saving the language to the staff profile (Decision 094; only with config.languagePreference). */
+  languageSave: LanguageSaveState;
 }
+
+export type LanguageSaveState = 'idle' | 'saving' | 'saved' | 'failed';
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
 

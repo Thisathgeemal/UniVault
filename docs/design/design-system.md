@@ -97,6 +97,7 @@ The focus ring (keyboard or switch access) is 2px, 2px outside the button's edge
 - **Family:** Noto Sans for English and Noto Sans Sinhala for Sinhala, both free on Google Fonts. They are designed to match, so a screen that mixes both scripts still looks even. In Expo, load them with `@expo-google-fonts/noto-sans` and `@expo-google-fonts/noto-sans-sinhala`.
 - **Scale:** `display` 32, `h1` 24, `h2` 20, `h3` 16, `body` 16, `body-sm` 14, `label` 14, `caption` 12.
 - **Line height:** generous on purpose (26px for 16px body). Sinhala letters have tall vowel signs above and below the line, which get clipped or crowded at tighter spacing.
+- **Sinhala text in the portals (Decision 094):** the portals self-host Noto Sans Sinhala 400 / 600 (@fontsource, woff2, `font-display: swap`). Under `html:lang(si)` the family is `"Noto Sans Sinhala", var(--font-sans)`, so Sinhala uses its own face and Latin words inside it still come from Noto Sans; headings (`h1`–`h3`) get line-height 1.45 so vowel signs are not clipped. Body text keeps 16/26. Never set a fixed height on a box that holds text (use min-height), and test new screens in Sinhala and the pseudo-locale (longer text) ([portal-i18n.md](../i18n/portal-i18n.md)).
 - **Body size:** 16px in the wallet. The portals may use `body-sm` 14px inside dense tables, but forms stay at 16px.
 - **Mono:** use `mono` only for DIDs, credential IDs and JWT snippets on developer or audit screens.
 

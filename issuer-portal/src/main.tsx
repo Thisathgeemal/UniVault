@@ -17,7 +17,8 @@ import { i18n, setupI18n } from './i18n/index.js';
 import { createQueryClient } from '@univault/portal-core';
 import { createRoutes } from './router.js';
 
-setupI18n();
+// The pseudo-locale and missing-text warnings exist in development only: an INLINE check, so the build drops them
+setupI18n(undefined, import.meta.env.DEV ? { pseudo: true, warnMissing: true } : {});
 const queryClient = createQueryClient();
 const router = createBrowserRouter(createRoutes());
 

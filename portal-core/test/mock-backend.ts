@@ -105,6 +105,14 @@ export const server = setupServer(
     const staff = staffFor(request);
     return staff ? HttpResponse.json({ staff }) : invalidToken();
   }),
+  http.patch(`${API}/auth/me`, async ({ request }) => {
+    await record(request);
+    const staff = staffFor(request);
+    if (!staff) return invalidToken();
+    const body = (await request.json()) as { preferredLanguage: 'en' | 'si' };
+    Object.assign(staff, { preferredLanguage: body.preferredLanguage });
+    return HttpResponse.json({ staff });
+  }),
   http.post(`${API}/auth/logout`, async ({ request }) => {
     await record(request);
     return new HttpResponse(null, { status: 204 });

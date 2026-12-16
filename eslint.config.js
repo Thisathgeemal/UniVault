@@ -116,6 +116,20 @@ export default defineConfig([
     plugins: { univault: univaultWallet },
     rules: { 'univault/no-literal-ui-string': 'error' },
   },
+  // Portal UI text only through t() too (Decision 094, docs/i18n/portal-i18n.md): the same rule on the portals'
+  // and shared packages' components, and on the portals' own modules (route lists, helpers that build labels).
+  // Not for the translations (locales), portal-core's API modules (developer-facing ApiError messages, never shown:
+  // apiErrorMessage() maps codes to texts) or portal-ui's token data.
+  {
+    files: [
+      ...REACT_PACKAGES.map((dir) => `${dir}/src/**/*.tsx`),
+      'issuer-portal/src/**/*.ts',
+      'verifier-portal/src/**/*.ts',
+    ],
+    ignores: ['**/src/i18n/locales/**'],
+    plugins: { univault: univaultWallet },
+    rules: { 'univault/no-literal-ui-string': 'error' },
+  },
   // Wallet config files, scripts, lint rules and Jest tests run in Node (CommonJS config files included).
   {
     files: [

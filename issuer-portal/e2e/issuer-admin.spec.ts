@@ -5,6 +5,21 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const PASSWORD = process.env.UNIVAULT_E2E_PASSWORD ?? '';
+const API = process.env.E2E_API_BASE_URL ?? 'http://localhost:4100/api/v1';
+
+// Choosing Sinhala in Settings saves it to the staff profile (Decision 094): the specs that follow sign in as this admin in
+// English, so the profile is set back even if a test fails
+test.afterAll(async ({ request }) => {
+  const login = await request.post(`${API}/auth/login`, {
+    data: { email: 'admin@serendib-trading.example', password: PASSWORD, portal: 'issuer' },
+  });
+  const { accessToken } = (await login.json()) as { accessToken: string };
+  const reset = await request.patch(`${API}/auth/me`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    data: { preferredLanguage: 'en' },
+  });
+  expect(reset.status()).toBe(200);
+});
 
 async function signInTo(page: Page, path: string, email: string) {
   await page.goto(path);

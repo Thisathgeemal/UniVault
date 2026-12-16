@@ -22,6 +22,9 @@ import type { Portal, TokenService } from './tokens.js';
 export type IssuerRole = 'issuer_admin' | 'issuer_officer';
 export type VerifierRole = 'verifier_admin' | 'verifier_officer';
 export type Capability = 'issues' | 'verifies';
+/** The portal languages (Decision 094; the CHECK of migration 0033). */
+export const STAFF_LANGUAGES = ['en', 'si'] as const;
+export type StaffLanguage = (typeof STAFF_LANGUAGES)[number];
 
 export interface OrganisationProfile {
   id: string;
@@ -42,6 +45,8 @@ export interface StaffProfile {
 export interface IssuerSession extends StaffProfile {
   portal: 'issuer';
   organisation: OrganisationProfile;
+  /** The language the staff member chose in a portal (null = never chose); the portal applies it at sign-in. */
+  preferredLanguage: StaffLanguage | null;
 }
 
 /** Signed in to the verifier portal. It has no `issuer`, so no issuer service accepts it. */
@@ -52,6 +57,7 @@ export interface VerifierSession {
   portal: 'verifier';
   role: VerifierRole;
   organisation: OrganisationProfile;
+  preferredLanguage: StaffLanguage | null;
 }
 
 export type StaffSession = IssuerSession | VerifierSession;
@@ -70,6 +76,12 @@ export interface AuthService {
    * request, or null.
    */
   findActiveStaff(staffId: string, portal: Portal): Promise<StaffSession | null>;
+  /** Saves the staff member's portal language (Decision 094) and returns the session with it. */
+  setPreferredLanguage(
+    staffId: string,
+    portal: Portal,
+    language: StaffLanguage,
+  ): Promise<StaffSession | null>;
 }
 
 export const invalidCredentials = () =>
@@ -88,7 +100,12 @@ interface StaffRow {
 /** THE rule of who may use a portal: active, with a role for it, in an organisation that may. */
 function sessionFor({ staff, organisation }: StaffRow, portal: Portal): StaffSession | null {
   if (!staff.isActive) return null;
-  const person = { id: staff.id, email: staff.email, displayName: staff.displayName };
+  const person = {
+    id: staff.id,
+    email: staff.email,
+    displayName: staff.displayName,
+    preferredLanguage: staff.preferredLanguage ?? null,
+  };
   const { id, name, issuerType } = organisation;
   const profile = { id, name, capabilities: capabilitiesOf(organisation) };
   if (portal === 'verifier') {
@@ -171,6 +188,15 @@ export function createAuthService(
     },
 
     async findActiveStaff(staffId, portal) {
+      const [row] = await staffWithOrganisation().where(eq(organisationStaff.id, staffId));
+      return row ? sessionFor(row, portal) : null;
+    },
+
+    async setPreferredLanguage(staffId, portal, language) {
+      await db
+        .update(organisationStaff)
+        .set({ preferredLanguage: language, updatedAt: new Date() })
+        .where(eq(organisationStaff.id, staffId));
       const [row] = await staffWithOrganisation().where(eq(organisationStaff.id, staffId));
       return row ? sessionFor(row, portal) : null;
     },
